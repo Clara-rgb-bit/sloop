@@ -31,7 +31,18 @@ import type {
   ResolvedWorkflowState,
   WorkflowStageId,
 } from '../types/workflow';
+import {
+  AMBIENT_STROLL_3D,
+  CLARA_PATROL_3D,
+  COLLABORATOR_STATIONS_3D,
+  PERMANENT_STATIONS_3D,
+} from '../three/officeLayout';
+import { isWebGLAvailable } from '../three/webglSupport';
 import { HumanCharacter3D, type HumanPosture } from './HumanCharacter3D';
+import {
+  Office3DCanvas,
+  type Office3DCharacterInput,
+} from './Office3DCanvas';
 import { OfficeDioramaSvg } from './OfficeDioramaSvg';
 
 interface VirtualOfficeStageProps {
@@ -594,6 +605,116 @@ export function VirtualOfficeStage({
       : null;
 
   const claraPatrolStatus = claraMotion.patrolStatus;
+  const webglReady = useMemo(() => isWebGLAvailable(), []);
+
+  // Build 3D character descriptors for Three.js WebGL scene
+  const characters3D = useMemo<Office3DCharacterInput[]>(() => {
+    const list: Office3DCharacterInput[] = [];
+
+    for (const loopId of PERMANENT_ORDER) {
+      const loop = loopById.get(loopId);
+      const character = PERMANENT_OFFICE_CHARACTERS[loopId];
+      if (!loop || !character) continue;
+
+      const isClara = loop.id === CLARA_LOOP_ID;
+      let station =
+        PERMANENT_STATIONS_3D[loopId]?.[workflow.stage] ??
+        PERMANENT_STATIONS_3D[CLARA_LOOP_ID].intake_translate;
+
+      if (isClara) {
+        if (claraMotion.targetLoopId && CLARA_PATROL_3D[claraMotion.targetLoopId]) {
+          station = CLARA_PATROL_3D[claraMotion.targetLoopId];
+        }
+      } else if (isAmbientIdlePatrol && AMBIENT_STROLL_3D[loopId]?.length) {
+        const strolls = AMBIENT_STROLL_3D[loopId];
+        const offset = character.roleKey === 'qa-lead' ? 1 : 0;
+        station = strolls[(strollTick + offset) % strolls.length];
+      }
+
+      list.push({
+        id: loop.id,
+        kind: 'permanent',
+        roleKey: character.roleKey,
+        displayName: character.displayName,
+        accent: character.accent,
+        station,
+        bubble: isClara ? claraMotion.bubble : character.stageBubbles[workflow.stage],
+        isSelected: selectedLoopId === loop.id,
+        isClara,
+        isSyncPulsing: isClara && claraSyncPulse,
+        taskCount: taskCountByLoop.get(loop.id) ?? 0,
+      });
+    }
+
+    for (const collab of activeTempCollaborators) {
+      const cfg = COLLABORATOR_STATIONS_3D[collab.id];
+      if (!cfg) continue;
+      const station = cfg.stages[workflow.stage] ?? cfg.entrance;
+      list.push({
+        id: collab.id,
+        kind: 'temp',
+        roleKey: collab.roleKey,
+        displayName: collab.name,
+        accent: collab.accent,
+        station,
+        bubble: collab.stageBubbles[workflow.stage] ?? collab.statusBubble,
+        isSelected: selectedCollaboratorId === collab.id,
+        dispatchedByLoopId: collab.dispatchedByLoopId,
+      });
+    }
+
+    for (const resident of ambientResidents) {
+      const cfg = COLLABORATOR_STATIONS_3D[resident.id];
+      if (!cfg) continue;
+      list.push({
+        id: `ambient-${resident.id}`,
+        kind: 'ambient',
+        roleKey: resident.roleKey,
+        displayName: resident.name,
+        accent: resident.accent,
+        station: cfg.ambient,
+        isSelected: false,
+        dispatchedByLoopId: resident.dispatchedByLoopId,
+      });
+    }
+
+    return list;
+  }, [
+    loopById,
+    workflow.stage,
+    claraMotion.targetLoopId,
+    claraMotion.bubble,
+    isAmbientIdlePatrol,
+    strollTick,
+    selectedLoopId,
+    claraSyncPulse,
+    taskCountByLoop,
+    activeTempCollaborators,
+    selectedCollaboratorId,
+    ambientResidents,
+  ]);
+
+  const handoff3D = useMemo(() => {
+    switch (workflow.stage) {
+      case 'intake_translate':
+        return { from: CLARA_LOOP_ID, to: 'yEfP99g5IZw', color: 0x22d3ee };
+      case 'pm_analysis':
+        return { from: 'yEfP99g5IZw', to: 'bJ12_be9kYk', color: 0x8b5cf6 };
+      case 'pr_review':
+        return { from: 'bJ12_be9kYk', to: 'KLtMgzvhtP8', color: 0x22d3ee };
+      case 'qa_ci':
+        return { from: 'temp-test-engineer', to: 'KLtMgzvhtP8', color: 0x34d399 };
+      case 'deploy_release':
+        return { from: 'temp-ops-engineer', to: CLARA_LOOP_ID, color: 0x34d399 };
+      default:
+        return { from: null, to: null, color: 0x22d3ee };
+    }
+  }, [workflow.stage]);
+
+  const isHoloActive =
+    workflow.stage === 'intake_translate' ||
+    workflow.stage === 'pm_analysis' ||
+    workflow.stage === 'deploy_release';
 
   return (
     <div className="virtual-office-wrapper">
@@ -662,16 +783,48 @@ export function VirtualOfficeStage({
         </div>
       </div>
 
-      {/* Unified 2.5D Isometric Tech-Studio Diorama Stage (Zero Card-in-Card) */}
+      {/* Unified 3D WebGL Virtual Office Stage (with Graceful Non-WebGL Fallback) */}
       <div
-        className={`virtual-office-stage stage-${workflow.stage}`}
+        className={`virtual-office-stage stage-${workflow.stage}${
+          webglReady ? ' is-webgl-3d' : ''
+        }`}
         data-testid="virtual-office-stage"
         data-stage={workflow.stage}
+        data-renderer={webglReady ? 'threejs-webgl' : 'svg-fallback'}
         role="region"
-        aria-label="需求全流程驱动的一体式 2.5D 虚拟办公室主舞台"
+        aria-label="需求全流程驱动的 Three.js 3D 虚拟办公室主舞台"
       >
-        {/* Layer 1: High-Craft 2.5D Isometric Architectural Diorama */}
-        <OfficeDioramaSvg stage={workflow.stage} />
+        {webglReady ? (
+          <Office3DCanvas
+            characters={characters3D}
+            stage={workflow.stage}
+            stageLabel={stageDef.label}
+            requirementId={workflow.requirementId}
+            prNumber={activePrNumber}
+            ciLabel={activePrCiLabel}
+            ciTone={activePrCiTone}
+            isEntranceActive={showEntranceGlow}
+            isHoloActive={isHoloActive}
+            handoffFromId={handoff3D.from}
+            handoffToId={handoff3D.to}
+            handoffColorHex={handoff3D.color}
+            claraTetherTargetId={
+              claraMotion.showTether ? claraMotion.targetLoopId : null
+            }
+            onSelectCharacter={(id, kind, dispatchedByLoopId) => {
+              if (kind === 'permanent') {
+                onSelectLoop(id);
+              } else if (kind === 'temp') {
+                onSelectCollaborator(id);
+              } else if (dispatchedByLoopId) {
+                onSelectLoop(dispatchedByLoopId);
+              }
+            }}
+          />
+        ) : (
+          /* Graceful Non-WebGL Fallback (jsdom / Vitest / software environments) */
+          <OfficeDioramaSvg stage={workflow.stage} />
+        )}
 
         {/* Subtle Architectural HUD Badges */}
         <span
@@ -682,112 +835,110 @@ export function VirtualOfficeStage({
           <span>{githubActionsSummary}</span>
         </span>
 
-        {/* Far-Right Entrance Security Portal Glow */}
-        <div
-          className={`room-entrance-portal${showEntranceGlow ? ' is-active' : ''}`}
-          aria-hidden="true"
-        >
-          <span className="entrance-portal-beam" />
-        </div>
-
-        {/* Center Glass Conference Room Subtle Table Sync Projection */}
-        <div
-          className={`room-holo-table${
-            workflow.stage === 'intake_translate' ||
-            workflow.stage === 'pm_analysis' ||
-            workflow.stage === 'deploy_release'
-              ? ' is-active'
-              : ''
-          }`}
-          data-testid="office-holo-table"
-          aria-hidden="true"
-        >
-          <span className="holo-table-outer-ring" />
-          <span className="holo-table-caption mono-value">
-            SYNC · {workflow.requirementId}
-          </span>
-        </div>
-
-        {/* Three Quality Gate Telemetry Pills Anchored to Reference Stations */}
-        <div
-          className={`room-gate-terminals${
-            workflow.stage === 'gate_audit' ? ' is-auditing' : ''
-          }`}
-          data-testid="office-gate-terminals"
-        >
-          {GATE_TERMINALS.map((terminal, idx) => (
+        {!webglReady && (
+          <>
+            {/* Far-Right Entrance Security Portal Glow */}
             <div
-              key={terminal.loopId}
-              className={`gate-terminal-console accent-${terminal.accent}${
-                workflow.stage === 'gate_audit' ? ' is-lit' : ''
-              }`}
-              style={{
-                left: `${terminal.x}%`,
-                top: `${terminal.y}%`,
-                transitionDelay: `${idx * 90}ms`,
-              }}
+              className={`room-entrance-portal${showEntranceGlow ? ' is-active' : ''}`}
+              aria-hidden="true"
             >
-              <span className="gate-terminal-beam" aria-hidden="true" />
-              <span
-                className={`gate-telemetry-pill accent-${terminal.accent} mono-value`}
-                data-testid={`gate-pill-${terminal.loopId}`}
-              >
-                {terminal.label}
+              <span className="entrance-portal-beam" />
+            </div>
+
+            {/* Center Glass Conference Room Subtle Table Sync Projection */}
+            <div
+              className={`room-holo-table${isHoloActive ? ' is-active' : ''}`}
+              data-testid="office-holo-table"
+              aria-hidden="true"
+            >
+              <span className="holo-table-outer-ring" />
+              <span className="holo-table-caption mono-value">
+                SYNC · {workflow.requirementId}
               </span>
             </div>
-          ))}
-        </div>
 
-        {/* Clara On-Call Coordination Tether */}
-        {claraTetherTargetPos && (
-          <svg
-            className="office-clara-tether-svg"
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            data-testid="clara-coordination-tether"
-            aria-hidden="true"
-          >
-            <path
-              d={`M ${claraMotion.position.x} ${claraMotion.position.y - 3} Q ${(claraMotion.position.x + claraTetherTargetPos.x) / 2} ${Math.min(claraMotion.position.y, claraTetherTargetPos.y) - 9} ${claraTetherTargetPos.x} ${claraTetherTargetPos.y - 3}`}
-              fill="none"
-              stroke="rgba(76, 215, 246, 0.72)"
-              strokeWidth="0.48"
-              strokeDasharray="1.5 1.2"
-              className="clara-tether-path"
-            />
-          </svg>
-        )}
+            {/* Three Quality Gate Telemetry Pills Anchored to Reference Stations */}
+            <div
+              className={`room-gate-terminals${
+                workflow.stage === 'gate_audit' ? ' is-auditing' : ''
+              }`}
+              data-testid="office-gate-terminals"
+            >
+              {GATE_TERMINALS.map((terminal, idx) => (
+                <div
+                  key={terminal.loopId}
+                  className={`gate-terminal-console accent-${terminal.accent}${
+                    workflow.stage === 'gate_audit' ? ' is-lit' : ''
+                  }`}
+                  style={{
+                    left: `${terminal.x}%`,
+                    top: `${terminal.y}%`,
+                    transitionDelay: `${idx * 90}ms`,
+                  }}
+                >
+                  <span className="gate-terminal-beam" aria-hidden="true" />
+                  <span
+                    className={`gate-telemetry-pill accent-${terminal.accent} mono-value`}
+                    data-testid={`gate-pill-${terminal.loopId}`}
+                  >
+                    {terminal.label}
+                  </span>
+                </div>
+              ))}
+            </div>
 
-        {/* Dynamic Energy Handoff Arc Overlay */}
-        {handoffArc && arcMid && (
-          <svg
-            className="office-handoff-arc-svg"
-            viewBox="0 0 100 100"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            <defs>
-              <linearGradient
-                id="workflow-arc-grad"
-                x1="0%"
-                y1="0%"
-                x2="100%"
-                y2="0%"
+            {/* Clara On-Call Coordination Tether */}
+            {claraTetherTargetPos && (
+              <svg
+                className="office-clara-tether-svg"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                data-testid="clara-coordination-tether"
+                aria-hidden="true"
               >
-                <stop offset="0%" stopColor="#22d3ee" />
-                <stop offset="50%" stopColor="#f5c16c" />
-                <stop offset="100%" stopColor="#34d399" />
-              </linearGradient>
-            </defs>
-            <path
-              d={`M ${handoffArc.from.x} ${handoffArc.from.y} Q ${arcMid.x} ${arcMid.y - 6} ${handoffArc.to.x} ${handoffArc.to.y}`}
-              fill="none"
-              stroke="url(#workflow-arc-grad)"
-              strokeWidth="0.55"
-              strokeDasharray="1.8 1.2"
-              className="pr-energy-arc-path"
-            />
-          </svg>
+                <path
+                  d={`M ${claraMotion.position.x} ${claraMotion.position.y - 3} Q ${(claraMotion.position.x + claraTetherTargetPos.x) / 2} ${Math.min(claraMotion.position.y, claraTetherTargetPos.y) - 9} ${claraTetherTargetPos.x} ${claraTetherTargetPos.y - 3}`}
+                  fill="none"
+                  stroke="rgba(76, 215, 246, 0.72)"
+                  strokeWidth="0.48"
+                  strokeDasharray="1.5 1.2"
+                  className="clara-tether-path"
+                />
+              </svg>
+            )}
+
+            {/* Dynamic Energy Handoff Arc Overlay */}
+            {handoffArc && arcMid && (
+              <svg
+                className="office-handoff-arc-svg"
+                viewBox="0 0 100 100"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                <defs>
+                  <linearGradient
+                    id="workflow-arc-grad"
+                    x1="0%"
+                    y1="0%"
+                    x2="100%"
+                    y2="0%"
+                  >
+                    <stop offset="0%" stopColor="#22d3ee" />
+                    <stop offset="50%" stopColor="#f5c16c" />
+                    <stop offset="100%" stopColor="#34d399" />
+                  </linearGradient>
+                </defs>
+                <path
+                  d={`M ${handoffArc.from.x} ${handoffArc.from.y} Q ${arcMid.x} ${arcMid.y - 6} ${handoffArc.to.x} ${handoffArc.to.y}`}
+                  fill="none"
+                  stroke="url(#workflow-arc-grad)"
+                  strokeWidth="0.55"
+                  strokeDasharray="1.8 1.2"
+                  className="pr-energy-arc-path"
+                />
+              </svg>
+            )}
+          </>
         )}
 
         {/* Floating Holographic Handoff Artifact Pill */}
@@ -795,7 +946,11 @@ export function VirtualOfficeStage({
           <div
             className={`room-handoff-artifact accent-${handoffArc.accent}`}
             data-testid="workflow-handoff-artifact"
-            style={{ left: `${arcMid.x}%`, top: `${arcMid.y}%` }}
+            style={
+              webglReady
+                ? { left: '50%', top: '12%' }
+                : { left: `${arcMid.x}%`, top: `${arcMid.y}%` }
+            }
             aria-hidden="true"
           >
             <span className="artifact-icon-orb">
@@ -814,12 +969,14 @@ export function VirtualOfficeStage({
           type="button"
           className={`room-pr-cube-beacon${
             isPrArcStage ? ' is-arc-active' : ' is-docked'
-          }`}
+          }${webglReady ? ' is-webgl-docked' : ''}`}
           data-testid="pr-handoff-pill"
           style={
-            isPrArcStage && arcMid
-              ? { left: `${arcMid.x}%`, top: `${arcMid.y}%` }
-              : { left: '39%', top: '26%' }
+            webglReady
+              ? { left: '16px', top: '16px', transform: 'none' }
+              : isPrArcStage && arcMid
+                ? { left: `${arcMid.x}%`, top: `${arcMid.y}%` }
+                : { left: '39%', top: '26%' }
           }
           onClick={onInspectPrHandoff}
           aria-label={`查看 PR #${activePrNumber}，状态 ${activePrCiLabel}`}
@@ -838,8 +995,14 @@ export function VirtualOfficeStage({
           </span>
         </button>
 
-        {/* Layer 2: All 10 Semi-Realistic 3D Normal Human Office Characters */}
-        <div className="office-characters-layer">
+        {/* Layer 2: Accessible Keyboard/Screen-Reader Controls & Non-WebGL Character Sprites */}
+        <div
+          className={
+            webglReady
+              ? 'office-characters-layer sr-only'
+              : 'office-characters-layer'
+          }
+        >
           {PERMANENT_ORDER.map((loopId) => {
             const loop = loopById.get(loopId);
             const character = PERMANENT_OFFICE_CHARACTERS[loopId];

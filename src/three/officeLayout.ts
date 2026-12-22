@@ -1,0 +1,447 @@
+import type { WorkflowStageId } from '../types/workflow';
+
+export interface Vec3Tuple {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface Vec2XZ {
+  x: number;
+  z: number;
+}
+
+export interface Box2DAABB {
+  id: string;
+  zone: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export type CharacterPoseType =
+  | 'idle'
+  | 'walk'
+  | 'sit_type'
+  | 'present_discuss'
+  | 'patrol';
+
+export interface CharacterStation3D {
+  x: number;
+  z: number;
+  /** Facing angle in radians around Y axis (0 = +Z toward viewer, Math.PI = -Z toward back wall, Math.PI/2 = +X right, -Math.PI/2 = -X left) */
+  facingY: number;
+  pose: CharacterPoseType;
+}
+
+export interface CameraPreset {
+  id: 'overview' | 'desks' | 'meeting' | 'gates';
+  label: string;
+  position: Vec3Tuple;
+  target: Vec3Tuple;
+}
+
+/**
+ * Office architectural dimensions (meters):
+ * X ∈ [-11, 11] (22m wide), Z ∈ [-6.5, 6.5] (13m deep), Floor at y = 0.
+ */
+export const OFFICE_BOUNDS = {
+  width: 22,
+  depth: 13,
+  halfW: 11,
+  halfD: 6.5,
+  wallHeight: 3.8,
+} as const;
+
+/**
+ * Camera presets carefully framed for 1440x900 desktop & 390x844 mobile.
+ * Default isometric overview matches the studio architectural diorama framing.
+ */
+export const CAMERA_PRESETS: CameraPreset[] = [
+  {
+    id: 'overview',
+    label: '全景视角',
+    position: { x: 0.4, y: 12.4, z: 16.4 },
+    target: { x: 0.0, y: 1.0, z: 0.1 },
+  },
+  {
+    id: 'desks',
+    label: '研发工位岛',
+    position: { x: -7.8, y: 5.8, z: 9.6 },
+    target: { x: -3.6, y: 0.9, z: 3.1 },
+  },
+  {
+    id: 'meeting',
+    label: '玻璃会议室',
+    position: { x: -2.2, y: 5.6, z: 5.8 },
+    target: { x: 1.4, y: 1.1, z: -2.8 },
+  },
+  {
+    id: 'gates',
+    label: '门禁与机房',
+    position: { x: 9.2, y: 6.8, z: 9.4 },
+    target: { x: 6.8, y: 1.1, z: -0.6 },
+  },
+];
+
+/**
+ * Strict non-overlapping furniture & architectural obstacle AABBs.
+ * Used both for scene construction verification (unit tested for zero overlap)
+ * and to guarantee walking corridors never intersect solid geometry.
+ */
+export const FURNITURE_AABBS: Box2DAABB[] = [
+  // Zone 1: Left Lounge & Whiteboard
+  { id: 'lounge-sofa', zone: 'lounge', minX: -10.4, maxX: -8.8, minZ: -0.5, maxZ: 2.5 },
+  { id: 'lounge-coffee-table', zone: 'lounge', minX: -8.35, maxX: -7.35, minZ: 0.5, maxZ: 1.5 },
+  { id: 'lounge-planter', zone: 'lounge', minX: -7.2, maxX: -6.45, minZ: 2.0, maxZ: 3.6 },
+  { id: 'lounge-tree-pot', zone: 'lounge', minX: -10.2, maxX: -9.3, minZ: 3.4, maxZ: 4.3 },
+
+  // Zone 2: Upper-Left Product Data Wall & Credenza
+  { id: 'product-wall-credenza', zone: 'command-wall', minX: -9.8, maxX: -3.4, minZ: -6.15, maxZ: -5.35 },
+
+  // Zone 3: Mid-Left 4-Seat Dual-Monitor R&D / QA Workstation Island
+  // Back-to-back desk block: X ∈ [-5.75, -1.65], Z ∈ [2.25, 4.05]
+  { id: 'desk-island-core', zone: 'workstations', minX: -5.75, maxX: -1.65, minZ: 2.25, maxZ: 4.05 },
+  // 4 chairs with clear separation from desks and corridors
+  { id: 'chair-dev-eng', zone: 'workstations', minX: -5.15, maxX: -4.45, minZ: 4.35, maxZ: 5.05 },
+  { id: 'chair-front-right', zone: 'workstations', minX: -3.05, maxX: -2.35, minZ: 4.35, maxZ: 5.05 },
+  { id: 'chair-back-left', zone: 'workstations', minX: -5.15, maxX: -4.45, minZ: 1.25, maxZ: 1.95 },
+  { id: 'chair-qa-eng', zone: 'workstations', minX: -3.05, maxX: -2.35, minZ: 1.25, maxZ: 1.95 },
+
+  // Zone 4: Center Glass-and-Wood-Slat Partitioned Meeting Room
+  // Table inside room: X ∈ [0.1, 2.9], Z ∈ [-3.7, -2.3]
+  { id: 'meeting-table', zone: 'meeting', minX: 0.1, maxX: 2.9, minZ: -3.7, maxZ: -2.3 },
+  // Glass walls (with open entrance gap on front-left X ∈ [-1.2, 0.0], Z = -0.6)
+  { id: 'meeting-wall-left', zone: 'meeting', minX: -1.65, maxX: -1.45, minZ: -5.8, maxZ: -0.6 },
+  { id: 'meeting-wall-right', zone: 'meeting', minX: 4.25, maxX: 4.45, minZ: -5.8, maxZ: -0.6 },
+  { id: 'meeting-wall-front-right', zone: 'meeting', minX: 0.2, maxX: 4.25, minZ: -0.7, maxZ: -0.5 },
+
+  // Zone 5: Front-Center Web Accessibility Testing Workstation
+  { id: 'a11y-desk', zone: 'a11y', minX: 1.05, maxX: 2.85, minZ: 3.35, maxZ: 4.25 },
+  { id: 'a11y-chair', zone: 'a11y', minX: 1.6, maxX: 2.3, minZ: 4.55, maxZ: 5.25 },
+  { id: 'a11y-plant', zone: 'a11y', minX: 3.1, maxX: 3.7, minZ: 3.6, maxZ: 4.2 },
+
+  // Zone 6: Mid-Right Performance Monitoring Wall & Credenza
+  { id: 'perf-wall', zone: 'performance', minX: 4.9, maxX: 7.3, minZ: -2.15, maxZ: -1.75 },
+  { id: 'perf-credenza', zone: 'performance', minX: 5.05, maxX: 7.15, minZ: -1.65, maxZ: -0.95 },
+
+  // Zone 7: Right Server Room (3 Racks along back-right)
+  { id: 'server-rack-1', zone: 'server-room', minX: 7.75, maxX: 8.55, minZ: -5.65, maxZ: -4.75 },
+  { id: 'server-rack-2', zone: 'server-room', minX: 8.65, maxX: 9.45, minZ: -5.65, maxZ: -4.75 },
+  { id: 'server-rack-3', zone: 'server-room', minX: 9.55, maxX: 10.35, minZ: -5.65, maxZ: -4.75 },
+
+  // Zone 8: Entrance Security Checkpoint Desk
+  { id: 'security-desk', zone: 'security', minX: 8.35, maxX: 9.75, minZ: 3.45, maxZ: 4.25 },
+];
+
+/**
+ * Open-corridor waypoint graph for collision-free walking across all 8 zones.
+ * Every node lies strictly outside all FURNITURE_AABBS with >= 0.45m clearance.
+ */
+export interface CorridorNode {
+  id: string;
+  x: number;
+  z: number;
+}
+
+export const CORRIDOR_NODES: CorridorNode[] = [
+  { id: 'n_pm', x: -6.2, z: -2.6 },
+  { id: 'n_nw_aisle', x: -6.2, z: 0.35 },
+  { id: 'n_dev_aisle', x: -3.6, z: 0.35 },
+  { id: 'n_center_west', x: -0.65, z: 0.35 },
+  { id: 'n_meeting_door', x: -0.65, z: -1.6 },
+  { id: 'n_meeting_inner', x: -0.55, z: -3.0 },
+  { id: 'n_center_south', x: -0.65, z: 2.8 },
+  { id: 'n_qa_aisle', x: -0.65, z: 5.1 },
+  { id: 'n_a11y_front', x: 0.45, z: 5.1 },
+  { id: 'n_center_east', x: 4.15, z: 0.35 },
+  { id: 'n_a11y_east', x: 4.15, z: 2.8 },
+  { id: 'n_perf_front', x: 6.1, z: 0.55 },
+  { id: 'n_east_hub', x: 7.4, z: 0.55 },
+  { id: 'n_server_aisle', x: 8.8, z: -2.6 },
+  { id: 'n_server_entry', x: 7.6, z: -1.2 },
+  { id: 'n_sec_front', x: 7.9, z: 2.35 },
+  { id: 'n_sec_door', x: 9.4, z: 2.35 },
+];
+
+export const CORRIDOR_EDGES: [string, string][] = [
+  ['n_pm', 'n_nw_aisle'],
+  ['n_nw_aisle', 'n_dev_aisle'],
+  ['n_dev_aisle', 'n_center_west'],
+  ['n_center_west', 'n_meeting_door'],
+  ['n_meeting_door', 'n_meeting_inner'],
+  ['n_center_west', 'n_center_south'],
+  ['n_center_south', 'n_qa_aisle'],
+  ['n_qa_aisle', 'n_a11y_front'],
+  ['n_center_west', 'n_center_east'],
+  ['n_center_east', 'n_a11y_east'],
+  ['n_a11y_east', 'n_a11y_front'],
+  ['n_center_east', 'n_perf_front'],
+  ['n_perf_front', 'n_east_hub'],
+  ['n_east_hub', 'n_server_entry'],
+  ['n_server_entry', 'n_server_aisle'],
+  ['n_east_hub', 'n_sec_front'],
+  ['n_sec_front', 'n_sec_door'],
+];
+
+const NODE_MAP = new Map<string, CorridorNode>(
+  CORRIDOR_NODES.map((node) => [node.id, node]),
+);
+
+const ADJACENCY = new Map<string, string[]>();
+for (const node of CORRIDOR_NODES) {
+  ADJACENCY.set(node.id, []);
+}
+for (const [a, b] of CORRIDOR_EDGES) {
+  ADJACENCY.get(a)?.push(b);
+  ADJACENCY.get(b)?.push(a);
+}
+
+function distSq(a: Vec2XZ, b: Vec2XZ): number {
+  const dx = a.x - b.x;
+  const dz = a.z - b.z;
+  return dx * dx + dz * dz;
+}
+
+export function findNearestCorridorNode(pt: Vec2XZ): CorridorNode {
+  let best = CORRIDOR_NODES[0];
+  let bestD = Infinity;
+  for (const node of CORRIDOR_NODES) {
+    const d = distSq(pt, node);
+    if (d < bestD) {
+      bestD = d;
+      best = node;
+    }
+  }
+  return best;
+}
+
+/**
+ * Computes a collision-free corridor path from `from` to `to` using BFS on the
+ * open-aisle graph so characters never clip through desks, chairs, or glass walls.
+ */
+export function computeCorridorPath(from: Vec2XZ, to: Vec2XZ): Vec2XZ[] {
+  if (distSq(from, to) < 0.04) {
+    return [{ x: to.x, z: to.z }];
+  }
+
+  const startNode = findNearestCorridorNode(from);
+  const endNode = findNearestCorridorNode(to);
+
+  if (startNode.id === endNode.id) {
+    return [{ x: to.x, z: to.z }];
+  }
+
+  // BFS shortest path
+  const queue: string[] = [startNode.id];
+  const visited = new Set<string>([startNode.id]);
+  const parent = new Map<string, string>();
+
+  while (queue.length > 0) {
+    const cur = queue.shift()!;
+    if (cur === endNode.id) break;
+    const neighbors = ADJACENCY.get(cur) ?? [];
+    for (const next of neighbors) {
+      if (!visited.has(next)) {
+        visited.add(next);
+        parent.set(next, cur);
+        queue.push(next);
+      }
+    }
+  }
+
+  const nodePath: Vec2XZ[] = [];
+  let cur: string | undefined = endNode.id;
+  while (cur) {
+    const node = NODE_MAP.get(cur);
+    if (node) nodePath.push({ x: node.x, z: node.z });
+    cur = parent.get(cur);
+  }
+  nodePath.reverse();
+
+  // Remove redundant first node if already very close to `from`
+  if (nodePath.length > 1 && distSq(from, nodePath[0]) < 0.35) {
+    nodePath.shift();
+  }
+
+  // Append exact final destination
+  const last = nodePath[nodePath.length - 1];
+  if (!last || distSq(last, to) > 0.04) {
+    nodePath.push({ x: to.x, z: to.z });
+  }
+  return nodePath;
+}
+
+/**
+ * Checks whether a 2D point (with optional radius margin) intersects any furniture AABB.
+ */
+export function pointIntersectsFurniture(
+  pt: Vec2XZ,
+  margin = 0.2,
+  ignoreIds?: Set<string>,
+): boolean {
+  for (const box of FURNITURE_AABBS) {
+    if (ignoreIds?.has(box.id)) continue;
+    if (
+      pt.x >= box.minX - margin &&
+      pt.x <= box.maxX + margin &&
+      pt.z >= box.minZ - margin &&
+      pt.z <= box.maxZ + margin
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Exact 3D station coordinates for all 7 permanent Loop roles across all 7 workflow stages.
+ * Seated roles align precisely with their chairs facing their desks/monitors.
+ */
+export const PERMANENT_STATIONS_3D: Record<
+  string,
+  Record<WorkflowStageId, CharacterStation3D>
+> = {
+  // Clara (Personal Secretary / Master Coordinator) — patrols central corridor
+  nOMWV1Hacco: {
+    intake_translate: { x: -1.1, z: 0.45, facingY: -0.9, pose: 'patrol' },
+    pm_analysis: { x: -0.55, z: -2.1, facingY: 1.2, pose: 'present_discuss' },
+    dev_dispatch: { x: -2.2, z: 0.45, facingY: -2.4, pose: 'patrol' },
+    pr_review: { x: -0.55, z: 1.6, facingY: -1.2, pose: 'patrol' },
+    qa_ci: { x: -0.55, z: 3.4, facingY: -1.6, pose: 'patrol' },
+    gate_audit: { x: 4.3, z: 1.2, facingY: 0.8, pose: 'patrol' },
+    deploy_release: { x: 1.2, z: 0.65, facingY: 0.2, pose: 'present_discuss' },
+  },
+  // Product Manager — Upper-left Product Data Wall & Meeting Room
+  yEfP99g5IZw: {
+    intake_translate: { x: -6.4, z: -3.2, facingY: Math.PI, pose: 'present_discuss' },
+    pm_analysis: { x: -0.55, z: -3.3, facingY: Math.PI / 2, pose: 'present_discuss' },
+    dev_dispatch: { x: -6.4, z: -3.2, facingY: Math.PI * 0.85, pose: 'present_discuss' },
+    pr_review: { x: -6.4, z: -3.2, facingY: Math.PI * 0.85, pose: 'present_discuss' },
+    qa_ci: { x: -6.4, z: -3.2, facingY: Math.PI * 0.85, pose: 'present_discuss' },
+    gate_audit: { x: -6.2, z: -3.1, facingY: Math.PI * 0.75, pose: 'idle' },
+    deploy_release: { x: -0.55, z: -3.0, facingY: Math.PI / 2, pose: 'present_discuss' },
+  },
+  // Dev Lead — R&D Workstation Island upper corridor
+  bJ12_be9kYk: {
+    intake_translate: { x: -4.2, z: 0.2, facingY: 0.3, pose: 'idle' },
+    pm_analysis: { x: -0.7, z: -1.4, facingY: Math.PI, pose: 'present_discuss' },
+    dev_dispatch: { x: -3.8, z: 0.35, facingY: 0.1, pose: 'present_discuss' },
+    pr_review: { x: -3.6, z: 0.35, facingY: 0.4, pose: 'present_discuss' },
+    qa_ci: { x: -2.8, z: 0.45, facingY: 0.8, pose: 'idle' },
+    gate_audit: { x: -4.2, z: 0.2, facingY: 0.3, pose: 'idle' },
+    deploy_release: { x: 7.4, z: -1.2, facingY: 1.2, pose: 'present_discuss' },
+  },
+  // Test Lead — R&D/QA Workstation Island right/front corridor
+  KLtMgzvhtP8: {
+    intake_translate: { x: -0.65, z: 4.8, facingY: -1.2, pose: 'idle' },
+    pm_analysis: { x: -0.65, z: 3.6, facingY: -1.4, pose: 'idle' },
+    dev_dispatch: { x: -0.65, z: 3.4, facingY: -1.5, pose: 'present_discuss' },
+    pr_review: { x: -0.65, z: 4.1, facingY: -1.4, pose: 'present_discuss' },
+    qa_ci: { x: -0.65, z: 2.6, facingY: -1.7, pose: 'present_discuss' },
+    gate_audit: { x: 0.3, z: 4.8, facingY: 1.1, pose: 'idle' },
+    deploy_release: { x: -0.65, z: 4.6, facingY: -1.1, pose: 'idle' },
+  },
+  // Web Accessibility — Front-center WCAG Workstation (Seated at chair-a11y facing desk -Z)
+  Up1trh_F8Hw: {
+    intake_translate: { x: 1.95, z: 4.85, facingY: Math.PI, pose: 'sit_type' },
+    pm_analysis: { x: 1.95, z: 4.85, facingY: Math.PI, pose: 'sit_type' },
+    dev_dispatch: { x: 1.95, z: 4.85, facingY: Math.PI, pose: 'sit_type' },
+    pr_review: { x: 1.95, z: 4.85, facingY: Math.PI, pose: 'sit_type' },
+    qa_ci: { x: 1.95, z: 4.85, facingY: Math.PI, pose: 'sit_type' },
+    gate_audit: { x: 0.65, z: 4.4, facingY: 0.8, pose: 'present_discuss' },
+    deploy_release: { x: 1.95, z: 4.85, facingY: Math.PI, pose: 'sit_type' },
+  },
+  // Performance — Mid-right Performance Monitoring Wall (standing facing wall -Z)
+  '6q03Q_Kh-H4': {
+    intake_translate: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
+    pm_analysis: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
+    dev_dispatch: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
+    pr_review: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
+    qa_ci: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
+    gate_audit: { x: 5.9, z: 0.55, facingY: Math.PI * 0.95, pose: 'present_discuss' },
+    deploy_release: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
+  },
+  // Security — Far-right Entrance Security Checkpoint
+  Z5RnqIOqgY4: {
+    intake_translate: { x: 9.5, z: 2.3, facingY: -Math.PI * 0.35, pose: 'idle' },
+    pm_analysis: { x: 9.5, z: 2.3, facingY: -Math.PI * 0.35, pose: 'idle' },
+    dev_dispatch: { x: 9.5, z: 2.3, facingY: -Math.PI * 0.35, pose: 'idle' },
+    pr_review: { x: 9.5, z: 2.3, facingY: -Math.PI * 0.35, pose: 'idle' },
+    qa_ci: { x: 9.5, z: 2.3, facingY: -Math.PI * 0.35, pose: 'idle' },
+    gate_audit: { x: 8.6, z: 2.4, facingY: -Math.PI * 0.5, pose: 'present_discuss' },
+    deploy_release: { x: 9.5, z: 2.3, facingY: -Math.PI * 0.35, pose: 'idle' },
+  },
+};
+
+/**
+ * Clara's 3D patrol loop waypoints matching the 6 departments in CLARA_PATROL_LOOP.
+ */
+export const CLARA_PATROL_3D: Record<string, CharacterStation3D> = {
+  yEfP99g5IZw: { x: -4.6, z: -1.45, facingY: -2.4, pose: 'patrol' },
+  bJ12_be9kYk: { x: -2.4, z: 0.35, facingY: -1.7, pose: 'patrol' },
+  KLtMgzvhtP8: { x: -0.65, z: 3.1, facingY: -0.6, pose: 'patrol' },
+  Up1trh_F8Hw: { x: 0.45, z: 4.9, facingY: 1.2, pose: 'patrol' },
+  '6q03Q_Kh-H4': { x: 4.6, z: 0.65, facingY: 1.5, pose: 'patrol' },
+  Z5RnqIOqgY4: { x: 7.9, z: 2.2, facingY: 1.4, pose: 'patrol' },
+};
+
+/**
+ * Ambient strolling waypoints in 3D for Dev Lead & Test Lead.
+ */
+export const AMBIENT_STROLL_3D: Record<string, CharacterStation3D[]> = {
+  bJ12_be9kYk: [
+    { x: -4.2, z: 0.25, facingY: 0.3, pose: 'idle' },
+    { x: -2.1, z: 0.35, facingY: 0.8, pose: 'idle' },
+    { x: -3.4, z: 0.3, facingY: -0.4, pose: 'idle' },
+  ],
+  KLtMgzvhtP8: [
+    { x: -0.65, z: 4.8, facingY: -1.2, pose: 'idle' },
+    { x: -0.65, z: 2.8, facingY: -1.6, pose: 'idle' },
+    { x: -0.65, z: 3.9, facingY: -1.4, pose: 'idle' },
+  ],
+};
+
+/**
+ * 3D stations for the 3 execution collaborators (Dev Engineer, Test Engineer, Ops Engineer).
+ */
+export const COLLABORATOR_STATIONS_3D: Record<
+  string,
+  {
+    ambient: CharacterStation3D;
+    entrance: CharacterStation3D;
+    stages: Partial<Record<WorkflowStageId, CharacterStation3D>>;
+  }
+> = {
+  'temp-dev-engineer': {
+    // Seated cleanly at Front-Left Desk A facing -Z
+    ambient: { x: -4.8, z: 4.68, facingY: Math.PI, pose: 'sit_type' },
+    entrance: { x: 8.1, z: 2.4, facingY: -Math.PI / 2, pose: 'walk' },
+    stages: {
+      dev_dispatch: { x: -4.8, z: 4.68, facingY: Math.PI, pose: 'sit_type' },
+      pr_review: { x: -4.8, z: 4.68, facingY: Math.PI, pose: 'sit_type' },
+      deploy_release: { x: 7.9, z: 2.4, facingY: Math.PI / 2, pose: 'walk' },
+    },
+  },
+  'temp-test-engineer': {
+    // Seated cleanly at Back-Right Desk D facing +Z
+    ambient: { x: -2.7, z: 1.62, facingY: 0, pose: 'sit_type' },
+    entrance: { x: 8.1, z: 2.4, facingY: -Math.PI / 2, pose: 'walk' },
+    stages: {
+      dev_dispatch: { x: -2.7, z: 1.62, facingY: 0, pose: 'sit_type' },
+      pr_review: { x: -2.7, z: 1.62, facingY: 0, pose: 'sit_type' },
+      qa_ci: { x: -2.7, z: 1.62, facingY: 0, pose: 'sit_type' },
+      deploy_release: { x: 7.9, z: 2.4, facingY: Math.PI / 2, pose: 'walk' },
+    },
+  },
+  'temp-ops-engineer': {
+    // Standing cleanly in Server Room facing server racks (-Z)
+    ambient: { x: 9.0, z: -3.55, facingY: Math.PI, pose: 'present_discuss' },
+    entrance: { x: 8.1, z: 2.4, facingY: -Math.PI / 2, pose: 'walk' },
+    stages: {
+      dev_dispatch: { x: 9.0, z: -3.55, facingY: Math.PI, pose: 'present_discuss' },
+      deploy_release: { x: 9.0, z: -3.55, facingY: Math.PI, pose: 'present_discuss' },
+    },
+  },
+};

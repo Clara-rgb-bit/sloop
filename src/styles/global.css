@@ -4489,5 +4489,245 @@ textarea:focus-visible {
     flex-direction: column;
     align-items: flex-start;
   }
+
+  .virtual-office-stage.is-webgl-3d {
+    min-height: 410px;
+    height: 430px;
+    aspect-ratio: auto;
+  }
+
+  .office-camera-presets {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 5px 7px;
+  }
+
+  .office-camera-label {
+    display: none;
+  }
+
+  .office-3d-pill {
+    font-size: 0.62rem;
+    padding: 2px 6px;
+  }
 }
+
+/* ============================================================================
+   Three.js WebGL 3D Virtual Office Canvas & Floating HUD Controls
+   ============================================================================ */
+.office-3d-canvas-shell {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.office-3d-mount {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: pan-y;
+}
+
+.office-3d-mount canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+  outline: none;
+}
+
+.office-3d-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 4;
+}
+
+.office-3d-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-left: -50px;
+  margin-top: -28px;
+  width: 100px;
+  will-change: transform;
+  transition: opacity 140ms ease;
+}
+
+.office-3d-tag.is-selected {
+  z-index: 12;
+}
+
+.office-3d-bubble {
+  max-width: 196px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+  color: #e2e8f0;
+  font-size: 0.68rem;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  backdrop-filter: blur(8px);
+}
+
+.office-3d-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(9, 12, 20, 0.76);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  color: #f1f5f9;
+  font-size: 0.68rem;
+  font-weight: 500;
+  white-space: nowrap;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+}
+
+.office-3d-tag.is-selected .office-3d-pill {
+  border-color: rgba(34, 211, 238, 0.72);
+  background: rgba(12, 24, 38, 0.92);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.3);
+}
+
+.office-3d-pill-count {
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+  font-size: 0.62rem;
+}
+
+.office-camera-presets {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.82);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.office-camera-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 4px;
+  color: #94a3b8;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.office-camera-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: rgba(30, 41, 59, 0.55);
+  color: #cbd5e1;
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.office-camera-btn:hover {
+  background: rgba(56, 189, 248, 0.16);
+  color: #f8fafc;
+}
+
+.office-camera-btn.is-active {
+  background: rgba(6, 182, 212, 0.24);
+  border-color: rgba(34, 211, 238, 0.58);
+  color: #67e8f9;
+}
+
+.office-camera-btn.is-reset {
+  padding: 4px 7px;
+}
+
+.room-pr-cube-beacon.is-webgl-docked {
+  z-index: 6;
+}
+
+@media (max-width: 720px) {
+  .virtual-office-stage.is-webgl-3d {
+    min-height: 410px;
+    height: 430px;
+    aspect-ratio: auto;
+  }
+
+  .virtual-office-stage.is-webgl-3d .room-pr-cube-beacon.is-webgl-docked {
+    left: 10px !important;
+    top: 10px !important;
+    padding: 3px 7px;
+    gap: 5px;
+    transform: none !important;
+  }
+
+  .virtual-office-stage.is-webgl-3d .pr-holo-cube-icon {
+    display: none;
+  }
+
+  .virtual-office-stage.is-webgl-3d .room-ci-hud {
+    right: 10px;
+    top: 10px;
+    padding: 3px 7px;
+    font-size: 0.6rem;
+  }
+
+  .office-camera-presets {
+    left: 8px;
+    right: 8px;
+    bottom: 10px;
+    justify-content: center;
+    flex-wrap: nowrap;
+    gap: 3px;
+    padding: 4px 6px;
+  }
+
+  .office-camera-label {
+    display: none;
+  }
+
+  .office-camera-btn {
+    padding: 3px 7px;
+    font-size: 0.64rem;
+    white-space: nowrap;
+  }
+
+  .office-3d-pill {
+    font-size: 0.6rem;
+    padding: 2px 6px;
+  }
+}
+
 
