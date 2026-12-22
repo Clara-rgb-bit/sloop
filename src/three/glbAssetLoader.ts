@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
+import { MToonMaterial, VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
 import type { Box2DAABB } from './officeLayout';
 
 /**
@@ -227,6 +227,45 @@ export function loadSharedOfficeAnimations(): Promise<SharedAnimationLibrary> {
 }
 
 /**
+ * Balances VRM `MToonMaterial` shading for the bright cyber-obsidian studio lights
+ * (key directional + rim + hemisphere + accent point lights):
+ * - Scales lit/shade albedo factors so white outfits & skin retain facial/fabric detail without clipping
+ * - Softens overly harsh cel-banding (`shadingToonyFactor`) and lifts shadow bounce (`giEqualizationFactor`)
+ * - Caps thick dark outline widths and excessive emissive intensity
+ * Deduplicates shared materials so each material instance is adjusted once.
+ */
+export function normalizeVrmMaterials(root: THREE.Object3D): void {
+  const visited = new Set<THREE.Material>();
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (!mat || visited.has(mat)) continue;
+      visited.add(mat);
+
+      if (mat instanceof MToonMaterial) {
+        mat.color.multiplyScalar(0.62);
+        mat.shadeColorFactor.multiplyScalar(0.78);
+        if (mat.shadingToonyFactor > 0.72) {
+          mat.shadingToonyFactor = 0.72;
+        }
+        if (mat.giEqualizationFactor < 0.35) {
+          mat.giEqualizationFactor = 0.35;
+        }
+        if (mat.outlineWidthFactor > 0.0022) {
+          mat.outlineWidthFactor = 0.0022;
+        }
+        if (mat.emissiveIntensity > 0.5) {
+          mat.emissiveIntensity = 0.5;
+        }
+        mat.needsUpdate = true;
+      }
+    }
+  });
+}
+
+/**
  * Loads a fresh VRM avatar instance (each character instance needs its own skeleton,
  * expressionManager, and SpringBone simulation state).
  */
@@ -254,6 +293,7 @@ export async function loadVrmAvatar(relativePath: string): Promise<VRM> {
       obj.receiveShadow = true;
     }
   });
+  normalizeVrmMaterials(vrm.scene);
   return vrm;
 }
 

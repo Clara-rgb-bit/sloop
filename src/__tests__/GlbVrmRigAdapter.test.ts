@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
-import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
+import { MToonMaterial, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm';
 import {
   fitGlbToAABB,
   normalizeGlbMaterials,
+  normalizeVrmMaterials,
   resolvePublicAssetUrl,
 } from '../three/glbAssetLoader';
 import {
@@ -221,6 +222,31 @@ describe('GLB Asset Loader & fitGlbToAABB Normalization', () => {
     // Smoke test normalizeGlbMaterials on empty group
     const empty = new THREE.Group();
     expect(() => normalizeGlbMaterials(empty)).not.toThrow();
+  });
+
+  it('normalizes VRM MToonMaterial to prevent studio lighting blowout without double-scaling shared materials', () => {
+    const sharedMtoon = new MToonMaterial({
+      color: new THREE.Color(1, 1, 1),
+      shadeColorFactor: new THREE.Color(1, 1, 1),
+      shadingToonyFactor: 0.95,
+      giEqualizationFactor: 0.1,
+      outlineWidthFactor: 0.008,
+      emissiveIntensity: 1.5,
+    });
+
+    const group = new THREE.Group();
+    group.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), sharedMtoon));
+    group.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), sharedMtoon));
+
+    normalizeVrmMaterials(group);
+
+    // Scaled once (0.62), not twice (0.3844)
+    expect(sharedMtoon.color.r).toBeCloseTo(0.62, 3);
+    expect(sharedMtoon.shadeColorFactor.r).toBeCloseTo(0.78, 3);
+    expect(sharedMtoon.shadingToonyFactor).toBeCloseTo(0.72, 3);
+    expect(sharedMtoon.giEqualizationFactor).toBeCloseTo(0.35, 3);
+    expect(sharedMtoon.outlineWidthFactor).toBeCloseTo(0.0022, 4);
+    expect(sharedMtoon.emissiveIntensity).toBeLessThanOrEqual(0.5);
   });
 });
 
