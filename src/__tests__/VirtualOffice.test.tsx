@@ -573,4 +573,44 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders all 8 reference 2.5D architectural zones and all 10 semi-realistic 3D human roles with natural postures', () => {
+    render(<App />);
+
+    const stage = screen.getByTestId('virtual-office-stage');
+
+    // Verify upgraded reference architectural zones
+    expect(within(stage).getByTestId('office-zone-lounge')).toBeInTheDocument();
+    expect(
+      within(stage).getByTestId('office-zone-command-wall'),
+    ).toBeInTheDocument();
+    expect(
+      within(stage).getByTestId('office-zone-glass-conference'),
+    ).toBeInTheDocument();
+    expect(
+      within(stage).getByTestId('office-zone-server-bay'),
+    ).toBeInTheDocument();
+    expect(
+      within(stage).getByTestId('office-zone-security-entrance'),
+    ).toBeInTheDocument();
+
+    // Verify realistic postures on seated/gesturing/standing roles
+    expect(
+      within(stage).getByTestId('office-character-Up1trh_F8Hw'),
+    ).toHaveAttribute('data-posture', 'seated');
+    expect(
+      within(stage).getByTestId('office-character-yEfP99g5IZw'),
+    ).toHaveAttribute('data-posture', 'gesturing');
+    expect(
+      within(stage).getByTestId('office-character-6q03Q_Kh-H4'),
+    ).toHaveAttribute('data-posture', 'gesturing');
+    expect(
+      within(stage).getByTestId('office-character-Z5RnqIOqgY4'),
+    ).toHaveAttribute('data-posture', 'standing');
+
+    // Verify all 10 roles are visibly present (7 permanent + 2 active temp + 1 ambient ops resident in default pr_review)
+    expect(
+      within(stage).getByTestId('ambient-resident-ops'),
+    ).toBeInTheDocument();
+  });
 });

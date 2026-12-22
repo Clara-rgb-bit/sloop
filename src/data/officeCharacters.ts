@@ -8,6 +8,7 @@ import claraAvatar from '../assets/characters/07-secretary-clara.png';
 import a11yAvatar from '../assets/characters/08-accessibility.png';
 import perfAvatar from '../assets/characters/09-performance.png';
 import securityAvatar from '../assets/characters/10-security.png';
+import type { HumanPosture, HumanRoleKey } from '../components/HumanCharacter3D';
 import type {
   CharacterCoordinate,
   WorkflowStageDefinition,
@@ -18,6 +19,8 @@ export type OfficeZoneId = 'meeting' | 'workstations' | 'gates';
 
 export interface PermanentOfficeCharacter {
   loopId: string;
+  roleKey: HumanRoleKey;
+  defaultPosture: HumanPosture;
   displayName: string;
   roleTitle: string;
   zone: OfficeZoneId;
@@ -27,10 +30,13 @@ export interface PermanentOfficeCharacter {
   gateMetricPrefix?: string;
   stagePositions: Record<WorkflowStageId, CharacterCoordinate>;
   stageBubbles: Record<WorkflowStageId, string>;
+  ambientStrollWaypoints?: CharacterCoordinate[];
 }
 
 export interface TemporaryCollaborator {
   id: string;
+  roleKey: HumanRoleKey;
+  defaultPosture: HumanPosture;
   name: string;
   roleTitle: string;
   avatarSrc: string;
@@ -42,6 +48,7 @@ export interface TemporaryCollaborator {
   statusBubble: string;
   stationLabel: string;
   entrancePosition: CharacterCoordinate;
+  ambientStationPosition: CharacterCoordinate;
   stagePositions: Partial<Record<WorkflowStageId, CharacterCoordinate>>;
   stageBubbles: Partial<Record<WorkflowStageId, string>>;
 }
@@ -53,14 +60,14 @@ export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
     label: '需求接单转译',
     shortLabel: '接单转译',
     handoffLabel: 'Clara → 产品经理',
-    focusAreaLabel: '全息会议圆桌',
+    focusAreaLabel: '玻璃会议中枢 · 指挥大屏',
     defaultBroadcast: 'Clara 正在转译原始需求并将发光需求水晶移交产品经理',
     activeRoles: ['nOMWV1Hacco', 'yEfP99g5IZw'],
     collaboratorPresence: 'hidden',
     activeTempIds: [],
     handoffArc: {
-      from: { x: 16, y: 36 },
-      to: { x: 34, y: 36 },
+      from: { x: 46, y: 55 },
+      to: { x: 25, y: 42 },
       artifactType: 'crystal',
       label: '需求水晶',
       accent: 'cyan',
@@ -72,14 +79,14 @@ export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
     label: '需求分析拆解',
     shortLabel: '分析拆解',
     handoffLabel: '产品经理 → 研发主管',
-    focusAreaLabel: '全息会议圆桌',
-    defaultBroadcast: 'Clara 与产品经理在全息圆桌拆解任务规格并交接至研发主管',
+    focusAreaLabel: '玻璃会议中枢',
+    defaultBroadcast: 'Clara 与产品经理在玻璃会议室拆解任务规格并交接至研发主管',
     activeRoles: ['nOMWV1Hacco', 'yEfP99g5IZw', 'bJ12_be9kYk'],
     collaboratorPresence: 'hidden',
     activeTempIds: [],
     handoffArc: {
-      from: { x: 35, y: 38 },
-      to: { x: 56, y: 35 },
+      from: { x: 52, y: 47 },
+      to: { x: 38, y: 53 },
       artifactType: 'spec',
       label: '任务规格书',
       accent: 'violet',
@@ -91,8 +98,8 @@ export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
     label: '派发与协同开发',
     shortLabel: '派发开发',
     handoffLabel: '研发主管 → 3 位临时协作者',
-    focusAreaLabel: '研发与测试双屏工位',
-    defaultBroadcast: '研发主管在工位派发子任务，研发/测试/运维 3 位临时协作者入场协同',
+    focusAreaLabel: '研发与测试双屏工位岛',
+    defaultBroadcast: '研发主管在工位岛派发子任务，研发/测试/运维 3 位协作者协同推进',
     activeRoles: ['bJ12_be9kYk', 'KLtMgzvhtP8'],
     collaboratorPresence: 'active',
     activeTempIds: [
@@ -107,14 +114,14 @@ export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
     label: '提交 PR 与代码审查',
     shortLabel: 'PR 审查',
     handoffLabel: '研发主管 → 测试主管',
-    focusAreaLabel: '研发与测试双屏工位',
+    focusAreaLabel: '研发与测试双屏工位岛',
     defaultBroadcast: '研发主管沿全息能量弧向测试主管移交 PR 代码立方体',
     activeRoles: ['bJ12_be9kYk', 'KLtMgzvhtP8'],
     collaboratorPresence: 'active',
     activeTempIds: ['temp-dev-engineer', 'temp-test-engineer'],
     handoffArc: {
-      from: { x: 58, y: 31 },
-      to: { x: 84, y: 31 },
+      from: { x: 34, y: 50 },
+      to: { x: 46, y: 78 },
       artifactType: 'pr_cube',
       label: '全息 PR 立方体',
       accent: 'cyan',
@@ -132,8 +139,8 @@ export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
     collaboratorPresence: 'active',
     activeTempIds: ['temp-test-engineer'],
     handoffArc: {
-      from: { x: 74, y: 52 },
-      to: { x: 83, y: 36 },
+      from: { x: 38, y: 65 },
+      to: { x: 46, y: 78 },
       artifactType: 'ci_pulse',
       label: 'CI 实时验证',
       accent: 'emerald',
@@ -145,7 +152,7 @@ export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
     label: '专项门禁巡检',
     shortLabel: '专项门禁',
     handoffLabel: '无障碍 · 性能 · 安全三门禁',
-    focusAreaLabel: '三大专项门禁终端',
+    focusAreaLabel: '三大专项门禁工位',
     defaultBroadcast: '无障碍 (WCAG AA)、性能 (LCP 0.8s) 与安全 (0 告警) 门禁终端协同放行',
     activeRoles: ['Up1trh_F8Hw', '6q03Q_Kh-H4', 'Z5RnqIOqgY4'],
     collaboratorPresence: 'hidden',
@@ -157,14 +164,14 @@ export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
     label: '自动合并与部署',
     shortLabel: '合并部署',
     handoffLabel: '研发/运维 → Clara 汇报完成',
-    focusAreaLabel: '自动部署与交付中枢',
+    focusAreaLabel: '机房机柜与玻璃会议中枢',
     defaultBroadcast: '研发主管与运维工程师完成合入与 Pages 部署，临时协作者离场，Clara 汇报完成',
     activeRoles: ['bJ12_be9kYk', 'nOMWV1Hacco'],
     collaboratorPresence: 'exiting',
     activeTempIds: ['temp-ops-engineer'],
     handoffArc: {
-      from: { x: 62, y: 38 },
-      to: { x: 25, y: 44 },
+      from: { x: 84, y: 52 },
+      to: { x: 54, y: 62 },
       artifactType: 'deploy_beam',
       label: 'Pages 已部署',
       accent: 'emerald',
@@ -193,16 +200,15 @@ export interface ClaraDepartmentResponse {
 
 /**
  * Ambient idle patrol loop ("平时巡检溜达"):
- * Clara smoothly strolls across all 6 departments (PM, Dev Lead, QA Lead,
- * and the 3 Quality Gate terminals) checking progress when no single-point
- * handoff/blocker or department summon is active.
+ * Clara smoothly patrols along the central open corridor & aisles across all 6 departments
+ * (never cutting through desks or glass walls).
  */
 export const CLARA_PATROL_LOOP: ClaraPatrolWaypoint[] = [
   {
     id: 'patrol-pm',
     targetLoopId: 'yEfP99g5IZw',
     departmentLabel: '产品经理',
-    position: { x: 16, y: 43 },
+    position: { x: 30, y: 49 },
     bubble: '同步各部门最新进展',
     patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：同步各部门最新进展',
   },
@@ -210,7 +216,7 @@ export const CLARA_PATROL_LOOP: ClaraPatrolWaypoint[] = [
     id: 'patrol-dev',
     targetLoopId: 'bJ12_be9kYk',
     departmentLabel: '研发主管',
-    position: { x: 48, y: 46 },
+    position: { x: 42, y: 56 },
     bubble: '正在巡检研发进度',
     patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：正在巡检研发进度',
   },
@@ -218,7 +224,7 @@ export const CLARA_PATROL_LOOP: ClaraPatrolWaypoint[] = [
     id: 'patrol-qa',
     targetLoopId: 'KLtMgzvhtP8',
     departmentLabel: '测试主管',
-    position: { x: 68, y: 48 },
+    position: { x: 52, y: 66 },
     bubble: '巡检测试与 CI 验证进展',
     patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：巡检测试与 CI 进展',
   },
@@ -226,7 +232,7 @@ export const CLARA_PATROL_LOOP: ClaraPatrolWaypoint[] = [
     id: 'patrol-a11y',
     targetLoopId: 'Up1trh_F8Hw',
     departmentLabel: 'Web Accessibility',
-    position: { x: 31, y: 71 },
+    position: { x: 58, y: 74 },
     bubble: '查看无障碍与性能门禁状态',
     patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：查看无障碍与性能门禁状态',
   },
@@ -234,7 +240,7 @@ export const CLARA_PATROL_LOOP: ClaraPatrolWaypoint[] = [
     id: 'patrol-perf',
     targetLoopId: '6q03Q_Kh-H4',
     departmentLabel: 'Performance',
-    position: { x: 42, y: 71 },
+    position: { x: 70, y: 72 },
     bubble: '查看无障碍与性能门禁状态',
     patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：核验性能门禁 LCP 0.8s',
   },
@@ -242,7 +248,7 @@ export const CLARA_PATROL_LOOP: ClaraPatrolWaypoint[] = [
     id: 'patrol-security',
     targetLoopId: 'Z5RnqIOqgY4',
     departmentLabel: 'Security',
-    position: { x: 69, y: 71 },
+    position: { x: 84, y: 68 },
     bubble: '同步各部门最新进展',
     patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：巡检安全门禁终端',
   },
@@ -251,7 +257,7 @@ export const CLARA_PATROL_LOOP: ClaraPatrolWaypoint[] = [
 /**
  * On-call department coordination stations ("随叫随到协同"):
  * Whenever any department has an active handoff, issue report, or is clicked/summoned,
- * Clara immediately walks smoothly to that station to coordinate directly.
+ * Clara walks along the corridor directly to that department to coordinate.
  */
 export const CLARA_DEPARTMENT_RESPONSES: Record<
   string,
@@ -260,42 +266,42 @@ export const CLARA_DEPARTMENT_RESPONSES: Record<
   yEfP99g5IZw: {
     targetLoopId: 'yEfP99g5IZw',
     departmentLabel: '产品经理',
-    position: { x: 22, y: 42 },
+    position: { x: 29, y: 47 },
     bubble: '已对齐产品需求，正在派发',
     patrolStatus: 'Clara 巡检同步 · 随叫随到：已对齐产品需求，正在派发',
   },
   bJ12_be9kYk: {
     targetLoopId: 'bJ12_be9kYk',
     departmentLabel: '研发主管',
-    position: { x: 48, y: 46 },
+    position: { x: 42, y: 55 },
     bubble: '正在了解研发进度',
     patrolStatus: 'Clara 巡检同步 · 随叫随到：正在了解研发进度',
   },
   KLtMgzvhtP8: {
     targetLoopId: 'KLtMgzvhtP8',
     departmentLabel: '测试主管',
-    position: { x: 68, y: 48 },
+    position: { x: 52, y: 67 },
     bubble: '已收到测试反馈，先由我协调',
     patrolStatus: 'Clara 巡检同步 · 随叫随到：已收到测试反馈，先由我协调',
   },
   Up1trh_F8Hw: {
     targetLoopId: 'Up1trh_F8Hw',
     departmentLabel: 'Web Accessibility',
-    position: { x: 31, y: 71 },
+    position: { x: 56, y: 74 },
     bubble: '查看无障碍与性能门禁状态',
     patrolStatus: 'Clara 巡检同步 · 随叫随到：协同无障碍门禁巡检',
   },
   '6q03Q_Kh-H4': {
     targetLoopId: '6q03Q_Kh-H4',
     departmentLabel: 'Performance',
-    position: { x: 42, y: 71 },
+    position: { x: 70, y: 71 },
     bubble: '查看无障碍与性能门禁状态',
     patrolStatus: 'Clara 巡检同步 · 随叫随到：协同性能门禁指标核验',
   },
   Z5RnqIOqgY4: {
     targetLoopId: 'Z5RnqIOqgY4',
     departmentLabel: 'Security',
-    position: { x: 69, y: 71 },
+    position: { x: 86, y: 67 },
     bubble: '仅在无法确认时升级请示老板',
     patrolStatus: 'Clara 巡检同步 · 随叫随到：安全策略核验，无法确认时请示老板',
   },
@@ -320,7 +326,7 @@ export const CLARA_COORDINATION_DUTIES: string[] = [
 
 export const CLARA_PATROL_STATUS_BY_STAGE: Record<WorkflowStageId, string> = {
   intake_translate: 'Clara 巡检同步 · 接单转译并驱动阶段 1 交接',
-  pm_analysis: 'Clara 巡检同步 · 圆桌跟进拆解与杂活统筹',
+  pm_analysis: 'Clara 巡检同步 · 会议室跟进拆解与杂活统筹',
   dev_dispatch: 'Clara 巡检同步 · 巡检研发工位与协作者派发进度',
   pr_review: 'Clara 巡检同步 · 轮询 PR 审查进度并驱动交接动画',
   qa_ci: 'Clara 巡检同步 · 实时拉取 GitHub CI 并同步工位状态',
@@ -334,20 +340,22 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
 > = {
   nOMWV1Hacco: {
     loopId: 'nOMWV1Hacco',
+    roleKey: 'clara',
+    defaultPosture: 'standing',
     displayName: 'Clara',
     roleTitle: '个人秘书 · 巡检同步与杂活统筹',
     zone: 'meeting',
-    stationLabel: '全息圆桌 · 全场巡检中枢',
+    stationLabel: '中央走廊 · 玻璃会议中枢巡视',
     avatarSrc: claraAvatar,
     accent: 'cyan',
     stagePositions: {
-      intake_translate: { x: 22, y: 42 },
-      pm_analysis: { x: 22, y: 42 },
-      dev_dispatch: { x: 48, y: 46 },
-      pr_review: { x: 48, y: 46 },
-      qa_ci: { x: 68, y: 48 },
-      gate_audit: { x: 42, y: 71 },
-      deploy_release: { x: 24, y: 46 },
+      intake_translate: { x: 46, y: 56 },
+      pm_analysis: { x: 54, y: 58 },
+      dev_dispatch: { x: 43, y: 58 },
+      pr_review: { x: 53, y: 63 },
+      qa_ci: { x: 51, y: 67 },
+      gate_audit: { x: 66, y: 74 },
+      deploy_release: { x: 55, y: 62 },
     },
     stageBubbles: {
       intake_translate: '已对齐产品需求，正在派发',
@@ -361,20 +369,22 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
   },
   yEfP99g5IZw: {
     loopId: 'yEfP99g5IZw',
+    roleKey: 'pm',
+    defaultPosture: 'gesturing',
     displayName: '产品经理',
     roleTitle: '需求规划与优先级',
     zone: 'meeting',
-    stationLabel: '全息圆桌策略位',
+    stationLabel: '左上产品指挥大屏',
     avatarSrc: pmAvatar,
     accent: 'violet',
     stagePositions: {
-      intake_translate: { x: 34, y: 42 },
-      pm_analysis: { x: 37, y: 43 },
-      dev_dispatch: { x: 31, y: 38 },
-      pr_review: { x: 32, y: 39 },
-      qa_ci: { x: 31, y: 38 },
-      gate_audit: { x: 33, y: 41 },
-      deploy_release: { x: 35, y: 43 },
+      intake_translate: { x: 23, y: 42 },
+      pm_analysis: { x: 52, y: 48 },
+      dev_dispatch: { x: 23, y: 42 },
+      pr_review: { x: 23, y: 42 },
+      qa_ci: { x: 23, y: 42 },
+      gate_audit: { x: 24, y: 43 },
+      deploy_release: { x: 49, y: 50 },
     },
     stageBubbles: {
       intake_translate: '接收需求水晶 · 校验上下文',
@@ -388,20 +398,27 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
   },
   bJ12_be9kYk: {
     loopId: 'bJ12_be9kYk',
+    roleKey: 'dev-lead',
+    defaultPosture: 'standing',
     displayName: '研发主管',
     roleTitle: '研发架构与运维交付',
     zone: 'workstations',
-    stationLabel: '研发双屏工位',
+    stationLabel: '工程工位岛过道',
     avatarSrc: devLeadAvatar,
     accent: 'cyan',
+    ambientStrollWaypoints: [
+      { x: 33, y: 49 },
+      { x: 39, y: 56 },
+      { x: 35, y: 52 },
+    ],
     stagePositions: {
-      intake_translate: { x: 58, y: 36 },
-      pm_analysis: { x: 47, y: 41 },
-      dev_dispatch: { x: 58, y: 36 },
-      pr_review: { x: 64, y: 36 },
-      qa_ci: { x: 60, y: 36 },
-      gate_audit: { x: 58, y: 36 },
-      deploy_release: { x: 55, y: 41 },
+      intake_translate: { x: 33, y: 49 },
+      pm_analysis: { x: 45, y: 53 },
+      dev_dispatch: { x: 35, y: 53 },
+      pr_review: { x: 34, y: 50 },
+      qa_ci: { x: 37, y: 55 },
+      gate_audit: { x: 33, y: 49 },
+      deploy_release: { x: 74, y: 63 },
     },
     stageBubbles: {
       intake_translate: '待命 · 监听新需求转译',
@@ -415,20 +432,27 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
   },
   KLtMgzvhtP8: {
     loopId: 'KLtMgzvhtP8',
+    roleKey: 'qa-lead',
+    defaultPosture: 'standing',
     displayName: '测试主管',
     roleTitle: '质量门禁与自动化测试',
     zone: 'workstations',
-    stationLabel: '测试双屏工位',
+    stationLabel: '工位岛质检巡查过道',
     avatarSrc: testLeadAvatar,
     accent: 'emerald',
+    ambientStrollWaypoints: [
+      { x: 46, y: 79 },
+      { x: 42, y: 74 },
+      { x: 47, y: 77 },
+    ],
     stagePositions: {
-      intake_translate: { x: 84, y: 36 },
-      pm_analysis: { x: 84, y: 36 },
-      dev_dispatch: { x: 84, y: 36 },
-      pr_review: { x: 78, y: 36 },
-      qa_ci: { x: 83, y: 40 },
-      gate_audit: { x: 84, y: 37 },
-      deploy_release: { x: 84, y: 36 },
+      intake_translate: { x: 46, y: 79 },
+      pm_analysis: { x: 47, y: 75 },
+      dev_dispatch: { x: 45, y: 76 },
+      pr_review: { x: 46, y: 78 },
+      qa_ci: { x: 45, y: 77 },
+      gate_audit: { x: 48, y: 79 },
+      deploy_release: { x: 46, y: 79 },
     },
     stageBubbles: {
       intake_translate: '准备验收基线',
@@ -442,21 +466,23 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
   },
   Up1trh_F8Hw: {
     loopId: 'Up1trh_F8Hw',
+    roleKey: 'a11y',
+    defaultPosture: 'seated',
     displayName: 'Web Accessibility',
     roleTitle: '无障碍专项门禁',
     zone: 'gates',
-    stationLabel: '无障碍门禁终端',
+    stationLabel: '中前无障碍审计工位 (♿)',
     avatarSrc: a11yAvatar,
     accent: 'emerald',
     gateMetricPrefix: 'WCAG AA',
     stagePositions: {
-      intake_translate: { x: 22, y: 81 },
-      pm_analysis: { x: 22, y: 81 },
-      dev_dispatch: { x: 22, y: 81 },
-      pr_review: { x: 22, y: 81 },
-      qa_ci: { x: 22, y: 81 },
-      gate_audit: { x: 22, y: 78 },
-      deploy_release: { x: 22, y: 81 },
+      intake_translate: { x: 56, y: 88 },
+      pm_analysis: { x: 56, y: 88 },
+      dev_dispatch: { x: 56, y: 88 },
+      pr_review: { x: 56, y: 88 },
+      qa_ci: { x: 56, y: 88 },
+      gate_audit: { x: 55, y: 82 },
+      deploy_release: { x: 56, y: 88 },
     },
     stageBubbles: {
       intake_translate: '标注 WCAG AA 要求',
@@ -470,21 +496,23 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
   },
   '6q03Q_Kh-H4': {
     loopId: '6q03Q_Kh-H4',
+    roleKey: 'perf',
+    defaultPosture: 'gesturing',
     displayName: 'Performance',
     roleTitle: '性能专项门禁',
     zone: 'gates',
-    stationLabel: '性能门禁终端',
+    stationLabel: '中右性能遥测大屏',
     avatarSrc: perfAvatar,
     accent: 'cyan',
     gateMetricPrefix: 'LCP 0.8s',
     stagePositions: {
-      intake_translate: { x: 50, y: 81 },
-      pm_analysis: { x: 50, y: 81 },
-      dev_dispatch: { x: 50, y: 81 },
-      pr_review: { x: 50, y: 81 },
-      qa_ci: { x: 50, y: 81 },
-      gate_audit: { x: 50, y: 78 },
-      deploy_release: { x: 50, y: 81 },
+      intake_translate: { x: 77, y: 67 },
+      pm_analysis: { x: 77, y: 67 },
+      dev_dispatch: { x: 77, y: 67 },
+      pr_review: { x: 77, y: 67 },
+      qa_ci: { x: 77, y: 67 },
+      gate_audit: { x: 75, y: 65 },
+      deploy_release: { x: 77, y: 67 },
     },
     stageBubbles: {
       intake_translate: '设定 LCP 预算',
@@ -498,21 +526,23 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
   },
   Z5RnqIOqgY4: {
     loopId: 'Z5RnqIOqgY4',
+    roleKey: 'sec',
+    defaultPosture: 'standing',
     displayName: 'Security',
     roleTitle: '安全专项门禁',
     zone: 'gates',
-    stationLabel: '安全门禁终端',
+    stationLabel: '最右入口安全门禁哨位',
     avatarSrc: securityAvatar,
     accent: 'violet',
     gateMetricPrefix: '0 告警',
     stagePositions: {
-      intake_translate: { x: 78, y: 81 },
-      pm_analysis: { x: 78, y: 81 },
-      dev_dispatch: { x: 78, y: 81 },
-      pr_review: { x: 78, y: 81 },
-      qa_ci: { x: 78, y: 81 },
-      gate_audit: { x: 78, y: 78 },
-      deploy_release: { x: 78, y: 81 },
+      intake_translate: { x: 95, y: 60 },
+      pm_analysis: { x: 95, y: 60 },
+      dev_dispatch: { x: 95, y: 60 },
+      pr_review: { x: 95, y: 60 },
+      qa_ci: { x: 95, y: 60 },
+      gate_audit: { x: 90, y: 66 },
+      deploy_release: { x: 95, y: 60 },
     },
     stageBubbles: {
       intake_translate: '核查数据边界',
@@ -529,6 +559,8 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
 export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
   {
     id: 'temp-dev-engineer',
+    roleKey: 'dev-eng',
+    defaultPosture: 'seated',
     name: '研发工程师',
     roleTitle: '临时协作者 · 编码实现',
     avatarSrc: devEngineerAvatar,
@@ -538,12 +570,13 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     taskId: 'SL-408',
     subtaskTitle: '实现 SchedulerPool 优先级队列与退避重试单测',
     statusBubble: '编码子任务 · 协同实现',
-    stationLabel: '研发协同位',
-    entrancePosition: { x: 6, y: 57 },
+    stationLabel: '工程工位岛前排双屏',
+    entrancePosition: { x: 91, y: 64 },
+    ambientStationPosition: { x: 20, y: 72 },
     stagePositions: {
-      dev_dispatch: { x: 52, y: 63 },
-      pr_review: { x: 54, y: 63 },
-      deploy_release: { x: 8, y: 59 },
+      dev_dispatch: { x: 20, y: 72 },
+      pr_review: { x: 20, y: 72 },
+      deploy_release: { x: 88, y: 65 },
     },
     stageBubbles: {
       dev_dispatch: '已入场 · 编码实现子任务',
@@ -553,6 +586,8 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
   },
   {
     id: 'temp-test-engineer',
+    roleKey: 'qa-eng',
+    defaultPosture: 'seated',
     name: '测试工程师',
     roleTitle: '临时协作者 · 自动化用例',
     avatarSrc: testEngineerAvatar,
@@ -562,13 +597,14 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     taskId: 'SL-409',
     subtaskTitle: '执行 Vitest 回归套件与 2.5D 交互边界断言',
     statusBubble: '自动化回归 · CI 验证',
-    stationLabel: '测试协同位',
-    entrancePosition: { x: 6, y: 57 },
+    stationLabel: '工位岛 QA 缺陷巡检位',
+    entrancePosition: { x: 91, y: 64 },
+    ambientStationPosition: { x: 38, y: 65 },
     stagePositions: {
-      dev_dispatch: { x: 82, y: 63 },
-      pr_review: { x: 81, y: 63 },
-      qa_ci: { x: 79, y: 61 },
-      deploy_release: { x: 8, y: 59 },
+      dev_dispatch: { x: 38, y: 65 },
+      pr_review: { x: 38, y: 65 },
+      qa_ci: { x: 38, y: 65 },
+      deploy_release: { x: 88, y: 65 },
     },
     stageBubbles: {
       dev_dispatch: '已入场 · 编写自动化用例',
@@ -579,6 +615,8 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
   },
   {
     id: 'temp-ops-engineer',
+    roleKey: 'ops',
+    defaultPosture: 'gesturing',
     name: '运维工程师',
     roleTitle: '临时协作者 · CI/CD 部署',
     avatarSrc: opsEngineerAvatar,
@@ -588,14 +626,15 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     taskId: 'SL-415',
     subtaskTitle: '校验 /sloop/ 静态资源打包与 GitHub Pages 发布',
     statusBubble: 'CI/CD 流水线部署',
-    stationLabel: '运维部署位',
-    entrancePosition: { x: 6, y: 57 },
+    stationLabel: '最右服务器机房机柜区',
+    entrancePosition: { x: 91, y: 64 },
+    ambientStationPosition: { x: 84, y: 52 },
     stagePositions: {
-      dev_dispatch: { x: 65, y: 63 },
-      deploy_release: { x: 46, y: 62 },
+      dev_dispatch: { x: 84, y: 52 },
+      deploy_release: { x: 84, y: 52 },
     },
     stageBubbles: {
-      dev_dispatch: '已入场 · 预检 CI/CD 环境',
+      dev_dispatch: '已入场 · 巡检服务器集群',
       deploy_release: 'Pages 部署完成 · 即将离场',
     },
   },

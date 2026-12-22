@@ -3232,22 +3232,22 @@ textarea:focus-visible {
   }
 }
 
-/* Unified 2.5D Obsidian Isometric Room Stage (Zero Card-in-Card) */
+/* Unified 2.5D Isometric Tech-Studio Diorama Stage (Zero Card-in-Card) */
 .virtual-office-stage {
   position: relative;
   width: 100%;
-  min-height: 484px;
+  min-height: 410px;
+  aspect-ratio: 1000 / 520;
   border-radius: 14px;
   background:
-    radial-gradient(ellipse 72% 55% at 26% 36%, rgba(6, 182, 212, 0.12), transparent 65%),
-    radial-gradient(ellipse 68% 55% at 74% 34%, rgba(139, 92, 246, 0.1), transparent 65%),
-    radial-gradient(ellipse 80% 42% at 50% 88%, rgba(16, 185, 129, 0.08), transparent 65%),
-    linear-gradient(180deg, #090b11 0%, #06070b 100%);
-  border: 1px solid rgba(76, 215, 246, 0.18);
+    radial-gradient(ellipse 52% 40% at 18% 22%, rgba(245, 193, 108, 0.14), transparent 65%),
+    radial-gradient(ellipse 58% 46% at 62% 48%, rgba(34, 211, 238, 0.11), transparent 68%),
+    linear-gradient(180deg, #0d121c 0%, #090c12 100%);
+  border: 1px solid rgba(56, 189, 248, 0.24);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    inset 0 -30px 60px rgba(0, 0, 0, 0.55),
-    0 16px 40px rgba(0, 0, 0, 0.45);
+    inset 0 1px 0 rgba(245, 193, 108, 0.14),
+    inset 0 -30px 60px rgba(0, 0, 0, 0.6),
+    0 18px 44px rgba(0, 0, 0, 0.52);
   overflow: hidden;
 }
 
@@ -3311,27 +3311,28 @@ textarea:focus-visible {
   font-size: 0.63rem;
 }
 
-/* Room Entrance Portal (Left-Middle Edge) */
+/* Room Entrance Portal (Far-Right Glass Security Doorway) */
 .room-entrance-portal {
   position: absolute;
-  left: 0;
-  top: 47%;
-  width: 16px;
-  height: 92px;
+  right: 8.8%;
+  top: 30%;
+  width: 12px;
+  height: 112px;
   z-index: 2;
   display: flex;
   align-items: center;
+  justify-content: center;
   pointer-events: none;
 }
 
 .entrance-portal-beam {
   width: 3px;
   height: 100%;
-  border-radius: 0 4px 4px 0;
+  border-radius: 4px;
   background: linear-gradient(
     180deg,
     transparent,
-    rgba(76, 215, 246, 0.45),
+    rgba(34, 211, 238, 0.55),
     transparent
   );
   transition: background 0.3s ease, box-shadow 0.3s ease;
@@ -3342,32 +3343,22 @@ textarea:focus-visible {
   background: linear-gradient(
     180deg,
     transparent,
-    rgba(251, 191, 36, 0.95),
-    rgba(76, 215, 246, 0.9),
+    rgba(245, 193, 108, 0.95),
+    rgba(34, 211, 238, 0.95),
     transparent
   );
-  box-shadow: 0 0 18px rgba(251, 191, 36, 0.7);
+  box-shadow: 0 0 18px rgba(34, 211, 238, 0.78);
 }
 
-.entrance-portal-label {
-  position: absolute;
-  left: 8px;
-  font-size: 0.52rem;
-  letter-spacing: 0.14em;
-  color: rgba(148, 163, 184, 0.45);
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-}
-
-/* Central Holographic Round Table */
+/* Center Glass Conference Room Subtle Table Sync Projection */
 .room-holo-table {
   position: absolute;
-  left: 24.8%;
-  top: 44.5%;
-  transform: translate(-50%, -50%);
-  width: 146px;
-  height: 42px;
-  z-index: 1;
+  left: 59.5%;
+  top: 45%;
+  transform: translate(-50%, -50%) rotate(-14deg);
+  width: 116px;
+  height: 30px;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -3380,43 +3371,30 @@ textarea:focus-visible {
   border-radius: 9999px;
   background: radial-gradient(
     ellipse at center,
-    rgba(6, 182, 212, 0.22) 0%,
-    rgba(6, 182, 212, 0.05) 68%,
+    rgba(34, 211, 238, 0.18) 0%,
+    rgba(34, 211, 238, 0.04) 68%,
     transparent 100%
   );
-  border: 1.5px solid rgba(76, 215, 246, 0.42);
-  box-shadow:
-    0 0 24px rgba(6, 182, 212, 0.26),
-    inset 0 0 14px rgba(76, 215, 246, 0.2);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.22);
   transition: border-color 0.3s ease, box-shadow 0.3s ease;
 }
 
 .room-holo-table.is-active .holo-table-outer-ring {
-  border-color: rgba(76, 215, 246, 0.85);
+  border-color: rgba(56, 189, 248, 0.85);
   box-shadow:
-    0 0 34px rgba(6, 182, 212, 0.48),
-    inset 0 0 20px rgba(76, 215, 246, 0.36);
-}
-
-.holo-table-inner-core {
-  position: absolute;
-  width: 78px;
-  height: 22px;
-  border-radius: 9999px;
-  background: radial-gradient(
-    ellipse at center,
-    rgba(76, 215, 246, 0.45),
-    rgba(139, 92, 246, 0.08) 75%
-  );
+    0 0 26px rgba(34, 211, 238, 0.45),
+    inset 0 0 14px rgba(56, 189, 248, 0.3);
 }
 
 .holo-table-caption {
   position: relative;
   z-index: 1;
-  font-size: 0.6rem;
+  font-size: 0.56rem;
   font-weight: 600;
-  color: var(--accent-cyan-bright);
-  text-shadow: 0 0 10px rgba(6, 182, 212, 0.75);
+  letter-spacing: 0.05em;
+  color: #e0f7ff;
+  text-shadow: 0 1px 6px rgba(6, 182, 212, 0.85);
 }
 
 /* Three Sleek Gate Terminals */
@@ -3826,21 +3804,21 @@ textarea:focus-visible {
 
 .sprite-speech-bubble {
   position: absolute;
-  bottom: calc(100% + 2px);
+  bottom: calc(100% + 1px);
   left: 50%;
   transform: translateX(-50%) translateY(4px);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: var(--radius-full);
-  background: rgba(8, 10, 16, 0.9);
+  background: rgba(8, 10, 16, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
-  font-size: 0.6rem;
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.5);
+  font-size: 0.55rem;
   color: var(--text-primary);
   white-space: nowrap;
-  max-width: 175px;
+  max-width: 148px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.24s ease, transform 0.24s ease;
@@ -3860,7 +3838,7 @@ textarea:focus-visible {
 }
 
 .temp-bubble-tag {
-  font-size: 0.54rem;
+  font-size: 0.5rem;
   font-weight: 700;
   padding: 0 4px;
   border-radius: 4px;
@@ -3874,32 +3852,33 @@ textarea:focus-visible {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  width: 78px;
-  height: 98px;
-}
-
-.office-sprite.is-gate-role .sprite-figure-wrap {
-  width: 68px;
+  width: 56px;
   height: 84px;
 }
 
-.office-sprite.is-temp-collaborator .sprite-figure-wrap {
-  width: 70px;
-  height: 88px;
+.office-sprite.is-gate-role .sprite-figure-wrap {
+  width: 52px;
+  height: 78px;
+}
+
+.office-sprite.is-temp-collaborator .sprite-figure-wrap,
+.office-sprite.is-ambient-resident .sprite-figure-wrap {
+  width: 52px;
+  height: 78px;
 }
 
 .sprite-floor-glow {
   position: absolute;
   bottom: 2px;
-  width: 56px;
-  height: 14px;
+  width: 40px;
+  height: 10px;
   border-radius: 9999px;
   background: radial-gradient(
     ellipse at center,
-    rgba(76, 215, 246, 0.34),
-    rgba(6, 182, 212, 0.03) 74%
+    rgba(34, 211, 238, 0.16),
+    rgba(6, 182, 212, 0.01) 74%
   );
-  border: 1px solid rgba(76, 215, 246, 0.26);
+  border: 1px solid rgba(76, 215, 246, 0.1);
   pointer-events: none;
   transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
 }
@@ -4019,7 +3998,8 @@ textarea:focus-visible {
   box-shadow: 0 0 18px rgba(245, 158, 11, 0.55);
 }
 
-.office-sprite-img {
+.office-sprite-img,
+.human-3d-svg {
   position: relative;
   z-index: 1;
   max-width: 100%;
@@ -4030,31 +4010,211 @@ textarea:focus-visible {
   background: transparent;
   border: none;
   border-radius: 0;
-  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.58));
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.62));
   transform-origin: center bottom;
-  animation: human-idle-breathe 3.8s ease-in-out infinite;
 }
 
-.office-sprite.is-selected .office-sprite-img {
+.human-3d-svg .human-3d-body {
+  animation: human-idle-breathe 3.8s ease-in-out infinite;
+  transform-origin: 40px 120px;
+}
+
+.office-sprite.is-walking .human-3d-svg .human-3d-body,
+.office-sprite.is-clara-coordinator.is-clara-walking .human-3d-svg .human-3d-body {
+  animation: human-walk-bob 0.46s ease-in-out infinite;
+}
+
+.office-sprite.is-walking .human-leg-left,
+.office-sprite.is-clara-coordinator.is-clara-walking .human-leg-left {
+  transform-origin: 36px 76px;
+  animation: human-stride-left 0.46s ease-in-out infinite;
+}
+
+.office-sprite.is-walking .human-leg-right,
+.office-sprite.is-clara-coordinator.is-clara-walking .human-leg-right {
+  transform-origin: 44px 76px;
+  animation: human-stride-right 0.46s ease-in-out infinite;
+}
+
+.office-sprite.is-walking .human-arm-back,
+.office-sprite.is-clara-coordinator.is-clara-walking .human-arm-back {
+  transform-origin: 30px 44px;
+  animation: human-arm-swing-back 0.46s ease-in-out infinite;
+}
+
+.office-sprite.is-walking .human-arm-front,
+.office-sprite.is-clara-coordinator.is-clara-walking .human-arm-front {
+  transform-origin: 50px 44px;
+  animation: human-arm-swing-front 0.46s ease-in-out infinite;
+}
+
+.human-arm-front.is-typing {
+  transform-origin: 50px 46px;
+  animation: human-typing-motion 1.1s ease-in-out infinite;
+}
+
+.human-arm-front.is-gesturing {
+  transform-origin: 50px 44px;
+  animation: human-gesture-motion 2.8s ease-in-out infinite;
+}
+
+.office-sprite.is-selected .human-3d-svg {
   filter: drop-shadow(0 0 12px rgba(76, 215, 246, 0.55))
-    drop-shadow(0 8px 12px rgba(0, 0, 0, 0.7));
+    drop-shadow(0 8px 12px rgba(0, 0, 0, 0.72));
+}
+
+.office-sprite.is-ambient-resident {
+  opacity: 0.94;
 }
 
 .sprite-nameplate {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 7px;
+  padding: 1px 7px 1px 4px;
   border-radius: var(--radius-full);
-  background: rgba(8, 10, 16, 0.78);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(8, 12, 19, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   white-space: nowrap;
 }
 
+.sprite-nameplate-avatar {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  object-fit: cover;
+  object-position: top center;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(15, 23, 36, 0.8);
+  flex-shrink: 0;
+}
+
 .sprite-nameplate.is-temp {
-  border-color: rgba(251, 191, 36, 0.35);
+  border-color: rgba(251, 191, 36, 0.38);
+}
+
+.sprite-nameplate.is-ambient {
+  padding: 1px 6px;
+  opacity: 0.86;
+}
+
+/* Live Diorama Telemetry & Server LED Animations */
+.server-led-blink {
+  animation: server-led-pulse 1.8s steps(2, end) infinite;
+}
+
+.diorama-node-pulse {
+  animation: diorama-beacon-pulse 2.6s ease-in-out infinite;
+}
+
+.diorama-bar-pulse {
+  animation: diorama-bar-shimmer 3.2s ease-in-out infinite;
+}
+
+@keyframes human-walk-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  25%,
+  75% {
+    transform: translateY(-3.5px);
+  }
+  50% {
+    transform: translateY(0.5px);
+  }
+}
+
+@keyframes human-stride-left {
+  0%,
+  100% {
+    transform: rotate(-16deg);
+  }
+  50% {
+    transform: rotate(16deg);
+  }
+}
+
+@keyframes human-stride-right {
+  0%,
+  100% {
+    transform: rotate(16deg);
+  }
+  50% {
+    transform: rotate(-16deg);
+  }
+}
+
+@keyframes human-arm-swing-back {
+  0%,
+  100% {
+    transform: rotate(14deg);
+  }
+  50% {
+    transform: rotate(-14deg);
+  }
+}
+
+@keyframes human-arm-swing-front {
+  0%,
+  100% {
+    transform: rotate(-10deg);
+  }
+  50% {
+    transform: rotate(10deg);
+  }
+}
+
+@keyframes human-typing-motion {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-4deg);
+  }
+}
+
+@keyframes human-gesture-motion {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-8deg);
+  }
+}
+
+@keyframes server-led-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes diorama-beacon-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@keyframes diorama-bar-shimmer {
+  0%,
+  100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.65;
+  }
 }
 
 .office-sprite.is-selected .sprite-nameplate {
