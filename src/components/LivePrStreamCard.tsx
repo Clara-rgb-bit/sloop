@@ -2,6 +2,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  GitBranch,
   GitMerge,
   GitPullRequest,
   Loader2,
@@ -9,14 +10,20 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react';
+import { formatRelativeTime } from '../services/github';
+import type { GitHubDataSource, GitHubPullRequest } from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import { getPipelineOverallCiStatus } from '../utils/metrics';
+import { isSafeHttpUrl } from '../utils/storage';
 import { BentoCard } from './BentoCard';
 
 interface LivePrStreamCardProps {
   prTasks: KanbanTask[];
   activePrTask: KanbanTask | null;
   loopMap: Map<string, LoopAgent>;
+  githubPulls?: GitHubPullRequest[];
+  githubSource?: GitHubDataSource;
+  githubLoading?: boolean;
   highlighted?: boolean;
   onSelectPrTask: (taskId: string) => void;
   onMergePr: (taskId: string) => void;
@@ -27,6 +34,9 @@ export function LivePrStreamCard({
   prTasks,
   activePrTask,
   loopMap,
+  githubPulls = [],
+  githubSource = 'demo',
+  githubLoading = false,
   highlighted = false,
   onSelectPrTask,
   onMergePr,
@@ -261,6 +271,88 @@ export function LivePrStreamCard({
       ) : (
         <div className="empty-bento-state">
           当前筛选条件下暂无关联 PR 代码流。点击「+ 新建研发任务」并勾选 PR 流水线即可预览。
+        </div>
+      )}
+
+      {/* Real GitHub Pull Requests Stream */}
+      {githubPulls.length > 0 && (
+        <div
+          className="github-pr-stream-section"
+          data-testid="github-live-pr-list"
+        >
+          <div className="github-pr-stream-header">
+            <span className="github-pr-stream-title">
+              <GitPullRequest
+                size={13}
+                className="text-cyan"
+                aria-hidden="true"
+              />
+              <span>GitHub 仓库 PR 实时流</span>
+            </span>
+            <span className="github-pr-stream-badge mono-value">
+              {githubLoading
+                ? '同步中...'
+                : githubSource === 'live'
+                  ? `LIVE · ${githubPulls.length}`
+                  : `DEMO · ${githubPulls.length}`}
+            </span>
+          </div>
+
+          <div
+            className="github-pr-list"
+            role="list"
+            aria-label="GitHub 仓库 Pull Requests 列表"
+          >
+            {githubPulls.slice(0, 5).map((pr) => {
+              const safePrUrl = isSafeHttpUrl(pr.url);
+              const stateClass =
+                pr.state === 'MERGED'
+                  ? 'is-merged'
+                  : pr.state === 'CLOSED'
+                    ? 'is-closed'
+                    : 'is-open';
+              return (
+                <div
+                  key={pr.number}
+                  role="listitem"
+                  className="github-pr-row"
+                >
+                  <div className="github-pr-row-top">
+                    <span className="github-pr-number mono-value">
+                      #{pr.number}
+                    </span>
+                    <span className={`gh-pr-state ${stateClass} mono-value`}>
+                      {pr.state}
+                    </span>
+                    <span className="github-pr-title" title={pr.title}>
+                      {pr.title}
+                    </span>
+                    {safePrUrl && (
+                      <a
+                        href={pr.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="github-pr-ext-link"
+                        aria-label={`在 GitHub 打开 PR #${pr.number} ${pr.title}`}
+                        title="在 GitHub 查看此 PR"
+                      >
+                        <ExternalLink size={12} aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
+                  <div className="github-pr-row-meta">
+                    <span className="github-pr-branch mono-value">
+                      <GitBranch size={11} aria-hidden="true" />
+                      <span>{pr.branch}</span>
+                    </span>
+                    <span className="github-pr-time">
+                      {formatRelativeTime(pr.updatedAt)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </BentoCard>

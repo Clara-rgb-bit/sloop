@@ -2406,8 +2406,463 @@ textarea:focus-visible {
 }
 
 /* ==========================================================================
+   GitHub Live Sync, Quick Links & CI Telemetry Enhancements
+   ========================================================================== */
+.text-red {
+  color: var(--accent-red-bright);
+}
+
+.text-amber {
+  color: var(--accent-amber-bright);
+}
+
+.navbar-quick-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface-lowest);
+  border: 1px solid var(--border-subtle);
+}
+
+.quick-link-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: var(--radius-full);
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 0.72rem;
+  font-weight: 500;
+  transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
+  white-space: nowrap;
+}
+
+.quick-link-icon-btn:hover {
+  color: var(--accent-cyan-bright);
+  background: rgba(6, 182, 212, 0.12);
+}
+
+.hero-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.hero-meta-row .repo-context-pill {
+  margin-bottom: 0;
+}
+
+.sync-status-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sync-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  font-size: 0.72rem;
+  font-weight: 500;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.sync-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.sync-status-badge.is-live {
+  background: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.32);
+  color: var(--accent-emerald-bright);
+}
+
+.sync-status-badge.is-live .sync-status-dot {
+  background: var(--accent-emerald-bright);
+  box-shadow: 0 0 8px var(--accent-emerald);
+}
+
+.sync-status-badge.is-demo {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.28);
+  color: var(--accent-amber-bright);
+}
+
+.sync-status-badge.is-demo .sync-status-dot {
+  background: var(--accent-amber-bright);
+}
+
+.sync-status-badge.is-loading {
+  background: rgba(6, 182, 212, 0.1);
+  border-color: rgba(6, 182, 212, 0.3);
+  color: var(--accent-cyan-bright);
+}
+
+.sync-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  font-weight: 500;
+  transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
+  white-space: nowrap;
+}
+
+.sync-refresh-btn:hover:not(:disabled) {
+  color: var(--accent-cyan-bright);
+  border-color: rgba(6, 182, 212, 0.36);
+  background: rgba(6, 182, 212, 0.1);
+}
+
+.sync-refresh-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.latest-commit-strip {
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 5px 11px;
+  border-radius: var(--radius-sm);
+  background: rgba(17, 17, 20, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+.latest-commit-msg {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+
+.latest-commit-meta {
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-size: 0.7rem;
+}
+
+.latest-commit-link {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+  text-decoration: none;
+  padding: 2px;
+  border-radius: 4px;
+  transition: color 0.16s ease;
+}
+
+.latest-commit-link:hover {
+  color: var(--accent-cyan-bright);
+}
+
+/* GitHub Live PR Stream inside LivePrStreamCard */
+.github-pr-stream-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px dashed rgba(255, 255, 255, 0.1);
+}
+
+.github-pr-stream-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.github-pr-stream-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.github-pr-stream-badge {
+  font-size: 0.67rem;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: rgba(6, 182, 212, 0.1);
+  border: 1px solid rgba(6, 182, 212, 0.24);
+  color: var(--accent-cyan-bright);
+}
+
+.github-pr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 184px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.github-pr-row {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-surface-lowest);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: border-color 0.16s ease;
+}
+
+.github-pr-row:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.github-pr-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.github-pr-number {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--accent-cyan-bright);
+  flex-shrink: 0;
+}
+
+.gh-pr-state {
+  font-size: 0.62rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.gh-pr-state.is-open {
+  background: rgba(6, 182, 212, 0.14);
+  color: var(--accent-cyan-bright);
+}
+
+.gh-pr-state.is-merged {
+  background: rgba(139, 92, 246, 0.18);
+  color: var(--accent-violet-bright);
+}
+
+.gh-pr-state.is-closed {
+  background: rgba(239, 68, 68, 0.14);
+  color: var(--accent-red-bright);
+}
+
+.github-pr-title {
+  font-size: 0.76rem;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+
+.github-pr-ext-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+  padding: 3px;
+  border-radius: 5px;
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.github-pr-ext-link:hover {
+  color: var(--accent-cyan-bright);
+  background: rgba(6, 182, 212, 0.12);
+}
+
+.github-pr-row-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.github-pr-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 75%;
+  color: var(--text-secondary);
+}
+
+.github-pr-time {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* GitHub Actions CI Telemetry inside SecurityGatewayCard */
+.gateway-ci-section {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.gateway-ci-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.gateway-ci-header .gateway-loops-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 0;
+}
+
+.gateway-source-tag {
+  font-size: 0.62rem;
+  padding: 1px 6px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--text-secondary);
+}
+
+.gateway-ci-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.gateway-ci-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--bg-surface-lowest);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 0.72rem;
+}
+
+.gateway-ci-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.gateway-ci-name {
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gateway-ci-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.gateway-ci-time {
+  font-size: 0.65rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.ci-run-conclusion {
+  font-size: 0.64rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+}
+
+.ci-run-conclusion.tone-emerald {
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--accent-emerald-bright);
+}
+
+.ci-run-conclusion.tone-red {
+  background: rgba(239, 68, 68, 0.16);
+  color: var(--accent-red-bright);
+}
+
+.ci-run-conclusion.tone-cyan {
+  background: rgba(6, 182, 212, 0.16);
+  color: var(--accent-cyan-bright);
+}
+
+.ci-run-conclusion.tone-amber {
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--accent-amber-bright);
+}
+
+.gateway-ci-link {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+  padding: 2px;
+  border-radius: 4px;
+  text-decoration: none;
+  transition: color 0.16s ease;
+}
+
+.gateway-ci-link:hover {
+  color: var(--accent-cyan-bright);
+}
+
+.command-item-link {
+  text-decoration: none;
+}
+
+/* ==========================================================================
    Responsive Breakpoints
    ========================================================================== */
+@media (max-width: 1280px) {
+  .quick-link-short-label {
+    display: none;
+  }
+
+  .quick-link-icon-btn {
+    padding: 5px 6px;
+  }
+}
+
 @media (max-width: 1120px) {
   .navbar-nav {
     display: none;
@@ -2426,6 +2881,17 @@ textarea:focus-visible {
 }
 
 @media (max-width: 720px) {
+  .navbar-quick-links {
+    display: none;
+  }
+
+  .latest-commit-msg {
+    max-width: 180px;
+  }
+
+  .latest-commit-meta {
+    display: none;
+  }
   .top-navbar-inner {
     padding: 0 14px;
     gap: 8px;
