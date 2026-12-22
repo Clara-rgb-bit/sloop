@@ -409,9 +409,14 @@ export function App() {
           className="bento-grid"
           aria-label="暗黑交互式 Bento 展示台主网格"
         >
-          {/* Module 1: Top-Left 2x2 Hero — Clara Orchestration Hub */}
+          {/* Module 1: Top-Left 2x2 Hero — 2.5D Virtual Office & Orchestration Hub */}
           <OrchestrationHubCard
             loops={SEED_LOOPS}
+            tasks={tasks}
+            activePrTask={activePrTask}
+            githubPulls={githubSnapshot.pulls}
+            workflowRuns={githubSnapshot.workflowRuns}
+            githubSource={githubSource}
             selectedLoopId={filters.loopId}
             taskCountByLoop={taskCountByLoop}
             closureRate={overviewMetrics.closureRate}
@@ -420,6 +425,8 @@ export function App() {
             onClearLoopFilter={() =>
               setFilters((prev) => ({ ...prev, loopId: 'ALL' }))
             }
+            onOpenTaskDetail={handleSelectTaskRow}
+            onJumpToPrStream={() => handleNavigateSection('pr-stream')}
           />
 
           {/* Module 2: Right Tall — Live PR Code Stream */}

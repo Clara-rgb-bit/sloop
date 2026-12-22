@@ -24,7 +24,7 @@ interface TopNavbarProps {
 
 const NAV_ITEMS: { id: NavSectionId; label: string }[] = [
   { id: 'showcase-top', label: '概览展示台' },
-  { id: 'orchestration-hub', label: '编排拓扑' },
+  { id: 'orchestration-hub', label: '2.5D 办公室' },
   { id: 'pr-stream', label: 'PR 代码流' },
   { id: 'active-sprint', label: '冲刺任务' },
   { id: 'gateway-radar', label: '门禁与效能' },
