@@ -526,4 +526,51 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       screen.queryByTestId('clara-coordination-tether'),
     ).not.toBeInTheDocument();
   });
+
+  it('renders normal human characters without skeleton copy, crisp 2.5D isometric furniture, and directional walking animations', () => {
+    vi.useFakeTimers();
+    try {
+      render(<App />);
+
+      const stage = screen.getByTestId('virtual-office-stage');
+
+      // Verify zero skeleton/skull copy in character alt texts
+      const imgs = within(stage).getAllByRole('img');
+      expect(imgs.length).toBeGreaterThanOrEqual(7);
+      for (const img of imgs) {
+        const alt = img.getAttribute('alt') ?? '';
+        expect(alt).not.toMatch(/骨架|骷髅|skeleton/i);
+        expect(alt).toContain('2.5D');
+      }
+
+      // Verify 2.5D isometric furniture (desks, conference table & chairs, quality gate consoles)
+      expect(within(stage).getByTestId('office-furniture-hub-desk')).toBeInTheDocument();
+      expect(within(stage).getByTestId('office-furniture-conference')).toBeInTheDocument();
+      expect(within(stage).getByTestId('office-furniture-dev-desk')).toBeInTheDocument();
+      expect(within(stage).getByTestId('office-furniture-qa-desk')).toBeInTheDocument();
+      expect(within(stage).getByTestId('office-furniture-ops-desk')).toBeInTheDocument();
+      expect(within(stage).getByTestId('office-furniture-qa-collab-desk')).toBeInTheDocument();
+      expect(within(stage).getByTestId('office-furniture-gate-a11y')).toBeInTheDocument();
+      expect(within(stage).getByTestId('office-furniture-gate-perf')).toBeInTheDocument();
+      expect(within(stage).getByTestId('office-furniture-gate-sec')).toBeInTheDocument();
+
+      // Verify directional walking activates during patrol and returns to idle upon arrival
+      const claraSprite = within(stage).getByTestId('office-character-nOMWV1Hacco');
+      expect(claraSprite).toHaveAttribute('data-walking', 'false');
+
+      act(() => {
+        vi.advanceTimersByTime(3200);
+      });
+      expect(claraSprite).toHaveAttribute('data-walking', 'true');
+      expect(claraSprite).toHaveAttribute('data-facing', 'right');
+      expect(claraSprite.className).toContain('is-walking');
+
+      act(() => {
+        vi.advanceTimersByTime(1400);
+      });
+      expect(claraSprite).toHaveAttribute('data-walking', 'false');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
