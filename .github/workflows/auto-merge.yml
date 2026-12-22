@@ -1,0 +1,183 @@
+name: Auto Merge
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: auto-merge-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    name: Verify & Auto-Merge PR
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request'
+
+    steps:
+      - name: Validate PR safety rules, squash-merge, and trigger Pages deploy
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+
+          echo "Inspecting PRs associated with CI run ${WORKFLOW_RUN_ID} (head SHA: ${HEAD_SHA}) in ${REPO}..."
+
+          # Look up PRs associated with the verified commit SHA without checking out PR code.
+          PR_NUMBERS=$(
+            gh api "repos/${REPO}/commits/${HEAD_SHA}/pulls" 2>/dev/null \
+              | jq -r '.[].number' || true
+          )
+
+          # Fallback to open PRs targeting main if the commit-to-PR association is not indexed yet.
+          if [[ -z "${PR_NUMBERS}" ]]; then
+            PR_NUMBERS=$(
+              gh api "repos/${REPO}/pulls?state=open&base=main&per_page=100" \
+                | jq -r --arg sha "${HEAD_SHA}" '.[] | select(.head.sha == $sha) | .number'
+            )
+          fi
+
+          PR_NUMBERS=$(printf '%s\n' "${PR_NUMBERS}" | awk 'NF' | sort -u)
+
+          if [[ -z "${PR_NUMBERS}" ]]; then
+            echo "No pull requests found for head SHA ${HEAD_SHA} — nothing to auto-merge."
+            exit 0
+          fi
+
+          MERGED_ANY=false
+
+          while IFS= read -r PR_NUMBER; do
+            echo "Checking PR #${PR_NUMBER}..."
+            PR_JSON=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")
+
+            STATE=$(jq -r '.state // ""' <<< "${PR_JSON}")
+            MERGED=$(jq -r 'if .merged == true then "true" else "false" end' <<< "${PR_JSON}")
+            IS_DRAFT=$(jq -r 'if .draft == false then "false" else "true" end' <<< "${PR_JSON}")
+            BASE_REF=$(jq -r '.base.ref // ""' <<< "${PR_JSON}")
+            BASE_REPO=$(jq -r '.base.repo.full_name // ""' <<< "${PR_JSON}")
+            HEAD_REPO=$(jq -r '.head.repo.full_name // ""' <<< "${PR_JSON}")
+            PR_HEAD_SHA=$(jq -r '.head.sha // ""' <<< "${PR_JSON}")
+            AUTHOR_LOGIN=$(jq -r '.user.login // ""' <<< "${PR_JSON}")
+            MERGEABLE=$(jq -r 'if .mergeable == null then "unknown" else (.mergeable | tostring) end' <<< "${PR_JSON}")
+            MERGEABLE_STATE=$(jq -r '.mergeable_state // ""' <<< "${PR_JSON}")
+
+            if [[ "${MERGED}" == "true" || "${STATE}" != "open" ]]; then
+              echo "PR #${PR_NUMBER} is not open (state=${STATE}, merged=${MERGED}) — skipping."
+              continue
+            fi
+
+            if [[ "${IS_DRAFT}" != "false" ]]; then
+              echo "PR #${PR_NUMBER} is a draft — skipping."
+              continue
+            fi
+
+            if [[ "${BASE_REF}" != "main" || "${BASE_REPO}" != "${REPO}" ]]; then
+              echo "PR #${PR_NUMBER} does not target ${REPO}:main (base=${BASE_REPO}:${BASE_REF}) — skipping."
+              continue
+            fi
+
+            if [[ -z "${HEAD_REPO}" || "${HEAD_REPO}" != "${REPO}" ]]; then
+              echo "PR #${PR_NUMBER} is from a fork or external repository (head_repo=${HEAD_REPO:-<none>}) — skipping."
+              continue
+            fi
+
+            case "${AUTHOR_LOGIN}" in
+              "google-labs-stitch[bot]"|"app/google-labs-stitch"|"Clara-rgb-bit")
+                ;;
+              *)
+                echo "PR #${PR_NUMBER} author '${AUTHOR_LOGIN}' is not in the auto-merge allowlist — skipping."
+                continue
+                ;;
+            esac
+
+            if [[ "${PR_HEAD_SHA}" != "${HEAD_SHA}" ]]; then
+              echo "PR #${PR_NUMBER} head SHA (${PR_HEAD_SHA}) does not match verified CI head SHA (${HEAD_SHA}) — skipping."
+              continue
+            fi
+
+            if [[ "${MERGEABLE}" == "false" || "${MERGEABLE_STATE}" == "dirty" ]]; then
+              echo "::warning::PR #${PR_NUMBER} has merge conflicts (mergeable=${MERGEABLE}, mergeable_state=${MERGEABLE_STATE}) — skipping auto-merge."
+              continue
+            fi
+
+            echo "All safety checks passed for PR #${PR_NUMBER} (author=${AUTHOR_LOGIN}, sha=${PR_HEAD_SHA}). Squash-merging..."
+
+            set +e
+            MERGE_OUTPUT=$(
+              gh pr merge "${PR_NUMBER}" \
+                --repo "${REPO}" \
+                --squash \
+                --delete-branch \
+                --match-head-commit "${HEAD_SHA}" 2>&1
+            )
+            MERGE_STATUS=$?
+            set -e
+
+            echo "${MERGE_OUTPUT}"
+
+            if [[ "${MERGE_STATUS}" -eq 0 ]]; then
+              echo "Successfully squash-merged PR #${PR_NUMBER}."
+              MERGED_ANY=true
+              continue
+            fi
+
+            # Re-check PR state to gracefully handle race conditions (already merged, new commits, or conflicts).
+            AFTER_JSON=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")
+            AFTER_STATE=$(jq -r '.state // ""' <<< "${AFTER_JSON}")
+            AFTER_MERGED=$(jq -r '.merged // false' <<< "${AFTER_JSON}")
+            AFTER_MERGED_BY=$(jq -r '.merged_by.login // ""' <<< "${AFTER_JSON}")
+            AFTER_HEAD_SHA=$(jq -r '.head.sha // ""' <<< "${AFTER_JSON}")
+            AFTER_MERGEABLE=$(jq -r 'if .mergeable == null then "unknown" else (.mergeable | tostring) end' <<< "${AFTER_JSON}")
+            AFTER_MERGEABLE_STATE=$(jq -r '.mergeable_state // ""' <<< "${AFTER_JSON}")
+
+            if [[ "${AFTER_MERGED}" == "true" ]]; then
+              if [[ "${AFTER_MERGED_BY}" == "github-actions[bot]" ]] \
+                && ! grep -qiE "already merged|is not open" <<< "${MERGE_OUTPUT}"; then
+                echo "::notice::PR #${PR_NUMBER} was merged by github-actions[bot] (branch cleanup reported a non-fatal notice)."
+                MERGED_ANY=true
+              else
+                echo "::notice::PR #${PR_NUMBER} was already merged (merged_by=${AFTER_MERGED_BY}) — skipping."
+              fi
+              continue
+            fi
+
+            if [[ "${AFTER_STATE}" != "open" ]]; then
+              echo "::notice::PR #${PR_NUMBER} is no longer open (state=${AFTER_STATE}) — skipping."
+              continue
+            fi
+
+            if [[ "${AFTER_HEAD_SHA}" != "${HEAD_SHA}" ]]; then
+              echo "::warning::PR #${PR_NUMBER} head SHA changed to ${AFTER_HEAD_SHA} before merge — waiting for new CI run."
+              continue
+            fi
+
+            if [[ "${AFTER_MERGEABLE}" == "false" || "${AFTER_MERGEABLE_STATE}" == "dirty" ]] \
+              || grep -qiE "not mergeable|merge conflict|cannot be cleanly created|base branch was modified|head branch was modified" <<< "${MERGE_OUTPUT}"; then
+              echo "::warning::PR #${PR_NUMBER} could not be merged due to conflicts or branch state changes — skipping."
+              continue
+            fi
+
+            echo "::error::Unexpected failure merging PR #${PR_NUMBER} (exit code ${MERGE_STATUS})."
+            exit "${MERGE_STATUS}"
+          done <<< "${PR_NUMBERS}"
+
+          # Merges performed with GITHUB_TOKEN do not trigger downstream on:push workflows.
+          # Explicitly dispatch GitHub Pages deployment only when this workflow merged a PR.
+          if [[ "${MERGED_ANY}" == "true" ]]; then
+            echo "Triggering Deploy to GitHub Pages workflow on main..."
+            gh workflow run deploy-pages.yml --repo "${REPO}" --ref main
+            echo "Successfully dispatched deploy-pages.yml for main."
+          else
+            echo "No PRs were merged by this run — skipping Pages deployment dispatch."
+          fi

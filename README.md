@@ -56,3 +56,13 @@ npm run build      # 生产构建（默认 base: /sloop/ 兼容 GitHub Pages）
 - **路由与 SPA 兼容（`public/_routes.json`）**：仅将 `/api/*` 路由至 Pages Functions，静态资源与 Cloudflare Pages 内置 SPA 回退不会拦截 `/api/*`。
 - **无缝降级**：在 Cloudflare Pages 或自定义域名访问时，前端优先请求同源 `/api/github`；若在 GitHub Pages、本地 `vite dev` 或 `/api/github` 不可用时，会自动无缝回退至直连 GitHub REST API 与本地演示数据。
 
+## GitHub Actions 自动合并与 Pages 自动部署
+
+- **自动合并工作流（`.github/workflows/auto-merge.yml`）**：监听 `CI` 工作流在 `pull_request` 事件上的 `completed` 结果，仅在 `CI` 全部通过且不检出 PR 代码的前提下，通过 GitHub API 严格校验以下条件后执行 Squash 合并并删除源分支：
+  - PR 状态为 `OPEN` 且非草稿（`draft: false`）；
+  - 目标分支为 `main`，且为同仓库 PR（拒绝 Fork）；
+  - PR 作者位于白名单内（`google-labs-stitch[bot]` 或 `Clara-rgb-bit`）；
+  - PR 当前 `head.sha` 与本次通过 `CI` 的提交 SHA 完全一致（并通过 `--match-head-commit` 防止竞态）。
+- **GitHub Pages 自动触发**：由于默认 `GITHUB_TOKEN` 执行的合并不会触发下游 `on: push` 工作流，`auto-merge.yml` 仅在自身成功合并 PR 后通过 `gh workflow run deploy-pages.yml --ref main` 触发 `.github/workflows/deploy-pages.yml`；手动合并仍由 `on: push` 正常触发，不会产生重复部署或循环。
+
+
