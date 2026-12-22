@@ -1,0 +1,526 @@
+import type {
+  GitHubCommitSummary,
+  GitHubFallbackReason,
+  GitHubFetchResult,
+  GitHubLiveSnapshot,
+  GitHubPRState,
+  GitHubPullRequest,
+  GitHubRepoInfo,
+  GitHubRunConclusion,
+  GitHubWorkflowRun,
+} from '../types/github';
+import { isSafeHttpUrl } from '../utils/storage';
+
+export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
+export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
+export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=10`;
+export const GITHUB_ACTIONS_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
+export const GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=5`;
+
+export const GITHUB_CACHE_KEY = 'sloop_github_live_cache_v1';
+export const GITHUB_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+
+export const DEMO_GITHUB_SNAPSHOT: GitHubLiveSnapshot = {
+  repo: {
+    fullName: GITHUB_REPO,
+    defaultBranch: 'main',
+    stargazersCount: 12,
+    openIssuesCount: 2,
+    pushedAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
+    htmlUrl: `https://github.com/${GITHUB_REPO}`,
+  },
+  latestCommit: {
+    sha: '7a9e4c1b8f2d6e5a3c0b9d8e7f6a5b4c3d2e1f0a',
+    shortSha: '7a9e4c1',
+    message: 'feat(bento): polish dark interactive 7-loop showcase & WCAG AA checks',
+    author: 'Clara-rgb-bit',
+    date: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
+    url: `https://github.com/${GITHUB_REPO}/commits/main`,
+  },
+  pulls: [
+    {
+      number: 1284,
+      title: 'perf(engine): replace legacyQueue with priority SchedulerPool',
+      state: 'OPEN',
+      isDraft: false,
+      branch: 'stitch/async-scheduler-pool-408',
+      author: 'stitch-loop',
+      updatedAt: new Date(Date.now() - 6 * 60 * 1000).toISOString(),
+      url: `https://github.com/${GITHUB_REPO}/pull/1284`,
+    },
+    {
+      number: 1286,
+      title: 'test(bento): verify 7-loop constellation, command palette & PR merge',
+      state: 'OPEN',
+      isDraft: false,
+      branch: 'stitch/vitest-bento-7loop-suite-409',
+      author: 'stitch-loop',
+      updatedAt: new Date(Date.now() - 14 * 60 * 1000).toISOString(),
+      url: `https://github.com/${GITHUB_REPO}/pull/1286`,
+    },
+    {
+      number: 1280,
+      title: 'fix(security): upgrade storage key to v3 and enforce Loop ID guard',
+      state: 'MERGED',
+      isDraft: false,
+      branch: 'stitch/security-storage-v3-guard-414',
+      author: 'stitch-loop',
+      updatedAt: new Date(Date.now() - 120 * 60 * 1000).toISOString(),
+      url: `https://github.com/${GITHUB_REPO}/pull/1280`,
+    },
+  ],
+  workflowRuns: [
+    {
+      id: 9001,
+      name: 'CI',
+      status: 'completed',
+      conclusion: 'success',
+      branch: 'main',
+      updatedAt: new Date(Date.now() - 16 * 60 * 1000).toISOString(),
+      url: `https://github.com/${GITHUB_REPO}/actions`,
+    },
+    {
+      id: 9002,
+      name: 'Deploy to GitHub Pages',
+      status: 'completed',
+      conclusion: 'success',
+      branch: 'main',
+      updatedAt: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
+      url: `https://github.com/${GITHUB_REPO}/actions`,
+    },
+  ],
+  fetchedAt: Date.now(),
+};
+
+interface CachedGitHubEntry {
+  snapshot: GitHubLiveSnapshot;
+  expiresAt: number;
+}
+
+let memoryCache: CachedGitHubEntry | null = null;
+
+function isValidSnapshot(candidate: unknown): candidate is GitHubLiveSnapshot {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const obj = candidate as Record<string, unknown>;
+  return (
+    Boolean(obj.repo && typeof obj.repo === 'object') &&
+    Array.isArray(obj.pulls) &&
+    Array.isArray(obj.workflowRuns) &&
+    typeof obj.fetchedAt === 'number'
+  );
+}
+
+export function readGitHubCache(now = Date.now()): GitHubLiveSnapshot | null {
+  if (memoryCache && memoryCache.expiresAt > now) {
+    return memoryCache.snapshot;
+  }
+
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(GITHUB_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedGitHubEntry>;
+    if (
+      typeof parsed.expiresAt === 'number' &&
+      parsed.expiresAt > now &&
+      isValidSnapshot(parsed.snapshot)
+    ) {
+      memoryCache = {
+        snapshot: parsed.snapshot,
+        expiresAt: parsed.expiresAt,
+      };
+      return parsed.snapshot;
+    }
+    window.localStorage.removeItem(GITHUB_CACHE_KEY);
+  } catch {
+    // Ignore storage read/parse errors
+  }
+  return null;
+}
+
+export function writeGitHubCache(
+  snapshot: GitHubLiveSnapshot,
+  ttlMs = GITHUB_CACHE_TTL_MS,
+  now = Date.now(),
+): void {
+  const entry: CachedGitHubEntry = {
+    snapshot,
+    expiresAt: now + ttlMs,
+  };
+  memoryCache = entry;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(GITHUB_CACHE_KEY, JSON.stringify(entry));
+    }
+  } catch {
+    // Ignore storage quota/private mode errors
+  }
+}
+
+export function clearGitHubCache(): void {
+  memoryCache = null;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.removeItem(GITHUB_CACHE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+interface RawGitHubPull {
+  number?: unknown;
+  title?: unknown;
+  state?: unknown;
+  merged_at?: unknown;
+  draft?: unknown;
+  html_url?: unknown;
+  updated_at?: unknown;
+  head?: { ref?: unknown };
+  user?: { login?: unknown };
+}
+
+interface RawGitHubWorkflowRun {
+  id?: unknown;
+  name?: unknown;
+  status?: unknown;
+  conclusion?: unknown;
+  head_branch?: unknown;
+  updated_at?: unknown;
+  html_url?: unknown;
+}
+
+interface RawGitHubRepo {
+  full_name?: unknown;
+  default_branch?: unknown;
+  stargazers_count?: unknown;
+  open_issues_count?: unknown;
+  pushed_at?: unknown;
+  html_url?: unknown;
+}
+
+interface RawGitHubCommit {
+  sha?: unknown;
+  html_url?: unknown;
+  commit?: {
+    message?: unknown;
+    author?: {
+      name?: unknown;
+      date?: unknown;
+    };
+  };
+  author?: {
+    login?: unknown;
+  };
+}
+
+function safeUrl(candidate: unknown, fallback: string): string {
+  return typeof candidate === 'string' && isSafeHttpUrl(candidate)
+    ? candidate
+    : fallback;
+}
+
+function normalizePullRequest(raw: RawGitHubPull): GitHubPullRequest | null {
+  if (typeof raw.number !== 'number' || typeof raw.title !== 'string') {
+    return null;
+  }
+
+  let state: GitHubPRState = 'OPEN';
+  if (raw.merged_at) {
+    state = 'MERGED';
+  } else if (raw.state === 'closed') {
+    state = 'CLOSED';
+  }
+
+  return {
+    number: raw.number,
+    title: raw.title,
+    state,
+    isDraft: Boolean(raw.draft),
+    branch:
+      typeof raw.head?.ref === 'string' && raw.head.ref.trim()
+        ? raw.head.ref
+        : 'main',
+    author:
+      typeof raw.user?.login === 'string' && raw.user.login.trim()
+        ? raw.user.login
+        : 'contributor',
+    updatedAt:
+      typeof raw.updated_at === 'string'
+        ? raw.updated_at
+        : new Date().toISOString(),
+    url: safeUrl(
+      raw.html_url,
+      `https://github.com/${GITHUB_REPO}/pull/${raw.number}`,
+    ),
+  };
+}
+
+function normalizeConclusion(
+  status: string,
+  conclusion: unknown,
+): GitHubRunConclusion {
+  if (status === 'in_progress') return 'in_progress';
+  if (status === 'queued' || status === 'waiting' || status === 'pending') {
+    return 'queued';
+  }
+  switch (conclusion) {
+    case 'success':
+      return 'success';
+    case 'failure':
+    case 'timed_out':
+    case 'action_required':
+      return 'failure';
+    case 'cancelled':
+      return 'cancelled';
+    case 'skipped':
+      return 'skipped';
+    default:
+      return 'neutral';
+  }
+}
+
+function normalizeWorkflowRun(
+  raw: RawGitHubWorkflowRun,
+): GitHubWorkflowRun | null {
+  if (typeof raw.id !== 'number' || typeof raw.name !== 'string') {
+    return null;
+  }
+  const status = typeof raw.status === 'string' ? raw.status : 'completed';
+  return {
+    id: raw.id,
+    name: raw.name,
+    status,
+    conclusion: normalizeConclusion(status, raw.conclusion),
+    branch:
+      typeof raw.head_branch === 'string' && raw.head_branch.trim()
+        ? raw.head_branch
+        : 'main',
+    updatedAt:
+      typeof raw.updated_at === 'string'
+        ? raw.updated_at
+        : new Date().toISOString(),
+    url: safeUrl(raw.html_url, `https://github.com/${GITHUB_REPO}/actions`),
+  };
+}
+
+function normalizeRepoInfo(raw: RawGitHubRepo): GitHubRepoInfo {
+  return {
+    fullName:
+      typeof raw.full_name === 'string' ? raw.full_name : GITHUB_REPO,
+    defaultBranch:
+      typeof raw.default_branch === 'string' ? raw.default_branch : 'main',
+    stargazersCount:
+      typeof raw.stargazers_count === 'number' ? raw.stargazers_count : 0,
+    openIssuesCount:
+      typeof raw.open_issues_count === 'number' ? raw.open_issues_count : 0,
+    pushedAt:
+      typeof raw.pushed_at === 'string'
+        ? raw.pushed_at
+        : new Date().toISOString(),
+    htmlUrl: safeUrl(raw.html_url, `https://github.com/${GITHUB_REPO}`),
+  };
+}
+
+function normalizeCommit(raw: RawGitHubCommit): GitHubCommitSummary | null {
+  if (typeof raw.sha !== 'string' || !raw.sha.trim()) return null;
+  const fullMessage =
+    typeof raw.commit?.message === 'string' ? raw.commit.message : '';
+  const firstLine = fullMessage.split('\n')[0]?.trim() || 'Update repository';
+  const author =
+    (typeof raw.author?.login === 'string' && raw.author.login) ||
+    (typeof raw.commit?.author?.name === 'string' && raw.commit.author.name) ||
+    'contributor';
+
+  return {
+    sha: raw.sha,
+    shortSha: raw.sha.slice(0, 7),
+    message: firstLine,
+    author,
+    date:
+      typeof raw.commit?.author?.date === 'string'
+        ? raw.commit.author.date
+        : new Date().toISOString(),
+    url: safeUrl(
+      raw.html_url,
+      `https://github.com/${GITHUB_REPO}/commit/${raw.sha}`,
+    ),
+  };
+}
+
+class GitHubApiError extends Error {
+  readonly reason: Exclude<GitHubFallbackReason, null>;
+
+  constructor(reason: Exclude<GitHubFallbackReason, null>, message: string) {
+    super(message);
+    this.name = 'GitHubApiError';
+    this.reason = reason;
+  }
+}
+
+async function fetchJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+    },
+    signal,
+  });
+
+  if (response.status === 403 || response.status === 429) {
+    throw new GitHubApiError(
+      'rate_limited',
+      `GitHub API 触发限流 (HTTP ${response.status})`,
+    );
+  }
+
+  if (!response.ok) {
+    throw new GitHubApiError(
+      'http_error',
+      `GitHub API 返回异常状态 (HTTP ${response.status})`,
+    );
+  }
+
+  return (await response.json()) as T;
+}
+
+export interface FetchGitHubOptions {
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+}
+
+export async function fetchGitHubLiveSnapshot(
+  options: FetchGitHubOptions = {},
+): Promise<GitHubFetchResult> {
+  const { forceRefresh = false, signal } = options;
+
+  if (!forceRefresh) {
+    const cached = readGitHubCache();
+    if (cached) {
+      return {
+        source: 'live',
+        data: cached,
+        fromCache: true,
+        reason: null,
+      };
+    }
+  }
+
+  try {
+    const [pullsRaw, actionsRaw, repoRaw, commitsRaw] = await Promise.all([
+      fetchJson<RawGitHubPull[]>(GITHUB_PULLS_URL, signal),
+      fetchJson<{ workflow_runs?: RawGitHubWorkflowRun[] }>(
+        GITHUB_ACTIONS_RUNS_URL,
+        signal,
+      ),
+      fetchJson<RawGitHubRepo>(GITHUB_API_BASE, signal),
+      fetchJson<RawGitHubCommit[]>(GITHUB_COMMITS_URL, signal),
+    ]);
+
+    const pulls = Array.isArray(pullsRaw)
+      ? pullsRaw
+          .map(normalizePullRequest)
+          .filter((item): item is GitHubPullRequest => item !== null)
+      : [];
+
+    const workflowRuns = Array.isArray(actionsRaw?.workflow_runs)
+      ? actionsRaw.workflow_runs
+          .map(normalizeWorkflowRun)
+          .filter((item): item is GitHubWorkflowRun => item !== null)
+      : [];
+
+    const repo = normalizeRepoInfo(repoRaw ?? {});
+    const latestCommit =
+      Array.isArray(commitsRaw) && commitsRaw.length > 0
+        ? normalizeCommit(commitsRaw[0])
+        : null;
+
+    const snapshot: GitHubLiveSnapshot = {
+      repo,
+      latestCommit,
+      pulls,
+      workflowRuns,
+      fetchedAt: Date.now(),
+    };
+
+    writeGitHubCache(snapshot);
+
+    return {
+      source: 'live',
+      data: snapshot,
+      fromCache: false,
+      reason: null,
+    };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+
+    if (error instanceof GitHubApiError) {
+      return {
+        source: 'demo',
+        data: DEMO_GITHUB_SNAPSHOT,
+        fromCache: false,
+        reason: error.reason,
+        errorMessage: error.message,
+      };
+    }
+
+    return {
+      source: 'demo',
+      data: DEMO_GITHUB_SNAPSHOT,
+      fromCache: false,
+      reason: 'network_error',
+      errorMessage:
+        error instanceof Error ? error.message : '网络异常，无法连接 GitHub API',
+    };
+  }
+}
+
+export function selectFeaturedWorkflowRuns(
+  runs: GitHubWorkflowRun[],
+): GitHubWorkflowRun[] {
+  const seen = new Set<string>();
+  const preferredOrder = ['CI', 'Deploy to GitHub Pages'];
+  const picked: GitHubWorkflowRun[] = [];
+
+  for (const preferredName of preferredOrder) {
+    const match = runs.find(
+      (run) => run.name.toLowerCase() === preferredName.toLowerCase(),
+    );
+    if (match) {
+      seen.add(match.name.toLowerCase());
+      picked.push(match);
+    }
+  }
+
+  for (const run of runs) {
+    if (picked.length >= 3) break;
+    const key = run.name.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      picked.push(run);
+    }
+  }
+
+  return picked;
+}
+
+export function formatRelativeTime(isoDate: string, now = Date.now()): string {
+  const timestamp = Date.parse(isoDate);
+  if (Number.isNaN(timestamp)) return '未知时间';
+
+  const diffSeconds = Math.max(0, Math.floor((now - timestamp) / 1000));
+  if (diffSeconds < 60) return '刚刚';
+
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) return `${diffMinutes} 分钟前`;
+
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours} 小时前`;
+
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 30) return `${diffDays} 天前`;
+
+  const diffMonths = Math.floor(diffDays / 30);
+  return `${diffMonths} 个月前`;
+}

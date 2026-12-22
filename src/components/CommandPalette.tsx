@@ -1,14 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   Bot,
   Compass,
+  ExternalLink,
   FileCode2,
+  Github,
+  Globe,
+  Palette,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   Sparkles,
   X,
 } from 'lucide-react';
+import { QUICK_LINKS, type QuickLinkIcon } from '../data/quickLinks';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import type { NavSectionId } from './TopNavbar';
 
@@ -23,16 +30,34 @@ interface CommandPaletteProps {
   onNavigateSection: (sectionId: NavSectionId) => void;
   onOpenCreateModal: () => void;
   onResetDemoData: () => void;
+  onRefreshGitHub?: () => void;
 }
 
 interface PaletteItem {
   id: string;
-  group: '快捷操作' | 'Loop 编排节点 (7)' | '研发任务';
+  group: '快捷操作' | '常用入口链接' | 'Loop 编排节点 (7)' | '研发任务';
   label: string;
   subtitle: string;
   shortcut?: string;
-  kind: 'action' | 'loop' | 'task';
+  kind: 'action' | 'link' | 'loop' | 'task';
+  href?: string;
+  linkIcon?: QuickLinkIcon;
   onExecute: () => void;
+}
+
+function ExternalLinkIconGlyph({ icon }: { icon?: QuickLinkIcon }) {
+  switch (icon) {
+    case 'github':
+      return <Github size={15} />;
+    case 'actions':
+      return <Activity size={15} />;
+    case 'design':
+      return <Palette size={15} />;
+    case 'live':
+      return <Globe size={15} />;
+    default:
+      return <ExternalLink size={15} />;
+  }
 }
 
 export function CommandPalette({
@@ -46,6 +71,7 @@ export function CommandPalette({
   onNavigateSection,
   onOpenCreateModal,
   onResetDemoData,
+  onRefreshGitHub,
 }: CommandPaletteProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
@@ -77,6 +103,22 @@ export function CommandPalette({
           onOpenCreateModal();
         },
       },
+      ...(onRefreshGitHub
+        ? [
+            {
+              id: 'action-refresh-github',
+              group: '快捷操作' as const,
+              label: '刷新 GitHub 实时数据',
+              subtitle: '强制绕过本地缓存，重新同步 PR、CI 与最新提交',
+              shortcut: 'R',
+              kind: 'action' as const,
+              onExecute: () => {
+                onClose();
+                onRefreshGitHub();
+              },
+            },
+          ]
+        : []),
       {
         id: 'action-nav-hub',
         group: '快捷操作',
@@ -125,6 +167,21 @@ export function CommandPalette({
       },
     ];
 
+    const externalLinkItems: PaletteItem[] = QUICK_LINKS.map((link) => ({
+      id: link.id,
+      group: '常用入口链接',
+      label: link.label,
+      subtitle: `${link.description} · ${link.url}`,
+      shortcut: '↗',
+      kind: 'link',
+      href: link.url,
+      linkIcon: link.icon,
+      onExecute: () => {
+        onClose();
+        window.open(link.url, '_blank', 'noopener,noreferrer');
+      },
+    }));
+
     const loopItems: PaletteItem[] = loops.map((loop) => ({
       id: `loop-${loop.id}`,
       group: 'Loop 编排节点 (7)',
@@ -151,7 +208,12 @@ export function CommandPalette({
       },
     }));
 
-    const all = [...quickActions, ...loopItems, ...taskItems];
+    const all = [
+      ...quickActions,
+      ...externalLinkItems,
+      ...loopItems,
+      ...taskItems,
+    ];
     if (!q) return all;
 
     return all.filter(
@@ -170,6 +232,7 @@ export function CommandPalette({
     onNavigateSection,
     onOpenCreateModal,
     onResetDemoData,
+    onRefreshGitHub,
   ]);
 
   useEffect(() => {
@@ -265,6 +328,54 @@ export function CommandPalette({
                   runningIndex += 1;
                   const idx = runningIndex;
                   const isActive = idx === activeIndex;
+                  const itemIcon =
+                    item.id === 'action-create-task' ? (
+                      <Plus size={15} />
+                    ) : item.id === 'action-refresh-github' ? (
+                      <RefreshCw size={15} />
+                    ) : item.id === 'action-reset-demo' ? (
+                      <RotateCcw size={15} />
+                    ) : item.kind === 'link' ? (
+                      <ExternalLinkIconGlyph icon={item.linkIcon} />
+                    ) : item.kind === 'loop' ? (
+                      <Bot size={15} />
+                    ) : item.kind === 'task' ? (
+                      <FileCode2 size={15} />
+                    ) : (
+                      <Compass size={15} />
+                    );
+
+                  if (item.kind === 'link' && item.href) {
+                    return (
+                      <a
+                        key={item.id}
+                        href={item.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        role="option"
+                        aria-selected={isActive}
+                        className={`command-item-btn command-item-link${isActive ? ' is-active' : ''}`}
+                        onMouseEnter={() => setActiveIndex(idx)}
+                        onClick={onClose}
+                      >
+                        <span className="command-item-icon" aria-hidden="true">
+                          {itemIcon}
+                        </span>
+                        <span className="command-item-text">
+                          <span className="command-item-label">
+                            {item.label}
+                          </span>
+                          <span className="command-item-sub">
+                            {item.subtitle}
+                          </span>
+                        </span>
+                        <kbd className="command-item-kbd mono-value">
+                          {item.shortcut ?? '↗'}
+                        </kbd>
+                      </a>
+                    );
+                  }
+
                   return (
                     <button
                       key={item.id}
@@ -276,17 +387,7 @@ export function CommandPalette({
                       onClick={item.onExecute}
                     >
                       <span className="command-item-icon" aria-hidden="true">
-                        {item.id === 'action-create-task' ? (
-                          <Plus size={15} />
-                        ) : item.id === 'action-reset-demo' ? (
-                          <RotateCcw size={15} />
-                        ) : item.kind === 'loop' ? (
-                          <Bot size={15} />
-                        ) : item.kind === 'task' ? (
-                          <FileCode2 size={15} />
-                        ) : (
-                          <Compass size={15} />
-                        )}
+                        {itemIcon}
                       </span>
                       <span className="command-item-text">
                         <span className="command-item-label">{item.label}</span>

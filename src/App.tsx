@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  ExternalLink,
+  GitCommitHorizontal,
+  Loader2,
+  RefreshCw,
+} from 'lucide-react';
 import { ActiveSprintCard } from './components/ActiveSprintCard';
 import { CommandPalette } from './components/CommandPalette';
 import { CreateTaskModal } from './components/CreateTaskModal';
@@ -9,6 +15,8 @@ import { SecurityGatewayCard } from './components/SecurityGatewayCard';
 import { TaskDetailDrawer } from './components/TaskDetailDrawer';
 import { TopNavbar, type NavSectionId } from './components/TopNavbar';
 import { KANBAN_STAGES, SEED_LOOPS, SEED_TASKS } from './data/seedData';
+import { useGitHubLiveData } from './hooks/useGitHubLiveData';
+import { formatRelativeTime } from './services/github';
 import type { KanbanStage, KanbanTask, TaskFilters } from './types/stitch';
 import {
   computeOverviewMetrics,
@@ -17,6 +25,7 @@ import {
 } from './utils/metrics';
 import {
   clearTasksStorage,
+  isSafeHttpUrl,
   loadTasksFromStorage,
   saveTasksToStorage,
 } from './utils/storage';
@@ -41,6 +50,24 @@ export function App() {
   const [activeSection, setActiveSection] =
     useState<NavSectionId>('showcase-top');
   const [announcement, setAnnouncement] = useState('');
+  const {
+    source: githubSource,
+    loading: githubLoading,
+    data: githubSnapshot,
+    fallbackReason: githubFallbackReason,
+    errorMessage: githubErrorMessage,
+    refresh: refreshGitHub,
+  } = useGitHubLiveData();
+
+  const handleManualRefreshGitHub = useCallback(async () => {
+    setAnnouncement('正在强制刷新 GitHub 仓库实时数据...');
+    const nextSource = await refreshGitHub(true);
+    setAnnouncement(
+      nextSource === 'live'
+        ? '已成功同步 GitHub 仓库实时 PR、CI 与最新提交'
+        : 'GitHub API 暂不可用，已优雅回退至本地演示模式',
+    );
+  }, [refreshGitHub]);
 
   useEffect(() => {
     saveTasksToStorage(tasks);
@@ -260,14 +287,115 @@ export function App() {
         {/* Repo Context Hero Bar */}
         <section id="showcase-top" className="showcase-hero-bar">
           <div>
-            <div className="repo-context-pill">
-              <span className="mono-value text-cyan">Clara-rgb-bit/sloop</span>
-              <span className="pill-divider" aria-hidden="true">
-                ·
-              </span>
-              <span className="mono-value text-muted">7-Loop Bento v3</span>
+            <div className="hero-meta-row">
+              <div className="repo-context-pill">
+                <span className="mono-value text-cyan">
+                  {githubSnapshot.repo.fullName}
+                </span>
+                <span className="pill-divider" aria-hidden="true">
+                  ·
+                </span>
+                <span className="mono-value text-muted">
+                  {githubSnapshot.repo.defaultBranch} · 7-Loop Bento v3
+                </span>
+              </div>
+
+              <div className="sync-status-cluster">
+                <span
+                  data-testid="github-data-source-badge"
+                  className={`sync-status-badge ${
+                    githubLoading
+                      ? 'is-loading'
+                      : githubSource === 'live'
+                        ? 'is-live'
+                        : 'is-demo'
+                  }`}
+                  title={
+                    githubLoading
+                      ? '正在从 GitHub REST API 拉取最新公开数据'
+                      : githubSource === 'live'
+                        ? '已直连 GitHub 公开 API 并启用客户端 TTL 缓存'
+                        : githubErrorMessage ??
+                          '未获取到实时接口数据，已自动回退至本地演示模式'
+                  }
+                >
+                  {githubLoading ? (
+                    <Loader2
+                      size={11}
+                      className="spin-icon"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <span className="sync-status-dot" aria-hidden="true" />
+                  )}
+                  <span>
+                    {githubLoading
+                      ? 'GitHub 同步中...'
+                      : githubSource === 'live'
+                        ? 'GitHub 实时同步'
+                        : githubFallbackReason === 'rate_limited'
+                          ? '本地演示模式 · 已限流'
+                          : '本地演示模式'}
+                  </span>
+                </span>
+
+                <button
+                  type="button"
+                  data-testid="github-refresh-btn"
+                  className="sync-refresh-btn"
+                  onClick={() => void handleManualRefreshGitHub()}
+                  disabled={githubLoading}
+                  aria-label="刷新 GitHub 实时数据"
+                  title="强制绕过缓存重新拉取 GitHub 公开数据"
+                >
+                  <RefreshCw
+                    size={12}
+                    className={githubLoading ? 'spin-icon' : undefined}
+                    aria-hidden="true"
+                  />
+                  <span>刷新</span>
+                </button>
+              </div>
             </div>
+
             <h1 className="showcase-headline">多智能体研发编排矩阵</h1>
+
+            {githubSnapshot.latestCommit && (
+              <div
+                className="latest-commit-strip"
+                data-testid="github-latest-commit"
+              >
+                <GitCommitHorizontal
+                  size={13}
+                  className="text-violet"
+                  aria-hidden="true"
+                />
+                <span className="mono-value text-cyan">
+                  {githubSnapshot.latestCommit.shortSha}
+                </span>
+                <span
+                  className="latest-commit-msg"
+                  title={githubSnapshot.latestCommit.message}
+                >
+                  {githubSnapshot.latestCommit.message}
+                </span>
+                <span className="latest-commit-meta">
+                  {githubSnapshot.latestCommit.author} ·{' '}
+                  {formatRelativeTime(githubSnapshot.latestCommit.date)}
+                </span>
+                {isSafeHttpUrl(githubSnapshot.latestCommit.url) && (
+                  <a
+                    href={githubSnapshot.latestCommit.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="latest-commit-link"
+                    aria-label={`查看最新提交 ${githubSnapshot.latestCommit.shortSha}`}
+                  >
+                    <ExternalLink size={11} aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+            )}
           </div>
 
           <p className="showcase-subtitle">
@@ -299,6 +427,9 @@ export function App() {
             prTasks={prTasks}
             activePrTask={activePrTask}
             loopMap={loopMap}
+            githubPulls={githubSnapshot.pulls}
+            githubSource={githubSource}
+            githubLoading={githubLoading}
             highlighted={activeSection === 'pr-stream'}
             onSelectPrTask={(taskId) => setActivePrTaskId(taskId)}
             onMergePr={handleMergePr}
@@ -337,6 +468,9 @@ export function App() {
           <SecurityGatewayCard
             specializedLoops={specializedLoops}
             selectedLoopId={filters.loopId}
+            workflowRuns={githubSnapshot.workflowRuns}
+            githubSource={githubSource}
+            githubLoading={githubLoading}
             highlighted={activeSection === 'gateway-radar'}
             onSelectLoop={handleSelectLoop}
           />
@@ -369,6 +503,7 @@ export function App() {
         onNavigateSection={handleNavigateSection}
         onOpenCreateModal={() => setIsCreateModalOpen(true)}
         onResetDemoData={handleResetDemoData}
+        onRefreshGitHub={() => void handleManualRefreshGitHub()}
       />
 
       <TaskDetailDrawer

@@ -1,4 +1,12 @@
-import { Network, Search } from 'lucide-react';
+import {
+  Activity,
+  Github,
+  Globe,
+  Network,
+  Palette,
+  Search,
+} from 'lucide-react';
+import { QUICK_LINKS, type QuickLinkIcon } from '../data/quickLinks';
 
 export type NavSectionId =
   | 'showcase-top'
@@ -21,6 +29,19 @@ const NAV_ITEMS: { id: NavSectionId; label: string }[] = [
   { id: 'active-sprint', label: '冲刺任务' },
   { id: 'gateway-radar', label: '门禁与效能' },
 ];
+
+function QuickLinkIconGlyph({ icon }: { icon: QuickLinkIcon }) {
+  switch (icon) {
+    case 'github':
+      return <Github size={14} aria-hidden="true" />;
+    case 'actions':
+      return <Activity size={14} aria-hidden="true" />;
+    case 'design':
+      return <Palette size={14} aria-hidden="true" />;
+    case 'live':
+      return <Globe size={14} aria-hidden="true" />;
+  }
+}
 
 export function TopNavbar({
   activeSection,
@@ -78,6 +99,29 @@ export function TopNavbar({
         </div>
 
         <div className="navbar-right">
+          <div
+            className="navbar-quick-links"
+            role="group"
+            aria-label="常用入口链接"
+          >
+            {QUICK_LINKS.map((link) => (
+              <a
+                key={link.id}
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="quick-link-icon-btn"
+                aria-label={link.label}
+                title={`${link.label} — ${link.description}`}
+              >
+                <QuickLinkIconGlyph icon={link.icon} />
+                <span className="quick-link-short-label">
+                  {link.shortLabel}
+                </span>
+              </a>
+            ))}
+          </div>
+
           <div className="online-status-pill" aria-label="系统实时在线率 98.4%">
             <span className="pulse-dot-wrapper" aria-hidden="true">
               <span className="pulse-dot-ping" />
