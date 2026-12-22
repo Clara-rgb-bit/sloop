@@ -6,13 +6,9 @@ export interface BuiltOfficeScene {
   root: THREE.Group;
   serverLeds: THREE.InstancedMesh;
   serverLedColors: THREE.Color[];
-  handoffArcMesh: THREE.Mesh;
-  claraTetherMesh: THREE.Mesh;
   entranceGlowMat: THREE.MeshStandardMaterial;
   holoRingMesh: THREE.Mesh;
   updateAmbient: (elapsedSec: number, isEntranceActive: boolean, isHoloActive: boolean) => void;
-  updateHandoffArc: (from: THREE.Vector3 | null, to: THREE.Vector3 | null, colorHex?: number) => void;
-  updateClaraTether: (from: THREE.Vector3 | null, to: THREE.Vector3 | null) => void;
   dispose: () => void;
 }
 
@@ -1042,39 +1038,12 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   secDeskLed.position.set(9.05, 0.84, 3.48);
   root.add(secDeskLed);
 
-  // =========================================================================
-  // DYNAMIC 3D HANDOFF ARC & CLARA COORDINATION TETHER
-  // =========================================================================
-  const arcMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x22d3ee,
-      transparent: true,
-      opacity: 0.78,
-    }),
-  );
-  const handoffArcMesh = new THREE.Mesh(trackGeo(new THREE.BufferGeometry()), arcMat);
-  handoffArcMesh.visible = false;
-  root.add(handoffArcMesh);
-
-  const tetherMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.65,
-    }),
-  );
-  const claraTetherMesh = new THREE.Mesh(trackGeo(new THREE.BufferGeometry()), tetherMat);
-  claraTetherMesh.visible = false;
-  root.add(claraTetherMesh);
-
   const tempColor = new THREE.Color();
 
   return {
     root,
     serverLeds,
     serverLedColors,
-    handoffArcMesh,
-    claraTetherMesh,
     entranceGlowMat,
     holoRingMesh,
     updateAmbient(elapsedSec: number, isEntranceActive: boolean, isHoloActive: boolean) {
@@ -1096,42 +1065,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
         holoRingMesh.scale.set(s, s, 1);
       }
     },
-    updateHandoffArc(from, to, colorHex = 0x22d3ee) {
-      if (!from || !to) {
-        handoffArcMesh.visible = false;
-        return;
-      }
-      const mid = new THREE.Vector3(
-        (from.x + to.x) / 2,
-        Math.max(from.y, to.y) + 1.45,
-        (from.z + to.z) / 2,
-      );
-      const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
-      const nextGeo = new THREE.TubeGeometry(curve, 24, 0.028, 6, false);
-      handoffArcMesh.geometry.dispose();
-      handoffArcMesh.geometry = nextGeo;
-      (handoffArcMesh.material as THREE.MeshBasicMaterial).color.setHex(colorHex);
-      handoffArcMesh.visible = true;
-    },
-    updateClaraTether(from, to) {
-      if (!from || !to) {
-        claraTetherMesh.visible = false;
-        return;
-      }
-      const mid = new THREE.Vector3(
-        (from.x + to.x) / 2,
-        Math.max(from.y, to.y) + 0.85,
-        (from.z + to.z) / 2,
-      );
-      const curve = new THREE.QuadraticBezierCurve3(from, mid, to);
-      const nextGeo = new THREE.TubeGeometry(curve, 20, 0.022, 6, false);
-      claraTetherMesh.geometry.dispose();
-      claraTetherMesh.geometry = nextGeo;
-      claraTetherMesh.visible = true;
-    },
     dispose() {
-      handoffArcMesh.geometry.dispose();
-      claraTetherMesh.geometry.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       ownedTextures.forEach((t) => t.dispose());

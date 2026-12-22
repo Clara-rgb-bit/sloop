@@ -54,6 +54,14 @@ import {
   resolveLifecyclePhase,
   type LifecyclePhaseId,
 } from '../three/lifecycleChoreography';
+import {
+  evaluateHandoffExchange,
+  EXCHANGE_TOTAL_DURATION_MS,
+  RECEIVER_BEAT_DELAY_MS,
+  resolveHandoffDialogueExchange,
+  SENDER_BUBBLE_DURATION_MS,
+  type ActiveSpeechBubble,
+} from '../three/handoffDialogue';
 import { isWebGLAvailable } from '../three/webglSupport';
 import { HumanCharacter3D, type HumanPosture } from './HumanCharacter3D';
 import {
@@ -720,22 +728,58 @@ export function VirtualOfficeStage({
   const claraPatrolStatus = claraMotion.patrolStatus;
   const webglReady = useMemo(() => isWebGLAvailable(), []);
 
-  const handoff3D = useMemo(() => {
-    switch (workflow.stage) {
-      case 'intake_translate':
-        return { from: CLARA_LOOP_ID, to: 'yEfP99g5IZw', color: 0x22d3ee };
-      case 'pm_analysis':
-        return { from: 'yEfP99g5IZw', to: 'bJ12_be9kYk', color: 0x8b5cf6 };
-      case 'pr_review':
-        return { from: 'bJ12_be9kYk', to: 'KLtMgzvhtP8', color: 0x22d3ee };
-      case 'qa_ci':
-        return { from: 'temp-test-engineer', to: 'KLtMgzvhtP8', color: 0x34d399 };
-      case 'deploy_release':
-        return { from: 'temp-ops-engineer', to: CLARA_LOOP_ID, color: 0x34d399 };
-      default:
-        return { from: null, to: null, color: 0x22d3ee };
+  // Crisp sequential two-beat Q&A speech bubble exchange (Sender -> Receiver "收到" -> Auto-dismiss)
+  const handoffExchange = useMemo(
+    () =>
+      resolveHandoffDialogueExchange({
+        stage: workflow.stage,
+        isBreakMode,
+        summonedDepartmentId,
+        isIssueAlert,
+      }),
+    [workflow.stage, isBreakMode, summonedDepartmentId, isIssueAlert],
+  );
+
+  const [activeBeatBubbles, setActiveBeatBubbles] = useState<
+    Record<string, ActiveSpeechBubble>
+  >({});
+
+  useEffect(() => {
+    if (!handoffExchange) {
+      setActiveBeatBubbles({});
+      return;
     }
-  }, [workflow.stage]);
+
+    // Beat 1 (0ms): Sender speaks concise Chinese handoff/dispatch line
+    setActiveBeatBubbles(evaluateHandoffExchange(handoffExchange, 0).activeBubbles);
+
+    // Beat 2 (RECEIVER_BEAT_DELAY_MS): Receiver pops up concise acknowledgment ("收到...")
+    const receiverTimer = window.setTimeout(() => {
+      setActiveBeatBubbles(
+        evaluateHandoffExchange(handoffExchange, RECEIVER_BEAT_DELAY_MS).activeBubbles,
+      );
+    }, RECEIVER_BEAT_DELAY_MS);
+
+    // Sender finishes slightly after receiver responds
+    const senderDismissTimer = window.setTimeout(() => {
+      setActiveBeatBubbles(
+        evaluateHandoffExchange(handoffExchange, SENDER_BUBBLE_DURATION_MS).activeBubbles,
+      );
+    }, SENDER_BUBBLE_DURATION_MS);
+
+    // Final auto-dismiss: both bubbles cleared cleanly (no lingering/stuck bubbles)
+    const completeTimer = window.setTimeout(() => {
+      setActiveBeatBubbles(
+        evaluateHandoffExchange(handoffExchange, EXCHANGE_TOTAL_DURATION_MS).activeBubbles,
+      );
+    }, EXCHANGE_TOTAL_DURATION_MS);
+
+    return () => {
+      window.clearTimeout(receiverTimer);
+      window.clearTimeout(senderDismissTimer);
+      window.clearTimeout(completeTimer);
+    };
+  }, [handoffExchange]);
 
   // Build 3D character descriptors for Three.js WebGL scene
   const characters3D = useMemo<Office3DCharacterInput[]>(() => {
@@ -751,9 +795,8 @@ export function VirtualOfficeStage({
         PERMANENT_STATIONS_3D[loopId]?.[workflow.stage] ??
         PERMANENT_STATIONS_3D[CLARA_LOOP_ID].intake_translate;
       let bubble = isClara ? claraMotion.bubble : character.stageBubbles[workflow.stage];
-      let isSpeaking =
-        (isClara && claraMotion.mode === 'responding') ||
-        (isActiveHandoff && handoff3D.from === loop.id);
+      let isSpeaking = false;
+      let speechBeatRole: ActiveSpeechBubble['role'] | undefined;
       let hasCoffeeCup = false;
       const isSeatedStation =
         station.pose === 'sit_type' || station.pose === 'sip_coffee';
@@ -775,7 +818,6 @@ export function VirtualOfficeStage({
         if (workflow.stage === 'intake_translate' && !summonedDepartmentId && !isIssueAlert) {
           // Face-to-face whiteboard intake handoff with PM
           station = PERMANENT_STATIONS_3D[CLARA_LOOP_ID].intake_translate;
-          isSpeaking = true;
         } else if (claraMotion.targetLoopId && CLARA_PATROL_3D[claraMotion.targetLoopId]) {
           station = CLARA_PATROL_3D[claraMotion.targetLoopId];
         }
@@ -783,6 +825,14 @@ export function VirtualOfficeStage({
         const strolls = AMBIENT_STROLL_3D[loopId];
         const offset = character.roleKey === 'qa-lead' ? 1 : 0;
         station = strolls[(strollTick + offset) % strolls.length];
+      }
+
+      // Apply transient sequential Q&A handoff bubble when active for this character
+      const beatBubble = !isBreakMode ? activeBeatBubbles[loop.id] : undefined;
+      if (beatBubble) {
+        bubble = beatBubble.text;
+        isSpeaking = true;
+        speechBeatRole = beatBubble.role;
       }
 
       list.push({
@@ -795,6 +845,7 @@ export function VirtualOfficeStage({
         bubble,
         isSelected: selectedLoopId === loop.id,
         isSpeaking,
+        speechBeatRole,
         hasCoffeeCup,
         isSeatedStation: !isBreakMode && isSeatedStation,
         isClara,
@@ -816,7 +867,8 @@ export function VirtualOfficeStage({
       let bubble: string | undefined = isActiveTemp
         ? (collab.stageBubbles[workflow.stage] ?? collab.statusBubble)
         : undefined;
-      let isSpeaking = isActiveTemp && isActiveHandoff && handoff3D.from === collab.id;
+      let isSpeaking = false;
+      let speechBeatRole: ActiveSpeechBubble['role'] | undefined;
       let hasCoffeeCup = false;
       const isSeatedStation =
         cfg.ambient.pose === 'sit_type' || station.pose === 'sit_type';
@@ -835,6 +887,13 @@ export function VirtualOfficeStage({
         isSpeaking = collab.id === 'temp-ops-engineer';
       }
 
+      const beatBubble = !isBreakMode ? activeBeatBubbles[collab.id] : undefined;
+      if (beatBubble) {
+        bubble = beatBubble.text;
+        isSpeaking = true;
+        speechBeatRole = beatBubble.role;
+      }
+
       list.push({
         id: collab.id,
         kind: isActiveTemp ? 'temp' : 'ambient',
@@ -845,6 +904,7 @@ export function VirtualOfficeStage({
         bubble,
         isSelected: isActiveTemp && selectedCollaboratorId === collab.id,
         isSpeaking,
+        speechBeatRole,
         hasCoffeeCup,
         isSeatedStation: !isBreakMode && isSeatedStation,
         dispatchedByLoopId: collab.dispatchedByLoopId,
@@ -858,15 +918,13 @@ export function VirtualOfficeStage({
     stageDef.activeTempIds,
     claraMotion.targetLoopId,
     claraMotion.bubble,
-    claraMotion.mode,
     summonedDepartmentId,
     isIssueAlert,
     isAmbientIdlePatrol,
-    isActiveHandoff,
     isBreakMode,
     isReleaseBeat,
     breakTick,
-    handoff3D.from,
+    activeBeatBubbles,
     strollTick,
     selectedLoopId,
     claraSyncPulse,
@@ -1048,14 +1106,6 @@ export function VirtualOfficeStage({
               isHoloActive={isHoloActive && !isBreakMode}
               isBreakMode={isBreakMode}
               lifecyclePhase={lifecyclePhase}
-              handoffFromId={isBreakMode ? null : handoff3D.from}
-              handoffToId={isBreakMode ? null : handoff3D.to}
-              handoffColorHex={handoff3D.color}
-              claraTetherTargetId={
-                !isBreakMode && claraMotion.showTether
-                  ? claraMotion.targetLoopId
-                  : null
-              }
               focusedCharacterId={focusedCharacterId}
               hasRightDrawerOpen={Boolean(focusedDetail)}
               reducedMotion={prefersReducedMotion}
