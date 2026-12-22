@@ -9,6 +9,8 @@ export interface ScreenTelemetryInput {
   ciLabel: string;
   ciTone: 'emerald' | 'cyan' | 'amber' | 'red';
   tick: number;
+  isBreakMode?: boolean;
+  reducedMotion?: boolean;
 }
 
 export interface OfficeScreenTextures {
@@ -82,9 +84,15 @@ function drawProductWall(
   ctx.font = 'bold 20px ui-monospace, SFMono-Regular, monospace';
   ctx.fillText('SLOOP · PRODUCT & LOOP COMMAND TELEMETRY', 24, 34);
 
-  ctx.fillStyle = '#f5c16c';
+  ctx.fillStyle = input.isBreakMode ? '#34d399' : '#f5c16c';
   ctx.font = 'bold 18px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText(`${input.requirementId} · ${input.stageLabel}`, w - 340, 34);
+  ctx.fillText(
+    input.isBreakMode
+      ? 'ALL GREEN · BREAK & LOUNGE'
+      : `${input.requirementId} · ${input.stageLabel}`,
+    w - 340,
+    34,
+  );
 
   // Panel 1 (Top-Left): Area Trend Chart
   drawRoundedRect(ctx, 24, 74, 460, 198, 12);
@@ -533,6 +541,12 @@ export function createOfficeScreenTextures(
   const meetingTv = makeTex(tv.canvas);
   const whiteboard = makeTex(wb.canvas);
 
+  const makeSignature = (inp: ScreenTelemetryInput) =>
+    `${inp.stage}|${inp.stageLabel}|${inp.requirementId}|${inp.prNumber}|${inp.ciLabel}|${inp.ciTone}|${inp.isBreakMode ? '1' : '0'}`;
+
+  let lastDataSig = makeSignature(initial);
+  let lastWaveTick = initial.tick;
+
   return {
     productWall,
     perfWall,
@@ -542,18 +556,33 @@ export function createOfficeScreenTextures(
     meetingTv,
     whiteboard,
     updateDynamic(input: ScreenTelemetryInput) {
-      if (pw.ctx) {
-        drawProductWall(pw.ctx, 1024, 512, input);
-        productWall.needsUpdate = true;
+      const nextSig = makeSignature(input);
+      const dataChanged = nextSig !== lastDataSig;
+      const tickChanged = !input.reducedMotion && input.tick !== lastWaveTick;
+
+      if (!dataChanged && !tickChanged) {
+        return;
       }
-      if (perf.ctx) {
-        drawPerfWall(perf.ctx, 1024, 512, input);
-        perfWall.needsUpdate = true;
+
+      if (dataChanged || tickChanged) {
+        if (pw.ctx) {
+          drawProductWall(pw.ctx, 1024, 512, input);
+          productWall.needsUpdate = true;
+        }
+        if (perf.ctx) {
+          drawPerfWall(perf.ctx, 1024, 512, input);
+          perfWall.needsUpdate = true;
+        }
+        lastWaveTick = input.tick;
       }
-      if (tv.ctx) {
+
+      // Meeting TV only redraws when underlying workflow/mode data actually changes
+      if (dataChanged && tv.ctx) {
         drawMeetingTv(tv.ctx, 512, 256, input);
         meetingTv.needsUpdate = true;
       }
+
+      lastDataSig = nextSig;
     },
     dispose() {
       productWall.dispose();

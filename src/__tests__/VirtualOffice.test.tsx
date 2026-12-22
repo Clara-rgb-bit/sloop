@@ -618,4 +618,37 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       within(stage).getByTestId('ambient-resident-ops'),
     ).toBeInTheDocument();
   });
+
+  it('supports one-click 办公模式 / 摸鱼休息 toggle, auto-enters break mode on deploy_release, and seamlessly returns to work on stage change', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const stage = screen.getByTestId('virtual-office-stage');
+    const workBtn = screen.getByTestId('office-mode-toggle-work');
+    const breakBtn = screen.getByTestId('office-mode-toggle-break');
+
+    // Default stage (pr_review) starts in work mode
+    expect(stage).toHaveAttribute('data-office-mode', 'work');
+    expect(workBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(breakBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // One-click switch to 摸鱼休息 (Break/Social Mode)
+    await user.click(breakBtn);
+    expect(stage).toHaveAttribute('data-office-mode', 'break');
+    expect(breakBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(workBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // Selecting an active workflow stage seamlessly returns to work mode
+    await user.click(screen.getByTestId('workflow-stage-dev_dispatch'));
+    expect(stage).toHaveAttribute('data-office-mode', 'work');
+    expect(workBtn).toHaveAttribute('aria-pressed', 'true');
+
+    // Reaching completed deploy_release stage automatically enters break mode
+    await user.click(screen.getByTestId('workflow-stage-deploy_release'));
+    expect(stage).toHaveAttribute('data-office-mode', 'break');
+
+    // Manual override back to 办公模式 works even in deploy_release
+    await user.click(workBtn);
+    expect(stage).toHaveAttribute('data-office-mode', 'work');
+  });
 });
