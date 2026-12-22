@@ -1,20 +1,26 @@
 import * as THREE from 'three';
-import { describe, expect, it, vi } from 'vitest';
-import { MToonMaterial, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm';
+import { describe, expect, it } from 'vitest';
+import { MToonMaterial } from '@pixiv/three-vrm';
 import {
   fitGlbToAABB,
+  normalizeCharacterPbrMaterials,
   normalizeGlbMaterials,
   normalizeVrmMaterials,
   resolvePublicAssetUrl,
 } from '../three/glbAssetLoader';
 import {
-  FLAGSHIP_VRM_CONFIGS,
+  applyRelaxedFingerCurl,
+  FLAGSHIP_CHARACTER_CONFIGS,
   GlbSkinnedRigAdapter,
-  loadFlagshipVrmRigAdapter,
+  loadFlagshipCharacterRigAdapter,
   ProceduralRigAdapter,
-  retargetUalClipToVrm,
+  REF_WALK_SPEED_FEMALE,
+  REF_WALK_SPEED_MALE,
+  retargetUalClipToMixamo,
   selectOfficeAnimClip,
-  UAL_TO_VRM_BONE_MAP,
+  UAL_TO_MIXAMO_BONE_MAP,
+  WALK_TIMESCALE_MAX,
+  WALK_TIMESCALE_MIN,
 } from '../three/rigAdapter';
 import {
   CORRIDOR_NODES,
@@ -23,67 +29,134 @@ import {
   type CharacterPoseType,
 } from '../three/officeLayout';
 
-function createMockVrm(): {
-  vrm: VRM;
-  updateSpy: ReturnType<typeof vi.fn>;
-  setExprSpy: ReturnType<typeof vi.fn>;
+/**
+ * Builds a realistic Mixamo-rigged character hierarchy with A-pose (~45° downward) arms,
+ * scaled armature parent (like FBX-converted GLBs), finger bones, and a body mesh.
+ */
+function createMockMixamoCharacter(): {
+  scene: THREE.Group;
+  hips: THREE.Bone;
   headBone: THREE.Bone;
+  leftArm: THREE.Bone;
+  leftForeArm: THREE.Bone;
+  rightArm: THREE.Bone;
+  rightForeArm: THREE.Bone;
+  indexFinger1: THREE.Bone;
+  thumb1: THREE.Bone;
 } {
   const scene = new THREE.Group();
-  const rootBone = new THREE.Bone();
-  rootBone.name = 'Normalized_hips';
-  rootBone.position.set(0, 0.9, 0);
+  const armature = new THREE.Group();
+  armature.name = 'Armature';
+  // Realistic parent world scale (similar to normalized FBX -> GLB export)
+  armature.scale.setScalar(1.42);
+  scene.add(armature);
 
-  const spineBone = new THREE.Bone();
-  spineBone.name = 'Normalized_spine';
-  spineBone.position.set(0, 0.2, 0);
-  rootBone.add(spineBone);
+  const hips = new THREE.Bone();
+  hips.name = 'mixamorigHips';
+  hips.position.set(0, 0.675, 0);
+  armature.add(hips);
+
+  const spine = new THREE.Bone();
+  spine.name = 'mixamorigSpine';
+  spine.position.set(0, 0.08, 0);
+  hips.add(spine);
+
+  const spine1 = new THREE.Bone();
+  spine1.name = 'mixamorigSpine1';
+  spine1.position.set(0, 0.1, 0);
+  spine.add(spine1);
+
+  const spine2 = new THREE.Bone();
+  spine2.name = 'mixamorigSpine2';
+  spine2.position.set(0, 0.1, 0);
+  spine1.add(spine2);
+
+  const neck = new THREE.Bone();
+  neck.name = 'mixamorigNeck';
+  neck.position.set(0, 0.1, 0);
+  spine2.add(neck);
 
   const headBone = new THREE.Bone();
-  headBone.name = 'Normalized_head';
-  headBone.position.set(0, 0.45, 0);
-  spineBone.add(headBone);
+  headBone.name = 'mixamorigHead';
+  headBone.position.set(0, 0.08, 0);
+  neck.add(headBone);
 
-  const leftUpperArm = new THREE.Bone();
-  leftUpperArm.name = 'Normalized_leftUpperArm';
-  spineBone.add(leftUpperArm);
+  // Left arm in ~45° downward A-pose
+  const leftShoulder = new THREE.Bone();
+  leftShoulder.name = 'mixamorigLeftShoulder';
+  leftShoulder.position.set(0.05, 0.08, 0);
+  spine2.add(leftShoulder);
 
-  scene.add(rootBone);
+  const leftArm = new THREE.Bone();
+  leftArm.name = 'mixamorigLeftArm';
+  leftArm.position.set(0.08, 0, 0);
+  leftShoulder.add(leftArm);
 
-  // Add a simple body mesh so Box3 height normalization works realistically
+  const leftForeArm = new THREE.Bone();
+  leftForeArm.name = 'mixamorigLeftForeArm';
+  leftForeArm.position.set(0.12, -0.16, 0.02);
+  leftArm.add(leftForeArm);
+
+  const leftHand = new THREE.Bone();
+  leftHand.name = 'mixamorigLeftHand';
+  leftHand.position.set(0.11, -0.12, 0.04);
+  leftForeArm.add(leftHand);
+
+  const indexFinger1 = new THREE.Bone();
+  indexFinger1.name = 'mixamorigLeftHandIndex1';
+  indexFinger1.position.set(0.03, -0.02, 0.01);
+  leftHand.add(indexFinger1);
+
+  const thumb1 = new THREE.Bone();
+  thumb1.name = 'mixamorigLeftHandThumb1';
+  thumb1.position.set(0.01, -0.02, 0.02);
+  leftHand.add(thumb1);
+
+  // Right arm in ~45° downward A-pose
+  const rightShoulder = new THREE.Bone();
+  rightShoulder.name = 'mixamorigRightShoulder';
+  rightShoulder.position.set(-0.05, 0.08, 0);
+  spine2.add(rightShoulder);
+
+  const rightArm = new THREE.Bone();
+  rightArm.name = 'mixamorigRightArm';
+  rightArm.position.set(-0.08, 0, 0);
+  rightShoulder.add(rightArm);
+
+  const rightForeArm = new THREE.Bone();
+  rightForeArm.name = 'mixamorigRightForeArm';
+  rightForeArm.position.set(-0.12, -0.16, 0.02);
+  rightArm.add(rightForeArm);
+
+  const rightHand = new THREE.Bone();
+  rightHand.name = 'mixamorigRightHand';
+  rightHand.position.set(-0.11, -0.12, 0.04);
+  rightForeArm.add(rightHand);
+
+  // Body mesh so Box3 height normalization works realistically
   const bodyMesh = new THREE.Mesh(
-    new THREE.BoxGeometry(0.42, 1.62, 0.24),
-    new THREE.MeshStandardMaterial({ color: 0xf4eee3 }),
+    new THREE.BoxGeometry(0.42, 1.68, 0.24),
+    new THREE.MeshStandardMaterial({ color: 0xffffff }),
   );
-  bodyMesh.position.set(0, 0.81, 0);
+  bodyMesh.position.set(0, 0.84, 0);
   scene.add(bodyMesh);
 
-  const boneMap: Partial<Record<VRMHumanBoneName, THREE.Object3D>> = {
-    hips: rootBone,
-    spine: spineBone,
-    head: headBone,
-    leftUpperArm,
-  };
-
-  const updateSpy = vi.fn();
-  const setExprSpy = vi.fn();
-
-  const vrm = {
+  return {
     scene,
-    meta: { metaVersion: '0' },
-    humanoid: {
-      getNormalizedBoneNode: (name: VRMHumanBoneName) => boneMap[name] ?? null,
-      getRawBoneNode: (name: VRMHumanBoneName) => boneMap[name] ?? null,
-    },
-    expressionManager: {
-      setValue: setExprSpy,
-    },
-    update: updateSpy,
-  } as unknown as VRM;
-
-  return { vrm, updateSpy, setExprSpy, headBone };
+    hips,
+    headBone,
+    leftArm,
+    leftForeArm,
+    rightArm,
+    rightForeArm,
+    indexFinger1,
+    thumb1,
+  };
 }
 
+/**
+ * Builds a mock Quaternius UAL T-pose source skeleton and 8 core animation clips.
+ */
 function createMockAnimLibrary() {
   const scene = new THREE.Group();
   const hips = new THREE.Object3D();
@@ -96,14 +169,40 @@ function createMockAnimLibrary() {
   spine.position.set(0, 0.14, 0);
   hips.add(spine);
 
-  const arm = new THREE.Object3D();
-  arm.name = 'DEF-upper_arm.L';
-  arm.position.set(0.18, 0.35, 0);
-  spine.add(arm);
+  // UAL T-pose horizontal arms (+X for Left, -X for Right)
+  const lUpper = new THREE.Object3D();
+  lUpper.name = 'DEF-upper_arm.L';
+  lUpper.position.set(0.18, 0.35, 0);
+  spine.add(lUpper);
+
+  const lFore = new THREE.Object3D();
+  lFore.name = 'DEF-forearm.L';
+  lFore.position.set(0.28, 0, 0);
+  lUpper.add(lFore);
+
+  const lHand = new THREE.Object3D();
+  lHand.name = 'DEF-hand.L';
+  lHand.position.set(0.24, 0, 0);
+  lFore.add(lHand);
+
+  const rUpper = new THREE.Object3D();
+  rUpper.name = 'DEF-upper_arm.R';
+  rUpper.position.set(-0.18, 0.35, 0);
+  spine.add(rUpper);
+
+  const rFore = new THREE.Object3D();
+  rFore.name = 'DEF-forearm.R';
+  rFore.position.set(-0.28, 0, 0);
+  rUpper.add(rFore);
+
+  const rHand = new THREE.Object3D();
+  rHand.name = 'DEF-hand.R';
+  rHand.position.set(-0.24, 0, 0);
+  rFore.add(rHand);
 
   const times = new Float32Array([0, 0.5, 1.0]);
   const identQuat = new Float32Array([0, 0, 0, 1, 0, 0.1, 0, 0.995, 0, 0, 0, 1]);
-  const hipsPos = new Float32Array([0.5, 0.92, 0.4, 0.5, 0.96, 0.4, 0.5, 0.92, 0.4]);
+  const hipsPos = new Float32Array([0.5, 0.92, 0.4, 0.5, 0.98, 0.4, 0.5, 0.92, 0.4]);
   const armPos = new Float32Array([0.18, 0.35, 0, 0.22, 0.4, 0, 0.18, 0.35, 0]);
 
   const makeClip = (name: string) =>
@@ -112,6 +211,9 @@ function createMockAnimLibrary() {
       new THREE.VectorKeyframeTrack('DEF-hips.position', times, hipsPos),
       new THREE.QuaternionKeyframeTrack('DEF-spine.001.quaternion', times, identQuat),
       new THREE.QuaternionKeyframeTrack('DEF-upper_arm.L.quaternion', times, identQuat),
+      new THREE.QuaternionKeyframeTrack('DEF-forearm.L.quaternion', times, identQuat),
+      new THREE.QuaternionKeyframeTrack('DEF-upper_arm.R.quaternion', times, identQuat),
+      new THREE.QuaternionKeyframeTrack('DEF-forearm.R.quaternion', times, identQuat),
       // Non-root translation track — must be stripped by rotation-only retargeting!
       new THREE.VectorKeyframeTrack('DEF-upper_arm.L.position', times, armPos),
     ]);
@@ -131,7 +233,7 @@ function createMockAnimLibrary() {
   };
 }
 
-describe('GLB Asset Loader & fitGlbToAABB Normalization', () => {
+describe('GLB Asset Loader, PBR Normalization & fitGlbToAABB', () => {
   it('uniformly fits an oversized mesh inside target AABB, centers X/Z, and grounds minY cleanly', () => {
     const sofaMesh = new THREE.Mesh(
       new THREE.BoxGeometry(4.0, 2.0, 6.0),
@@ -185,8 +287,8 @@ describe('GLB Asset Loader & fitGlbToAABB Normalization', () => {
   });
 
   it('normalizes public asset URLs and preserves non-overlapping AABBs for upgraded furniture', () => {
-    expect(resolvePublicAssetUrl('models/characters/clara.vrm')).toMatch(
-      /\/models\/characters\/clara\.vrm$/,
+    expect(resolvePublicAssetUrl('models/characters/clara.glb')).toMatch(
+      /\/models\/characters\/clara\.glb$/,
     );
 
     // Meeting room accent chairs (SheenChair) must not overlap meeting-table or corridor nodes
@@ -224,7 +326,36 @@ describe('GLB Asset Loader & fitGlbToAABB Normalization', () => {
     expect(() => normalizeGlbMaterials(empty)).not.toThrow();
   });
 
-  it('normalizes VRM MToonMaterial to prevent studio lighting blowout without double-scaling shared materials', () => {
+  it('normalizes character PBR materials with anisotropy = 4 and balanced studio highlights', () => {
+    const map = new THREE.Texture();
+    const normalMap = new THREE.Texture();
+    const roughnessMap = new THREE.Texture();
+    const sharedPbr = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(1, 1, 1),
+      map,
+      normalMap,
+      roughnessMap,
+      roughness: 1,
+      metalness: 1,
+      envMapIntensity: 1.4,
+      emissiveIntensity: 1.2,
+    });
+
+    const group = new THREE.Group();
+    group.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), sharedPbr));
+    group.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), sharedPbr));
+
+    normalizeCharacterPbrMaterials(group, { anisotropy: 4 });
+
+    expect(map.anisotropy).toBe(4);
+    expect(normalMap.anisotropy).toBe(4);
+    expect(roughnessMap.anisotropy).toBe(4);
+    expect(sharedPbr.color.r).toBeCloseTo(0.92, 3);
+    expect(sharedPbr.envMapIntensity).toBeLessThanOrEqual(0.85);
+    expect(sharedPbr.emissiveIntensity).toBeLessThanOrEqual(0.5);
+  });
+
+  it('normalizes legacy VRM MToonMaterial without double-scaling shared materials', () => {
     const sharedMtoon = new MToonMaterial({
       color: new THREE.Color(1, 1, 1),
       shadeColorFactor: new THREE.Color(1, 1, 1),
@@ -240,7 +371,6 @@ describe('GLB Asset Loader & fitGlbToAABB Normalization', () => {
 
     normalizeVrmMaterials(group);
 
-    // Scaled once (0.62), not twice (0.3844)
     expect(sharedMtoon.color.r).toBeCloseTo(0.62, 3);
     expect(sharedMtoon.shadeColorFactor.r).toBeCloseTo(0.78, 3);
     expect(sharedMtoon.shadingToonyFactor).toBeCloseTo(0.72, 3);
@@ -250,12 +380,12 @@ describe('GLB Asset Loader & fitGlbToAABB Normalization', () => {
   });
 });
 
-describe('CharacterRigAdapter — Pose Mapping, Gendered Clips, Retargeting & Fallback', () => {
+describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallback', () => {
   it('selects gendered walk clips (Walk_Formal_Loop for female vs Walk_Loop for male) and maps all poses cleanly', () => {
-    expect(selectOfficeAnimClip('walk', 'female', 1.6)).toBe('Walk_Formal_Loop');
-    expect(selectOfficeAnimClip('walk', 'male', 1.6)).toBe('Walk_Loop');
-    expect(selectOfficeAnimClip('patrol', 'female', 1.4)).toBe('Walk_Formal_Loop');
-    expect(selectOfficeAnimClip('patrol', 'male', 1.4)).toBe('Walk_Loop');
+    expect(selectOfficeAnimClip('walk', 'female', 1.48)).toBe('Walk_Formal_Loop');
+    expect(selectOfficeAnimClip('walk', 'male', 1.48)).toBe('Walk_Loop');
+    expect(selectOfficeAnimClip('patrol', 'female', 1.12)).toBe('Walk_Formal_Loop');
+    expect(selectOfficeAnimClip('patrol', 'male', 1.12)).toBe('Walk_Loop');
     expect(selectOfficeAnimClip('idle', 'female', 0)).toBe('Idle_Loop');
     expect(selectOfficeAnimClip('sit_type', 'female', 0, true)).toBe('Sitting_Idle_Loop');
     expect(selectOfficeAnimClip('present_discuss', 'male', 0, false)).toBe('Idle_Talking_Loop');
@@ -265,27 +395,81 @@ describe('CharacterRigAdapter — Pose Mapping, Gendered Clips, Retargeting & Fa
     expect(selectOfficeAnimClip('celebrate', 'male', 0, true)).toBe('Sitting_Talking_Loop');
   });
 
-  it('performs rotation-only retargeting stripping non-root bone translations and zeroing root X/Z drift', () => {
-    const { vrm } = createMockVrm();
+  it('retargets UAL T-pose clips onto Mixamo A-pose rig with arm alignment, valid unit quaternions, and scaled hips Y delta', () => {
+    const { scene, hips, leftArm, leftForeArm, rightArm, rightForeArm } =
+      createMockMixamoCharacter();
     const animLib = createMockAnimLibrary();
-    const retargeted = retargetUalClipToVrm(animLib.clips[0], animLib.scene, vrm);
+
+    const origLeftArmQuat = leftArm.quaternion.clone();
+    const origLeftForeQuat = leftForeArm.quaternion.clone();
+    const origRightArmQuat = rightArm.quaternion.clone();
+    const origRightForeQuat = rightForeArm.quaternion.clone();
+
+    const retargeted = retargetUalClipToMixamo(animLib.clips[0], animLib.scene, scene);
+
+    // Original bind rotations on arm/forearm bones must be restored after retargeting
+    expect(leftArm.quaternion.angleTo(origLeftArmQuat)).toBeLessThan(1e-5);
+    expect(leftForeArm.quaternion.angleTo(origLeftForeQuat)).toBeLessThan(1e-5);
+    expect(rightArm.quaternion.angleTo(origRightArmQuat)).toBeLessThan(1e-5);
+    expect(rightForeArm.quaternion.angleTo(origRightForeQuat)).toBeLessThan(1e-5);
 
     const trackNames = retargeted.tracks.map((t) => t.name);
-    expect(trackNames).toContain('Normalized_hips.quaternion');
-    expect(trackNames).toContain('Normalized_hips.position');
-    expect(trackNames).toContain('Normalized_spine.quaternion');
-    expect(trackNames).toContain('Normalized_leftUpperArm.quaternion');
-    // Non-root bone translation MUST be stripped to preserve male/female limb proportions
-    expect(trackNames).not.toContain('Normalized_leftUpperArm.position');
+    expect(trackNames).toContain('mixamorigHips.quaternion');
+    expect(trackNames).toContain('mixamorigHips.position');
+    expect(trackNames).toContain('mixamorigSpine.quaternion');
+    expect(trackNames).toContain('mixamorigLeftArm.quaternion');
+    expect(trackNames).toContain('mixamorigLeftForeArm.quaternion');
+    // Non-root bone translation MUST be stripped to preserve native limb proportions
+    expect(trackNames).not.toContain('mixamorigLeftArm.position');
 
-    // Hips X/Z translation must stay anchored at 0 (no world navigation drift)
-    const hipsPosTrack = retargeted.tracks.find((t) => t.name === 'Normalized_hips.position')!;
-    for (let i = 0; i < hipsPosTrack.values.length; i += 3) {
-      expect(hipsPosTrack.values[i]).toBeCloseTo(0, 5);
-      expect(hipsPosTrack.values[i + 2]).toBeCloseTo(0, 5);
+    // Every quaternion keyframe must be finite and unit-length (zero NaNs)
+    for (const track of retargeted.tracks) {
+      if (track instanceof THREE.QuaternionKeyframeTrack) {
+        for (let i = 0; i < track.values.length; i += 4) {
+          const x = track.values[i];
+          const y = track.values[i + 1];
+          const z = track.values[i + 2];
+          const w = track.values[i + 3];
+          expect(Number.isFinite(x)).toBe(true);
+          expect(Number.isFinite(y)).toBe(true);
+          expect(Number.isFinite(z)).toBe(true);
+          expect(Number.isFinite(w)).toBe(true);
+          const len = Math.hypot(x, y, z, w);
+          expect(len).toBeCloseTo(1, 4);
+        }
+      }
     }
 
-    expect(Object.keys(UAL_TO_VRM_BONE_MAP).length).toBeGreaterThanOrEqual(20);
+    // LeftArm keyframe 0 (source at rest T-pose) must reflect A-pose -> T-pose lift (non-identity)
+    const leftArmTrack = retargeted.tracks.find((t) => t.name === 'mixamorigLeftArm.quaternion')!;
+    const liftedQuat = new THREE.Quaternion(
+      leftArmTrack.values[0],
+      leftArmTrack.values[1],
+      leftArmTrack.values[2],
+      leftArmTrack.values[3],
+    );
+    expect(liftedQuat.angleTo(new THREE.Quaternion())).toBeGreaterThan(0.4);
+
+    // Hips X/Z translation must stay anchored at bind X/Z (no drift), while Y scales by parent world scale
+    const hipsPosTrack = retargeted.tracks.find((t) => t.name === 'mixamorigHips.position')!;
+    for (let i = 0; i < hipsPosTrack.values.length; i += 3) {
+      expect(hipsPosTrack.values[i]).toBeCloseTo(hips.position.x, 5);
+      expect(hipsPosTrack.values[i + 2]).toBeCloseTo(hips.position.z, 5);
+    }
+    // Frame 1 has +0.06m UAL hips delta; divided by parent scale 1.42 and scaled by dstHipsY/srcHipsY
+    const expectedScaleY = ((0.675 * 1.42) / 0.92) / 1.42;
+    expect(hipsPosTrack.values[4] - hips.position.y).toBeCloseTo(0.06 * expectedScaleY, 4);
+
+    expect(Object.keys(UAL_TO_MIXAMO_BONE_MAP).length).toBeGreaterThanOrEqual(24);
+  });
+
+  it('applies soft finger curl to Index/Middle/Ring/Pinky phalanges without affecting thumbs', () => {
+    const { scene, indexFinger1, thumb1 } = createMockMixamoCharacter();
+    const curled = applyRelaxedFingerCurl(scene, 0.25);
+
+    expect(curled).toBe(1);
+    expect(indexFinger1.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0.25, 4);
+    expect(thumb1.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0, 5);
   });
 
   it('drives ProceduralRigAdapter cleanly as frame-0 and non-pilot fallback and disposes safely', () => {
@@ -294,7 +478,7 @@ describe('CharacterRigAdapter — Pose Mapping, Gendered Clips, Retargeting & Fa
     expect(adapter.role).toBe('clara');
     expect(adapter.root.userData.characterId).toBe('nOMWV1Hacco');
 
-    adapter.updatePose('walk', 1.6, 1.2, 0.016, true, true);
+    adapter.updatePose('walk', 1.48, 1.2, 0.016, true, true);
     expect(adapter.sitWeight).toBeLessThan(0.1);
 
     for (let i = 0; i < 20; i++) {
@@ -304,15 +488,37 @@ describe('CharacterRigAdapter — Pose Mapping, Gendered Clips, Retargeting & Fa
     expect(() => adapter.dispose()).not.toThrow();
   });
 
-  it('drives GlbSkinnedRigAdapter across all poses, attaches headWorldAnchor to head bone, updates VRM expressions, and disposes cleanly', () => {
-    const { vrm, updateSpy, setExprSpy, headBone } = createMockVrm();
+  it('drives GlbSkinnedRigAdapter with calibrated walk timeScale, headWorldAnchor on mixamorigHead, reduced-motion freeze, and clean disposal', () => {
+    const { scene, headBone } = createMockMixamoCharacter();
     const animLib = createMockAnimLibrary();
-    const claraCfg = FLAGSHIP_VRM_CONFIGS.clara!;
+    const claraCfg = FLAGSHIP_CHARACTER_CONFIGS.clara!;
 
-    const adapter = new GlbSkinnedRigAdapter('nOMWV1Hacco', 'permanent', claraCfg, vrm, animLib);
+    expect(claraCfg.modelPath).toBe('models/characters/clara.glb');
+    expect(claraCfg.targetHeightM).toBe(1.68);
+    expect(FLAGSHIP_CHARACTER_CONFIGS['dev-lead']?.modelPath).toBe('models/characters/dev-lead.glb');
+    expect(FLAGSHIP_CHARACTER_CONFIGS['dev-lead']?.targetHeightM).toBe(1.78);
+    expect(REF_WALK_SPEED_FEMALE).toBe(0.96);
+    expect(REF_WALK_SPEED_MALE).toBe(1.02);
+
+    const adapter = new GlbSkinnedRigAdapter('nOMWV1Hacco', 'permanent', claraCfg, scene, animLib);
     expect(adapter.isGlbRig).toBe(true);
     expect(adapter.root.userData.characterId).toBe('nOMWV1Hacco');
     expect(adapter.headWorldAnchor.parent).toBe(headBone);
+
+    // Walk at calibrated speed -> timeScale = speed / REF_WALK_SPEED_FEMALE clamped to [0.55, 1.85]
+    adapter.updatePose('walk', 1.48, 1.0, 0.033, false, false);
+    expect(adapter.getActiveClipName()).toBe('Walk_Formal_Loop');
+    expect(adapter.getActiveTimeScale()).toBeCloseTo(1.48 / REF_WALK_SPEED_FEMALE, 3);
+
+    // Clamp upper and lower walk timeScale bounds
+    adapter.updatePose('walk', 5.0, 1.1, 0.033, false, false);
+    expect(adapter.getActiveTimeScale()).toBe(WALK_TIMESCALE_MAX);
+    adapter.updatePose('walk', 0.2, 1.2, 0.033, false, false);
+    expect(adapter.getActiveTimeScale()).toBe(WALK_TIMESCALE_MIN);
+
+    // Reduced motion freezes active animation timeScale to 0
+    adapter.updatePose('walk', 1.48, 1.3, 0.033, true, true, { reducedMotion: true });
+    expect(adapter.getActiveTimeScale()).toBe(0);
 
     const poses: CharacterPoseType[] = [
       'idle',
@@ -323,27 +529,18 @@ describe('CharacterRigAdapter — Pose Mapping, Gendered Clips, Retargeting & Fa
       'celebrate',
     ];
     for (const pose of poses) {
-      const speed = pose === 'walk' ? 1.8 : 0;
+      const speed = pose === 'walk' ? 1.48 : 0;
       adapter.updatePose(pose, speed, 2.5, 0.033, pose === 'idle', pose === 'idle', {
         isSeated: pose === 'sit_type',
       });
     }
 
-    // Verify female flagship uses Walk_Formal_Loop when walking
-    adapter.updatePose('walk', 1.75, 3.0, 0.033, false, false);
-    expect(adapter.getActiveClipName()).toBe('Walk_Formal_Loop');
-
-    // Verify VRM update (SpringBone + humanoid) and expressions (blink + happy) were driven
-    expect(updateSpy).toHaveBeenCalled();
-    expect(setExprSpy).toHaveBeenCalledWith('blink', expect.any(Number));
-    expect(setExprSpy).toHaveBeenCalledWith('happy', expect.any(Number));
-
     expect(() => adapter.dispose()).not.toThrow();
   });
 
   it('returns null for non-pilot roles so remaining 8 characters remain on ProceduralRigAdapter', async () => {
-    const result = await loadFlagshipVrmRigAdapter('yEfP99g5IZw', 'permanent', 'pm');
+    const result = await loadFlagshipCharacterRigAdapter('yEfP99g5IZw', 'permanent', 'pm');
     expect(result).toBeNull();
-    expect(Object.keys(FLAGSHIP_VRM_CONFIGS).sort()).toEqual(['clara', 'dev-lead']);
+    expect(Object.keys(FLAGSHIP_CHARACTER_CONFIGS).sort()).toEqual(['clara', 'dev-lead']);
   });
 });

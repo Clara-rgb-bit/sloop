@@ -266,6 +266,91 @@ export function normalizeVrmMaterials(root: THREE.Object3D): void {
 }
 
 /**
+ * Balances standard PBR character materials for the cyber-obsidian studio lights:
+ * - Applies crisp anisotropic texture filtering (`anisotropy = 4` by default) for close-ups
+ * - Prevents highlight blowout on light fabrics (e.g. Clara's white blazer) while keeping
+ *   dark outfits rich and never crushed to black
+ * - Clamps excessive `emissiveIntensity` and strips unstable `transmission`
+ * Deduplicates shared materials & textures so each instance is adjusted once.
+ */
+export function normalizeCharacterPbrMaterials(
+  root: THREE.Object3D,
+  options: { anisotropy?: number; maxEmissiveIntensity?: number } = {},
+): void {
+  const anisotropy = options.anisotropy ?? 4;
+  const maxEmissive = options.maxEmissiveIntensity ?? 0.5;
+  const visitedMaterials = new Set<THREE.Material>();
+  const visitedTextures = new Set<THREE.Texture>();
+
+  const applyTextureFiltering = (tex: THREE.Texture | null | undefined) => {
+    if (!tex || visitedTextures.has(tex)) return;
+    visitedTextures.add(tex);
+    tex.anisotropy = Math.max(tex.anisotropy, anisotropy);
+    tex.needsUpdate = true;
+  };
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (!mat || visitedMaterials.has(mat)) continue;
+      visitedMaterials.add(mat);
+
+      if (mat instanceof THREE.MeshPhysicalMaterial && mat.transmission > 0) {
+        mat.transmission = 0;
+        mat.opacity = Math.max(mat.opacity, 0.92);
+      }
+
+      if (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) {
+        applyTextureFiltering(mat.map);
+        applyTextureFiltering(mat.normalMap);
+        applyTextureFiltering(mat.roughnessMap);
+        applyTextureFiltering(mat.metalnessMap);
+        applyTextureFiltering(mat.aoMap);
+
+        // Gently tame pure-white albedo multiplier so white garments retain lapel/fold detail
+        if (mat.map && mat.color.r > 0.94 && mat.color.g > 0.94 && mat.color.b > 0.94) {
+          mat.color.setRGB(0.92, 0.92, 0.92);
+        }
+        // Keep IBL fill natural without washing out dark garments or blowing out highlights
+        if (mat.envMapIntensity > 0.85) {
+          mat.envMapIntensity = 0.85;
+        }
+        if (mat.emissiveIntensity > maxEmissive) {
+          mat.emissiveIntensity = maxEmissive;
+        }
+        mat.needsUpdate = true;
+      }
+    }
+  });
+}
+
+/**
+ * Loads a fresh skinned `.glb` character instance via `GLTFLoader` + `DRACOLoader`
+ * (each character instance gets its own independent skeleton and scene graph so multiple
+ * animations never collide).
+ */
+export async function loadCharacterGlb(relativePath: string): Promise<THREE.Group> {
+  const url = resolvePublicAssetUrl(relativePath);
+  const resourceBase = url.slice(0, url.lastIndexOf('/') + 1);
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} fetching ${url}`);
+  }
+  const buf = await res.arrayBuffer();
+  const gltf = await getSharedGltfLoader().parseAsync(buf, resourceBase);
+  gltf.scene.traverse((obj) => {
+    obj.frustumCulled = false;
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+  normalizeCharacterPbrMaterials(gltf.scene, { anisotropy: 4 });
+  return gltf.scene;
+}
+
+/**
  * Loads a fresh VRM avatar instance (each character instance needs its own skeleton,
  * expressionManager, and SpringBone simulation state).
  */
