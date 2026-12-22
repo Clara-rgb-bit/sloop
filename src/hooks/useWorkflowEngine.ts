@@ -5,9 +5,13 @@ import {
   deriveLiveWorkflowState,
   fetchWorkflowState,
   getStageIndex,
+  getStageMetadata,
+  resolveWorkflowOwners,
+  shouldTryEdgeWorkflowApi,
   WORKFLOW_STAGE_ORDER,
 } from '../services/workflowState';
 import type {
+  GitHubCommitSummary,
   GitHubDataSource,
   GitHubPullRequest,
   GitHubWorkflowRun,
@@ -23,6 +27,7 @@ export interface UseWorkflowEngineOptions {
   githubSource: GitHubDataSource;
   githubPulls: GitHubPullRequest[];
   workflowRuns: GitHubWorkflowRun[];
+  latestCommit?: GitHubCommitSummary | null;
   drivenTask: KanbanTask | null;
   stepIntervalMs?: number;
 }
@@ -40,11 +45,13 @@ export interface UseWorkflowEngineResult {
 
 const DEFAULT_STEP_INTERVAL_MS = 2600;
 const CLARA_SYNC_PULSE_MS = 1800;
+const WORKFLOW_POLL_INTERVAL_MS = 45_000;
 
 export function useWorkflowEngine({
   githubSource,
   githubPulls,
   workflowRuns,
+  latestCommit = null,
   drivenTask,
   stepIntervalMs = DEFAULT_STEP_INTERVAL_MS,
 }: UseWorkflowEngineOptions): UseWorkflowEngineResult {
@@ -61,25 +68,64 @@ export function useWorkflowEngine({
   const mountedRef = useRef(true);
   const lastDrivenTaskIdRef = useRef<string | null>(null);
   const lastSyncSignatureRef = useRef<string | null>(null);
+  const lastPollAtRef = useRef<number>(0);
 
-  // Fetch public/workflow-state.json or /api/workflow on mount
+  // Fetch /api/workflow or public/workflow-state.json on mount + lightweight visibility-aware polling
   useEffect(() => {
     mountedRef.current = true;
-    const controller = new AbortController();
+    let activeController: AbortController | null = null;
 
-    fetchWorkflowState(controller.signal)
-      .then((snapshot) => {
-        if (mountedRef.current && !controller.signal.aborted) {
-          setFallbackState(snapshot);
-        }
-      })
-      .catch(() => {
-        // Already falls back cleanly to DEFAULT_WORKFLOW_STATE
-      });
+    const pollWorkflow = () => {
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      lastPollAtRef.current = Date.now();
+
+      fetchWorkflowState(controller.signal)
+        .then((snapshot) => {
+          if (mountedRef.current && !controller.signal.aborted) {
+            setFallbackState(snapshot);
+          }
+        })
+        .catch(() => {
+          // Falls back cleanly to current or DEFAULT_WORKFLOW_STATE
+        });
+    };
+
+    pollWorkflow();
+
+    // Only schedule periodic edge polling when deployed against /api/workflow (avoids noisy timers in localhost/tests)
+    if (!shouldTryEdgeWorkflowApi()) {
+      return () => {
+        mountedRef.current = false;
+        activeController?.abort();
+      };
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+      pollWorkflow();
+    }, WORKFLOW_POLL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (
+        typeof document !== 'undefined' &&
+        !document.hidden &&
+        Date.now() - lastPollAtRef.current >= WORKFLOW_POLL_INTERVAL_MS
+      ) {
+        pollWorkflow();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       mountedRef.current = false;
-      controller.abort();
+      activeController?.abort();
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
@@ -129,9 +175,10 @@ export function useWorkflowEngine({
         githubSource,
         pulls: githubPulls,
         workflowRuns,
+        latestCommit,
         fallbackState,
       }),
-    [githubSource, githubPulls, workflowRuns, fallbackState],
+    [githubSource, githubPulls, workflowRuns, latestCommit, fallbackState],
   );
 
   const workflow = useMemo<ResolvedWorkflowState>(() => {
@@ -140,16 +187,27 @@ export function useWorkflowEngine({
       const stageMeta =
         WORKFLOW_STAGES.find((item) => item.id === stageId) ??
         WORKFLOW_STAGES[0];
+      const lookup = getStageMetadata(stageId);
+      const reqId = drivenTask?.id ?? liveDerived.requirementId;
+      const reqTitle = drivenTask?.title ?? liveDerived.requirementTitle;
       return {
-        requirementId: drivenTask?.id ?? liveDerived.requirementId,
-        requirementTitle: drivenTask?.title ?? liveDerived.requirementTitle,
+        requirementId: reqId,
+        requirementTitle: reqTitle,
         stage: stageId,
         stageIndex: replayIndex,
+        lifecyclePhase: lookup.lifecyclePhase,
+        stageLabel: stageMeta.label,
+        activeDepartment: lookup.department,
         activeRoles: stageMeta.activeRoles,
+        activeOwners: resolveWorkflowOwners(stageMeta.activeRoles),
+        activeTaskSummary: `${reqId} · ${reqTitle}`,
         broadcast: `流程回放 · ${stageMeta.label}：${stageMeta.defaultBroadcast}`,
         updatedAt: liveDerived.updatedAt,
+        lastSyncedAt: liveDerived.lastSyncedAt,
         prNumber: drivenTask?.pipeline?.prNumber ?? liveDerived.prNumber,
         runId: liveDerived.runId,
+        ciStatus: liveDerived.ciStatus,
+        recentCommit: liveDerived.recentCommit,
         mode: 'replay',
       };
     }
@@ -158,16 +216,27 @@ export function useWorkflowEngine({
       const stageMeta =
         WORKFLOW_STAGES.find((item) => item.id === manualStage) ??
         WORKFLOW_STAGES[0];
+      const lookup = getStageMetadata(manualStage);
+      const reqId = drivenTask?.id ?? liveDerived.requirementId;
+      const reqTitle = drivenTask?.title ?? liveDerived.requirementTitle;
       return {
-        requirementId: drivenTask?.id ?? liveDerived.requirementId,
-        requirementTitle: drivenTask?.title ?? liveDerived.requirementTitle,
+        requirementId: reqId,
+        requirementTitle: reqTitle,
         stage: manualStage,
         stageIndex: getStageIndex(manualStage),
+        lifecyclePhase: lookup.lifecyclePhase,
+        stageLabel: stageMeta.label,
+        activeDepartment: lookup.department,
         activeRoles: stageMeta.activeRoles,
+        activeOwners: resolveWorkflowOwners(stageMeta.activeRoles),
+        activeTaskSummary: `${reqId} · ${reqTitle}`,
         broadcast: stageMeta.defaultBroadcast,
         updatedAt: liveDerived.updatedAt,
+        lastSyncedAt: liveDerived.lastSyncedAt,
         prNumber: drivenTask?.pipeline?.prNumber ?? liveDerived.prNumber,
         runId: liveDerived.runId,
+        ciStatus: liveDerived.ciStatus,
+        recentCommit: liveDerived.recentCommit,
         mode: drivenTask ? 'task_driven' : liveDerived.mode,
       };
     }
@@ -178,16 +247,25 @@ export function useWorkflowEngine({
       const stageMeta =
         WORKFLOW_STAGES.find((item) => item.id === stageId) ??
         WORKFLOW_STAGES[0];
+      const lookup = getStageMetadata(stageId);
       return {
         requirementId: drivenTask.id,
         requirementTitle: drivenTask.title,
         stage: stageId,
         stageIndex: taskStageIndex,
+        lifecyclePhase: lookup.lifecyclePhase,
+        stageLabel: stageMeta.label,
+        activeDepartment: lookup.department,
         activeRoles: stageMeta.activeRoles,
+        activeOwners: resolveWorkflowOwners(stageMeta.activeRoles),
+        activeTaskSummary: `${drivenTask.id} · ${drivenTask.title}`,
         broadcast: `新需求「${drivenTask.title}」· ${stageMeta.defaultBroadcast}`,
         updatedAt: '刚刚',
+        lastSyncedAt: new Date().toISOString(),
         prNumber: drivenTask.pipeline?.prNumber ?? liveDerived.prNumber,
         runId: null,
+        ciStatus: 'running',
+        recentCommit: liveDerived.recentCommit,
         mode: 'task_driven',
       };
     }

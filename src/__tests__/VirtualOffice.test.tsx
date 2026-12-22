@@ -1,7 +1,12 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { onRequestGet as workflowOnRequestGet } from '../../functions/api/workflow';
+import {
+  onRequestGet as workflowOnRequestGet,
+  WORKFLOW_GITHUB_COMMITS_URL,
+  WORKFLOW_GITHUB_PULLS_URL,
+  WORKFLOW_GITHUB_RUNS_URL,
+} from '../../functions/api/workflow';
 import { App } from '../App';
 import {
   clearGitHubCache,
@@ -38,7 +43,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     clearGitHubCache();
   });
 
-  it('renders a unified 2.5D obsidian room without card-in-card zone boxes, all 7 transparent character PNGs, and the 7-stage progress bar', () => {
+  it('renders a unified 2.5D obsidian room without card-in-card zone boxes, all 7 inline SVG character emblems (zero legacy PNGs), and the 7-stage progress bar', () => {
     render(<App />);
 
     const stage = screen.getByTestId('virtual-office-stage');
@@ -52,24 +57,27 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       within(stage).getByTestId('office-gate-terminals'),
     ).toBeInTheDocument();
 
-    // All 7 permanent Loop characters render with bundled PNG assets and (x, y) coordinates
-    const expectedCharacters: { id: string; fileFragment: string }[] = [
-      { id: 'nOMWV1Hacco', fileFragment: '07-secretary-clara' },
-      { id: 'yEfP99g5IZw', fileFragment: '01-product-manager' },
-      { id: 'bJ12_be9kYk', fileFragment: '02-dev-lead' },
-      { id: 'KLtMgzvhtP8', fileFragment: '04-test-lead' },
-      { id: 'Up1trh_F8Hw', fileFragment: '08-accessibility' },
-      { id: '6q03Q_Kh-H4', fileFragment: '09-performance' },
-      { id: 'Z5RnqIOqgY4', fileFragment: '10-security' },
+    // Zero legacy 2D PNG <img> elements
+    expect(stage.querySelectorAll('img')).toHaveLength(0);
+
+    // All 7 permanent Loop characters render with inline SVG emblems and (x, y) coordinates
+    const expectedCharacters: { id: string; roleKey: string }[] = [
+      { id: 'nOMWV1Hacco', roleKey: 'clara' },
+      { id: 'yEfP99g5IZw', roleKey: 'pm' },
+      { id: 'bJ12_be9kYk', roleKey: 'dev-lead' },
+      { id: 'KLtMgzvhtP8', roleKey: 'qa-lead' },
+      { id: 'Up1trh_F8Hw', roleKey: 'a11y' },
+      { id: '6q03Q_Kh-H4', roleKey: 'perf' },
+      { id: 'Z5RnqIOqgY4', roleKey: 'sec' },
     ];
 
-    for (const { id, fileFragment } of expectedCharacters) {
+    for (const { id, roleKey } of expectedCharacters) {
       const sprite = within(stage).getByTestId(`office-character-${id}`);
       expect(sprite).toHaveAttribute('data-x');
       expect(sprite).toHaveAttribute('data-y');
-      const img = within(sprite).getByRole('img');
-      expect(img).toHaveAttribute('src');
-      expect(img.getAttribute('src')).toContain(fileFragment);
+      const badge = within(sprite).getByRole('img');
+      expect(badge.tagName.toLowerCase()).toBe('svg');
+      expect(badge).toHaveAttribute('data-role-key', roleKey);
     }
 
     // Quality gate telemetry pills on the 3 sleek gate terminals
@@ -118,20 +126,21 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(stage).toHaveAttribute('data-stage', 'dev_dispatch');
 
     const expectedTemp = [
-      { id: 'temp-dev-engineer', name: '研发工程师', file: '03-dev-engineer' },
+      { id: 'temp-dev-engineer', name: '研发工程师', roleKey: 'dev-eng' },
       {
         id: 'temp-test-engineer',
         name: '测试工程师',
-        file: '05-test-engineer',
+        roleKey: 'qa-eng',
       },
-      { id: 'temp-ops-engineer', name: '运维工程师', file: '06-ops-engineer' },
+      { id: 'temp-ops-engineer', name: '运维工程师', roleKey: 'ops' },
     ];
 
     for (const temp of expectedTemp) {
       const sprite = within(stage).getByTestId(`temp-collaborator-${temp.id}`);
       expect(sprite).toHaveTextContent(temp.name);
-      const img = within(sprite).getByRole('img');
-      expect(img.getAttribute('src')).toContain(temp.file);
+      const badge = within(sprite).getByRole('img');
+      expect(badge.tagName.toLowerCase()).toBe('svg');
+      expect(badge).toHaveAttribute('data-role-key', temp.roleKey);
     }
 
     // Click a temporary collaborator to inspect their dispatched sub-task
@@ -388,16 +397,93 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     ).toBeInTheDocument();
   });
 
-  it('serves live workflow state from Cloudflare Pages /api/workflow function with static asset fallback', async () => {
+  it('serves live workflow state from Cloudflare Pages /api/workflow function with static asset fallback and live GitHub mapping', async () => {
     const res = await workflowOnRequestGet({
       request: new Request('https://sloop.pages.dev/api/workflow'),
       env: {},
       waitUntil: () => {},
     });
     expect(res.status).toBe(200);
-    const data = (await res.json()) as { stage: string; requirementId: string };
+    expect(res.headers.get('Cache-Control')).toContain('max-age=');
+    const data = (await res.json()) as {
+      stage: string;
+      requirementId: string;
+      lifecyclePhase: string;
+      activeDepartment: string;
+      activeOwners: Array<{ loopId: string }>;
+      activeTaskSummary: string;
+      lastSyncedAt: string;
+    };
     expect(data.stage).toBe('pr_review');
     expect(data.requirementId).toBe('SL-408');
+    expect(data.lifecyclePhase).toBe('working');
+    expect(data.activeDepartment).toContain('研发工程部');
+    expect(data.activeOwners.length).toBeGreaterThanOrEqual(2);
+    expect(data.activeTaskSummary).toContain('1284');
+    expect(data.lastSyncedAt).toBeTruthy();
+
+    // Live GitHub draft PR -> dev_dispatch / dispatch phase
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 301,
+                title: 'feat(sync): finer workflow mapping',
+                state: 'open',
+                draft: true,
+                merged_at: null,
+                updated_at: new Date().toISOString(),
+                head: { ref: 'stitch/finer-sync' },
+                user: { login: 'Clara-rgb-bit' },
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                sha: 'abcdef1234567890',
+                commit: {
+                  message: 'feat: wire live sync',
+                  author: { name: 'Clara', date: new Date().toISOString() },
+                },
+                author: { login: 'Clara-rgb-bit' },
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const liveRes = await workflowOnRequestGet({
+      request: new Request('https://sloop.pages.dev/api/workflow'),
+      env: {},
+      waitUntil: () => {},
+    });
+    expect(liveRes.status).toBe(200);
+    const liveData = (await liveRes.json()) as {
+      stage: string;
+      lifecyclePhase: string;
+      activeDepartment: string;
+      prNumber: number;
+      source: string;
+      recentCommit: { shortSha: string } | null;
+    };
+    expect(liveData.stage).toBe('dev_dispatch');
+    expect(liveData.lifecyclePhase).toBe('dispatch');
+    expect(liveData.activeDepartment).toBe('研发工程部');
+    expect(liveData.prNumber).toBe(301);
+    expect(liveData.source).toBe('live_github');
+    expect(liveData.recentCommit?.shortSha).toBe('abcdef1');
   });
 
   it('reflects Clara as personal secretary & master coordinator with patrol movement, sync pulse, header indicator, and detail drawer duties', async () => {
@@ -539,13 +625,13 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
 
       const stage = screen.getByTestId('virtual-office-stage');
 
-      // Verify zero skeleton/skull copy in character alt texts
-      const imgs = within(stage).getAllByRole('img');
-      expect(imgs.length).toBeGreaterThanOrEqual(7);
-      for (const img of imgs) {
-        const alt = img.getAttribute('alt') ?? '';
-        expect(alt).not.toMatch(/骨架|骷髅|skeleton/i);
-        expect(alt).toContain('2.5D');
+      // Verify zero skeleton/skull copy in inline SVG character badge accessible labels
+      const badges = within(stage).getAllByRole('img');
+      expect(badges.length).toBeGreaterThanOrEqual(7);
+      for (const badge of badges) {
+        const label = badge.getAttribute('aria-label') ?? '';
+        expect(label).not.toMatch(/骨架|骷髅|skeleton/i);
+        expect(label).toContain('2.5D');
       }
 
       // Verify 2.5D isometric furniture (desks, conference table & chairs, quality gate consoles)

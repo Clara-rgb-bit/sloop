@@ -1,13 +1,3 @@
-import pmAvatar from '../assets/characters/01-product-manager.png';
-import devLeadAvatar from '../assets/characters/02-dev-lead.png';
-import devEngineerAvatar from '../assets/characters/03-dev-engineer.png';
-import testLeadAvatar from '../assets/characters/04-test-lead.png';
-import testEngineerAvatar from '../assets/characters/05-test-engineer.png';
-import opsEngineerAvatar from '../assets/characters/06-ops-engineer.png';
-import claraAvatar from '../assets/characters/07-secretary-clara.png';
-import a11yAvatar from '../assets/characters/08-accessibility.png';
-import perfAvatar from '../assets/characters/09-performance.png';
-import securityAvatar from '../assets/characters/10-security.png';
 import type { HumanPosture, HumanRoleKey } from '../components/HumanCharacter3D';
 import type {
   CharacterCoordinate,
@@ -25,7 +15,6 @@ export interface PermanentOfficeCharacter {
   roleTitle: string;
   zone: OfficeZoneId;
   stationLabel: string;
-  avatarSrc: string;
   accent: 'cyan' | 'violet' | 'emerald' | 'amber';
   gateMetricPrefix?: string;
   stagePositions: Record<WorkflowStageId, CharacterCoordinate>;
@@ -39,7 +28,6 @@ export interface TemporaryCollaborator {
   defaultPosture: HumanPosture;
   name: string;
   roleTitle: string;
-  avatarSrc: string;
   accent: 'cyan' | 'emerald' | 'amber';
   dispatchedByLoopId: string;
   dispatchedByName: string;
@@ -346,7 +334,6 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     roleTitle: '个人秘书 · 巡检同步与杂活统筹',
     zone: 'meeting',
     stationLabel: '中央走廊 · 玻璃会议中枢巡视',
-    avatarSrc: claraAvatar,
     accent: 'cyan',
     stagePositions: {
       intake_translate: { x: 46, y: 56 },
@@ -375,7 +362,6 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     roleTitle: '需求规划与优先级',
     zone: 'meeting',
     stationLabel: '左上产品指挥大屏',
-    avatarSrc: pmAvatar,
     accent: 'violet',
     stagePositions: {
       intake_translate: { x: 23, y: 42 },
@@ -404,7 +390,6 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     roleTitle: '研发架构与运维交付',
     zone: 'workstations',
     stationLabel: '工程工位岛过道',
-    avatarSrc: devLeadAvatar,
     accent: 'cyan',
     ambientStrollWaypoints: [
       { x: 33, y: 49 },
@@ -438,7 +423,6 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     roleTitle: '质量门禁与自动化测试',
     zone: 'workstations',
     stationLabel: '工位岛质检巡查过道',
-    avatarSrc: testLeadAvatar,
     accent: 'emerald',
     ambientStrollWaypoints: [
       { x: 46, y: 79 },
@@ -472,7 +456,6 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     roleTitle: '无障碍专项门禁',
     zone: 'gates',
     stationLabel: '中前无障碍审计工位 (♿)',
-    avatarSrc: a11yAvatar,
     accent: 'emerald',
     gateMetricPrefix: 'WCAG AA',
     stagePositions: {
@@ -502,7 +485,6 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     roleTitle: '性能专项门禁',
     zone: 'gates',
     stationLabel: '中右性能遥测大屏',
-    avatarSrc: perfAvatar,
     accent: 'cyan',
     gateMetricPrefix: 'LCP 0.8s',
     stagePositions: {
@@ -532,7 +514,6 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     roleTitle: '安全专项门禁',
     zone: 'gates',
     stationLabel: '最右入口安全门禁哨位',
-    avatarSrc: securityAvatar,
     accent: 'violet',
     gateMetricPrefix: '0 告警',
     stagePositions: {
@@ -563,7 +544,6 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     defaultPosture: 'seated',
     name: '研发工程师',
     roleTitle: '临时协作者 · 编码实现',
-    avatarSrc: devEngineerAvatar,
     accent: 'cyan',
     dispatchedByLoopId: 'bJ12_be9kYk',
     dispatchedByName: '研发主管',
@@ -590,7 +570,6 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     defaultPosture: 'seated',
     name: '测试工程师',
     roleTitle: '临时协作者 · 自动化用例',
-    avatarSrc: testEngineerAvatar,
     accent: 'emerald',
     dispatchedByLoopId: 'KLtMgzvhtP8',
     dispatchedByName: '测试主管',
@@ -619,7 +598,6 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     defaultPosture: 'gesturing',
     name: '运维工程师',
     roleTitle: '临时协作者 · CI/CD 部署',
-    avatarSrc: opsEngineerAvatar,
     accent: 'amber',
     dispatchedByLoopId: 'bJ12_be9kYk',
     dispatchedByName: '研发主管',
