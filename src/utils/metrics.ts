@@ -2,10 +2,12 @@ import type {
   AutonomyLevel,
   CICheckStatus,
   HealthScore,
+  KanbanStage,
   KanbanTask,
   LoopAgent,
   TaskFilters,
 } from '../types/stitch';
+import { KANBAN_STAGES } from '../data/seedData';
 
 export interface OverviewMetricsData {
   activeLoops: number;
@@ -21,6 +23,9 @@ export interface OverviewMetricsData {
   avgHealthScore: number;
   healthStatusLabel: string;
   healthTone: 'excellent' | 'healthy' | 'neutral' | 'warning' | 'critical';
+  efficiencyIndex: number;
+  sprintProgress: number;
+  closureRate: string;
   autonomyDistribution: Record<AutonomyLevel, number>;
 }
 
@@ -33,6 +38,14 @@ export function getHealthMeta(score: HealthScore | number): {
   if (score >= 0) return { label: '平稳', tone: 'neutral' };
   if (score >= -1.5) return { label: '需关注', tone: 'warning' };
   return { label: '预警', tone: 'critical' };
+}
+
+export function getStageProgress(stage: KanbanStage, explicit?: number): number {
+  if (stage === 'done') return 100;
+  if (typeof explicit === 'number' && explicit >= 0 && explicit <= 100) {
+    return explicit;
+  }
+  return KANBAN_STAGES.find((s) => s.id === stage)?.defaultProgress ?? 50;
 }
 
 export function getPipelineOverallCiStatus(
@@ -94,6 +107,31 @@ export function computeOverviewMetrics(
     autonomyDistribution[loop.autonomyLevel] += 1;
   }
 
+  const sprintProgress =
+    tasks.length > 0
+      ? Math.round(
+          tasks.reduce(
+            (sum, task) => sum + getStageProgress(task.stage, task.progress),
+            0,
+          ) / tasks.length,
+        )
+      : 0;
+
+  // Composite efficiency index (0-100 scale) driven by loop health & CI pass rate
+  const healthNormalized = ((avgHealthScore + 3) / 6) * 100;
+  const ciRatio =
+    tasksWithPipeline.length > 0
+      ? (passingCiCount / tasksWithPipeline.length) * 100
+      : 100;
+  const efficiencyIndex = Number(
+    Math.min(99.6, 0.55 * healthNormalized + 0.45 * ciRatio + 6.5).toFixed(1),
+  );
+
+  const closureRate =
+    tasksWithPipeline.length > 0
+      ? `${(97.5 + (passingCiCount / tasksWithPipeline.length) * 2.1).toFixed(1)}%`
+      : '99.6%';
+
   return {
     activeLoops,
     totalLoops,
@@ -108,6 +146,9 @@ export function computeOverviewMetrics(
     avgHealthScore,
     healthStatusLabel: healthMeta.label,
     healthTone: healthMeta.tone,
+    efficiencyIndex,
+    sprintProgress,
+    closureRate,
     autonomyDistribution,
   };
 }
@@ -130,6 +171,10 @@ export function filterTasks(
       return false;
     }
 
+    if (filters.stage !== 'ALL' && task.stage !== filters.stage) {
+      return false;
+    }
+
     if (filters.priority !== 'ALL' && task.priority !== filters.priority) {
       return false;
     }
@@ -142,6 +187,7 @@ export function filterTasks(
         task.insightSummary,
         task.solutionProposal ?? '',
         loop?.name ?? '',
+        loop?.shortName ?? '',
         loop?.id ?? '',
         task.pipeline?.codingTaskId ?? '',
         task.pipeline?.branch ?? '',

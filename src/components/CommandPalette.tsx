@@ -1,0 +1,320 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bot,
+  Compass,
+  FileCode2,
+  Plus,
+  RotateCcw,
+  Search,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { KanbanTask, LoopAgent } from '../types/stitch';
+import type { NavSectionId } from './TopNavbar';
+
+interface CommandPaletteProps {
+  isOpen: boolean;
+  tasks: KanbanTask[];
+  loops: LoopAgent[];
+  onClose: () => void;
+  onSelectTask: (task: KanbanTask) => void;
+  onFilterByLoop: (loopId: string) => void;
+  onClearFilters: () => void;
+  onNavigateSection: (sectionId: NavSectionId) => void;
+  onOpenCreateModal: () => void;
+  onResetDemoData: () => void;
+}
+
+interface PaletteItem {
+  id: string;
+  group: '快捷操作' | 'Loop 编排节点 (7)' | '研发任务';
+  label: string;
+  subtitle: string;
+  shortcut?: string;
+  kind: 'action' | 'loop' | 'task';
+  onExecute: () => void;
+}
+
+export function CommandPalette({
+  isOpen,
+  tasks,
+  loops,
+  onClose,
+  onSelectTask,
+  onFilterByLoop,
+  onClearFilters,
+  onNavigateSection,
+  onOpenCreateModal,
+  onResetDemoData,
+}: CommandPaletteProps) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setQuery('');
+    setActiveIndex(0);
+    const timer = window.setTimeout(() => {
+      inputRef.current?.focus();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isOpen]);
+
+  const items = useMemo<PaletteItem[]>(() => {
+    const q = query.trim().toLowerCase();
+
+    const quickActions: PaletteItem[] = [
+      {
+        id: 'action-create-task',
+        group: '快捷操作',
+        label: '新建研发任务',
+        subtitle: '打开创建弹窗并分配给 7 个真实 Loop 之一',
+        shortcut: 'N',
+        kind: 'action',
+        onExecute: () => {
+          onClose();
+          onOpenCreateModal();
+        },
+      },
+      {
+        id: 'action-nav-hub',
+        group: '快捷操作',
+        label: '跳转至 Clara · 主控编排中枢',
+        subtitle: '查看 7 Loop 星图拓扑与吞吐量遥测',
+        shortcut: 'G H',
+        kind: 'action',
+        onExecute: () => {
+          onClose();
+          onNavigateSection('orchestration-hub');
+        },
+      },
+      {
+        id: 'action-nav-pr',
+        group: '快捷操作',
+        label: '跳转至实时 PR 代码流',
+        subtitle: '审查语法高亮 Diff 并执行一键合并',
+        shortcut: 'G P',
+        kind: 'action',
+        onExecute: () => {
+          onClose();
+          onNavigateSection('pr-stream');
+        },
+      },
+      {
+        id: 'action-clear-filters',
+        group: '快捷操作',
+        label: '清除全部筛选条件',
+        subtitle: '恢复展示全部冲刺研发任务',
+        kind: 'action',
+        onExecute: () => {
+          onClose();
+          onClearFilters();
+        },
+      },
+      {
+        id: 'action-reset-demo',
+        group: '快捷操作',
+        label: '重置演示数据 (v3)',
+        subtitle: '清空本地持久化并恢复 7-Loop 初始演示集',
+        kind: 'action',
+        onExecute: () => {
+          onClose();
+          onResetDemoData();
+        },
+      },
+    ];
+
+    const loopItems: PaletteItem[] = loops.map((loop) => ({
+      id: `loop-${loop.id}`,
+      group: 'Loop 编排节点 (7)',
+      label: `按 Loop 筛选：${loop.name}`,
+      subtitle: `${loop.id} · ${loop.responsibility}`,
+      kind: 'loop',
+      onExecute: () => {
+        onClose();
+        onFilterByLoop(loop.id);
+      },
+    }));
+
+    const taskItems: PaletteItem[] = tasks.map((task) => ({
+      id: `task-${task.id}`,
+      group: '研发任务',
+      label: `${task.id} · ${task.title}`,
+      subtitle: task.pipeline?.prNumber
+        ? `PR #${task.pipeline.prNumber} · ${task.pipeline.branch}`
+        : task.insightSummary,
+      kind: 'task',
+      onExecute: () => {
+        onClose();
+        onSelectTask(task);
+      },
+    }));
+
+    const all = [...quickActions, ...loopItems, ...taskItems];
+    if (!q) return all;
+
+    return all.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        item.subtitle.toLowerCase().includes(q),
+    );
+  }, [
+    query,
+    tasks,
+    loops,
+    onClose,
+    onSelectTask,
+    onFilterByLoop,
+    onClearFilters,
+    onNavigateSection,
+    onOpenCreateModal,
+    onResetDemoData,
+  ]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      } else if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        setActiveIndex((prev) =>
+          items.length > 0 ? (prev + 1) % items.length : 0,
+        );
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        setActiveIndex((prev) =>
+          items.length > 0 ? (prev - 1 + items.length) % items.length : 0,
+        );
+      } else if (event.key === 'Enter' && items[activeIndex]) {
+        event.preventDefault();
+        items[activeIndex].onExecute();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, items, activeIndex, onClose]);
+
+  if (!isOpen) return null;
+
+  const grouped = new Map<PaletteItem['group'], PaletteItem[]>();
+  for (const item of items) {
+    const list = grouped.get(item.group) ?? [];
+    list.push(item);
+    grouped.set(item.group, list);
+  }
+
+  let runningIndex = -1;
+
+  return (
+    <div
+      className="overlay-backdrop is-centered"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <div
+        className="command-palette-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-label="快速命令面板"
+      >
+        <div className="command-search-row">
+          <Search size={17} className="text-cyan" aria-hidden="true" />
+          <input
+            ref={inputRef}
+            type="text"
+            className="command-search-input"
+            placeholder="搜索任务编号、PR、7 个 Loop 或输入快捷命令..."
+            aria-label="搜索命令、任务或 Loop"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button
+            type="button"
+            className="cmd-esc-btn"
+            onClick={onClose}
+            aria-label="关闭快速命令面板"
+          >
+            <span>ESC</span>
+            <X size={13} aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="command-results-list" role="listbox" aria-label="命令结果">
+          {items.length === 0 ? (
+            <div className="command-empty-state">
+              未找到匹配「{query}」的任务、Loop 或快捷命令
+            </div>
+          ) : (
+            Array.from(grouped.entries()).map(([groupName, groupItems]) => (
+              <div key={groupName} className="command-group">
+                <div className="command-group-title">{groupName}</div>
+                {groupItems.map((item) => {
+                  runningIndex += 1;
+                  const idx = runningIndex;
+                  const isActive = idx === activeIndex;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isActive}
+                      className={`command-item-btn${isActive ? ' is-active' : ''}`}
+                      onMouseEnter={() => setActiveIndex(idx)}
+                      onClick={item.onExecute}
+                    >
+                      <span className="command-item-icon" aria-hidden="true">
+                        {item.id === 'action-create-task' ? (
+                          <Plus size={15} />
+                        ) : item.id === 'action-reset-demo' ? (
+                          <RotateCcw size={15} />
+                        ) : item.kind === 'loop' ? (
+                          <Bot size={15} />
+                        ) : item.kind === 'task' ? (
+                          <FileCode2 size={15} />
+                        ) : (
+                          <Compass size={15} />
+                        )}
+                      </span>
+                      <span className="command-item-text">
+                        <span className="command-item-label">{item.label}</span>
+                        <span className="command-item-sub">{item.subtitle}</span>
+                      </span>
+                      {item.shortcut && (
+                        <kbd className="command-item-kbd mono-value">
+                          {item.shortcut}
+                        </kbd>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="command-palette-footer">
+          <span className="command-footer-hint">
+            <Sparkles size={12} className="text-cyan" aria-hidden="true" />
+            <span>↑↓ 导航 · Enter 执行 · ESC 关闭</span>
+          </span>
+          <span className="mono-value command-footer-count">
+            {items.length} 项可用
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}

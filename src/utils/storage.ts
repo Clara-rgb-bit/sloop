@@ -1,7 +1,7 @@
 import type { KanbanTask } from '../types/stitch';
-import { SEED_TASKS } from '../data/seedData';
+import { SEED_TASKS, VALID_LOOP_IDS } from '../data/seedData';
 
-export const STORAGE_KEY = 'sloop_dashboard_tasks_v1';
+export const STORAGE_KEY = 'sloop_dashboard_tasks_v3';
 
 const VALID_STAGES = new Set([
   'discovery',
@@ -22,6 +22,7 @@ function isValidTask(item: unknown): item is KanbanTask {
     typeof candidate.title === 'string' &&
     typeof candidate.description === 'string' &&
     typeof candidate.loopId === 'string' &&
+    VALID_LOOP_IDS.has(candidate.loopId) &&
     typeof candidate.insightSummary === 'string' &&
     typeof candidate.updatedAt === 'string' &&
     typeof candidate.stage === 'string' &&

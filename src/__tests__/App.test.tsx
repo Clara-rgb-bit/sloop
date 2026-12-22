@@ -4,203 +4,253 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { STORAGE_KEY } from '../utils/storage';
 
-describe('Stitch Loop 可视化研发看板 (App)', () => {
+describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
 
-  it('renders KPI overview, all 10 configured Stitch Loops, and 5 Kanban columns', () => {
+  it('renders the 5 asymmetric Bento modules and all 7 active Loops (excluding deleted execution Loops)', () => {
     render(<App />);
 
     expect(
-      screen.getByRole('heading', { name: '可视化 Stitch Loop 看板' }),
+      screen.getByRole('heading', { name: '多智能体研发编排矩阵' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Clara · 主控编排中枢' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: '实时 PR 代码流' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: '当前活跃冲刺 / 研发任务流' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: '7 Loop 效能雷达' }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: '安全与无障碍门禁 · 0 阻断告警' }),
     ).toBeInTheDocument();
 
-    // KPI cards
-    expect(screen.getByTestId('kpi-active-loops')).toHaveTextContent('10');
-    expect(screen.getByTestId('kpi-in-progress')).toHaveTextContent('9');
+    expect(screen.getByTestId('active-loops-ratio')).toHaveTextContent('7/7');
 
-    // All 10 Loop IDs rendered in the directory
-    const expectedLoopIds = [
+    // All 7 real Loops present in the constellation
+    const activeLoopIds = [
       'nOMWV1Hacco',
       'yEfP99g5IZw',
       'bJ12_be9kYk',
       'KLtMgzvhtP8',
-      't5srfNtaqY8',
-      'vsSHTRnZ9p8',
-      'SwgMsOzqiuw',
       'Up1trh_F8Hw',
       '6q03Q_Kh-H4',
       'Z5RnqIOqgY4',
     ];
-    for (const id of expectedLoopIds) {
-      expect(screen.getByText(id)).toBeInTheDocument();
+    for (const id of activeLoopIds) {
+      expect(screen.getByTestId(`constellation-node-${id}`)).toBeInTheDocument();
     }
 
-    // 5 Kanban columns
-    expect(screen.getByTestId('kanban-column-discovery')).toBeInTheDocument();
-    expect(screen.getByTestId('kanban-column-solutions')).toBeInTheDocument();
-    expect(screen.getByTestId('kanban-column-coding')).toBeInTheDocument();
-    expect(screen.getByTestId('kanban-column-review_qa')).toBeInTheDocument();
-    expect(screen.getByTestId('kanban-column-done')).toBeInTheDocument();
+    // Deleted execution Loops must not appear
+    const deletedLoopIds = ['t5srfNtaqY8', 'vsSHTRnZ9p8', 'SwgMsOzqiuw'];
+    for (const id of deletedLoopIds) {
+      expect(screen.queryByText(id)).not.toBeInTheDocument();
+    }
   });
 
-  it('filters tasks by clicking a Loop card, priority pill, role group, and keyword search', async () => {
+  it('selects a constellation node to inspect Loop details and filter the sprint task stream', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const board = screen.getByRole('region', { name: 'Stitch Loop 研发流转看板' });
+    const sprintList = screen.getByRole('list', { name: '冲刺研发任务列表' });
+    expect(within(sprintList).getByTestId('sprint-task-SL-408')).toBeInTheDocument();
+    expect(within(sprintList).getByTestId('sprint-task-SL-409')).toBeInTheDocument();
 
-    // Click Clara Loop card to filter
-    const claraCard = screen.getByRole('button', { name: /nOMWV1Hacco/i });
-    await user.click(claraCard);
-    expect(claraCard).toHaveAttribute('aria-pressed', 'true');
+    // Click 测试主管 (KLtMgzvhtP8) node in constellation
+    const qaLeadNode = screen.getByTestId('constellation-node-KLtMgzvhtP8');
+    await user.click(qaLeadNode);
+
+    expect(qaLeadNode).toHaveAttribute('aria-pressed', 'true');
+    const inspector = screen.getByTestId('loop-inspector');
+    expect(inspector).toHaveTextContent('测试主管');
+    expect(inspector).toHaveTextContent('KLtMgzvhtP8');
+    expect(inspector).toHaveTextContent('已合并测试执行职责');
+
+    // Sprint list filtered to KLtMgzvhtP8 tasks
+    expect(within(sprintList).getByTestId('sprint-task-SL-409')).toBeInTheDocument();
     expect(
-      within(board).getByText('统一工作区跨 Loop 目标对齐视图与阻塞预警规则'),
-    ).toBeInTheDocument();
-    expect(
-      within(board).queryByText('实现看板卡片键盘流转与本地持久化状态机'),
+      within(sprintList).queryByTestId('sprint-task-SL-408'),
     ).not.toBeInTheDocument();
 
-    // Clear filters
-    await user.click(screen.getByRole('button', { name: /清除筛选/i }));
-    expect(
-      within(board).getByText('实现看板卡片键盘流转与本地持久化状态机'),
-    ).toBeInTheDocument();
-
-    // Filter by Priority P0
-    const priorityGroup = screen.getByRole('group', { name: '按优先级筛选' });
-    await user.click(within(priorityGroup).getByRole('button', { name: 'P0' }));
-    expect(
-      within(board).getByText('实现看板卡片键盘流转与本地持久化状态机'),
-    ).toBeInTheDocument();
-    expect(
-      within(board).queryByText('梳理看板筛选漏斗与关键留存埋点规范'),
-    ).not.toBeInTheDocument();
-
-    // Keyword search
-    const searchInput = screen.getByLabelText(
-      '搜索任务标题、Loop、分支或 PR 编号',
-    );
-    await user.type(searchInput, 'WCAG');
-    expect(
-      within(board).getByText('修复任务详情抽屉焦点管理与 WCAG 2.2 对比度达标'),
-    ).toBeInTheDocument();
-    expect(
-      within(board).queryByText('实现看板卡片键盘流转与本地持久化状态机'),
-    ).not.toBeInTheDocument();
+    // Clear filter restores all tasks
+    await user.click(screen.getByRole('button', { name: /清除筛选/ }));
+    expect(within(sprintList).getByTestId('sprint-task-SL-408')).toBeInTheDocument();
   });
 
-  it('moves a task between columns, persists to localStorage, and resets demo data', async () => {
+  it('switches PRs in Live PR Code Stream, merges PR #1284, persists to v3 localStorage, and resets demo data', async () => {
     const user = userEvent.setup();
     const { unmount } = render(<App />);
 
-    const discoveryCol = screen.getByTestId('kanban-column-discovery');
-    const solutionsCol = screen.getByTestId('kanban-column-solutions');
+    // Default PR #1284 (SL-408) diff is rendered
+    expect(screen.getByText('src/engine/scheduler.ts')).toBeInTheDocument();
+    expect(screen.getByTestId('pr-ci-badge')).toHaveTextContent('CI 全部通过');
 
-    expect(
-      within(discoveryCol).getByTestId('task-card-SL-102'),
-    ).toBeInTheDocument();
+    // Switch to PR #1286 (SL-409)
+    await user.click(screen.getByRole('tab', { name: /#1286/ }));
+    expect(screen.getByText('src/__tests__/App.test.tsx')).toBeInTheDocument();
 
-    const moveRightBtn = within(
-      within(discoveryCol).getByTestId('task-card-SL-102'),
-    ).getByRole('button', { name: /推进至方案评估/i });
-    await user.click(moveRightBtn);
+    // Switch back to PR #1284 and merge it
+    await user.click(screen.getByRole('tab', { name: /#1284/ }));
+    const mergeBtn = screen.getByTestId('pr-merge-btn');
+    expect(mergeBtn).toHaveTextContent('审查并合并');
 
-    expect(
-      within(solutionsCol).getByTestId('task-card-SL-102'),
-    ).toBeInTheDocument();
-    expect(window.localStorage.getItem(STORAGE_KEY)).toContain('"stage":"solutions"');
+    await user.click(mergeBtn);
+    expect(screen.getByTestId('pr-merge-btn')).toHaveTextContent('已合入 main');
+    expect(screen.getByTestId('pr-merge-btn')).toBeDisabled();
 
-    // Remount to confirm persistence
+    // Verify localStorage v3 persistence
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    expect(STORAGE_KEY).toBe('sloop_dashboard_tasks_v3');
+    expect(saved).toContain('"prStatus":"merged"');
+
+    // Remount to confirm persisted merged state
     unmount();
     render(<App />);
-    expect(
-      within(screen.getByTestId('kanban-column-solutions')).getByTestId(
-        'task-card-SL-102',
-      ),
-    ).toBeInTheDocument();
+    expect(screen.getByTestId('pr-merge-btn')).toHaveTextContent('已合入 main');
 
-    // Reset demo data
-    await user.click(screen.getByRole('button', { name: /重置演示数据/i }));
-    expect(
-      within(screen.getByTestId('kanban-column-discovery')).getByTestId(
-        'task-card-SL-102',
-      ),
-    ).toBeInTheDocument();
+    // Reset demo data restores open PR state
+    await user.click(screen.getByRole('button', { name: /重置数据/ }));
+    expect(screen.getByTestId('pr-merge-btn')).toHaveTextContent('审查并合并');
+    expect(screen.getByTestId('pr-merge-btn')).not.toBeDisabled();
   });
 
-  it('creates a new demo task via modal and renders it in the selected column', async () => {
+  it('opens ⌘K Command Palette via keyboard or trigger, searches tasks/Loops, and executes actions', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /新增演示任务/i }));
-    const dialog = screen.getByRole('dialog', { name: '新增演示任务' });
+    // Open via Ctrl+K
+    await user.keyboard('{Control>}k{/Control}');
+    const palette = screen.getByRole('dialog', { name: '快速命令面板' });
+    expect(palette).toBeInTheDocument();
 
-    // Validation when title is empty
+    // Search for WCAG task
+    const searchInput = within(palette).getByLabelText('搜索命令、任务或 Loop');
+    await user.type(searchInput, 'SL-410');
+
+    const taskOption = within(palette).getByRole('option', {
+      name: /SL-410/,
+    });
+    await user.click(taskOption);
+
+    // Palette closes and TaskDetailDrawer opens for SL-410
+    expect(
+      screen.queryByRole('dialog', { name: '快速命令面板' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('dialog', {
+        name: '修复暗黑 Bento 抽屉焦点陷阱与 WCAG 2.2 AA 对比度校验',
+      }),
+    ).toBeInTheDocument();
+
+    // Close drawer via Escape
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Open via "/" shortcut and close with Escape
+    await user.keyboard('/');
+    expect(
+      screen.getByRole('dialog', { name: '快速命令面板' }),
+    ).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('dialog', { name: '快速命令面板' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('opens TaskDetailDrawer from sprint list and advances task stage', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const taskRow = screen.getByTestId('sprint-task-SL-413');
+    await user.click(
+      within(taskRow).getByRole('button', { name: /查看任务 SL-413/ }),
+    );
+
+    const drawer = screen.getByRole('dialog', {
+      name: '规划暗黑 Bento 展示台核心指标卡片与用户故事拆解',
+    });
+    expect(drawer).toBeInTheDocument();
+
+    await user.selectOptions(
+      within(drawer).getByLabelText('当前研发阶段'),
+      'done',
+    );
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    expect(screen.getByTestId('sprint-task-SL-413')).toHaveTextContent('已完成');
+    expect(screen.getByTestId('sprint-task-SL-413')).toHaveTextContent('100%');
+  });
+
+  it('creates a new task via CreateTaskModal assigned to one of the 7 Loops and persists it', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: /\+ 新建研发任务/ }));
+    const dialog = screen.getByRole('dialog', { name: '新建研发任务' });
+
+    // Empty title validation
     await user.click(within(dialog).getByRole('button', { name: '创建任务' }));
     expect(within(dialog).getByRole('alert')).toHaveTextContent(
       '请填写任务标题',
     );
 
+    // Ensure 7 Loop options exist in select
+    const loopSelect = within(dialog).getByLabelText('归属 Loop (7)');
+    expect(within(loopSelect).getAllByRole('option')).toHaveLength(7);
+
     await user.type(
       within(dialog).getByLabelText('任务标题 *'),
-      '新增自动化无障碍回归巡检任务',
+      '接入暗黑 Bento 实时遥测告警推送',
     );
-    await user.selectOptions(
-      within(dialog).getByLabelText('所属 Loop'),
-      'Up1trh_F8Hw',
-    );
+    await user.selectOptions(loopSelect, 'bJ12_be9kYk');
     await user.selectOptions(
       within(dialog).getByLabelText('初始阶段'),
-      'coding',
+      'review_qa',
     );
     await user.selectOptions(within(dialog).getByLabelText('优先级'), 'P0');
     await user.click(within(dialog).getByRole('button', { name: '创建任务' }));
 
     expect(
-      screen.queryByRole('dialog', { name: '新增演示任务' }),
+      screen.queryByRole('dialog', { name: '新建研发任务' }),
     ).not.toBeInTheDocument();
 
-    const codingCol = screen.getByTestId('kanban-column-coding');
+    const sprintList = screen.getByRole('list', { name: '冲刺研发任务列表' });
     expect(
-      within(codingCol).getByText('新增自动化无障碍回归巡检任务'),
+      within(sprintList).getByText('接入暗黑 Bento 实时遥测告警推送'),
     ).toBeInTheDocument();
-    expect(screen.getByTestId('kpi-in-progress')).toHaveTextContent('10');
+    expect(window.localStorage.getItem(STORAGE_KEY)).toContain(
+      '接入暗黑 Bento 实时遥测告警推送',
+    );
   });
 
-  it('opens task detail drawer with PR/CI details, updates stage, and closes via Escape', async () => {
-    const user = userEvent.setup();
+  it('ignores legacy v1 10-Loop localStorage cache and loads clean v3 7-Loop seed data', () => {
+    window.localStorage.setItem(
+      'sloop_dashboard_tasks_v1',
+      JSON.stringify([
+        {
+          id: 'OLD-1',
+          title: '旧版 10-Loop 遗留任务',
+          description: 'legacy',
+          stage: 'coding',
+          priority: 'P1',
+          altitude: 'LOW',
+          loopId: 't5srfNtaqY8',
+          insightSummary: 'legacy',
+          updatedAt: '昨天',
+        },
+      ]),
+    );
+
     render(<App />);
-
-    const card = screen.getByTestId('task-card-SL-108');
-    await user.click(
-      within(card).getByRole('button', { name: /^查看任务 .* 详情$/ }),
-    );
-
-    const drawer = screen.getByRole('dialog', {
-      name: '修复任务详情抽屉焦点管理与 WCAG 2.2 对比度达标',
-    });
-    expect(drawer).toBeInTheDocument();
-    expect(within(drawer).getByText(/CT-4820/)).toBeInTheDocument();
-    expect(
-      within(drawer).getByText('stitch/a11y-focus-and-contrast-4820'),
-    ).toBeInTheDocument();
-    expect(within(drawer).getByText('a11y-audit')).toBeInTheDocument();
-
-    // Transition to Done from drawer
-    await user.selectOptions(
-      within(drawer).getByLabelText('当前研发阶段'),
-      'done',
-    );
-    expect(
-      within(screen.getByTestId('kanban-column-done')).getByTestId(
-        'task-card-SL-108',
-      ),
-    ).toBeInTheDocument();
-
-    // Close via Escape
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByText('旧版 10-Loop 遗留任务')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sprint-task-SL-408')).toBeInTheDocument();
   });
 });

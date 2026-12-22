@@ -1,100 +1,40 @@
-# 可视化 Stitch Loop 看板 (`Clara-rgb-bit/sloop`)
+# Stitch Loop · 暗黑交互式 Bento 展示台 (`Clara-rgb-bit/sloop`)
 
-一个现代、轻量、可直接运行的 **可视化 Stitch Loop 看板（Visual Stitch Loop Dashboard / Kanban Board）** Web 应用，用于直观演示 Stitch Loop 多角色自治研发工作流：从 **问题发现 → 方案评估 → 编码执行 → PR 评审与测试 → 已完成** 的全链路闭环。
+一个商业级 **暗黑交互式 Bento 展示台（Dark Interactive Bento Showcase）** Web 应用，用于呈现 **7 个真实 Stitch Loop** 的多智能体研发编排拓扑、实时 PR 代码流审查与合并、活跃冲刺任务流、效能雷达与安全/无障碍门禁状态。
 
-## 项目背景与 Loop 角色模型
+## 7 个真实 Loop 角色模型
 
-应用内置贴合工作区真实配置的 10 个 Stitch Loop 角色与演示任务数据（自动持久化至 `localStorage`，支持一键重置）：
+工作区团队已精简为 **7 个 Loop**（原执行层已合并至管理与统筹层，状态持久化升级至 `sloop_dashboard_tasks_v3`）：
 
-| 职级分组 | Loop 名称 | Loop ID | 自主级别 |
+| 职级分组 | Loop 名称 | Loop ID | 职责摘要 |
 | --- | --- | --- | --- |
-| **统筹（Coordinator）** | Clara | `nOMWV1Hacco` | `SUBMIT_ASSETS` |
-| **管理层（Management）** | 产品经理 | `yEfP99g5IZw` | `CREATE_SUGGESTIONS` |
-| **管理层（Management）** | 研发主管 | `bJ12_be9kYk` | `CREATE_ASSETS` |
-| **管理层（Management）** | 测试主管 | `KLtMgzvhtP8` | `CREATE_SUGGESTIONS` |
-| **执行层（Execution）** | 研发工程师 | `t5srfNtaqY8` | `SUBMIT_ASSETS` |
-| **执行层（Execution）** | 测试工程师 | `vsSHTRnZ9p8` | `CREATE_ASSETS` |
-| **执行层（Execution）** | 运维工程师 | `SwgMsOzqiuw` | `SUBMIT_ASSETS` |
-| **专项 Loop（Specialized）** | Ensure Web Accessibility | `Up1trh_F8Hw` | `CREATE_ASSETS` |
-| **专项 Loop（Specialized）** | Optimize System Performance | `6q03Q_Kh-H4` | `CREATE_ASSETS` |
-| **专项 Loop（Specialized）** | Harden Application Security | `Z5RnqIOqgY4` | `CREATE_SUGGESTIONS` |
+| **统筹（Coordinator）** | Clara | `nOMWV1Hacco` | 个人贴身秘书，负责日常事务跟进、信息整理、进度提醒与协调支持 |
+| **管理与统筹层（Management）** | 产品经理 | `yEfP99g5IZw` | 需求梳理、功能规划、用户故事拆解、原型协同与优先级排序 |
+| **管理与统筹层（Management）** | 研发主管 | `bJ12_be9kYk` | 已合并研发与运维职责：架构设计、功能开发、Bug 修复、PR 评审与 CI/CD 部署运维 |
+| **管理与统筹层（Management）** | 测试主管 | `KLtMgzvhtP8` | 已合并测试执行职责：测试策略、自动化用例编写与执行、缺陷闭环及发布验收 |
+| **专项 Loop（Specialized）** | Ensure Web Accessibility | `Up1trh_F8Hw` | WCAG 2.1/2.2 AA 合规巡检、键盘导航、焦点管理与 ARIA 语义 |
+| **专项 Loop（Specialized）** | Optimize System Performance | `6q03Q_Kh-H4` | LCP/INP、并发调度延迟与包体体积监控与优化 |
+| **专项 Loop（Specialized）** | Harden Application Security | `Z5RnqIOqgY4` | 依赖漏洞、权限边界、CSP 与输入校验安全加固 |
 
-## 功能亮点
+## 核心功能与视觉特性
 
-- **顶部全局概览指标区**：实时汇总活跃 Loop 数、进行中/已完成任务数、编码任务与 PR/CI 状态、团队平均健康度评分与自主级别分布。
-- **Loop 角色架构与健康度视图**：按「统筹 / 管理层 / 执行层 / 专项 Loop」分组展示各 Loop 名称、ID、职责摘要、自主级别、健康度刻度（`-3` 至 `+3` 及状态标签）和关键业务指标；支持点击卡片一键筛选对应 Loop 的看板任务，并支持展开/收起架构视图。
-- **5 列交互式研发流转看板（Kanban Board）**：
-  - 完整呈现 `问题发现 / Discovery`、`方案评估 / Solutions`、`编码执行 / Coding`、`PR 评审与测试 / Review & QA`、`已完成 / Done` 五大研发阶段。
-  - 支持鼠标拖拽流转与键盘友好的「上一阶段 / 下一阶段」箭头按钮流转。
-  - 支持按所属 Loop、职级分组、优先级（P0–P3）及关键字（标题、Loop、分支、PR 编号）多维组合筛选。
-  - 支持新建演示任务与重置演示数据，状态自动持久化至 `localStorage`（含反序列化结构校验）。
-- **编码任务与 PR 交付流水线**：在底部流水线总览与右侧任务详情抽屉中清晰展示关联编码任务 ID、Git 分支、PR 状态与链接及各项 CI 检查结果（`typecheck`、`lint`、`unit-tests`、`a11y-audit`、`security-scan` 等）。
-- **无障碍与响应式体验**：采用语义化 HTML5 结构、跳转到主内容链接、WCAG AA 对比度色板、弹窗/抽屉焦点管理、`Escape` 键关闭与 `aria-live` 状态播报。
+- **暗黑商业设计语言**：深邃碳黑画布 `#09090B`、表面 `#111114` / `#18181B`、极细半透明边框、鼠标悬浮径向聚光灯微光（支持 `prefers-reduced-motion` 降级）、电光青 `#06B6D4` + 电光紫 `#8B5CF6` 点缀色及 `Geist` + `JetBrains Mono` 排版。
+- **顶部极简商业导航栏（Top Command Navbar）**：品牌标识、模块快捷跳转、`⌘K 快速命令` 触发器（支持 `⌘K` / `Ctrl+K` / `/`）、`98.4% 在线` 实时脉冲徽章与 `+ 新建研发任务` 发光主 CTA。
+- **非对称 12 列 Bento 网格主舞台**：
+  1. **Clara · 主控编排中枢（左上 2x2）**：7-Loop 交互式 SVG 星图连线，点击任意节点联动筛选任务并展示 Loop 职责、健康度、自主级别与核心指标；底部展示吞吐量、并发调度延迟、闭环成功率与活跃 Loop `7/7`。
+  2. **实时 PR 代码流（右侧高栏）**：多 PR 切换、终端风格红 `-` / 绿 `+` 语法高亮 Diff 预览、CI 状态徽章、可交互 `审查并合并` 与 `查看 PR 详情`。
+  3. **当前活跃冲刺 / 研发任务流（左下宽栏）**：综合进度条、阶段/优先级/Loop 联动筛选与任务列表。
+  4. **7 Loop 效能雷达（中下紧凑）**：电光青紫渐变发光 SVG 折线图、综合效能指数与平均健康度。
+  5. **安全与无障碍门禁（右下紧凑）**：WCAG 2.1 AA 合规率、`0 阻断告警` 与专项巡检 Loop 状态。
+- **全量交互闭环**：`⌘K` 命令面板、`TaskDetailDrawer` 暗黑玻璃态侧滑抽屉、`CreateTaskModal` 新建研发任务弹窗及 `localStorage` (`v3`) 持久化。
 
-## 目录结构
-
-```text
-.
-├── .github/workflows/ci.yml           # GitHub Actions CI（typecheck / lint / test / build）
-├── .github/workflows/deploy-pages.yml # GitHub Actions 自动部署至 GitHub Pages
-├── index.html                         # 应用入口 HTML
-├── package.json                       # 依赖与 npm 脚本
-├── vite.config.ts                     # Vite 与 Vitest 配置
-├── eslint.config.js                   # ESLint 9 Flat 配置
-└── src/
-    ├── App.tsx                   # 应用主容器与状态编排
-    ├── main.tsx                  # React 挂载入口
-    ├── styles/global.css         # 响应式与高对比度样式系统
-    ├── types/stitch.ts           # Loop、任务、PR/CI 领域类型定义
-    ├── data/seedData.ts          # 10 个 Loop 与 12 项演示任务种子数据
-    ├── utils/
-    │   ├── metrics.ts            # KPI 聚合与多维筛选纯函数
-    │   └── storage.ts            # localStorage 安全持久化与 URL 校验
-    ├── components/
-    │   ├── Header.tsx            # 顶部导航与全局操作
-    │   ├── OverviewMetrics.tsx   # 顶部概览指标卡
-    │   ├── LoopDirectory.tsx     # Loop 角色架构与健康度分组视图
-    │   ├── FilterBar.tsx         # 多维筛选与搜索栏
-    │   ├── KanbanBoard.tsx       # 5 列研发流转看板
-    │   ├── TaskCard.tsx          # 任务卡片（支持拖拽与键盘流转）
-    │   ├── PipelineOverview.tsx  # 编码任务与 PR 流水线总览
-    │   ├── TaskDetailDrawer.tsx  # 任务详情与 CI 检查明细抽屉
-    │   └── CreateTaskModal.tsx   # 新增演示任务弹窗
-    └── __tests__/
-        └── App.test.tsx          # Vitest + Testing Library 集成测试
-```
-
-## 本地启动与测试命令
-
-> 环境要求：Node.js 20+（推荐 Node.js 22）与 npm 10+
+## 本地启动与验证命令
 
 ```bash
-# 1. 安装依赖
 npm install
-
-# 2. 启动本地开发服务器
-npm run dev
-
-# 3. 类型检查
-npm run typecheck
-
-# 4. 代码规范检查 (ESLint)
-npm run lint
-
-# 5. 运行自动化单元测试
-npm test
-
-# 6. 构建生产版本
-npm run build
+npm run dev        # 启动本地开发服务器
+npm run typecheck  # TypeScript 类型检查
+npm run lint       # ESLint 代码规范检查
+npm test           # Vitest + Testing Library 自动化测试
+npm run build      # 生产构建（base: /sloop/ 兼容 GitHub Pages）
 ```
-
-## GitHub Pages Deployment
-
-本项目已配置 GitHub Actions 自动化部署工作流（`.github/workflows/deploy-pages.yml`），生产构建默认使用 `/sloop/` 作为资源基础路径（`base`），可直接发布至 GitHub Pages：
-
-1. **启用 GitHub Pages**：前往仓库 **Settings → Pages**，在 **Build and deployment** 下将 **Source** 设置为 **GitHub Actions**。
-2. **仓库可见性要求**：仓库必须设置为 **Public**（或使用支持私有仓库 GitHub Pages 的 GitHub 订阅计划）。
-3. **默认分支说明**：工作流会在推送至 `main` 分支时自动触发部署。如果当前仓库的默认分支仍是初始分支（`stitch/init-stitch-loop-dashboard-jm0-3359628d-38cd-4846-8d43-19d8b054222a`），请先将其重命名为 `main`；也可以前往 **Actions → Deploy to GitHub Pages → Run workflow** 手动触发部署。
-4. **部署后访问地址**：部署完成后，应用将发布在：
-   - `https://clara-rgb-bit.github.io/sloop/`
-

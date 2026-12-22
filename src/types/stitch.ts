@@ -1,4 +1,4 @@
-export type RoleGroup = 'coordinator' | 'management' | 'execution' | 'specialized';
+export type RoleGroup = 'coordinator' | 'management' | 'specialized';
 
 export type AutonomyLevel =
   | 'CREATE_SUGGESTIONS'
@@ -16,11 +16,13 @@ export interface LoopMetric {
 export interface LoopAgent {
   id: string;
   name: string;
+  shortName: string;
   roleGroup: RoleGroup;
   responsibility: string;
   autonomyLevel: AutonomyLevel;
   healthScore: HealthScore;
   active: boolean;
+  accentColor: 'cyan' | 'violet' | 'emerald' | 'amber';
   metrics: LoopMetric[];
 }
 
@@ -47,6 +49,19 @@ export interface CICheckItem {
   duration: string;
 }
 
+export interface DiffLine {
+  type: 'context' | 'add' | 'remove';
+  lineNumber: number;
+  content: string;
+}
+
+export interface PRDiffPreview {
+  filePath: string;
+  additions: number;
+  deletions: number;
+  lines: DiffLine[];
+}
+
 export interface CodingPipeline {
   codingTaskId: string;
   codingStatus: CodingTaskStatus;
@@ -56,6 +71,7 @@ export interface CodingPipeline {
   prUrl?: string;
   prStatus?: PRStatus;
   checks: CICheckItem[];
+  diffPreview?: PRDiffPreview;
 }
 
 export interface KanbanTask {
@@ -68,6 +84,7 @@ export interface KanbanTask {
   loopId: string;
   insightSummary: string;
   solutionProposal?: string;
+  progress?: number;
   updatedAt: string;
   pipeline?: CodingPipeline;
 }
@@ -75,6 +92,7 @@ export interface KanbanTask {
 export interface TaskFilters {
   loopId: string | 'ALL';
   roleGroup: RoleGroup | 'ALL';
+  stage: KanbanStage | 'ALL';
   priority: Priority | 'ALL';
   search: string;
 }
