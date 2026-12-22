@@ -474,6 +474,25 @@ export function VirtualOfficeStage({
   const [patrolIndex, setPatrolIndex] = useState(0);
   const [strollTick, setStrollTick] = useState(0);
   const [isClaraWalking, setIsClaraWalking] = useState(false);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return false;
+    }
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return;
+    }
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const handleChange = (event: MediaQueryListEvent) => {
+      setPrefersReducedMotion(event.matches);
+    };
+    setPrefersReducedMotion(mq.matches);
+    mq.addEventListener?.('change', handleChange);
+    return () => mq.removeEventListener?.('change', handleChange);
+  }, []);
 
   const summonedDepartmentId = useMemo(() => {
     if (selectedCollaboratorId) {
@@ -501,21 +520,21 @@ export function VirtualOfficeStage({
     !summonedDepartmentId && !isIssueAlert && !isActiveHandoff;
 
   useEffect(() => {
-    if (!isAmbientIdlePatrol) return;
+    if (!isAmbientIdlePatrol || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
       setPatrolIndex((prev) => (prev + 1) % CLARA_PATROL_LOOP.length);
     }, CLARA_PATROL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [isAmbientIdlePatrol]);
+  }, [isAmbientIdlePatrol, prefersReducedMotion]);
 
   // Ambient strolling for Dev Lead & Test Lead during routine office mode
   useEffect(() => {
-    if (!isAmbientIdlePatrol) return;
+    if (!isAmbientIdlePatrol || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
       setStrollTick((prev) => prev + 1);
     }, AMBIENT_STROLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [isAmbientIdlePatrol]);
+  }, [isAmbientIdlePatrol, prefersReducedMotion]);
 
   const claraMotion = useMemo(() => {
     if (summonedDepartmentId) {
@@ -791,6 +810,7 @@ export function VirtualOfficeStage({
         data-testid="virtual-office-stage"
         data-stage={workflow.stage}
         data-renderer={webglReady ? 'threejs-webgl' : 'svg-fallback'}
+        data-render-mode={webglReady ? 'webgl3d' : 'fallback2d'}
         role="region"
         aria-label="需求全流程驱动的 Three.js 3D 虚拟办公室主舞台"
       >
@@ -811,6 +831,7 @@ export function VirtualOfficeStage({
             claraTetherTargetId={
               claraMotion.showTether ? claraMotion.targetLoopId : null
             }
+            reducedMotion={prefersReducedMotion}
             onSelectCharacter={(id, kind, dispatchedByLoopId) => {
               if (kind === 'permanent') {
                 onSelectLoop(id);

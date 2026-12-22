@@ -666,21 +666,21 @@ export function updateArticulatedHumanPose(
     pelvisY = rig.standingPelvisY + Math.abs(sinP) * 0.022;
     spinePitch = 0.04;
   } else if (pose === 'sit_type') {
-    // Clean seated posture on chair cushion (y = 0.48), feet planted at y = 0, hands typing at y = 0.79
+    // Clean seated posture on chair cushion (y = 0.48), feet planted at y = 0, hands typing over keyboard
     pelvisY = 0.5;
-    pelvisZ = 0.03;
+    pelvisZ = 0.05;
     lHip = -1.48;
     rHip = -1.48;
     lKnee = 1.48;
     rKnee = 1.48;
-    spinePitch = 0.06;
+    spinePitch = 0.05;
 
-    const typeWave = Math.sin(elapsedSec * 9.5 + rig.stridePhase) * 0.05;
-    lShoulder = -0.58 + typeWave;
-    rShoulder = -0.58 - typeWave;
-    lElbow = -0.96 - typeWave;
-    rElbow = -0.96 + typeWave;
-    headYaw = Math.sin(elapsedSec * 0.8 + rig.stridePhase) * 0.12;
+    const typeWave = Math.sin(elapsedSec * 9.5 + rig.stridePhase) * 0.045;
+    lShoulder = -0.62 + typeWave;
+    rShoulder = -0.62 - typeWave;
+    lElbow = -0.98 - typeWave;
+    rElbow = -0.98 + typeWave;
+    headYaw = Math.sin(elapsedSec * 0.8 + rig.stridePhase) * 0.1;
   } else if (pose === 'present_discuss') {
     // Expressive gesturing / presenting at dashboard or meeting table
     const breathe = Math.sin(elapsedSec * 2.1 + rig.stridePhase) * 0.01;

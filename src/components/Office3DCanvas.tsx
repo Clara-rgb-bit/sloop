@@ -50,6 +50,7 @@ export interface Office3DCanvasProps {
   handoffToId?: string | null;
   handoffColorHex?: number;
   claraTetherTargetId?: string | null;
+  reducedMotion?: boolean;
   onSelectCharacter: (id: string, kind: 'permanent' | 'temp' | 'ambient', dispatchedByLoopId?: string) => void;
 }
 
@@ -70,10 +71,116 @@ interface ProjectedOverlayItem {
   bubble?: string;
   showBubble: boolean;
   isSelected: boolean;
+  isClara?: boolean;
   taskCount?: number;
   screenX: number;
   screenY: number;
   visible: boolean;
+}
+
+function getResponsiveFov(aspect: number): number {
+  if (aspect < 0.85) return 52;
+  if (aspect < 1.15) return 44;
+  return 36;
+}
+
+function getResponsivePresetCamera(
+  preset: CameraPreset,
+  aspect: number,
+): { pos: THREE.Vector3; target: THREE.Vector3 } {
+  const pos = new THREE.Vector3(
+    preset.position.x,
+    preset.position.y,
+    preset.position.z,
+  );
+  const target = new THREE.Vector3(
+    preset.target.x,
+    preset.target.y,
+    preset.target.z,
+  );
+
+  // Pull overview camera back gracefully on portrait / mobile viewports so the full 22m studio fits cleanly
+  if (preset.id === 'overview' && aspect < 1.1) {
+    const scale = aspect < 0.85 ? 1.38 : 1.18;
+    const offset = pos.clone().sub(target).multiplyScalar(scale);
+    pos.copy(target).add(offset);
+  }
+  return { pos, target };
+}
+
+/**
+ * Clamps projected HUD tags strictly inside the canvas safe area and runs an
+ * iterative collision-avoidance pass so nameplates & speech bubbles never overlap.
+ */
+function layoutProjectedOverlays(
+  items: ProjectedOverlayItem[],
+  width: number,
+  height: number,
+): ProjectedOverlayItem[] {
+  const isCompact = width < 540;
+  const padX = isCompact ? 48 : 64;
+  const topSafe = isCompact ? 86 : 62;
+  const bottomSafe = isCompact ? 56 : 62;
+
+  // Priority order: selected > Clara > others
+  const sorted = items
+    .filter((it) => it.visible)
+    .map((it) => ({
+      ...it,
+      // On narrow mobile viewports, keep speech bubbles only for selected or Clara to prevent clutter
+      showBubble: isCompact
+        ? Boolean(it.showBubble && (it.isSelected || it.isClara))
+        : it.showBubble,
+    }))
+    .sort((a, b) => {
+      const pa = (a.isSelected ? 4 : 0) + (a.isClara ? 2 : 0);
+      const pb = (b.isSelected ? 4 : 0) + (b.isClara ? 2 : 0);
+      if (pb !== pa) return pb - pa;
+      return a.screenY - b.screenY;
+    });
+
+  // 1. Clamp initial positions inside safe viewport bounds
+  for (const it of sorted) {
+    const halfW = it.showBubble ? Math.min(92, width * 0.28) : padX;
+    const extraTop = it.showBubble ? 26 : 0;
+    it.screenX = Math.max(halfW, Math.min(width - halfW, it.screenX));
+    it.screenY = Math.max(topSafe + extraTop, Math.min(height - bottomSafe, it.screenY));
+  }
+
+  // 2. Iterative 2D bounding-box separation pass (zero overlapping pills/bubbles)
+  const placed: { x: number; y: number; w: number; h: number }[] = [];
+  const result: ProjectedOverlayItem[] = [];
+
+  for (const it of sorted) {
+    const boxW = it.showBubble ? (isCompact ? 156 : 182) : (isCompact ? 96 : 114);
+    const boxH = it.showBubble ? (isCompact ? 54 : 58) : (isCompact ? 28 : 30);
+
+    let cx = it.screenX;
+    let cy = it.screenY;
+
+    for (let iter = 0; iter < 6; iter++) {
+      let collided = false;
+      for (const other of placed) {
+        const overlapX = (boxW + other.w) * 0.5 - Math.abs(cx - other.x);
+        const overlapY = (boxH + other.h) * 0.5 - Math.abs(cy - other.y);
+        if (overlapX > 0 && overlapY > 0) {
+          collided = true;
+          // Push vertically first; if near top edge push downward
+          const pushDir = cy <= other.y && cy - overlapY > topSafe + 16 ? -1 : 1;
+          cy += pushDir * (overlapY + 4);
+          cy = Math.max(topSafe + (it.showBubble ? 24 : 0), Math.min(height - bottomSafe, cy));
+        }
+      }
+      if (!collided) break;
+    }
+
+    const halfW = boxW * 0.5 + 4;
+    cx = Math.max(halfW, Math.min(width - halfW, cx));
+    placed.push({ x: cx, y: cy, w: boxW, h: boxH });
+    result.push({ ...it, screenX: Math.round(cx), screenY: Math.round(cy) });
+  }
+
+  return result;
 }
 
 function normalizeAngle(a: number): number {
@@ -105,6 +212,7 @@ export function Office3DCanvas({
   handoffToId = null,
   handoffColorHex = 0x22d3ee,
   claraTetherTargetId = null,
+  reducedMotion = false,
   onSelectCharacter,
 }: Office3DCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -127,6 +235,7 @@ export function Office3DCanvas({
     handoffToId,
     handoffColorHex,
     claraTetherTargetId,
+    reducedMotion,
     onSelectCharacter,
     hoveredCharId,
   });
@@ -145,6 +254,7 @@ export function Office3DCanvas({
     handoffToId,
     handoffColorHex,
     claraTetherTargetId,
+    reducedMotion,
     onSelectCharacter,
     hoveredCharId,
   };
@@ -170,8 +280,14 @@ export function Office3DCanvas({
 
   const handleSelectPreset = useCallback((preset: CameraPreset) => {
     setActivePreset(preset.id);
-    cameraGoalRef.current.pos.set(preset.position.x, preset.position.y, preset.position.z);
-    cameraGoalRef.current.target.set(preset.target.x, preset.target.y, preset.target.z);
+    const container = mountRef.current;
+    const aspect =
+      container && container.clientHeight > 0
+        ? container.clientWidth / container.clientHeight
+        : 16 / 9;
+    const { pos, target } = getResponsivePresetCamera(preset, aspect);
+    cameraGoalRef.current.pos.copy(pos);
+    cameraGoalRef.current.target.copy(target);
     cameraGoalRef.current.active = true;
   }, []);
 
@@ -210,20 +326,14 @@ export function Office3DCanvas({
 
     // 3. Camera & Bounded Damped OrbitControls
     const defaultPreset = CAMERA_PRESETS[0];
-    const initialFov = width / height < 1.05 ? 48 : 36;
-    const camera = new THREE.PerspectiveCamera(initialFov, width / height, 0.2, 120);
-    camera.position.set(
-      defaultPreset.position.x,
-      defaultPreset.position.y,
-      defaultPreset.position.z,
-    );
+    const initialAspect = width / height;
+    const initialFov = getResponsiveFov(initialAspect);
+    const initialFramed = getResponsivePresetCamera(defaultPreset, initialAspect);
+    const camera = new THREE.PerspectiveCamera(initialFov, initialAspect, 0.2, 120);
+    camera.position.copy(initialFramed.pos);
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(
-      defaultPreset.target.x,
-      defaultPreset.target.y,
-      defaultPreset.target.z,
-    );
+    controls.target.copy(initialFramed.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
     controls.minPolarAngle = 0.28;
@@ -231,7 +341,7 @@ export function Office3DCanvas({
     controls.minAzimuthAngle = -Math.PI * 0.42;
     controls.maxAzimuthAngle = Math.PI * 0.42;
     controls.minDistance = 6.5;
-    controls.maxDistance = 26;
+    controls.maxDistance = 30;
     controls.panSpeed = 0.65;
     controls.update();
 
@@ -396,7 +506,9 @@ export function Office3DCanvas({
       for (const entry of entries) {
         const w = Math.max(Math.floor(entry.contentRect.width), 280);
         const h = Math.max(Math.floor(entry.contentRect.height), 280);
-        camera.aspect = w / h;
+        const nextAspect = w / h;
+        camera.aspect = nextAspect;
+        camera.fov = getResponsiveFov(nextAspect);
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
       }
@@ -421,16 +533,22 @@ export function Office3DCanvas({
       const curProps = propsRef.current;
       syncCharacters(curProps.characters);
 
-      // Smooth camera preset flight
+      // Smooth camera preset flight (or immediate snap when prefers-reduced-motion is active)
       if (cameraGoalRef.current.active) {
-        const alpha = 1 - Math.exp(-5.5 * dt);
-        camera.position.lerp(cameraGoalRef.current.pos, alpha);
-        controls.target.lerp(cameraGoalRef.current.target, alpha);
-        if (
-          camera.position.distanceTo(cameraGoalRef.current.pos) < 0.05 &&
-          controls.target.distanceTo(cameraGoalRef.current.target) < 0.05
-        ) {
+        if (curProps.reducedMotion) {
+          camera.position.copy(cameraGoalRef.current.pos);
+          controls.target.copy(cameraGoalRef.current.target);
           cameraGoalRef.current.active = false;
+        } else {
+          const alpha = 1 - Math.exp(-5.5 * dt);
+          camera.position.lerp(cameraGoalRef.current.pos, alpha);
+          controls.target.lerp(cameraGoalRef.current.target, alpha);
+          if (
+            camera.position.distanceTo(cameraGoalRef.current.pos) < 0.05 &&
+            controls.target.distanceTo(cameraGoalRef.current.target) < 0.05
+          ) {
+            cameraGoalRef.current.active = false;
+          }
         }
       }
       controls.update();
@@ -490,7 +608,7 @@ export function Office3DCanvas({
           sim.rig,
           pose,
           moveSpeed,
-          elapsedSec,
+          curProps.reducedMotion ? 0 : elapsedSec,
           dt,
           sim.input.isSelected || curProps.hoveredCharId === sim.input.id,
           Boolean(sim.input.isSyncPulsing),
@@ -517,9 +635,9 @@ export function Office3DCanvas({
           : null,
       );
 
-      // Ambient server LEDs & entrance/holo animations
+      // Ambient server LEDs & entrance/holo animations (calmed under prefers-reduced-motion)
       officeScene.updateAmbient(
-        elapsedSec,
+        curProps.reducedMotion ? 0 : elapsedSec,
         curProps.isEntranceActive,
         curProps.isHoloActive,
       );
@@ -550,7 +668,13 @@ export function Office3DCanvas({
         for (const sim of allSims) {
           sim.rig.headWorldAnchor.getWorldPosition(projVec);
           projVec.project(camera);
-          const visible = projVec.z >= -1 && projVec.z <= 1;
+          const visible =
+            projVec.z >= -1 &&
+            projVec.z <= 1 &&
+            projVec.x >= -1.02 &&
+            projVec.x <= 1.02 &&
+            projVec.y >= -1.02 &&
+            projVec.y <= 1.02;
           const sx = (projVec.x * 0.5 + 0.5) * w;
           const sy = (-projVec.y * 0.5 + 0.5) * h;
           const isHovered = curProps.hoveredCharId === sim.input.id;
@@ -564,13 +688,14 @@ export function Office3DCanvas({
                 (sim.input.isClara || sim.input.isSelected || isHovered),
             ),
             isSelected: sim.input.isSelected || isHovered,
+            isClara: sim.input.isClara,
             taskCount: sim.input.taskCount,
             screenX: sx,
             screenY: sy,
             visible,
           });
         }
-        setOverlays(nextOverlays);
+        setOverlays(layoutProjectedOverlays(nextOverlays, w, h));
       }
     };
 
@@ -663,9 +788,10 @@ export function Office3DCanvas({
         <button
           type="button"
           className="office-camera-btn is-reset"
+          data-testid="office-reset-camera-btn"
           onClick={() => handleSelectPreset(CAMERA_PRESETS[0])}
-          title="重置 3D 相机视角"
-          aria-label="重置 3D 相机视角"
+          title="复位 3D 相机视角"
+          aria-label="复位 3D 相机视角"
         >
           <RotateCcw size={11} aria-hidden="true" />
         </button>
