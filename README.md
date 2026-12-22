@@ -35,11 +35,12 @@
 
 ```text
 .
-├── .github/workflows/ci.yml      # GitHub Actions CI（typecheck / lint / test / build）
-├── index.html                    # 应用入口 HTML
-├── package.json                  # 依赖与 npm 脚本
-├── vite.config.ts                # Vite 与 Vitest 配置
-├── eslint.config.js              # ESLint 9 Flat 配置
+├── .github/workflows/ci.yml           # GitHub Actions CI（typecheck / lint / test / build）
+├── .github/workflows/deploy-pages.yml # GitHub Actions 自动部署至 GitHub Pages
+├── index.html                         # 应用入口 HTML
+├── package.json                       # 依赖与 npm 脚本
+├── vite.config.ts                     # Vite 与 Vitest 配置
+├── eslint.config.js                   # ESLint 9 Flat 配置
 └── src/
     ├── App.tsx                   # 应用主容器与状态编排
     ├── main.tsx                  # React 挂载入口
@@ -86,3 +87,14 @@ npm test
 # 6. 构建生产版本
 npm run build
 ```
+
+## GitHub Pages Deployment
+
+本项目已配置 GitHub Actions 自动化部署工作流（`.github/workflows/deploy-pages.yml`），生产构建默认使用 `/sloop/` 作为资源基础路径（`base`），可直接发布至 GitHub Pages：
+
+1. **启用 GitHub Pages**：前往仓库 **Settings → Pages**，在 **Build and deployment** 下将 **Source** 设置为 **GitHub Actions**。
+2. **仓库可见性要求**：仓库必须设置为 **Public**（或使用支持私有仓库 GitHub Pages 的 GitHub 订阅计划）。
+3. **默认分支说明**：工作流会在推送至 `main` 分支时自动触发部署。如果当前仓库的默认分支仍是初始分支（`stitch/init-stitch-loop-dashboard-jm0-3359628d-38cd-4846-8d43-19d8b054222a`），请先将其重命名为 `main`；也可以前往 **Actions → Deploy to GitHub Pages → Run workflow** 手动触发部署。
+4. **部署后访问地址**：部署完成后，应用将发布在：
+   - `https://clara-rgb-bit.github.io/sloop/`
+
