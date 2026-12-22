@@ -12,6 +12,7 @@ import type {
 import { isSafeHttpUrl } from '../utils/storage';
 
 export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
+export const GITHUB_PROXY_URL = '/api/github';
 export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
 export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=10`;
 export const GITHUB_ACTIONS_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
@@ -388,6 +389,130 @@ export interface FetchGitHubOptions {
   signal?: AbortSignal;
 }
 
+interface RawGitHubProxyPayload {
+  repo?: RawGitHubRepo;
+  pulls?: RawGitHubPull[];
+  actions?: { workflow_runs?: RawGitHubWorkflowRun[] };
+  commits?: RawGitHubCommit[];
+  fetchedAt?: unknown;
+}
+
+const LOCAL_HOSTNAMES = new Set([
+  'localhost',
+  '127.0.0.1',
+  '::1',
+  '[::1]',
+  '0.0.0.0',
+]);
+
+export function shouldUseGitHubProxy(hostname?: string): boolean {
+  const resolvedHost =
+    hostname ??
+    (typeof globalThis.location?.hostname === 'string'
+      ? globalThis.location.hostname
+      : typeof window !== 'undefined'
+        ? window.location?.hostname
+        : '');
+
+  const normalized = resolvedHost.trim().toLowerCase();
+  if (!normalized) return false;
+  if (normalized === 'github.io' || normalized.endsWith('.github.io')) {
+    return false;
+  }
+  if (LOCAL_HOSTNAMES.has(normalized)) {
+    return false;
+  }
+  return true;
+}
+
+function buildLiveSnapshotFromRaw(params: {
+  pullsRaw: RawGitHubPull[] | undefined;
+  actionsRaw: { workflow_runs?: RawGitHubWorkflowRun[] } | undefined;
+  repoRaw: RawGitHubRepo | undefined;
+  commitsRaw: RawGitHubCommit[] | undefined;
+  fetchedAt?: number;
+}): GitHubLiveSnapshot {
+  const { pullsRaw, actionsRaw, repoRaw, commitsRaw, fetchedAt } = params;
+
+  const pulls = Array.isArray(pullsRaw)
+    ? pullsRaw
+        .map(normalizePullRequest)
+        .filter((item): item is GitHubPullRequest => item !== null)
+    : [];
+
+  const workflowRuns = Array.isArray(actionsRaw?.workflow_runs)
+    ? actionsRaw.workflow_runs
+        .map(normalizeWorkflowRun)
+        .filter((item): item is GitHubWorkflowRun => item !== null)
+    : [];
+
+  const repo = normalizeRepoInfo(repoRaw ?? {});
+  const latestCommit =
+    Array.isArray(commitsRaw) && commitsRaw.length > 0
+      ? normalizeCommit(commitsRaw[0])
+      : null;
+
+  return {
+    repo,
+    latestCommit,
+    pulls,
+    workflowRuns,
+    fetchedAt: typeof fetchedAt === 'number' ? fetchedAt : Date.now(),
+  };
+}
+
+function isValidProxyPayload(
+  candidate: unknown,
+): candidate is RawGitHubProxyPayload {
+  if (!candidate || typeof candidate !== 'object') return false;
+  const obj = candidate as Record<string, unknown>;
+  return (
+    Boolean(obj.repo && typeof obj.repo === 'object' && !Array.isArray(obj.repo)) &&
+    Array.isArray(obj.pulls)
+  );
+}
+
+async function fetchSnapshotFromEdgeProxy(
+  signal?: AbortSignal,
+): Promise<GitHubLiveSnapshot | null> {
+  try {
+    const response = await fetch(GITHUB_PROXY_URL, {
+      headers: {
+        Accept: 'application/json',
+      },
+      signal,
+    });
+
+    if (!response.ok) {
+      return null;
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    if (contentType && !contentType.toLowerCase().includes('application/json')) {
+      return null;
+    }
+
+    const payload: unknown = await response.json();
+    if (!isValidProxyPayload(payload)) {
+      return null;
+    }
+
+    return buildLiveSnapshotFromRaw({
+      pullsRaw: payload.pulls,
+      actionsRaw: payload.actions,
+      repoRaw: payload.repo,
+      commitsRaw: payload.commits,
+      fetchedAt:
+        typeof payload.fetchedAt === 'number' ? payload.fetchedAt : Date.now(),
+    });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+    return null;
+  }
+}
+
 export async function fetchGitHubLiveSnapshot(
   options: FetchGitHubOptions = {},
 ): Promise<GitHubFetchResult> {
@@ -405,6 +530,19 @@ export async function fetchGitHubLiveSnapshot(
     }
   }
 
+  if (shouldUseGitHubProxy()) {
+    const proxySnapshot = await fetchSnapshotFromEdgeProxy(signal);
+    if (proxySnapshot) {
+      writeGitHubCache(proxySnapshot);
+      return {
+        source: 'live',
+        data: proxySnapshot,
+        fromCache: false,
+        reason: null,
+      };
+    }
+  }
+
   try {
     const [pullsRaw, actionsRaw, repoRaw, commitsRaw] = await Promise.all([
       fetchJson<RawGitHubPull[]>(GITHUB_PULLS_URL, signal),
@@ -416,31 +554,12 @@ export async function fetchGitHubLiveSnapshot(
       fetchJson<RawGitHubCommit[]>(GITHUB_COMMITS_URL, signal),
     ]);
 
-    const pulls = Array.isArray(pullsRaw)
-      ? pullsRaw
-          .map(normalizePullRequest)
-          .filter((item): item is GitHubPullRequest => item !== null)
-      : [];
-
-    const workflowRuns = Array.isArray(actionsRaw?.workflow_runs)
-      ? actionsRaw.workflow_runs
-          .map(normalizeWorkflowRun)
-          .filter((item): item is GitHubWorkflowRun => item !== null)
-      : [];
-
-    const repo = normalizeRepoInfo(repoRaw ?? {});
-    const latestCommit =
-      Array.isArray(commitsRaw) && commitsRaw.length > 0
-        ? normalizeCommit(commitsRaw[0])
-        : null;
-
-    const snapshot: GitHubLiveSnapshot = {
-      repo,
-      latestCommit,
-      pulls,
-      workflowRuns,
-      fetchedAt: Date.now(),
-    };
+    const snapshot = buildLiveSnapshotFromRaw({
+      pullsRaw,
+      actionsRaw,
+      repoRaw,
+      commitsRaw,
+    });
 
     writeGitHubCache(snapshot);
 

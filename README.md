@@ -36,5 +36,23 @@ npm run dev        # 启动本地开发服务器
 npm run typecheck  # TypeScript 类型检查
 npm run lint       # ESLint 代码规范检查
 npm test           # Vitest + Testing Library 自动化测试
-npm run build      # 生产构建（base: /sloop/ 兼容 GitHub Pages）
+npm run build      # 生产构建（默认 base: /sloop/ 兼容 GitHub Pages）
 ```
+
+## Cloudflare Pages Deployment
+
+本仓库同时兼容 **GitHub Pages**（`https://clara-rgb-bit.github.io/sloop/`）与 **Cloudflare Pages**（根路径 `/` + 边缘缓存 GitHub API 代理），无需改动任何构建脚本：
+
+| 配置项 | 推荐值 | 说明 |
+| --- | --- | --- |
+| **Build command** | `npm run build` | 执行 TypeScript 校验与 Vite 生产构建 |
+| **Build output directory** | `dist` | 静态资源输出目录 |
+| **Base path（自动检测）** | 自动 `/` | Cloudflare Pages 构建时会自动注入 `CF_PAGES=1`，`vite.config.ts` 自动切换 `base: '/'`；如需自定义路径，可显式设置环境变量 `VITE_BASE_PATH`（例如 `/custom/`） |
+| **`GITHUB_TOKEN`（可选）** | 只读公共仓库 PAT | 在 Cloudflare Pages 项目的 **Settings → Environment variables** 中配置（Secret）。配置后边缘代理 `functions/api/github.ts` 将自动携带 `Authorization: Bearer <token>`，将 GitHub API 限流配额提升至 **5,000 req/hr**；未配置时仍可匿名运行 |
+
+### 边缘缓存代理与路由说明
+
+- **边缘代理（`functions/api/github.ts`）**：处理 `GET /api/github`，在 Cloudflare 边缘节点并行拉取仓库信息、Pull Requests、GitHub Actions 运行记录与最新提交，并通过 Cloudflare Cache API（`caches.default`）与 `Cache-Control: public, max-age=60, s-maxage=120` 在多访客间共享缓存。
+- **路由与 SPA 兼容（`public/_routes.json`）**：仅将 `/api/*` 路由至 Pages Functions，静态资源与 Cloudflare Pages 内置 SPA 回退不会拦截 `/api/*`。
+- **无缝降级**：在 Cloudflare Pages 或自定义域名访问时，前端优先请求同源 `/api/github`；若在 GitHub Pages、本地 `vite dev` 或 `/api/github` 不可用时，会自动无缝回退至直连 GitHub REST API 与本地演示数据。
+

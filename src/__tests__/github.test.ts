@@ -8,8 +8,10 @@ import {
   GITHUB_API_BASE,
   GITHUB_CACHE_KEY,
   GITHUB_COMMITS_URL,
+  GITHUB_PROXY_URL,
   GITHUB_PULLS_URL,
   selectFeaturedWorkflowRuns,
+  shouldUseGitHubProxy,
 } from '../services/github';
 
 function createJsonResponse(body: unknown, status = 200): Response {
@@ -302,5 +304,183 @@ describe('GitHub REST API service (fetch, cache & graceful fallback)', () => {
     expect(formatRelativeTime('2026-12-21T17:00:00Z', now)).toBe('3 小时前');
     expect(formatRelativeTime('2026-12-19T20:00:00Z', now)).toBe('2 天前');
     expect(formatRelativeTime('invalid-date', now)).toBe('未知时间');
+  });
+
+  describe('Cloudflare Pages /api/github proxy-first & seamless fallback', () => {
+    function createProxyPayload() {
+      return {
+        repo: {
+          full_name: 'Clara-rgb-bit/sloop',
+          default_branch: 'main',
+          stargazers_count: 31,
+          open_issues_count: 1,
+          pushed_at: '2026-12-21T21:00:00Z',
+          html_url: 'https://github.com/Clara-rgb-bit/sloop',
+        },
+        pulls: [
+          {
+            number: 99,
+            title: 'feat(edge): add Cloudflare Pages GitHub API proxy',
+            state: 'open',
+            merged_at: null,
+            draft: false,
+            html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/99',
+            updated_at: '2026-12-21T21:00:00Z',
+            head: { ref: 'stitch/cloudflare-pages-github-proxy' },
+            user: { login: 'Clara-rgb-bit' },
+          },
+        ],
+        actions: {
+          workflow_runs: [
+            {
+              id: 2001,
+              name: 'CI',
+              status: 'completed',
+              conclusion: 'success',
+              head_branch: 'main',
+              updated_at: '2026-12-21T21:02:00Z',
+              html_url:
+                'https://github.com/Clara-rgb-bit/sloop/actions/runs/2001',
+            },
+          ],
+        },
+        commits: [
+          {
+            sha: 'f00dbabe1234567890abcdef1234567890abcdef',
+            html_url:
+              'https://github.com/Clara-rgb-bit/sloop/commit/f00dbabe1234567890abcdef1234567890abcdef',
+            commit: {
+              message: 'feat(cf): edge-cached github proxy',
+              author: {
+                name: 'Clara',
+                date: '2026-12-21T21:00:00Z',
+              },
+            },
+            author: { login: 'Clara-rgb-bit' },
+          },
+        ],
+        fetchedAt: 1766380000000,
+      };
+    }
+
+    it('enables proxy on Cloudflare Pages / custom hosts and disables it on github.io and localhost', () => {
+      expect(shouldUseGitHubProxy('sloop.pages.dev')).toBe(true);
+      expect(shouldUseGitHubProxy('preview.sloop.pages.dev')).toBe(true);
+      expect(shouldUseGitHubProxy('sloop.example.com')).toBe(true);
+      expect(shouldUseGitHubProxy('clara-rgb-bit.github.io')).toBe(false);
+      expect(shouldUseGitHubProxy('github.io')).toBe(false);
+      expect(shouldUseGitHubProxy('localhost')).toBe(false);
+      expect(shouldUseGitHubProxy('127.0.0.1')).toBe(false);
+      expect(shouldUseGitHubProxy('')).toBe(false);
+    });
+
+    it('uses same-origin /api/github proxy first on a non-github.io origin and caches the snapshot', async () => {
+      vi.stubGlobal('location', new URL('https://sloop.pages.dev/'));
+      const fetchMock = vi.fn((input: RequestInfo | URL) => {
+        if (String(input) === GITHUB_PROXY_URL) {
+          return Promise.resolve(createJsonResponse(createProxyPayload()));
+        }
+        return Promise.reject(new Error(`Unexpected direct fetch: ${String(input)}`));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const first = await fetchGitHubLiveSnapshot();
+      expect(first.source).toBe('live');
+      expect(first.fromCache).toBe(false);
+      expect(first.reason).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledWith(
+        GITHUB_PROXY_URL,
+        expect.objectContaining({
+          headers: expect.objectContaining({ Accept: 'application/json' }),
+        }),
+      );
+      expect(first.data.repo.stargazersCount).toBe(31);
+      expect(first.data.pulls).toHaveLength(1);
+      expect(first.data.pulls[0].number).toBe(99);
+      expect(first.data.latestCommit?.shortSha).toBe('f00dbab');
+      expect(first.data.workflowRuns[0].name).toBe('CI');
+
+      // Subsequent call is served from client cache without hitting network
+      const second = await fetchGitHubLiveSnapshot();
+      expect(second.source).toBe('live');
+      expect(second.fromCache).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips /api/github on github.io hosts and calls direct GitHub REST API', async () => {
+      vi.stubGlobal(
+        'location',
+        new URL('https://clara-rgb-bit.github.io/sloop/'),
+      );
+      const fetchMock = mockGitHubApiSuccess();
+
+      const result = await fetchGitHubLiveSnapshot();
+      expect(result.source).toBe('live');
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url) === GITHUB_PROXY_URL),
+      ).toBe(false);
+    });
+
+    it('seamlessly falls back to direct GitHub REST API when /api/github returns 404', async () => {
+      vi.stubGlobal('location', new URL('https://sloop.pages.dev/'));
+      const directMock = mockGitHubApiSuccess();
+      const combinedMock = vi.fn((input: RequestInfo | URL) => {
+        if (String(input) === GITHUB_PROXY_URL) {
+          return Promise.resolve(
+            createJsonResponse({ error: 'Not Found' }, 404),
+          );
+        }
+        return directMock(input);
+      });
+      vi.stubGlobal('fetch', combinedMock);
+
+      const result = await fetchGitHubLiveSnapshot();
+      expect(result.source).toBe('live');
+      expect(result.fromCache).toBe(false);
+      expect(combinedMock).toHaveBeenCalledTimes(5);
+      expect(String(combinedMock.mock.calls[0][0])).toBe(GITHUB_PROXY_URL);
+      expect(result.data.pulls).toHaveLength(3);
+      expect(result.data.latestCommit?.shortSha).toBe('abc1234');
+    });
+
+    it('seamlessly falls back to direct GitHub REST API when /api/github returns non-JSON HTML or rejects', async () => {
+      vi.stubGlobal('location', new URL('https://sloop.example.com/'));
+      const directMock = mockGitHubApiSuccess();
+
+      // Case 1: SPA HTML response with HTTP 200
+      const htmlProxyMock = vi.fn((input: RequestInfo | URL) => {
+        if (String(input) === GITHUB_PROXY_URL) {
+          return Promise.resolve(
+            new Response('<!doctype html><html><body>SPA</body></html>', {
+              status: 200,
+              headers: { 'Content-Type': 'text/html; charset=utf-8' },
+            }),
+          );
+        }
+        return directMock(input);
+      });
+      vi.stubGlobal('fetch', htmlProxyMock);
+
+      const htmlResult = await fetchGitHubLiveSnapshot();
+      expect(htmlResult.source).toBe('live');
+      expect(htmlProxyMock).toHaveBeenCalledTimes(5);
+
+      clearGitHubCache();
+
+      // Case 2: Network failure on /api/github
+      const networkErrorProxyMock = vi.fn((input: RequestInfo | URL) => {
+        if (String(input) === GITHUB_PROXY_URL) {
+          return Promise.reject(new TypeError('Failed to fetch /api/github'));
+        }
+        return directMock(input);
+      });
+      vi.stubGlobal('fetch', networkErrorProxyMock);
+
+      const errResult = await fetchGitHubLiveSnapshot();
+      expect(errResult.source).toBe('live');
+      expect(networkErrorProxyMock).toHaveBeenCalledTimes(5);
+    });
   });
 });
