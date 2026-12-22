@@ -11,6 +11,7 @@ import {
 } from '../three/humanCharacterBuilder';
 import {
   CAMERA_PRESETS,
+  computeCharacterFocusCamera,
   computeCorridorPath,
   type CameraPreset,
   type CharacterPoseType,
@@ -30,6 +31,8 @@ export interface Office3DCharacterInput {
   station: CharacterStation3D;
   bubble?: string;
   isSelected: boolean;
+  /** True only when character is actively speaking or performing a live collaboration action */
+  isSpeaking?: boolean;
   isClara?: boolean;
   isSyncPulsing?: boolean;
   taskCount?: number;
@@ -50,8 +53,11 @@ export interface Office3DCanvasProps {
   handoffToId?: string | null;
   handoffColorHex?: number;
   claraTetherTargetId?: string | null;
+  focusedCharacterId?: string | null;
+  hasRightDrawerOpen?: boolean;
   reducedMotion?: boolean;
   onSelectCharacter: (id: string, kind: 'permanent' | 'temp' | 'ambient', dispatchedByLoopId?: string) => void;
+  onResetFocus?: () => void;
 }
 
 interface CharacterSimState {
@@ -64,13 +70,19 @@ interface CharacterSimState {
   input: Office3DCharacterInput;
 }
 
-interface ProjectedOverlayItem {
+export interface ProjectedOverlayItem {
   id: string;
+  kind: 'permanent' | 'temp' | 'ambient';
+  dispatchedByLoopId?: string;
   displayName: string;
   accent: 'cyan' | 'violet' | 'emerald' | 'amber';
   bubble?: string;
+  /** True when expanded into full nameplate (+ optional speech bubble) on hover, selection, or active speaking */
+  isExpanded: boolean;
   showBubble: boolean;
   isSelected: boolean;
+  isHovered?: boolean;
+  isSpeaking?: boolean;
   isClara?: boolean;
   taskCount?: number;
   screenX: number;
@@ -109,39 +121,45 @@ function getResponsivePresetCamera(
 }
 
 /**
- * Clamps projected HUD tags strictly inside the canvas safe area and runs an
- * exact bottom-anchored 2D bounding-box collision-avoidance pass so nameplates
- * & speech bubbles never overlap or clip off-screen on desktop or mobile.
+ * Clamps projected HUD badges/nameplates strictly inside the canvas safe area and runs an
+ * exact bottom-anchored 2D bounding-box collision-avoidance pass so minimal dots, expanded
+ * nameplates, and speech bubbles never overlap or clip off-screen on desktop or mobile.
  */
-function layoutProjectedOverlays(
+export function layoutProjectedOverlays(
   items: ProjectedOverlayItem[],
   width: number,
   height: number,
+  hasRightDrawerOpen = false,
 ): ProjectedOverlayItem[] {
   const isCompact = width < 560;
-  const topSafe = isCompact ? 80 : 58;
-  const bottomSafe = isCompact ? 54 : 60;
-  const edgePad = isCompact ? 8 : 10;
+  const topSafe = isCompact ? 76 : 56;
+  const bottomSafe = isCompact ? (hasRightDrawerOpen ? 236 : 56) : 62;
+  const leftSafe = isCompact ? 10 : 12;
+  const rightSafe = !isCompact && hasRightDrawerOpen ? 316 : isCompact ? 10 : 12;
 
-  // Priority order: selected > Clara > roles with active tasks > others
+  // Priority order: hovered > selected > actively speaking > Clara > others
   const sorted = items
     .filter((it) => it.visible)
     .map((it) => ({
       ...it,
-      // On narrow mobile viewports, keep speech bubbles only for selected or Clara
+      // On narrow mobile viewports, keep speech bubbles strictly to selected, hovered, or actively speaking
       showBubble: isCompact
-        ? Boolean(it.showBubble && (it.isSelected || it.isClara))
-        : it.showBubble,
+        ? Boolean(it.showBubble && it.isExpanded && (it.isSelected || it.isHovered || it.isSpeaking))
+        : Boolean(it.showBubble && it.isExpanded),
     }))
     .sort((a, b) => {
       const pa =
-        (a.isSelected ? 8 : 0) +
+        (a.isHovered ? 16 : 0) +
+        (a.isSelected ? 12 : 0) +
+        (a.isSpeaking ? 8 : 0) +
         (a.isClara ? 4 : 0) +
-        ((a.taskCount ?? 0) > 0 ? 2 : 0);
+        ((a.taskCount ?? 0) > 0 ? 1 : 0);
       const pb =
-        (b.isSelected ? 8 : 0) +
+        (b.isHovered ? 16 : 0) +
+        (b.isSelected ? 12 : 0) +
+        (b.isSpeaking ? 8 : 0) +
         (b.isClara ? 4 : 0) +
-        ((b.taskCount ?? 0) > 0 ? 2 : 0);
+        ((b.taskCount ?? 0) > 0 ? 1 : 0);
       if (pb !== pa) return pb - pa;
       return a.screenY - b.screenY;
     });
@@ -158,53 +176,69 @@ function layoutProjectedOverlays(
 
   const placed: Rect[] = [];
   const result: ProjectedOverlayItem[] = [];
-  const maxMobileLabels = 5;
 
   for (const it of sorted) {
-    if (isCompact && result.length >= maxMobileLabels && !it.isSelected && !it.isClara) {
-      continue;
+    let boxW: number;
+    let boxH: number;
+
+    if (!it.isExpanded) {
+      // Minimal compact role dot/badge at default overview zoom (zero text clutter)
+      boxW = isCompact ? 20 : 22;
+      boxH = isCompact ? 20 : 22;
+    } else {
+      const nameCharW = isCompact ? 9.5 : 11;
+      const pillW = Math.min(
+        isCompact ? 124 : 156,
+        36 + it.displayName.length * nameCharW + (typeof it.taskCount === 'number' ? 22 : 0),
+      );
+      const bubbleW =
+        it.showBubble && it.bubble
+          ? Math.min(isCompact ? 164 : 212, 26 + it.bubble.length * (isCompact ? 9.5 : 10.5))
+          : 0;
+      boxW = Math.max(pillW, bubbleW) + 8;
+      boxH = it.showBubble ? (isCompact ? 52 : 60) : (isCompact ? 26 : 30);
     }
 
-    const nameCharW = isCompact ? 9.5 : 11;
-    const pillW = Math.min(
-      isCompact ? 118 : 148,
-      36 + it.displayName.length * nameCharW + (typeof it.taskCount === 'number' ? 20 : 0),
-    );
-    const bubbleW =
-      it.showBubble && it.bubble
-        ? Math.min(isCompact ? 162 : 206, 26 + it.bubble.length * (isCompact ? 9.5 : 10.5))
-        : 0;
-    const boxW = Math.max(pillW, bubbleW) + 8;
-    const boxH = it.showBubble ? (isCompact ? 50 : 58) : (isCompact ? 24 : 28);
-
-    const minX = boxW * 0.5 + edgePad;
-    const maxX = Math.max(minX, width - boxW * 0.5 - edgePad);
+    const minX = boxW * 0.5 + leftSafe;
+    const maxX = Math.max(minX, width - boxW * 0.5 - rightSafe);
     const minY = topSafe + boxH;
     const maxY = Math.max(minY, height - bottomSafe);
 
     const baseX = Math.max(minX, Math.min(maxX, it.screenX));
     const baseY = Math.max(minY, Math.min(maxY, it.screenY));
 
-    const offsets: [number, number][] = isCompact
+    const offsets: [number, number][] = !it.isExpanded
       ? [
           [0, 0],
-          [0, -24],
-          [0, 26],
-          [-18, -24],
-          [18, -24],
-          [0, -42],
+          [0, -22],
+          [22, 0],
+          [-22, 0],
+          [0, 22],
+          [22, -22],
+          [-22, -22],
+          [22, 22],
+          [-22, 22],
         ]
-      : [
-          [0, 0],
-          [0, -24],
-          [0, 28],
-          [0, -48],
-          [0, 52],
-          [-26, -24],
-          [26, -24],
-          [-26, 28],
-          [26, 28],
-        ];
+      : isCompact
+        ? [
+            [0, 0],
+            [0, -28],
+            [0, 30],
+            [-24, -28],
+            [24, -28],
+            [0, -54],
+          ]
+        : [
+            [0, 0],
+            [0, -28],
+            [0, 32],
+            [0, -56],
+            [0, 60],
+            [-32, -28],
+            [32, -28],
+            [-32, 32],
+            [32, 32],
+          ];
 
     let chosenX = baseX;
     let chosenY = baseY;
@@ -227,8 +261,8 @@ function layoutProjectedOverlays(
       }
     }
 
-    // On mobile, gracefully hide colliding secondary labels instead of overlapping or drifting far away
-    if (!foundClean && isCompact && !it.isSelected && !it.isClara) {
+    // If an expanded secondary item still collides, gracefully downgrade to compact dot or skip
+    if (!foundClean && !it.isSelected && !it.isHovered) {
       continue;
     }
 
@@ -278,11 +312,14 @@ export function Office3DCanvas({
   handoffToId = null,
   handoffColorHex = 0x22d3ee,
   claraTetherTargetId = null,
+  focusedCharacterId = null,
+  hasRightDrawerOpen = false,
   reducedMotion = false,
   onSelectCharacter,
+  onResetFocus,
 }: Office3DCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const [activePreset, setActivePreset] = useState<CameraPreset['id']>('overview');
+  const [activePreset, setActivePreset] = useState<CameraPreset['id'] | 'character'>('overview');
   const [hoveredCharId, setHoveredCharId] = useState<string | null>(null);
   const [overlays, setOverlays] = useState<ProjectedOverlayItem[]>([]);
 
@@ -301,6 +338,8 @@ export function Office3DCanvas({
     handoffToId,
     handoffColorHex,
     claraTetherTargetId,
+    focusedCharacterId,
+    hasRightDrawerOpen,
     reducedMotion,
     onSelectCharacter,
     hoveredCharId,
@@ -320,12 +359,16 @@ export function Office3DCanvas({
     handoffToId,
     handoffColorHex,
     claraTetherTargetId,
+    focusedCharacterId,
+    hasRightDrawerOpen,
     reducedMotion,
     onSelectCharacter,
     hoveredCharId,
   };
 
-  // Smooth camera flight target ref
+  // Smooth camera flight target ref + live sim lookup ref for character fly-to
+  const simMapRef = useRef<Map<string, CharacterSimState>>(new Map());
+  const prevFocusedIdRef = useRef<string | null>(null);
   const cameraGoalRef = useRef<{
     pos: THREE.Vector3;
     target: THREE.Vector3;
@@ -357,6 +400,46 @@ export function Office3DCanvas({
     cameraGoalRef.current.active = true;
   }, []);
 
+  const handleResetOverview = useCallback(() => {
+    handleSelectPreset(CAMERA_PRESETS[0]);
+    onResetFocus?.();
+  }, [handleSelectPreset, onResetFocus]);
+
+  // 3A: Smooth camera fly-to focus whenever focusedCharacterId changes (from 3D click OR side panel/HUD)
+  useEffect(() => {
+    const prevId = prevFocusedIdRef.current;
+    prevFocusedIdRef.current = focusedCharacterId;
+
+    const container = mountRef.current;
+    const aspect =
+      container && container.clientHeight > 0
+        ? container.clientWidth / container.clientHeight
+        : 16 / 9;
+
+    if (focusedCharacterId) {
+      const liveSim = simMapRef.current.get(focusedCharacterId);
+      const charInput = characters.find((c) => c.id === focusedCharacterId);
+      const focusPoint = liveSim
+        ? { x: liveSim.x, z: liveSim.z, facingY: liveSim.facingY }
+        : charInput?.station ?? null;
+
+      if (focusPoint) {
+        const { position, target } = computeCharacterFocusCamera(focusPoint, aspect);
+        cameraGoalRef.current.pos.set(position.x, position.y, position.z);
+        cameraGoalRef.current.target.set(target.x, target.y, target.z);
+        cameraGoalRef.current.active = true;
+        setActivePreset('character');
+      }
+    } else if (prevId !== null) {
+      // Returned from focused character to overview
+      const { pos, target } = getResponsivePresetCamera(CAMERA_PRESETS[0], aspect);
+      cameraGoalRef.current.pos.copy(pos);
+      cameraGoalRef.current.target.copy(target);
+      cameraGoalRef.current.active = true;
+      setActivePreset('overview');
+    }
+  }, [focusedCharacterId, characters]);
+
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
@@ -375,20 +458,20 @@ export function Office3DCanvas({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.04;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(renderer.domElement);
 
-    // 2. Scene & PMREM Environment IBL (tuned for deep obsidian contrast)
+    // 2. Scene & PMREM Environment IBL (2A: Deep Cyber-Obsidian Night Studio Contrast)
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x070b12);
-    scene.fog = new THREE.FogExp2(0x070b12, 0.013);
+    scene.background = new THREE.Color(0x04060c);
+    scene.fog = new THREE.FogExp2(0x04060c, 0.011);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.42;
+    scene.environmentIntensity = 0.26;
     roomEnv.dispose();
 
     // 3. Camera & Bounded Damped OrbitControls
@@ -403,11 +486,11 @@ export function Office3DCanvas({
     controls.target.copy(initialFramed.target);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
-    controls.minPolarAngle = 0.28;
+    controls.minPolarAngle = 0.26;
     controls.maxPolarAngle = Math.PI / 2 - 0.14;
-    controls.minAzimuthAngle = -Math.PI * 0.42;
-    controls.maxAzimuthAngle = Math.PI * 0.42;
-    controls.minDistance = 6.5;
+    controls.minAzimuthAngle = -Math.PI * 0.45;
+    controls.maxAzimuthAngle = Math.PI * 0.45;
+    controls.minDistance = 4.2;
     controls.maxDistance = 30;
     controls.panSpeed = 0.65;
     controls.update();
@@ -417,11 +500,11 @@ export function Office3DCanvas({
     };
     controls.addEventListener('start', cancelFlight);
 
-    // 4. Studio Lighting (Deep Obsidian Contrast + Crisp Directional Key + Warm Amber & Cyan Accents)
-    const hemiLight = new THREE.HemisphereLight(0xbfdfff, 0x0a0e16, 0.38);
+    // 4. Studio Lighting (2A: Deep Obsidian Darkness + Rich 2700K Warm Amber vs Crisp Cool Cyan Contrast)
+    const hemiLight = new THREE.HemisphereLight(0x88c9e8, 0x050810, 0.24);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff2e0, 2.15);
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.95);
     keyLight.position.set(11.5, 16.5, 9.5);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
@@ -431,32 +514,42 @@ export function Office3DCanvas({
     keyLight.shadow.camera.right = 13.5;
     keyLight.shadow.camera.top = 10;
     keyLight.shadow.camera.bottom = -10;
-    keyLight.shadow.bias = -0.0005;
-    keyLight.shadow.normalBias = 0.02;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.018;
     scene.add(keyLight);
 
-    const rimFill = new THREE.DirectionalLight(0x56ccf2, 0.55);
+    const rimFill = new THREE.DirectionalLight(0x38bdf8, 0.72);
     rimFill.position.set(-11, 7.5, -8);
     scene.add(rimFill);
 
-    const loungeWarmLight = new THREE.PointLight(0xf5a855, 2.8, 10.0, 1.7);
-    loungeWarmLight.position.set(-8.2, 2.9, 1.0);
+    // Warm 2700K Amber accent pools (lounge lamp, wood-slat dais cove, meeting pendant, entrance sconce)
+    const loungeWarmLight = new THREE.PointLight(0xffa042, 3.6, 10.5, 1.8);
+    loungeWarmLight.position.set(-8.8, 2.5, 0.6);
     scene.add(loungeWarmLight);
 
-    const daisWarmLight = new THREE.PointLight(0xffb86b, 2.9, 10.5, 1.7);
-    daisWarmLight.position.set(-6.6, 2.9, -4.5);
+    const daisWarmLight = new THREE.PointLight(0xffae52, 3.8, 11.5, 1.8);
+    daisWarmLight.position.set(-6.6, 3.1, -4.6);
     scene.add(daisWarmLight);
 
-    const meetingPendantLight = new THREE.PointLight(0xffcf8b, 2.6, 9.5, 1.7);
-    meetingPendantLight.position.set(1.5, 2.4, -3.0);
+    const meetingPendantLight = new THREE.PointLight(0xffc06e, 3.3, 9.5, 1.8);
+    meetingPendantLight.position.set(1.5, 2.35, -3.0);
     scene.add(meetingPendantLight);
 
-    const meetingCyanLight = new THREE.PointLight(0x22d3ee, 2.0, 7.5, 1.8);
-    meetingCyanLight.position.set(-1.1, 1.0, -0.4);
+    const entranceWarmSconceLight = new THREE.PointLight(0xffa94d, 2.2, 6.2, 1.85);
+    entranceWarmSconceLight.position.set(10.1, 2.0, 3.7);
+    scene.add(entranceWarmSconceLight);
+
+    // Crisp Cool Cyan accent pools (glass meeting frame, performance display, server racks & gate)
+    const meetingCyanLight = new THREE.PointLight(0x22d3ee, 2.8, 8.2, 1.8);
+    meetingCyanLight.position.set(-1.1, 1.05, -0.35);
     scene.add(meetingCyanLight);
 
-    const serverCyanLight = new THREE.PointLight(0x22d3ee, 2.4, 8.5, 1.7);
-    serverCyanLight.position.set(9.0, 2.5, -4.4);
+    const perfCyanLight = new THREE.PointLight(0x06b6d4, 2.1, 7.0, 1.85);
+    perfCyanLight.position.set(6.1, 1.85, -0.9);
+    scene.add(perfCyanLight);
+
+    const serverCyanLight = new THREE.PointLight(0x22d3ee, 3.0, 9.0, 1.75);
+    serverCyanLight.position.set(9.0, 2.45, -4.4);
     scene.add(serverCyanLight);
 
     // 5. Dynamic CanvasTexture Screens + 8-Zone 3D Office Diorama
@@ -474,7 +567,8 @@ export function Office3DCanvas({
     scene.add(officeScene.root);
 
     // 6. Articulated 3D Character Registry
-    const simMap = new Map<string, CharacterSimState>();
+    const simMap = simMapRef.current;
+    simMap.clear();
     const syncCharacters = (list: Office3DCharacterInput[]) => {
       const nextIds = new Set(list.map((c) => c.id));
       // Remove departed characters
@@ -790,16 +884,20 @@ export function Office3DCanvas({
           const sx = (projVec.x * 0.5 + 0.5) * w;
           const sy = (-projVec.y * 0.5 + 0.5) * h;
           const isHovered = curProps.hoveredCharId === sim.input.id;
+          const isSpeaking = Boolean(sim.input.isSpeaking);
+          const isExpanded = Boolean(sim.input.isSelected || isHovered || isSpeaking);
           nextOverlays.push({
             id: sim.input.id,
+            kind: sim.input.kind,
+            dispatchedByLoopId: sim.input.dispatchedByLoopId,
             displayName: sim.input.displayName,
             accent: sim.input.accent,
             bubble: sim.input.bubble,
-            showBubble: Boolean(
-              sim.input.bubble &&
-                (sim.input.isClara || sim.input.isSelected || isHovered),
-            ),
-            isSelected: sim.input.isSelected || isHovered,
+            isExpanded,
+            showBubble: Boolean(sim.input.bubble && isExpanded),
+            isSelected: sim.input.isSelected,
+            isHovered,
+            isSpeaking,
             isClara: sim.input.isClara,
             taskCount: sim.input.taskCount,
             screenX: sx,
@@ -807,7 +905,9 @@ export function Office3DCanvas({
             visible,
           });
         }
-        setOverlays(layoutProjectedOverlays(nextOverlays, w, h));
+        setOverlays(
+          layoutProjectedOverlays(nextOverlays, w, h, Boolean(curProps.hasRightDrawerOpen)),
+        );
       }
     };
 
@@ -844,37 +944,58 @@ export function Office3DCanvas({
         aria-label="Three.js 3D 虚拟办公室交互画布，支持拖拽旋转、滚轮缩放与点击角色查看详情"
       />
 
-      {/* Projected crisp 3D HUD Nameplates & Active Speech Bubbles */}
-      <div className="office-3d-overlay-layer" aria-hidden="true">
+      {/* 1A: Minimal Floating Role Dots at Overview; Expand Nameplate + Speech Bubble on Hover / Speaking / Selection */}
+      <div className="office-3d-overlay-layer">
         {overlays.map((item) =>
           item.visible ? (
-            <div
+            <button
               key={item.id}
+              type="button"
+              data-testid={`office-3d-tag-${item.id}`}
+              data-expanded={item.isExpanded ? 'true' : 'false'}
               className={`office-3d-tag accent-${item.accent}${
-                item.isSelected ? ' is-selected' : ''
-              }`}
+                item.isExpanded ? ' is-expanded' : ' is-compact'
+              }${item.isSelected ? ' is-selected' : ''}${
+                item.isHovered ? ' is-hovered' : ''
+              }${item.isSpeaking ? ' is-speaking' : ''}`}
               style={{
                 transform: `translate3d(${item.screenX}px, ${item.screenY}px, 0) translate(-50%, -100%)`,
               }}
+              aria-label={`${item.displayName}${item.bubble ? `，${item.bubble}` : ''}，点击聚焦并查看详情`}
+              onMouseEnter={() => setHoveredCharId(item.id)}
+              onMouseLeave={() =>
+                setHoveredCharId((prev) => (prev === item.id ? null : prev))
+              }
+              onClick={() =>
+                onSelectCharacter(item.id, item.kind, item.dispatchedByLoopId)
+              }
             >
-              {item.showBubble && item.bubble && (
-                <span className="office-3d-bubble">{item.bubble}</span>
-              )}
-              <span className="office-3d-pill">
-                <span className={`node-status-dot accent-${item.accent}`} />
-                <span>{item.displayName}</span>
-                {typeof item.taskCount === 'number' && (
-                  <span className="mono-value office-3d-pill-count">
-                    {item.taskCount}
+              {item.isExpanded ? (
+                <>
+                  {item.showBubble && item.bubble && (
+                    <span className="office-3d-bubble">{item.bubble}</span>
+                  )}
+                  <span className="office-3d-pill">
+                    <span className={`node-status-dot accent-${item.accent}`} />
+                    <span>{item.displayName}</span>
+                    {typeof item.taskCount === 'number' && (
+                      <span className="mono-value office-3d-pill-count">
+                        {item.taskCount}
+                      </span>
+                    )}
                   </span>
-                )}
-              </span>
-            </div>
+                </>
+              ) : (
+                <span className="office-3d-dot-badge" title={item.displayName}>
+                  <span className={`node-status-dot accent-${item.accent}`} />
+                </span>
+              )}
+            </button>
           ) : null,
         )}
       </div>
 
-      {/* Camera Preset Toolbar (Bottom-Left) */}
+      {/* Camera Preset Toolbar (Bottom-Left) + One-Click Reset Overview */}
       <div
         className="office-camera-presets"
         role="toolbar"
@@ -891,7 +1012,13 @@ export function Office3DCanvas({
             className={`office-camera-btn${
               activePreset === preset.id ? ' is-active' : ''
             }`}
-            onClick={() => handleSelectPreset(preset)}
+            onClick={() => {
+              if (preset.id === 'overview') {
+                handleResetOverview();
+              } else {
+                handleSelectPreset(preset);
+              }
+            }}
             aria-pressed={activePreset === preset.id}
           >
             {preset.label}
@@ -899,13 +1026,16 @@ export function Office3DCanvas({
         ))}
         <button
           type="button"
-          className="office-camera-btn is-reset"
+          className={`office-camera-btn is-reset${
+            activePreset === 'character' ? ' is-focus-active' : ''
+          }`}
           data-testid="office-reset-camera-btn"
-          onClick={() => handleSelectPreset(CAMERA_PRESETS[0])}
-          title="复位 3D 相机视角"
-          aria-label="复位 3D 相机视角"
+          onClick={handleResetOverview}
+          title="复位全景 3D 视角"
+          aria-label="复位全景 3D 视角"
         >
           <RotateCcw size={11} aria-hidden="true" />
+          {activePreset === 'character' && <span>复位全景</span>}
         </button>
       </div>
     </div>

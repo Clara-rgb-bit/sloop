@@ -86,6 +86,42 @@ export const CAMERA_PRESETS: CameraPreset[] = [
 ];
 
 /**
+ * Computes a clean, unobstructed 3/4 isometric close-up camera position and target
+ * focused on a character's live world position `(x, z)`.
+ * Keeps camera safely inside studio viewing bounds and shifts target gently on desktop
+ * so the focused character sits comfortably clear of the right-hand detail drawer.
+ */
+export function computeCharacterFocusCamera(
+  station: { x: number; z: number; facingY?: number },
+  aspect = 16 / 9,
+): { position: Vec3Tuple; target: Vec3Tuple } {
+  const isCompact = aspect < 1.05;
+  // Subtle right shift of OrbitControls target places the character slightly left-of-center
+  // on desktop so the right-hand frosted detail drawer never obscures them.
+  const drawerShiftX = isCompact ? 0 : 0.65;
+  const target: Vec3Tuple = {
+    x: Math.max(-9.8, Math.min(9.8, station.x + drawerShiftX)),
+    y: 1.15,
+    z: Math.max(-5.5, Math.min(5.5, station.z)),
+  };
+
+  // Choose horizontal camera offset biased toward the open front-center of the studio
+  // so perimeter walls never occlude the view.
+  const offsetX = station.x > 4.5 ? -2.8 : station.x < -5.5 ? 2.6 : -2.2;
+  const distScale = isCompact ? 1.22 : 1.0;
+  const offsetY = (isCompact ? 4.3 : 3.55) * distScale;
+  const offsetZ = (station.z > 3.2 ? 4.4 : 4.85) * distScale;
+
+  const position: Vec3Tuple = {
+    x: Math.max(-10.2, Math.min(10.8, target.x + offsetX * distScale)),
+    y: offsetY,
+    z: Math.max(0.5, Math.min(13.5, target.z + offsetZ)),
+  };
+
+  return { position, target };
+}
+
+/**
  * Strict non-overlapping furniture & architectural obstacle AABBs.
  * Used both for scene construction verification (unit tested for zero overlap)
  * and to guarantee walking corridors never intersect solid geometry.

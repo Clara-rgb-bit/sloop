@@ -22,14 +22,18 @@ function createWoodPlankFloorTexture(): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#11161f';
+    ctx.fillStyle = '#090d14';
     ctx.fillRect(0, 0, 512, 512);
     const plankH = 32;
     for (let y = 0; y < 512; y += plankH) {
-      const shade = 16 + ((y / plankH) % 3) * 3;
-      ctx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 10})`;
+      const idx = y / plankH;
+      const shade = 11 + (idx % 3) * 2.5 + ((idx * 5) % 4);
+      ctx.fillStyle = `rgb(${Math.round(shade)}, ${Math.round(shade + 3)}, ${Math.round(shade + 8)})`;
       ctx.fillRect(0, y, 512, plankH - 1);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+      // Subtle horizontal wood grain streak for dark obsidian-walnut depth
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.018)';
+      ctx.fillRect(0, y + 6 + (idx % 3) * 4, 512, 2);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.62)';
       ctx.fillRect(0, y + plankH - 1, 512, 1);
       // Subtle vertical plank seam
       const seamX = ((y * 7) % 380) + 64;
@@ -68,50 +72,50 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const floorMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: floorTex,
-      roughness: 0.46,
-      metalness: 0.16,
+      roughness: 0.36,
+      metalness: 0.22,
     }),
   );
   const plinthMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x070a10,
-      roughness: 0.8,
-      metalness: 0.25,
+      color: 0x05070c,
+      roughness: 0.84,
+      metalness: 0.28,
     }),
   );
   const wallDarkMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x10151f,
-      roughness: 0.72,
-      metalness: 0.16,
+      color: 0x0b0f18,
+      roughness: 0.68,
+      metalness: 0.18,
     }),
   );
   const woodWarmMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x9c663a,
-      roughness: 0.54,
-      metalness: 0.05,
+      color: 0xa46838,
+      roughness: 0.5,
+      metalness: 0.06,
     }),
   );
   const woodLightMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xc28f5e,
-      roughness: 0.5,
-      metalness: 0.04,
+      color: 0xc9925c,
+      roughness: 0.46,
+      metalness: 0.05,
     }),
   );
   const brushedMetalMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1e2633,
-      roughness: 0.3,
-      metalness: 0.82,
+      color: 0x161d29,
+      roughness: 0.28,
+      metalness: 0.85,
     }),
   );
   const darkDeskMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x171d28,
-      roughness: 0.42,
-      metalness: 0.26,
+      color: 0x121822,
+      roughness: 0.38,
+      metalness: 0.28,
     }),
   );
   const chairFabricMat = trackMat(
@@ -137,37 +141,37 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   );
   const glassMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x8ad8f0,
+      color: 0x7dd8f5,
       transparent: true,
-      opacity: 0.22,
-      roughness: 0.06,
-      metalness: 0.12,
-      transmission: 0.35,
+      opacity: 0.2,
+      roughness: 0.05,
+      metalness: 0.14,
+      transmission: 0.38,
       depthWrite: false,
     }),
   );
   const amberLedMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffe0a3,
+      color: 0xffe4b5,
       emissive: 0xf59e0b,
-      emissiveIntensity: 2.4,
-      roughness: 0.18,
+      emissiveIntensity: 3.1,
+      roughness: 0.16,
     }),
   );
   const cyanLedMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x80f0ff,
+      color: 0x99f6ff,
       emissive: 0x06b6d4,
-      emissiveIntensity: 2.5,
-      roughness: 0.18,
+      emissiveIntensity: 3.0,
+      roughness: 0.16,
     }),
   );
   const entranceGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x67e8f9,
       emissive: 0x22d3ee,
-      emissiveIntensity: 1.5,
-      roughness: 0.2,
+      emissiveIntensity: 2.1,
+      roughness: 0.18,
     }),
   );
   const foliageDarkMat = trackMat(
@@ -432,6 +436,33 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   );
   coffeeLeg.position.set(-7.85, 0.2, 1.0);
   root.add(coffeeLeg);
+
+  // Warm 2700K architectural floor reading lamp tucked behind the lounge sofa (matches reference render)
+  const lampBase = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.18, 0.2, 0.04, 14)),
+    brushedMetalMat,
+  );
+  lampBase.position.set(-10.1, 0.02, -0.45);
+  root.add(lampBase);
+  const lampPole = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.02, 0.024, 1.85, 8)),
+    brushedMetalMat,
+  );
+  lampPole.position.set(-10.1, 0.94, -0.45);
+  root.add(lampPole);
+  const lampShade = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.22, 0.2, 14, 1, true)),
+    brushedMetalMat,
+  );
+  lampShade.position.set(-9.75, 1.86, -0.2);
+  lampShade.rotation.z = -0.35;
+  root.add(lampShade);
+  const lampBulb = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.075, 10, 8)),
+    amberLedMat,
+  );
+  lampBulb.position.set(-9.75, 1.79, -0.2);
+  root.add(lampBulb);
 
   // Rectangular planter divider between lounge & desk island
   const planterBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.65, 0.42, 1.5)), planterMat);
@@ -970,12 +1001,29 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   doorGlass.position.set(10.95, 1.25, 2.5);
   root.add(doorGlass);
 
-  // Vertical cyan LED frame strips on entrance doorway
+  // Vertical cyan LED frame strips on entrance doorway + top cyan header strip
   for (const dz of [1.72, 3.28]) {
     const strip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.07, 2.55, 0.05)), entranceGlowMat);
     strip.position.set(10.88, 1.275, dz);
     root.add(strip);
   }
+  const doorTopStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.07, 0.05, 1.6)), entranceGlowMat);
+  doorTopStrip.position.set(10.88, 2.54, 2.5);
+  root.add(doorTopStrip);
+
+  // Warm 2700K architectural wall sconce beside security entrance door (reference warm/cool contrast)
+  const sconceHousing = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.08, 0.28, 0.14)),
+    brushedMetalMat,
+  );
+  sconceHousing.position.set(10.86, 1.85, 3.85);
+  root.add(sconceHousing);
+  const sconceGlow = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.06, 0.22, 0.1)),
+    amberLedMat,
+  );
+  sconceGlow.position.set(10.82, 1.85, 3.85);
+  root.add(sconceGlow);
 
   // Welcome mat at entrance
   const matMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.95, 0.02, 1.45)), rugMat);

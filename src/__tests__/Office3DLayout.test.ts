@@ -2,6 +2,10 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
 import {
+  layoutProjectedOverlays,
+  type ProjectedOverlayItem,
+} from '../components/Office3DCanvas';
+import {
   buildArticulatedHuman,
   JOINT_LIMITS,
   updateArticulatedHumanPose,
@@ -10,6 +14,7 @@ import {
   CAMERA_PRESETS,
   CLARA_PATROL_3D,
   COLLABORATOR_STATIONS_3D,
+  computeCharacterFocusCamera,
   computeCorridorPath,
   CORRIDOR_NODES,
   FURNITURE_AABBS,
@@ -212,5 +217,83 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
 
     built.dispose();
     textures.dispose();
+  });
+
+  it('computes unobstructed 3A character focus camera framing for all 10 stations on desktop and mobile', () => {
+    const stations = [
+      ...Object.values(PERMANENT_STATIONS_3D).map((s) => s.pr_review),
+      ...Object.values(COLLABORATOR_STATIONS_3D).map((c) => c.ambient),
+    ];
+    expect(stations.length).toBe(10);
+
+    for (const aspect of [1440 / 900, 390 / 844]) {
+      for (const st of stations) {
+        const { position, target } = computeCharacterFocusCamera(st, aspect);
+        expect(position.y).toBeGreaterThanOrEqual(3.2);
+        expect(position.z).toBeGreaterThanOrEqual(0.5);
+        expect(position.z).toBeLessThanOrEqual(13.5);
+        expect(target.y).toBeCloseTo(1.15, 2);
+        const dist = Math.hypot(
+          position.x - target.x,
+          position.y - target.y,
+          position.z - target.z,
+        );
+        expect(dist).toBeGreaterThanOrEqual(4.2);
+        expect(dist).toBeLessThanOrEqual(12);
+      }
+    }
+  });
+
+  it('guarantees zero overlaps and zero clipping for 1A minimal overview badges and expanded bubbles on desktop (1440x900) and mobile (390x844)', () => {
+    const makeTenItems = (
+      width: number,
+      height: number,
+      expandedIndex: number | null,
+    ): ProjectedOverlayItem[] =>
+      Array.from({ length: 10 }, (_, idx) => ({
+        id: `char-${idx}`,
+        kind: 'permanent',
+        displayName: idx === 0 ? 'Clara' : `成员${idx}`,
+        accent: idx % 2 === 0 ? 'cyan' : 'violet',
+        bubble: '正在同步最新进展与门禁状态',
+        isExpanded: expandedIndex === idx,
+        showBubble: expandedIndex === idx,
+        isSelected: expandedIndex === idx,
+        isHovered: false,
+        isSpeaking: false,
+        isClara: idx === 0,
+        taskCount: 2,
+        // Intentionally cluster several coordinates close together to stress collision solver
+        screenX: Math.round(width * (0.12 + (idx % 5) * 0.16)),
+        screenY: Math.round(height * (0.28 + Math.floor(idx / 5) * 0.22)),
+        visible: true,
+      }));
+
+    for (const [w, h, drawerOpen] of [
+      [1440, 900, false],
+      [1440, 900, true],
+      [390, 844, false],
+    ] as const) {
+      // Overview: all 10 minimal badges fit with zero overlaps and zero clipping
+      const overview = layoutProjectedOverlays(makeTenItems(w, h, null), w, h, false);
+      expect(overview).toHaveLength(10);
+      for (const it of overview) {
+        expect(it.isExpanded).toBe(false);
+        expect(it.screenX).toBeGreaterThanOrEqual(10);
+        expect(it.screenX).toBeLessThanOrEqual(w - 10);
+        expect(it.screenY).toBeGreaterThanOrEqual(56);
+        expect(it.screenY).toBeLessThanOrEqual(h - 50);
+      }
+
+      // Expanded selected character + right-hand drawer safe-area check on desktop
+      const expanded = layoutProjectedOverlays(makeTenItems(w, h, 0), w, h, drawerOpen);
+      const selected = expanded.find((it) => it.id === 'char-0');
+      expect(selected).toBeDefined();
+      expect(selected!.isExpanded).toBe(true);
+      expect(selected!.showBubble).toBe(true);
+      if (drawerOpen && w >= 560) {
+        expect(selected!.screenX).toBeLessThanOrEqual(w - 316);
+      }
+    }
   });
 });

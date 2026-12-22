@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowUpRight,
   Box,
   Check,
   Diamond,
@@ -13,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  X,
 } from 'lucide-react';
 import {
   CLARA_DEPARTMENT_RESPONSES,
@@ -63,6 +65,9 @@ interface VirtualOfficeStageProps {
   onClearStageOverride: () => void;
   onSelectLoop: (loopId: string) => void;
   onSelectCollaborator: (collaboratorId: string) => void;
+  onClearSelection?: () => void;
+  onOpenInspectedTask?: () => void;
+  inspectedTaskId?: string | null;
   onInspectPrHandoff?: () => void;
 }
 
@@ -441,6 +446,9 @@ export function VirtualOfficeStage({
   onClearStageOverride,
   onSelectLoop,
   onSelectCollaborator,
+  onClearSelection,
+  onOpenInspectedTask,
+  inspectedTaskId = null,
   onInspectPrHandoff,
 }: VirtualOfficeStageProps) {
   const stageDef =
@@ -626,6 +634,23 @@ export function VirtualOfficeStage({
   const claraPatrolStatus = claraMotion.patrolStatus;
   const webglReady = useMemo(() => isWebGLAvailable(), []);
 
+  const handoff3D = useMemo(() => {
+    switch (workflow.stage) {
+      case 'intake_translate':
+        return { from: CLARA_LOOP_ID, to: 'yEfP99g5IZw', color: 0x22d3ee };
+      case 'pm_analysis':
+        return { from: 'yEfP99g5IZw', to: 'bJ12_be9kYk', color: 0x8b5cf6 };
+      case 'pr_review':
+        return { from: 'bJ12_be9kYk', to: 'KLtMgzvhtP8', color: 0x22d3ee };
+      case 'qa_ci':
+        return { from: 'temp-test-engineer', to: 'KLtMgzvhtP8', color: 0x34d399 };
+      case 'deploy_release':
+        return { from: 'temp-ops-engineer', to: CLARA_LOOP_ID, color: 0x34d399 };
+      default:
+        return { from: null, to: null, color: 0x22d3ee };
+    }
+  }, [workflow.stage]);
+
   // Build 3D character descriptors for Three.js WebGL scene
   const characters3D = useMemo<Office3DCharacterInput[]>(() => {
     const list: Office3DCharacterInput[] = [];
@@ -650,6 +675,11 @@ export function VirtualOfficeStage({
         station = strolls[(strollTick + offset) % strolls.length];
       }
 
+      // 1A: Only mark as actively speaking during live collaboration/handoff/on-call response (never clutter calm overview)
+      const isSpeaking =
+        (isClara && claraMotion.mode === 'responding') ||
+        (isActiveHandoff && handoff3D.from === loop.id);
+
       list.push({
         id: loop.id,
         kind: 'permanent',
@@ -659,6 +689,7 @@ export function VirtualOfficeStage({
         station,
         bubble: isClara ? claraMotion.bubble : character.stageBubbles[workflow.stage],
         isSelected: selectedLoopId === loop.id,
+        isSpeaking,
         isClara,
         isSyncPulsing: isClara && claraSyncPulse,
         taskCount: taskCountByLoop.get(loop.id) ?? 0,
@@ -669,6 +700,7 @@ export function VirtualOfficeStage({
       const cfg = COLLABORATOR_STATIONS_3D[collab.id];
       if (!cfg) continue;
       const station = cfg.stages[workflow.stage] ?? cfg.entrance;
+      const isSpeaking = isActiveHandoff && handoff3D.from === collab.id;
       list.push({
         id: collab.id,
         kind: 'temp',
@@ -678,6 +710,7 @@ export function VirtualOfficeStage({
         station,
         bubble: collab.stageBubbles[workflow.stage] ?? collab.statusBubble,
         isSelected: selectedCollaboratorId === collab.id,
+        isSpeaking,
         dispatchedByLoopId: collab.dispatchedByLoopId,
       });
     }
@@ -693,6 +726,7 @@ export function VirtualOfficeStage({
         accent: resident.accent,
         station: cfg.ambient,
         isSelected: false,
+        isSpeaking: false,
         dispatchedByLoopId: resident.dispatchedByLoopId,
       });
     }
@@ -703,7 +737,10 @@ export function VirtualOfficeStage({
     workflow.stage,
     claraMotion.targetLoopId,
     claraMotion.bubble,
+    claraMotion.mode,
     isAmbientIdlePatrol,
+    isActiveHandoff,
+    handoff3D.from,
     strollTick,
     selectedLoopId,
     claraSyncPulse,
@@ -713,22 +750,53 @@ export function VirtualOfficeStage({
     ambientResidents,
   ]);
 
-  const handoff3D = useMemo(() => {
-    switch (workflow.stage) {
-      case 'intake_translate':
-        return { from: CLARA_LOOP_ID, to: 'yEfP99g5IZw', color: 0x22d3ee };
-      case 'pm_analysis':
-        return { from: 'yEfP99g5IZw', to: 'bJ12_be9kYk', color: 0x8b5cf6 };
-      case 'pr_review':
-        return { from: 'bJ12_be9kYk', to: 'KLtMgzvhtP8', color: 0x22d3ee };
-      case 'qa_ci':
-        return { from: 'temp-test-engineer', to: 'KLtMgzvhtP8', color: 0x34d399 };
-      case 'deploy_release':
-        return { from: 'temp-ops-engineer', to: CLARA_LOOP_ID, color: 0x34d399 };
-      default:
-        return { from: null, to: null, color: 0x22d3ee };
+  const focusedCharacterId = useMemo(() => {
+    if (selectedCollaboratorId) return selectedCollaboratorId;
+    if (selectedLoopId !== 'ALL') return selectedLoopId;
+    return null;
+  }, [selectedCollaboratorId, selectedLoopId]);
+
+  const focusedDetail = useMemo(() => {
+    if (!focusedCharacterId) return null;
+    const collab = activeTempCollaborators.find((c) => c.id === focusedCharacterId);
+    if (collab) {
+      return {
+        id: collab.id,
+        name: collab.name,
+        roleTitle: collab.roleTitle,
+        stationLabel: collab.stationLabel,
+        avatarSrc: collab.avatarSrc,
+        accent: collab.accent,
+        bubble: collab.stageBubbles[workflow.stage] ?? collab.statusBubble,
+        description: `临时支援子任务：${collab.subtaskTitle}（派发自 ${collab.dispatchedByName}）`,
+        metrics: [
+          { label: '协作状态', value: '执行中' },
+          { label: '关联任务', value: collab.taskId },
+        ],
+      };
     }
-  }, [workflow.stage]);
+    const loop = loopById.get(focusedCharacterId);
+    const character = PERMANENT_OFFICE_CHARACTERS[focusedCharacterId];
+    if (!loop || !character) return null;
+    const isClara = loop.id === CLARA_LOOP_ID;
+    return {
+      id: loop.id,
+      name: loop.name,
+      roleTitle: character.roleTitle,
+      stationLabel: character.stationLabel,
+      avatarSrc: character.avatarSrc,
+      accent: character.accent,
+      bubble: isClara ? claraMotion.bubble : character.stageBubbles[workflow.stage],
+      description: loop.responsibility,
+      metrics: loop.metrics.slice(0, 3),
+    };
+  }, [
+    focusedCharacterId,
+    activeTempCollaborators,
+    loopById,
+    workflow.stage,
+    claraMotion.bubble,
+  ]);
 
   const isHoloActive =
     workflow.stage === 'intake_translate' ||
@@ -815,33 +883,109 @@ export function VirtualOfficeStage({
         aria-label="需求全流程驱动的 Three.js 3D 虚拟办公室主舞台"
       >
         {webglReady ? (
-          <Office3DCanvas
-            characters={characters3D}
-            stage={workflow.stage}
-            stageLabel={stageDef.label}
-            requirementId={workflow.requirementId}
-            prNumber={activePrNumber}
-            ciLabel={activePrCiLabel}
-            ciTone={activePrCiTone}
-            isEntranceActive={showEntranceGlow}
-            isHoloActive={isHoloActive}
-            handoffFromId={handoff3D.from}
-            handoffToId={handoff3D.to}
-            handoffColorHex={handoff3D.color}
-            claraTetherTargetId={
-              claraMotion.showTether ? claraMotion.targetLoopId : null
-            }
-            reducedMotion={prefersReducedMotion}
-            onSelectCharacter={(id, kind, dispatchedByLoopId) => {
-              if (kind === 'permanent') {
-                onSelectLoop(id);
-              } else if (kind === 'temp') {
-                onSelectCollaborator(id);
-              } else if (dispatchedByLoopId) {
-                onSelectLoop(dispatchedByLoopId);
+          <>
+            <Office3DCanvas
+              characters={characters3D}
+              stage={workflow.stage}
+              stageLabel={stageDef.label}
+              requirementId={workflow.requirementId}
+              prNumber={activePrNumber}
+              ciLabel={activePrCiLabel}
+              ciTone={activePrCiTone}
+              isEntranceActive={showEntranceGlow}
+              isHoloActive={isHoloActive}
+              handoffFromId={handoff3D.from}
+              handoffToId={handoff3D.to}
+              handoffColorHex={handoff3D.color}
+              claraTetherTargetId={
+                claraMotion.showTether ? claraMotion.targetLoopId : null
               }
-            }}
-          />
+              focusedCharacterId={focusedCharacterId}
+              hasRightDrawerOpen={Boolean(focusedDetail)}
+              reducedMotion={prefersReducedMotion}
+              onSelectCharacter={(id, kind, dispatchedByLoopId) => {
+                if (kind === 'permanent') {
+                  onSelectLoop(id);
+                } else if (kind === 'temp') {
+                  onSelectCollaborator(id);
+                } else if (dispatchedByLoopId) {
+                  onSelectLoop(dispatchedByLoopId);
+                }
+              }}
+              onResetFocus={onClearSelection}
+            />
+
+            {/* 3A: Frosted-glass Right-Hand Character Detail Drawer on Focus */}
+            {focusedDetail && (
+              <aside
+                className={`office-3d-detail-drawer accent-${focusedDetail.accent}`}
+                data-testid="office-character-drawer"
+                aria-label={`${focusedDetail.name} 角色详情面板`}
+              >
+                <div className="office-drawer-header">
+                  <div className="office-drawer-identity">
+                    <img
+                      src={focusedDetail.avatarSrc}
+                      alt={`${focusedDetail.name} 头像`}
+                      className="office-drawer-avatar"
+                    />
+                    <div className="office-drawer-titles">
+                      <strong className="office-drawer-name">{focusedDetail.name}</strong>
+                      <span className="office-drawer-role">{focusedDetail.roleTitle}</span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="office-drawer-close"
+                    data-testid="office-drawer-close-btn"
+                    onClick={onClearSelection}
+                    aria-label="关闭详情并复位全景视角"
+                    title="关闭并复位全景"
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </div>
+
+                <div className="office-drawer-station-row">
+                  <span className={`node-status-dot accent-${focusedDetail.accent}`} />
+                  <span className="office-drawer-station">{focusedDetail.stationLabel}</span>
+                </div>
+
+                <p className="office-drawer-bubble">“{focusedDetail.bubble}”</p>
+                <p className="office-drawer-desc">{focusedDetail.description}</p>
+
+                <div className="office-drawer-metrics">
+                  {focusedDetail.metrics.map((m) => (
+                    <div key={m.label} className="office-drawer-metric">
+                      <span className="office-drawer-metric-label">{m.label}</span>
+                      <span className="office-drawer-metric-val mono-value">{m.value}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="office-drawer-actions">
+                  {onOpenInspectedTask && inspectedTaskId && (
+                    <button
+                      type="button"
+                      className="office-drawer-primary-btn"
+                      onClick={onOpenInspectedTask}
+                    >
+                      <span>查看 {inspectedTaskId} 详情</span>
+                      <ArrowUpRight size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="office-drawer-reset-btn"
+                    onClick={onClearSelection}
+                  >
+                    <RotateCcw size={11} aria-hidden="true" />
+                    <span>复位全景</span>
+                  </button>
+                </div>
+              </aside>
+            )}
+          </>
         ) : (
           /* Graceful Non-WebGL Fallback (jsdom / Vitest / software environments) */
           <OfficeDioramaSvg stage={workflow.stage} />

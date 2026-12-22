@@ -212,6 +212,17 @@ export function OrchestrationHubCard({
     ? tasks.find((t) => t.id === inspectedCollaborator.taskId) ?? null
     : null;
 
+  const activeInspectedTask = inspectedCollaborator
+    ? collaboratorTask
+    : primaryTaskForInspectedLoop;
+
+  const handleClearSelection = () => {
+    setSelectedCollaboratorId(null);
+    if (selectedLoopId !== 'ALL') {
+      onClearLoopFilter();
+    }
+  };
+
   return (
     <BentoCard
       id="orchestration-hub"
@@ -271,6 +282,13 @@ export function OrchestrationHubCard({
         onClearStageOverride={clearManualOverride}
         onSelectLoop={handleSelectPermanentLoop}
         onSelectCollaborator={handleSelectCollaborator}
+        onClearSelection={handleClearSelection}
+        onOpenInspectedTask={
+          activeInspectedTask && onOpenTaskDetail
+            ? () => onOpenTaskDetail(activeInspectedTask)
+            : undefined
+        }
+        inspectedTaskId={activeInspectedTask?.id ?? null}
         onInspectPrHandoff={onJumpToPrStream}
       />
 
