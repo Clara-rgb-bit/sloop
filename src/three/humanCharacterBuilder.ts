@@ -27,12 +27,15 @@ interface RoleAppearance {
   skinColor: number;
   hairColor: number;
   topColor: number;
+  sleeveColor?: number;
+  underShirtColor?: number;
   bottomColor: number;
   shoeColor: number;
   accentColor: number;
   heightScale: number;
-  hairStyle: 'wavy_long' | 'short_neat' | 'bob' | 'curly' | 'ponytail' | 'cap';
-  prop: 'tablet' | 'headset' | 'clipboard' | 'scarf' | 'badge' | 'none';
+  hairStyle: 'wavy_long' | 'short_neat' | 'bob' | 'curly' | 'ponytail' | 'cap' | 'hardhat';
+  outfitLayer?: 'blazer' | 'hoodie' | 'vest' | 'blouse' | 'tactical' | 'sweater';
+  prop: 'tablet' | 'headset' | 'clipboard' | 'scarf' | 'badge' | 'magnifier' | 'none';
   hasGlasses?: boolean;
   isSkirt?: boolean;
 }
@@ -41,116 +44,131 @@ const ROLE_APPEARANCES: Record<HumanRoleKey, RoleAppearance> = {
   clara: {
     skinColor: 0xf1c6a8,
     hairColor: 0x6b4226,
-    topColor: 0xf1f5f9, // Crisp white blouse
-    bottomColor: 0x1e293b, // Tailored navy pencil skirt
+    topColor: 0xf4f7fb, // Crisp white collared blouse
+    bottomColor: 0x1a263a, // Tailored navy pencil skirt
     shoeColor: 0x111827,
     accentColor: 0x22d3ee,
     heightScale: 0.97,
     hairStyle: 'wavy_long',
+    outfitLayer: 'blouse',
     prop: 'tablet',
     isSkirt: true,
   },
   pm: {
     skinColor: 0xecc0a0,
     hairColor: 0x1c1e26,
-    topColor: 0x1e3a5f, // Smart navy blazer over white tee
-    bottomColor: 0x252d3a,
+    topColor: 0x1d3b62, // Smart navy blazer
+    underShirtColor: 0xf1f5f9, // Crisp white crew-neck tee
+    bottomColor: 0x222a38,
     shoeColor: 0xe2e8f0,
     accentColor: 0x8b5cf6,
     heightScale: 1.02,
     hairStyle: 'short_neat',
+    outfitLayer: 'blazer',
     prop: 'tablet',
   },
   'dev-lead': {
     skinColor: 0xe8b996,
     hairColor: 0x181a20,
-    topColor: 0x1f364d, // Tech zip hoodie
-    bottomColor: 0x1e2430,
+    topColor: 0x1d354f, // Tech zip hoodie
+    underShirtColor: 0x334155,
+    bottomColor: 0x1b222e,
     shoeColor: 0x334155,
     accentColor: 0x22d3ee,
     heightScale: 1.03,
     hairStyle: 'short_neat',
+    outfitLayer: 'hoodie',
     prop: 'headset',
     hasGlasses: true,
   },
   'qa-lead': {
     skinColor: 0xebc1a2,
     hairColor: 0x23252c,
-    topColor: 0x334155, // Slate knit vest over crisp shirt
-    bottomColor: 0x1f2937,
+    topColor: 0x293548, // Slate knit vest
+    sleeveColor: 0xeef2f7, // Crisp white shirt sleeves underneath
+    underShirtColor: 0xeef2f7,
+    bottomColor: 0x1b2430,
     shoeColor: 0x1e293b,
     accentColor: 0x34d399,
     heightScale: 1.0,
-    hairStyle: 'short_neat',
+    hairStyle: 'hardhat', // Iconic yellow QA safety helmet matching reference
+    outfitLayer: 'vest',
     prop: 'clipboard',
     hasGlasses: true,
   },
   a11y: {
     skinColor: 0xe6b594,
     hairColor: 0x2a1f1a,
-    topColor: 0x155e63, // Deep teal sweater
-    bottomColor: 0x1f2937,
+    topColor: 0x146368, // Deep teal knit sweater
+    bottomColor: 0x1d2532,
     shoeColor: 0x1e293b,
-    accentColor: 0x34d399,
+    accentColor: 0x22d3ee,
     heightScale: 0.99,
     hairStyle: 'curly',
+    outfitLayer: 'sweater',
     prop: 'scarf',
     hasGlasses: true,
   },
   perf: {
     skinColor: 0xf2c8aa,
     hairColor: 0x1b1d24,
-    topColor: 0x27303f, // Charcoal tailored jacket
-    bottomColor: 0x94a3b8, // Light grey trousers
+    topColor: 0x242e3e, // Charcoal tailored blazer
+    underShirtColor: 0x0f172a,
+    bottomColor: 0x94a3b8, // Light grey tailored trousers
     shoeColor: 0xe2e8f0,
     accentColor: 0x22d3ee,
     heightScale: 0.96,
     hairStyle: 'bob',
+    outfitLayer: 'blazer',
     prop: 'none',
   },
   sec: {
     skinColor: 0xe2b392,
     hairColor: 0x1a1c22,
-    topColor: 0x17253d, // Dark navy security uniform
-    bottomColor: 0x0f172a,
+    topColor: 0x14223b, // Dark navy tactical security uniform
+    bottomColor: 0x0d1526,
     shoeColor: 0x090d14,
     accentColor: 0x8b5cf6,
     heightScale: 1.04,
     hairStyle: 'cap',
+    outfitLayer: 'tactical',
     prop: 'badge',
   },
   'dev-eng': {
     skinColor: 0xf0c7aa,
     hairColor: 0x3b2a20,
-    topColor: 0x64748b, // Casual grey hoodie
+    topColor: 0x64748b, // Casual grey pullover hoodie
     bottomColor: 0x1e293b,
     shoeColor: 0xdbeafe,
     accentColor: 0x38bdf8,
     heightScale: 0.96,
     hairStyle: 'ponytail',
+    outfitLayer: 'hoodie',
     prop: 'none',
   },
   'qa-eng': {
     skinColor: 0xe8b896,
     hairColor: 0x1e1f26,
-    topColor: 0x374151, // Dark charcoal pullover
-    bottomColor: 0x1f2937,
+    topColor: 0x343d4b, // Dark charcoal crew pullover
+    bottomColor: 0x1c2430,
     shoeColor: 0x111827,
     accentColor: 0x34d399,
     heightScale: 1.0,
     hairStyle: 'short_neat',
-    prop: 'none',
+    outfitLayer: 'sweater',
+    prop: 'magnifier', // Held magnifying glass matching reference
     hasGlasses: true,
   },
   ops: {
     skinColor: 0xe4b595,
     hairColor: 0x202229,
-    topColor: 0x3f4654, // Utility dark hoodie
-    bottomColor: 0x1e2430,
+    topColor: 0x3a414f, // Utility dark hoodie
+    bottomColor: 0x1c222e,
     shoeColor: 0x292524,
     accentColor: 0xf59e0b,
     heightScale: 1.02,
     hairStyle: 'short_neat',
+    outfitLayer: 'hoodie',
     prop: 'headset',
   },
 };
@@ -207,13 +225,22 @@ export function buildArticulatedHuman(
     new THREE.MeshStandardMaterial({ color: cfg.hairColor, roughness: 0.72, metalness: 0.05 }),
   );
   const topMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: cfg.topColor, roughness: 0.74, metalness: 0.06 }),
+    new THREE.MeshStandardMaterial({ color: cfg.topColor, roughness: 0.72, metalness: 0.06 }),
   );
+  const sleeveMat = cfg.sleeveColor
+    ? trackMat(new THREE.MeshStandardMaterial({ color: cfg.sleeveColor, roughness: 0.68, metalness: 0.04 }))
+    : topMat;
+  const underShirtMat = cfg.underShirtColor
+    ? trackMat(new THREE.MeshStandardMaterial({ color: cfg.underShirtColor, roughness: 0.66, metalness: 0.04 }))
+    : null;
   const bottomMat = trackMat(
     new THREE.MeshStandardMaterial({ color: cfg.bottomColor, roughness: 0.78, metalness: 0.05 }),
   );
   const shoeMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: cfg.shoeColor, roughness: 0.55, metalness: 0.1 }),
+    new THREE.MeshStandardMaterial({ color: cfg.shoeColor, roughness: 0.52, metalness: 0.12 }),
+  );
+  const soleMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x0b0f17, roughness: 0.82, metalness: 0.08 }),
   );
   const accentMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -301,14 +328,23 @@ export function buildArticulatedHuman(
   pelvisMesh.castShadow = true;
   pelvis.add(pelvisMesh);
 
-  // Subtle belt / waistband detail
+  // Subtle belt / waistband detail + metallic buckle
   const beltMesh = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.158 * s, 0.158 * s, 0.036 * s, 14)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.3 })),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.42, metalness: 0.35 })),
   );
   beltMesh.scale.set(1.15, 1, 0.83);
   beltMesh.position.y = 0.072 * s;
   pelvis.add(beltMesh);
+
+  if (cfg.outfitLayer === 'tactical' || cfg.outfitLayer === 'blouse' || cfg.outfitLayer === 'blazer') {
+    const buckle = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.048 * s, 0.032 * s, 0.016 * s)),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.25, metalness: 0.85 })),
+    );
+    buckle.position.set(0, 0.072 * s, 0.132 * s);
+    pelvis.add(buckle);
+  }
 
   // Optional tailored skirt for Clara
   if (cfg.isSkirt) {
@@ -337,31 +373,93 @@ export function buildArticulatedHuman(
   torsoMesh.receiveShadow = true;
   spine.add(torsoMesh);
 
-  // Clean shirt collar / neckline ring
+  // Clean shirt collar / neckline ring + outfit layering details
   const collarMesh = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.088 * s, 0.105 * s, 0.055 * s, 12)),
-    role === 'pm' || role === 'qa-lead'
-      ? trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 }))
-      : topMat,
+    underShirtMat ?? topMat,
   );
   collarMesh.position.y = 0.445 * s;
   spine.add(collarMesh);
 
+  // Layered garment details by outfitLayer
+  if (cfg.outfitLayer === 'blazer' && underShirtMat) {
+    // Inner tee/shirt front panel + left/right tailored blazer lapels
+    const innerFront = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.11 * s, 0.38 * s, 0.025 * s)),
+      underShirtMat,
+    );
+    innerFront.position.set(0, 0.24 * s, 0.138 * s);
+    spine.add(innerFront);
+    const lapelGeo = trackGeo(new THREE.BoxGeometry(0.048 * s, 0.24 * s, 0.022 * s));
+    for (const side of [-1, 1]) {
+      const lapel = new THREE.Mesh(lapelGeo, topMat);
+      lapel.position.set(side * 0.072 * s, 0.32 * s, 0.146 * s);
+      lapel.rotation.z = side * 0.14;
+      spine.add(lapel);
+    }
+  } else if (cfg.outfitLayer === 'hoodie') {
+    // Folded hood resting around upper back collar + subtle front zipper/pocket line
+    const hoodMesh = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.112 * s, 0.034 * s, 8, 16, Math.PI * 1.15)),
+      topMat,
+    );
+    hoodMesh.rotation.x = Math.PI / 2 + 0.22;
+    hoodMesh.rotation.z = Math.PI * 0.92;
+    hoodMesh.position.set(0, 0.43 * s, -0.05 * s);
+    spine.add(hoodMesh);
+    const zipLine = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.014 * s, 0.38 * s, 0.012 * s)),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.6 })),
+    );
+    zipLine.position.set(0, 0.22 * s, 0.148 * s);
+    spine.add(zipLine);
+  } else if (cfg.outfitLayer === 'vest' && underShirtMat) {
+    // Crisp white shirt V-neck + collar points over knit vest
+    const vNeck = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.095 * s, 0.14 * s, 0.024 * s)),
+      underShirtMat,
+    );
+    vNeck.position.set(0, 0.38 * s, 0.138 * s);
+    spine.add(vNeck);
+  } else if (cfg.outfitLayer === 'tactical') {
+    // Tactical shoulder epaulets + chest pocket flaps
+    const epauletGeo = trackGeo(new THREE.BoxGeometry(0.08 * s, 0.018 * s, 0.045 * s));
+    const tacticalTrimMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.5, metalness: 0.3 }),
+    );
+    for (const side of [-1, 1]) {
+      const ep = new THREE.Mesh(epauletGeo, tacticalTrimMat);
+      ep.position.set(side * 0.155 * s, 0.452 * s, 0);
+      spine.add(ep);
+    }
+  }
+
   // Role-specific chest accent / collar / scarf / badge
   if (cfg.prop === 'scarf') {
+    const scarfMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0x22a6b3, roughness: 0.82, metalness: 0.04 }),
+    );
     const scarf = new THREE.Mesh(
-      trackGeo(new THREE.TorusGeometry(0.105 * s, 0.036 * s, 8, 16)),
-      accentMat,
+      trackGeo(new THREE.TorusGeometry(0.108 * s, 0.036 * s, 8, 16)),
+      scarfMat,
     );
     scarf.rotation.x = Math.PI / 2;
-    scarf.position.y = 0.44 * s;
+    scarf.position.y = 0.435 * s;
     spine.add(scarf);
+    // Draped front scarf tail
+    const scarfTail = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.068 * s, 0.22 * s, 0.022 * s)),
+      scarfMat,
+    );
+    scarfTail.position.set(0.06 * s, 0.32 * s, 0.146 * s);
+    scarfTail.rotation.z = -0.1;
+    spine.add(scarfTail);
   } else if (cfg.prop === 'badge') {
     const badge = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.05 * s, 0.06 * s, 0.02 * s)),
-      trackMat(new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.8, roughness: 0.2 })),
+      trackGeo(new THREE.BoxGeometry(0.052 * s, 0.062 * s, 0.02 * s)),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.2 })),
     );
-    badge.position.set(0.09 * s, 0.34 * s, 0.12 * s);
+    badge.position.set(0.095 * s, 0.34 * s, 0.145 * s);
     spine.add(badge);
   }
 
@@ -386,29 +484,62 @@ export function buildArticulatedHuman(
   skull.castShadow = true;
   head.add(skull);
 
-  // Subtle facial eyes for clear facing direction
-  const eyeGeo = trackGeo(new THREE.SphereGeometry(0.013 * s, 8, 8));
-  const eyeMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x1e293b }));
-  for (const ex of [-0.036 * s, 0.036 * s]) {
+  // Subtle facial features (eyes, eyebrows, nose contour, mouth, ears) for clear close-up polish
+  const eyeGeo = trackGeo(new THREE.SphereGeometry(0.0125 * s, 8, 8));
+  const eyeMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x162032 }));
+  const browGeo = trackGeo(new THREE.BoxGeometry(0.028 * s, 0.006 * s, 0.008 * s));
+  const earGeo = trackGeo(new THREE.SphereGeometry(0.022 * s, 8, 8));
+  for (const side of [-1, 1]) {
+    const ex = side * 0.035 * s;
     const eye = new THREE.Mesh(eyeGeo, eyeMat);
-    eye.position.set(ex, 0.108 * s, 0.098 * s);
+    eye.position.set(ex, 0.108 * s, 0.099 * s);
     head.add(eye);
+
+    const brow = new THREE.Mesh(browGeo, hairMat);
+    brow.position.set(ex, 0.128 * s, 0.098 * s);
+    brow.rotation.z = side * -0.06;
+    head.add(brow);
+
+    const ear = new THREE.Mesh(earGeo, skinMat);
+    ear.scale.set(0.55, 1.0, 0.72);
+    ear.position.set(side * 0.103 * s, 0.098 * s, 0.004 * s);
+    head.add(ear);
   }
 
-  // Glasses for Dev Lead / Test Lead / A11y / QA Eng
+  const nose = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.014 * s, 0.028 * s, 0.018 * s)),
+    skinMat,
+  );
+  nose.position.set(0, 0.088 * s, 0.104 * s);
+  head.add(nose);
+
+  const mouth = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.032 * s, 0.005 * s, 0.008 * s)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xb97b68, roughness: 0.7 })),
+  );
+  mouth.position.set(0, 0.056 * s, 0.099 * s);
+  head.add(mouth);
+
+  // Glasses for Dev Lead / Test Lead / A11y / QA Eng (with bridge bar)
   if (cfg.hasGlasses) {
     const glassRimMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.3, metalness: 0.7 }),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.25, metalness: 0.75 }),
     );
-    const lensGeo = trackGeo(new THREE.TorusGeometry(0.024 * s, 0.005 * s, 6, 12));
-    for (const ex of [-0.036 * s, 0.036 * s]) {
+    const lensGeo = trackGeo(new THREE.TorusGeometry(0.023 * s, 0.0045 * s, 6, 12));
+    for (const ex of [-0.035 * s, 0.035 * s]) {
       const lens = new THREE.Mesh(lensGeo, glassRimMat);
-      lens.position.set(ex, 0.108 * s, 0.106 * s);
+      lens.position.set(ex, 0.108 * s, 0.107 * s);
       head.add(lens);
     }
+    const bridge = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.022 * s, 0.0045 * s, 0.005 * s)),
+      glassRimMat,
+    );
+    bridge.position.set(0, 0.11 * s, 0.108 * s);
+    head.add(bridge);
   }
 
-  // Hair styles
+  // Hair & headwear silhouettes (all 10 roles distinct)
   const hairCap = new THREE.Mesh(
     trackGeo(new THREE.SphereGeometry(0.118 * s, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62)),
     hairMat,
@@ -420,30 +551,75 @@ export function buildArticulatedHuman(
 
   if (cfg.hairStyle === 'wavy_long') {
     const backHair = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.105 * s, 0.125 * s, 0.28 * s, 12)),
+      trackGeo(new THREE.CylinderGeometry(0.105 * s, 0.128 * s, 0.29 * s, 12)),
       hairMat,
     );
-    backHair.position.set(0, -0.02 * s, -0.045 * s);
-    backHair.scale.set(1.05, 1, 0.65);
+    backHair.position.set(0, -0.025 * s, -0.044 * s);
+    backHair.scale.set(1.06, 1, 0.65);
     head.add(backHair);
+    // Layered front side locks framing face
+    const lockGeo = trackGeo(new THREE.CapsuleGeometry(0.028 * s, 0.14 * s, 6, 8));
+    for (const side of [-1, 1]) {
+      const lock = new THREE.Mesh(lockGeo, hairMat);
+      lock.position.set(side * 0.095 * s, 0.035 * s, 0.038 * s);
+      lock.rotation.z = side * -0.14;
+      head.add(lock);
+    }
+  } else if (cfg.hairStyle === 'short_neat') {
+    // Sculpted side-swept fringe/quiff
+    const fringe = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.155 * s, 0.042 * s, 0.075 * s)),
+      hairMat,
+    );
+    fringe.position.set(0.008 * s, 0.175 * s, 0.056 * s);
+    fringe.rotation.z = -0.1;
+    head.add(fringe);
+  } else if (cfg.hairStyle === 'curly') {
+    // Textured multi-cluster curly crown (A11y)
+    const curlGeo = trackGeo(new THREE.DodecahedronGeometry(0.052 * s, 1));
+    const curlOffsets: [number, number, number][] = [
+      [0, 0.215, 0.01],
+      [-0.065, 0.195, 0.02],
+      [0.065, 0.195, 0.02],
+      [-0.085, 0.155, -0.03],
+      [0.085, 0.155, -0.03],
+      [0, 0.185, -0.07],
+    ];
+    for (const [cx, cy, cz] of curlOffsets) {
+      const curl = new THREE.Mesh(curlGeo, hairMat);
+      curl.position.set(cx * s, cy * s, cz * s);
+      head.add(curl);
+    }
   } else if (cfg.hairStyle === 'bob') {
     const bobHair = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.11 * s, 0.115 * s, 0.17 * s, 12)),
+      trackGeo(new THREE.CylinderGeometry(0.112 * s, 0.118 * s, 0.175 * s, 12)),
       hairMat,
     );
-    bobHair.position.set(0, 0.04 * s, -0.028 * s);
+    bobHair.position.set(0, 0.04 * s, -0.026 * s);
     head.add(bobHair);
+    const sideBobGeo = trackGeo(new THREE.CapsuleGeometry(0.025 * s, 0.095 * s, 5, 8));
+    for (const side of [-1, 1]) {
+      const sb = new THREE.Mesh(sideBobGeo, hairMat);
+      sb.position.set(side * 0.092 * s, 0.055 * s, 0.025 * s);
+      head.add(sb);
+    }
   } else if (cfg.hairStyle === 'ponytail') {
     const pony = new THREE.Mesh(
-      trackGeo(new THREE.CapsuleGeometry(0.038 * s, 0.14 * s, 6, 8)),
+      trackGeo(new THREE.CapsuleGeometry(0.038 * s, 0.15 * s, 6, 8)),
       hairMat,
     );
-    pony.position.set(0, 0.05 * s, -0.125 * s);
-    pony.rotation.x = 0.35;
+    pony.position.set(0, 0.05 * s, -0.128 * s);
+    pony.rotation.x = 0.38;
     head.add(pony);
+    const tie = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.032 * s, 0.008 * s, 6, 12)),
+      accentMat,
+    );
+    tie.position.set(0, 0.115 * s, -0.105 * s);
+    head.add(tie);
   } else if (cfg.hairStyle === 'cap') {
     const capMat = trackMat(
-      new THREE.MeshStandardMaterial({ color: 0x0f1c33, roughness: 0.65, metalness: 0.1 }),
+      new THREE.MeshStandardMaterial({ color: 0x0f1c33, roughness: 0.62, metalness: 0.12 }),
     );
     const capCrown = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.115 * s, 0.118 * s, 0.08 * s, 14)),
@@ -452,11 +628,41 @@ export function buildArticulatedHuman(
     capCrown.position.set(0, 0.185 * s, 0);
     head.add(capCrown);
     const visor = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.16 * s, 0.018 * s, 0.11 * s)),
+      trackGeo(new THREE.BoxGeometry(0.16 * s, 0.018 * s, 0.115 * s)),
       capMat,
     );
     visor.position.set(0, 0.155 * s, 0.095 * s);
     head.add(visor);
+    const capEmblem = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.026 * s, 0.028 * s, 0.01 * s)),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xfbbf24, metalness: 0.85, roughness: 0.2 })),
+    );
+    capEmblem.position.set(0, 0.185 * s, 0.116 * s);
+    head.add(capEmblem);
+  } else if (cfg.hairStyle === 'hardhat') {
+    const helmetMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.34, metalness: 0.12 }),
+    );
+    const dome = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.132 * s, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56)),
+      helmetMat,
+    );
+    dome.position.set(0, 0.145 * s, 0);
+    dome.castShadow = true;
+    head.add(dome);
+    const brim = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.145 * s, 0.152 * s, 0.018 * s, 16)),
+      helmetMat,
+    );
+    brim.scale.set(1.0, 1.0, 1.18);
+    brim.position.set(0, 0.15 * s, 0.022 * s);
+    head.add(brim);
+    const ridge = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.036 * s, 0.026 * s, 0.18 * s)),
+      helmetMat,
+    );
+    ridge.position.set(0, 0.275 * s, 0);
+    head.add(ridge);
   }
 
   // Headset prop
@@ -496,10 +702,10 @@ export function buildArticulatedHuman(
     shoulder.position.set(side * 0.228 * s, 0.405 * s, 0);
     spine.add(shoulder);
 
-    const sCap = new THREE.Mesh(jointCapGeo, topMat);
+    const sCap = new THREE.Mesh(jointCapGeo, sleeveMat);
     shoulder.add(sCap);
 
-    const uArm = new THREE.Mesh(upperArmGeo, topMat);
+    const uArm = new THREE.Mesh(upperArmGeo, sleeveMat);
     uArm.position.y = -upperArmLen / 2;
     uArm.castShadow = true;
     shoulder.add(uArm);
@@ -508,11 +714,11 @@ export function buildArticulatedHuman(
     elbow.position.y = -upperArmLen;
     shoulder.add(elbow);
 
-    const eCap = new THREE.Mesh(jointCapGeo, topMat);
+    const eCap = new THREE.Mesh(jointCapGeo, sleeveMat);
     eCap.scale.setScalar(0.8);
     elbow.add(eCap);
 
-    const fArm = new THREE.Mesh(forearmGeo, topMat);
+    const fArm = new THREE.Mesh(forearmGeo, sleeveMat);
     fArm.position.y = -forearmLen / 2;
     fArm.castShadow = true;
     elbow.add(fArm);
@@ -530,8 +736,8 @@ export function buildArticulatedHuman(
           new THREE.MeshStandardMaterial({
             color: 0x0f172a,
             emissive: cfg.accentColor,
-            emissiveIntensity: 0.45,
-            roughness: 0.25,
+            emissiveIntensity: 0.55,
+            roughness: 0.22,
           }),
         ),
       );
@@ -540,12 +746,34 @@ export function buildArticulatedHuman(
       elbow.add(tab);
     } else if (side === 1 && cfg.prop === 'clipboard') {
       const board = new THREE.Mesh(
-        trackGeo(new THREE.BoxGeometry(0.17 * s, 0.016 * s, 0.23 * s)),
-        trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.5 })),
+        trackGeo(new THREE.BoxGeometry(0.18 * s, 0.016 * s, 0.24 * s)),
+        trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.45 })),
       );
       board.position.set(-0.04 * s, -forearmLen - 0.03 * s, 0.08 * s);
       board.rotation.x = 0.25;
       elbow.add(board);
+      // Clip + checklist accent bar on clipboard
+      const clip = new THREE.Mesh(
+        trackGeo(new THREE.BoxGeometry(0.065 * s, 0.02 * s, 0.028 * s)),
+        trackMat(new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.3 })),
+      );
+      clip.position.set(-0.04 * s, -forearmLen - 0.018 * s, 0.18 * s);
+      elbow.add(clip);
+    } else if (side === 1 && cfg.prop === 'magnifier') {
+      const handle = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.011 * s, 0.013 * s, 0.11 * s, 8)),
+        trackMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.6 })),
+      );
+      handle.position.set(0, -forearmLen - 0.04 * s, 0.055 * s);
+      handle.rotation.x = 0.85;
+      elbow.add(handle);
+      const rim = new THREE.Mesh(
+        trackGeo(new THREE.TorusGeometry(0.052 * s, 0.008 * s, 8, 16)),
+        trackMat(new THREE.MeshStandardMaterial({ color: 0xd9a05b, roughness: 0.28, metalness: 0.75 })),
+      );
+      rim.position.set(0, -forearmLen - 0.005 * s, 0.135 * s);
+      rim.rotation.x = 0.25;
+      elbow.add(rim);
     }
 
     return { shoulder, elbow };
@@ -594,6 +822,13 @@ export function buildArticulatedHuman(
     shoe.position.set(0, -shinLen - footH / 2 + 0.01 * s, 0.04 * s);
     shoe.castShadow = true;
     knee.add(shoe);
+
+    const sole = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.1 * s, footH * 0.24, 0.216 * s)),
+      soleMat,
+    );
+    sole.position.set(0, -shinLen - footH + footH * 0.12 + 0.01 * s, 0.04 * s);
+    knee.add(sole);
 
     return { hip, knee };
   }

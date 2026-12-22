@@ -4638,50 +4638,97 @@ textarea:focus-visible {
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  pointer-events: auto;
   will-change: transform;
-  transition: opacity 140ms ease;
+  transition: opacity 160ms ease, filter 160ms ease;
 }
 
-.office-3d-tag.is-selected {
-  z-index: 12;
+.office-3d-tag.is-compact {
+  z-index: 5;
+}
+
+.office-3d-tag.is-expanded {
+  z-index: 10;
+}
+
+.office-3d-tag.is-selected,
+.office-3d-tag.is-hovered {
+  z-index: 14;
+}
+
+/* 1A: Minimal compact role dot/badge at default overview zoom */
+.office-3d-dot-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(8, 12, 20, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.office-3d-tag.is-compact:hover .office-3d-dot-badge,
+.office-3d-tag.is-compact:focus-visible .office-3d-dot-badge {
+  transform: scale(1.22);
+  border-color: rgba(56, 189, 248, 0.75);
+  box-shadow: 0 0 14px rgba(34, 211, 238, 0.42);
+}
+
+.office-3d-tag:focus-visible {
+  outline: 2px solid rgba(56, 189, 248, 0.85);
+  outline-offset: 2px;
+  border-radius: 999px;
 }
 
 .office-3d-bubble {
-  max-width: 196px;
-  padding: 4px 9px;
+  max-width: 204px;
+  padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(9, 13, 22, 0.88);
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.48);
+  background: rgba(7, 11, 19, 0.9);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.56);
   color: #e2e8f0;
   font-size: 0.68rem;
   line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  backdrop-filter: blur(8px);
+  backdrop-filter: blur(12px);
+  animation: office-tag-expand 170ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .office-3d-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 2px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(9, 12, 20, 0.76);
+  background: rgba(8, 12, 20, 0.84);
   border: 1px solid rgba(148, 163, 184, 0.24);
   color: #f1f5f9;
   font-size: 0.68rem;
   font-weight: 500;
   white-space: nowrap;
-  backdrop-filter: blur(6px);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
+  animation: office-tag-expand 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.office-3d-tag.is-selected .office-3d-pill {
+.office-3d-tag.is-selected .office-3d-pill,
+.office-3d-tag.is-hovered .office-3d-pill {
   border-color: rgba(34, 211, 238, 0.72);
-  background: rgba(12, 24, 38, 0.92);
-  box-shadow: 0 0 14px rgba(34, 211, 238, 0.3);
+  background: rgba(10, 20, 34, 0.94);
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.3);
 }
 
 .office-3d-pill-count {
@@ -4690,6 +4737,18 @@ textarea:focus-visible {
   background: rgba(56, 189, 248, 0.18);
   color: #7dd3fc;
   font-size: 0.62rem;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes office-tag-expand {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .office-camera-presets {
@@ -4699,13 +4758,13 @@ textarea:focus-visible {
   z-index: 6;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 8px;
+  gap: 4px;
+  padding: 4px 7px;
   border-radius: 999px;
-  background: rgba(9, 13, 22, 0.82);
-  border: 1px solid rgba(56, 189, 248, 0.28);
-  backdrop-filter: blur(10px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  background: rgba(7, 11, 19, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
 .office-camera-label {
@@ -4727,7 +4786,7 @@ textarea:focus-visible {
   padding: 4px 9px;
   border-radius: 999px;
   border: 1px solid transparent;
-  background: rgba(30, 41, 59, 0.55);
+  background: rgba(30, 41, 59, 0.45);
   color: #cbd5e1;
   font-size: 0.7rem;
   font-weight: 500;
@@ -4741,13 +4800,223 @@ textarea:focus-visible {
 }
 
 .office-camera-btn.is-active {
-  background: rgba(6, 182, 212, 0.24);
-  border-color: rgba(34, 211, 238, 0.58);
+  background: rgba(6, 182, 212, 0.22);
+  border-color: rgba(34, 211, 238, 0.52);
   color: #67e8f9;
 }
 
 .office-camera-btn.is-reset {
   padding: 4px 7px;
+}
+
+.office-camera-btn.is-reset.is-focus-active {
+  padding: 4px 10px;
+  background: rgba(6, 182, 212, 0.2);
+  border-color: rgba(34, 211, 238, 0.52);
+  color: #67e8f9;
+}
+
+/* 3A: Frosted-glass Right-Hand Character Detail Drawer (Linear/Raycast Dark Tech HUD) */
+.office-3d-detail-drawer {
+  position: absolute;
+  top: 52px;
+  right: 14px;
+  bottom: 14px;
+  width: 286px;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(7, 10, 18, 0.86);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.62);
+  color: #e2e8f0;
+  overflow-y: auto;
+  animation: office-drawer-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes office-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.office-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.office-drawer-identity {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.office-drawer-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  flex-shrink: 0;
+}
+
+.office-drawer-titles {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.office-drawer-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #f8fafc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.office-drawer-role {
+  font-size: 0.68rem;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.office-drawer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(30, 41, 59, 0.5);
+  color: #cbd5e1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.office-drawer-close:hover {
+  background: rgba(56, 189, 248, 0.18);
+  color: #f8fafc;
+}
+
+.office-drawer-station-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 0.68rem;
+  color: #cbd5e1;
+}
+
+.office-drawer-bubble {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(6, 182, 212, 0.08);
+  border: 1px solid rgba(34, 211, 238, 0.24);
+  color: #cffafe;
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+.office-drawer-desc {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.45;
+  color: #94a3b8;
+}
+
+.office-drawer-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: auto;
+}
+
+.office-drawer-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.office-drawer-metric-label {
+  font-size: 0.62rem;
+  color: #94a3b8;
+}
+
+.office-drawer-metric-val {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #f1f5f9;
+  font-variant-numeric: tabular-nums;
+}
+
+.office-drawer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+.office-drawer-primary-btn,
+.office-drawer-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.office-drawer-primary-btn {
+  flex: 1;
+  background: rgba(6, 182, 212, 0.2);
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  color: #67e8f9;
+}
+
+.office-drawer-primary-btn:hover {
+  background: rgba(6, 182, 212, 0.32);
+  color: #ecfeff;
+}
+
+.office-drawer-reset-btn {
+  background: rgba(30, 41, 59, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #cbd5e1;
+}
+
+.office-drawer-reset-btn:hover {
+  background: rgba(51, 65, 85, 0.75);
+  color: #f8fafc;
 }
 
 .room-pr-cube-beacon.is-webgl-docked {
@@ -4808,8 +5077,21 @@ textarea:focus-visible {
     white-space: nowrap;
   }
 
+  .office-camera-btn.is-reset.is-focus-active {
+    padding: 3px 7px;
+  }
+
+  .office-camera-btn.is-reset span {
+    display: none;
+  }
+
   .office-3d-tag {
     gap: 3px;
+  }
+
+  .office-3d-dot-badge {
+    width: 16px;
+    height: 16px;
   }
 
   .office-3d-bubble {
@@ -4822,6 +5104,34 @@ textarea:focus-visible {
     font-size: 0.58rem;
     padding: 2px 5px;
     gap: 4px;
+  }
+
+  .office-3d-detail-drawer {
+    top: auto;
+    left: 10px;
+    right: 10px;
+    bottom: 50px;
+    width: auto;
+    max-height: 178px;
+    padding: 9px 11px;
+    gap: 6px;
+  }
+
+  .office-drawer-desc,
+  .office-drawer-station-row {
+    display: none;
+  }
+
+  .office-drawer-metric:nth-child(n + 3) {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .office-3d-bubble,
+  .office-3d-pill,
+  .office-3d-detail-drawer {
+    animation: none;
   }
 }
 

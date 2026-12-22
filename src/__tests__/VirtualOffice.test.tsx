@@ -26,6 +26,11 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
   beforeEach(() => {
     window.localStorage.clear();
     clearGitHubCache();
+    // Isolate unit tests from live api.github.com flakiness (tests that verify live GitHub override fetch explicitly)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new Error('offline in unit test'))),
+    );
   });
 
   afterEach(() => {
