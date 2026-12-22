@@ -45,6 +45,7 @@ export function App() {
   const [filters, setFilters] = useState<TaskFilters>(INITIAL_FILTERS);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [activePrTaskId, setActivePrTaskId] = useState<string | null>('SL-408');
+  const [drivenTask, setDrivenTask] = useState<KanbanTask | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [activeSection, setActiveSection] =
@@ -241,15 +242,17 @@ export function App() {
 
   const handleCreateTask = useCallback((newTask: KanbanTask) => {
     setTasks((prev) => [newTask, ...prev]);
+    setDrivenTask(newTask);
     if (newTask.pipeline?.prNumber) {
       setActivePrTaskId(newTask.id);
     }
-    setAnnouncement(`已创建新研发任务「${newTask.title}」`);
+    setAnnouncement(`已创建新研发任务「${newTask.title}」，虚拟办公室已启动 7 阶段全流程推进`);
   }, []);
 
   const handleResetDemoData = useCallback(() => {
     clearTasksStorage();
     setTasks(SEED_TASKS);
+    setDrivenTask(null);
     setFilters(INITIAL_FILTERS);
     setSelectedTaskId(null);
     setActivePrTaskId('SL-408');
@@ -414,6 +417,7 @@ export function App() {
             loops={SEED_LOOPS}
             tasks={tasks}
             activePrTask={activePrTask}
+            drivenTask={drivenTask}
             githubPulls={githubSnapshot.pulls}
             workflowRuns={githubSnapshot.workflowRuns}
             githubSource={githubSource}
