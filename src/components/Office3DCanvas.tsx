@@ -296,6 +296,25 @@ const WALK_SPEED = 1.85; // meters/sec
 const BREAK_WALK_SPEED = 1.38; // leisurely stroll speed in break mode
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
+/**
+ * Rock-steady camera, shadow, and lighting constants tuned to eliminate Z-fighting,
+ * shadow shimmering, and specular strobing while dragging/orbiting the 3D studio.
+ */
+export const OFFICE_RENDER_STABILITY = {
+  cameraNear: 0.5,
+  cameraFar: 120,
+  toneMappingExposure: 1.04,
+  environmentIntensity: 0.3,
+  shadowMapSize: 2048,
+  shadowNear: 5,
+  shadowFar: 38,
+  shadowExtentX: 12.5,
+  shadowExtentY: 9.5,
+  shadowBias: -0.00025,
+  shadowNormalBias: 0.025,
+  pointLightCount: 4,
+} as const;
+
 export function Office3DCanvas({
   characters,
   isEntranceActive,
@@ -462,7 +481,7 @@ export function Office3DCanvas({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.04;
+    renderer.toneMappingExposure = OFFICE_RENDER_STABILITY.toneMappingExposure;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(renderer.domElement);
 
@@ -475,15 +494,20 @@ export function Office3DCanvas({
     const roomEnv = new RoomEnvironment();
     const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.26;
+    scene.environmentIntensity = OFFICE_RENDER_STABILITY.environmentIntensity;
     roomEnv.dispose();
 
-    // 3. Camera & Bounded Damped OrbitControls
+    // 3. Camera & Bounded Damped OrbitControls (tight near/far for high depth-buffer precision)
     const defaultPreset = CAMERA_PRESETS[0];
     const initialAspect = width / height;
     const initialFov = getResponsiveFov(initialAspect);
     const initialFramed = getResponsivePresetCamera(defaultPreset, initialAspect);
-    const camera = new THREE.PerspectiveCamera(initialFov, initialAspect, 0.2, 120);
+    const camera = new THREE.PerspectiveCamera(
+      initialFov,
+      initialAspect,
+      OFFICE_RENDER_STABILITY.cameraNear,
+      OFFICE_RENDER_STABILITY.cameraFar,
+    );
     camera.position.copy(initialFramed.pos);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -504,57 +528,47 @@ export function Office3DCanvas({
     };
     controls.addEventListener('start', cancelFlight);
 
-    // 4. Studio Lighting (2A: Deep Obsidian Darkness + Rich 2700K Warm Amber vs Crisp Cool Cyan Contrast)
-    const hemiLight = new THREE.HemisphereLight(0x88c9e8, 0x050810, 0.24);
+    // 4. Studio Lighting (Deep Obsidian Contrast + Balanced 2700K Warm Amber vs Cool Cyan, rock-steady during orbit)
+    const hemiLight = new THREE.HemisphereLight(0x88c9e8, 0x0b101a, 0.32);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.95);
+    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.9);
     keyLight.position.set(11.5, 16.5, 9.5);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(2048, 2048);
-    keyLight.shadow.camera.near = 2;
-    keyLight.shadow.camera.far = 42;
-    keyLight.shadow.camera.left = -13.5;
-    keyLight.shadow.camera.right = 13.5;
-    keyLight.shadow.camera.top = 10;
-    keyLight.shadow.camera.bottom = -10;
-    keyLight.shadow.bias = -0.0004;
-    keyLight.shadow.normalBias = 0.018;
+    keyLight.shadow.mapSize.set(
+      OFFICE_RENDER_STABILITY.shadowMapSize,
+      OFFICE_RENDER_STABILITY.shadowMapSize,
+    );
+    keyLight.shadow.camera.near = OFFICE_RENDER_STABILITY.shadowNear;
+    keyLight.shadow.camera.far = OFFICE_RENDER_STABILITY.shadowFar;
+    keyLight.shadow.camera.left = -OFFICE_RENDER_STABILITY.shadowExtentX;
+    keyLight.shadow.camera.right = OFFICE_RENDER_STABILITY.shadowExtentX;
+    keyLight.shadow.camera.top = OFFICE_RENDER_STABILITY.shadowExtentY;
+    keyLight.shadow.camera.bottom = -OFFICE_RENDER_STABILITY.shadowExtentY;
+    keyLight.shadow.bias = OFFICE_RENDER_STABILITY.shadowBias;
+    keyLight.shadow.normalBias = OFFICE_RENDER_STABILITY.shadowNormalBias;
     scene.add(keyLight);
 
-    const rimFill = new THREE.DirectionalLight(0x38bdf8, 0.72);
+    const rimFill = new THREE.DirectionalLight(0x38bdf8, 0.68);
     rimFill.position.set(-11, 7.5, -8);
     scene.add(rimFill);
 
-    // Warm 2700K Amber accent pools (lounge lamp, wood-slat dais cove, meeting pendant, entrance sconce)
-    const loungeWarmLight = new THREE.PointLight(0xffa042, 3.6, 10.5, 1.8);
-    loungeWarmLight.position.set(-8.8, 2.5, 0.6);
-    scene.add(loungeWarmLight);
+    // 4 balanced non-shadow-casting accent PointLights (smooth falloff, zero specular strobing)
+    const loungeDaisWarmLight = new THREE.PointLight(0xffa84c, 2.6, 13.0, 1.6);
+    loungeDaisWarmLight.position.set(-7.6, 3.0, -2.0);
+    scene.add(loungeDaisWarmLight);
 
-    const daisWarmLight = new THREE.PointLight(0xffae52, 3.8, 11.5, 1.8);
-    daisWarmLight.position.set(-6.6, 3.1, -4.6);
-    scene.add(daisWarmLight);
+    const meetingWarmLight = new THREE.PointLight(0xffbe6b, 2.4, 11.0, 1.6);
+    meetingWarmLight.position.set(1.5, 2.55, -3.0);
+    scene.add(meetingWarmLight);
 
-    const meetingPendantLight = new THREE.PointLight(0xffc06e, 3.3, 9.5, 1.8);
-    meetingPendantLight.position.set(1.5, 2.35, -3.0);
-    scene.add(meetingPendantLight);
+    const centerCyanLight = new THREE.PointLight(0x22d3ee, 1.8, 11.0, 1.6);
+    centerCyanLight.position.set(2.4, 2.2, -0.6);
+    scene.add(centerCyanLight);
 
-    const entranceWarmSconceLight = new THREE.PointLight(0xffa94d, 2.2, 6.2, 1.85);
-    entranceWarmSconceLight.position.set(10.1, 2.0, 3.7);
-    scene.add(entranceWarmSconceLight);
-
-    // Crisp Cool Cyan accent pools (glass meeting frame, performance display, server racks & gate)
-    const meetingCyanLight = new THREE.PointLight(0x22d3ee, 2.8, 8.2, 1.8);
-    meetingCyanLight.position.set(-1.1, 1.05, -0.35);
-    scene.add(meetingCyanLight);
-
-    const perfCyanLight = new THREE.PointLight(0x06b6d4, 2.1, 7.0, 1.85);
-    perfCyanLight.position.set(6.1, 1.85, -0.9);
-    scene.add(perfCyanLight);
-
-    const serverCyanLight = new THREE.PointLight(0x22d3ee, 3.0, 9.0, 1.75);
-    serverCyanLight.position.set(9.0, 2.45, -4.4);
-    scene.add(serverCyanLight);
+    const serverEntranceCyanLight = new THREE.PointLight(0x22d3ee, 2.2, 11.5, 1.6);
+    serverEntranceCyanLight.position.set(9.2, 2.5, -1.6);
+    scene.add(serverEntranceCyanLight);
 
     // 5. Static One-Time-Baked Preset Screen Textures + 8-Zone 3D Office Diorama
     const initP = propsRef.current;
@@ -704,6 +718,10 @@ export function Office3DCanvas({
       }
     };
     const onPointerMove = (e: PointerEvent) => {
+      if (e.buttons !== 0) {
+        renderer.domElement.style.cursor = 'grabbing';
+        return;
+      }
       const hit = findHitCharacter(e.clientX, e.clientY);
       renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
       setHoveredCharId((prev) => (prev === (hit?.id ?? null) ? prev : (hit?.id ?? null)));
