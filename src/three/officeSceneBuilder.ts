@@ -1,6 +1,11 @@
 import * as THREE from 'three';
-import { OFFICE_BOUNDS } from './officeLayout';
+import { FURNITURE_AABBS, OFFICE_BOUNDS, type Box2DAABB } from './officeLayout';
 import type { OfficeScreenTextures } from './screenTextures';
+import {
+  disposeObject3DResources,
+  fitGlbToAABB,
+  loadCachedGlb,
+} from './glbAssetLoader';
 
 export interface BuiltOfficeScene {
   root: THREE.Group;
@@ -9,6 +14,8 @@ export interface BuiltOfficeScene {
   entranceGlowMat: THREE.MeshStandardMaterial;
   holoRingMesh: THREE.Mesh;
   updateAmbient: (elapsedSec: number, isEntranceActive: boolean, isHoloActive: boolean) => void;
+  /** Progressively upgrades core furniture & props with compressed .glb models (instant procedural fallback on failure). */
+  upgradeFurnitureWithGlbs: () => Promise<boolean>;
   dispose: () => void;
 }
 
@@ -52,6 +59,15 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const ownedTextures: THREE.Texture[] = [];
+  const glbUpgradeRoot = new THREE.Group();
+  glbUpgradeRoot.name = 'glb-furniture-upgrades';
+  root.add(glbUpgradeRoot);
+  let isDisposed = false;
+
+  // Track procedural placeholders so GLB upgrades can swap them cleanly with zero overlap/Z-fighting
+  const proceduralPlants: { group: THREE.Group; x: number; z: number; scale: number; maxRadius: number; maxHeight: number }[] = [];
+  const proceduralMeetingChairs: { group: THREE.Group; x: number; z: number; facingY: number }[] = [];
+  const proceduralKeyboards: { mesh: THREE.Mesh; x: number; y: number; z: number; facingY: number }[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -211,7 +227,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.035, 0.05, 0.55, 8));
   const leafBallGeo = trackGeo(new THREE.DodecahedronGeometry(0.28, 1));
 
-  function addPottedPlant(x: number, z: number, scale = 1.0) {
+  function addPottedPlant(x: number, z: number, scale = 1.0, maxRadius = 0.28) {
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     const pot = new THREE.Mesh(potGeo, planterMat);
@@ -243,6 +259,14 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       g.add(foliage);
     });
     root.add(g);
+    proceduralPlants.push({
+      group: g,
+      x,
+      z,
+      scale,
+      maxRadius,
+      maxHeight: Math.min(1.42, 1.12 * scale),
+    });
   }
 
   // Helper to build an ergonomic office chair grounded at y = 0
@@ -251,7 +275,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const stemGeo = trackGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 8));
   const baseGeo = trackGeo(new THREE.CylinderGeometry(0.26, 0.28, 0.05, 10));
 
-  function addOfficeChair(x: number, z: number, facingY: number) {
+  function addOfficeChair(x: number, z: number, facingY: number, isMeetingAccent = false) {
     const chair = new THREE.Group();
     chair.position.set(x, 0, z);
     chair.rotation.y = facingY;
@@ -278,6 +302,9 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     chair.add(back);
 
     root.add(chair);
+    if (isMeetingAccent) {
+      proceduralMeetingChairs.push({ group: chair, x, z, facingY });
+    }
   }
 
   // =========================================================================
@@ -399,25 +426,27 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   wbFace.rotation.y = Math.PI / 2;
   root.add(wbFace);
 
-  // Curved / L-style modern teal sofa (AABB: X ∈ [-10.4, -8.8], Z ∈ [-0.5, 2.5]) — non-overlapping seat/back/arms
+  // Curved / L-style modern teal sofa (AABB: X ∈ [-10.4, -8.8], Z ∈ [-0.5, 2.5]) — grouped for progressive GLB swap
+  const proceduralSofaGroup = new THREE.Group();
+  proceduralSofaGroup.name = 'procedural-lounge-sofa';
   const sofaBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.78, 0.42, 2.32)), sofaTealMat);
   sofaBase.position.set(-9.57, 0.21, 1.0);
   sofaBase.castShadow = true;
   sofaBase.receiveShadow = true;
-  root.add(sofaBase);
+  proceduralSofaGroup.add(sofaBase);
 
   const sofaBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.92, 2.32)), sofaTealMat);
   sofaBack.position.set(-10.085, 0.46, 1.0);
   sofaBack.castShadow = true;
-  root.add(sofaBack);
+  proceduralSofaGroup.add(sofaBack);
 
   const sofaArmTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.98, 0.56, 0.22)), sofaTealMat);
   sofaArmTop.position.set(-9.68, 0.28, -0.28);
-  root.add(sofaArmTop);
+  proceduralSofaGroup.add(sofaArmTop);
 
   const sofaArmBot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.98, 0.56, 0.22)), sofaTealMat);
   sofaArmBot.position.set(-9.68, 0.28, 2.28);
-  root.add(sofaArmBot);
+  proceduralSofaGroup.add(sofaArmBot);
 
   // Warm accent pillow on sofa
   const pillow = new THREE.Mesh(
@@ -426,7 +455,8 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   );
   pillow.position.set(-9.8, 0.54, 1.75);
   pillow.rotation.z = -0.2;
-  root.add(pillow);
+  proceduralSofaGroup.add(pillow);
+  root.add(proceduralSofaGroup);
 
   // Round coffee table (AABB: X ∈ [-8.35, -7.35], Z ∈ [0.5, 1.5])
   const coffeeTop = new THREE.Mesh(
@@ -638,6 +668,13 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     const kb = new THREE.Mesh(kbGeo, screenBezelMat);
     kb.position.set(s.x, 0.785, s.kbZ);
     root.add(kb);
+    proceduralKeyboards.push({
+      mesh: kb,
+      x: s.x,
+      y: 0.776,
+      z: s.kbZ,
+      facingY: s.facingY === Math.PI ? 0 : Math.PI,
+    });
 
     // Ergonomic chair facing desk
     addOfficeChair(s.x, s.chairZ, s.facingY);
@@ -814,10 +851,10 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   centerLeaf.position.set(1.5, 0.96, -3.0);
   root.add(centerLeaf);
 
-  // 6 Conference chairs neatly tucked around the table
+  // 6 Conference chairs neatly tucked around the table (eligible for SheenChair GLB upgrade)
   for (const cx of [0.7, 1.5, 2.3]) {
-    addOfficeChair(cx, -4.05, 0);
-    addOfficeChair(cx, -1.95, Math.PI);
+    addOfficeChair(cx, -4.05, 0, true);
+    addOfficeChair(cx, -1.95, Math.PI, true);
   }
 
   // Wall-mounted Meeting Room TV
@@ -907,6 +944,13 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const a11yKb = new THREE.Mesh(kbGeo, screenBezelMat);
   a11yKb.position.set(1.95, 0.785, 4.0);
   root.add(a11yKb);
+  proceduralKeyboards.push({
+    mesh: a11yKb,
+    x: 1.95,
+    y: 0.776,
+    z: 4.0,
+    facingY: 0,
+  });
 
   addOfficeChair(1.95, 4.85, Math.PI);
   addPottedPlant(3.4, 3.9, 0.88);
@@ -1222,7 +1266,154 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
         holoRingMesh.scale.set(s, s, 1);
       }
     },
+    async upgradeFurnitureWithGlbs(): Promise<boolean> {
+      const sofaAABB: Box2DAABB | undefined = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa');
+      const tasks = await Promise.allSettled([
+        loadCachedGlb('models/furniture/glam-velvet-sofa.glb'),
+        loadCachedGlb('models/furniture/sheen-chair.glb'),
+        loadCachedGlb('models/furniture/potted-plant.glb'),
+        loadCachedGlb('models/furniture/coffee-mug.glb'),
+        loadCachedGlb('models/furniture/mech-keyboard.glb'),
+      ]);
+
+      if (isDisposed) return false;
+      let upgradedAny = false;
+
+      // 1. Lounge Velvet Sofa (GlamVelvetSofa) fitted strictly into lounge-sofa AABB
+      if (tasks[0].status === 'fulfilled' && sofaAABB) {
+        const sofaClone = tasks[0].value.scene.clone(true);
+        const { wrapper } = fitGlbToAABB(sofaClone, sofaAABB, {
+          groundY: 0,
+          rotationY: Math.PI / 2,
+          maxHeight: 0.96,
+          padding: 0.04,
+        });
+        wrapper.name = 'glb-lounge-sofa';
+        glbUpgradeRoot.add(wrapper);
+        proceduralSofaGroup.visible = false;
+        upgradedAny = true;
+      }
+
+      // 2. Accent / Meeting Chairs (SheenChair) cloned cleanly across meeting room spots
+      if (tasks[1].status === 'fulfilled') {
+        const chairTemplate = tasks[1].value.scene;
+        for (const spot of proceduralMeetingChairs) {
+          const chairClone = chairTemplate.clone(true);
+          const halfSpan = 0.29;
+          const { wrapper } = fitGlbToAABB(
+            chairClone,
+            {
+              minX: spot.x - halfSpan,
+              maxX: spot.x + halfSpan,
+              minZ: spot.z - halfSpan,
+              maxZ: spot.z + halfSpan,
+            },
+            {
+              groundY: 0,
+              rotationY: spot.facingY,
+              maxHeight: 0.92,
+              padding: 0.01,
+            },
+          );
+          wrapper.name = `glb-meeting-chair-${spot.x.toFixed(1)}-${spot.z.toFixed(1)}`;
+          glbUpgradeRoot.add(wrapper);
+          spot.group.visible = false;
+        }
+        upgradedAny = true;
+      }
+
+      // 3. Potted Greenery / Plants cloned across all office planters
+      if (tasks[2].status === 'fulfilled') {
+        const plantTemplate = tasks[2].value.scene;
+        for (const spot of proceduralPlants) {
+          const plantClone = plantTemplate.clone(true);
+          const r = spot.maxRadius;
+          const { wrapper } = fitGlbToAABB(
+            plantClone,
+            {
+              minX: spot.x - r,
+              maxX: spot.x + r,
+              minZ: spot.z - r,
+              maxZ: spot.z + r,
+            },
+            {
+              groundY: 0,
+              rotationY: (spot.x * 1.7 + spot.z * 2.3) % (Math.PI * 2),
+              maxHeight: spot.maxHeight,
+              padding: 0.01,
+            },
+          );
+          wrapper.name = `glb-potted-plant-${spot.x.toFixed(1)}-${spot.z.toFixed(1)}`;
+          glbUpgradeRoot.add(wrapper);
+          spot.group.visible = false;
+        }
+        upgradedAny = true;
+      }
+
+      // 4. Coffee Mugs placed cleanly on lounge coffee table + workstations
+      if (tasks[3].status === 'fulfilled') {
+        const mugTemplate = tasks[3].value.scene;
+        const mugSpots: Array<{ x: number; y: number; z: number; rotY: number }> = [
+          { x: -7.72, y: 0.446, z: 0.88, rotY: 0.5 }, // Lounge round coffee table
+          { x: -4.42, y: 0.776, z: 3.74, rotY: 1.1 }, // Front-left dev workstation
+          { x: -2.34, y: 0.776, z: 2.56, rotY: -0.8 }, // Back-right QA workstation
+          { x: 2.48, y: 0.776, z: 3.92, rotY: 0.3 }, // A11y workstation
+        ];
+        for (const spot of mugSpots) {
+          const mugClone = mugTemplate.clone(true);
+          const { wrapper } = fitGlbToAABB(
+            mugClone,
+            {
+              minX: spot.x - 0.06,
+              maxX: spot.x + 0.06,
+              minZ: spot.z - 0.06,
+              maxZ: spot.z + 0.06,
+            },
+            {
+              groundY: spot.y,
+              rotationY: spot.rotY,
+              maxHeight: 0.11,
+              padding: 0,
+            },
+          );
+          wrapper.name = `glb-coffee-mug-${spot.x.toFixed(1)}-${spot.z.toFixed(1)}`;
+          glbUpgradeRoot.add(wrapper);
+        }
+        upgradedAny = true;
+      }
+
+      // 5. Mechanical Keyboards replacing procedural keyboards on desks
+      if (tasks[4].status === 'fulfilled') {
+        const kbTemplate = tasks[4].value.scene;
+        for (const spot of proceduralKeyboards) {
+          const kbClone = kbTemplate.clone(true);
+          const { wrapper } = fitGlbToAABB(
+            kbClone,
+            {
+              minX: spot.x - 0.2,
+              maxX: spot.x + 0.2,
+              minZ: spot.z - 0.08,
+              maxZ: spot.z + 0.08,
+            },
+            {
+              groundY: spot.y,
+              rotationY: spot.facingY,
+              maxHeight: 0.04,
+              padding: 0,
+            },
+          );
+          wrapper.name = `glb-mech-keyboard-${spot.x.toFixed(1)}-${spot.z.toFixed(1)}`;
+          glbUpgradeRoot.add(wrapper);
+          spot.mesh.visible = false;
+        }
+        upgradedAny = true;
+      }
+
+      return upgradedAny;
+    },
     dispose() {
+      isDisposed = true;
+      disposeObject3DResources(glbUpgradeRoot);
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       ownedTextures.forEach((t) => t.dispose());
