@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { onRequestGet as workflowOnRequestGet } from '../../functions/api/workflow';
 import { App } from '../App';
 import {
   clearGitHubCache,
@@ -9,6 +10,10 @@ import {
   GITHUB_COMMITS_URL,
   GITHUB_PULLS_URL,
 } from '../services/github';
+import {
+  DEFAULT_WORKFLOW_STATE,
+  deriveLiveWorkflowState,
+} from '../services/workflowState';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -17,7 +22,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe('2.5D Virtual Office Stage & Key Activity Handoffs', () => {
+describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
   beforeEach(() => {
     window.localStorage.clear();
     clearGitHubCache();
@@ -28,20 +33,21 @@ describe('2.5D Virtual Office Stage & Key Activity Handoffs', () => {
     clearGitHubCache();
   });
 
-  it('renders the 3 distinct office zones and all 7 permanent 3D Q-version character assets', () => {
+  it('renders a unified 2.5D obsidian room without card-in-card zone boxes, all 7 transparent character PNGs, and the 7-stage progress bar', () => {
     render(<App />);
 
     const stage = screen.getByTestId('virtual-office-stage');
     expect(stage).toBeInTheDocument();
 
-    // 3 distinct zones
-    expect(within(stage).getByTestId('office-zone-meeting')).toBeInTheDocument();
+    // No card-in-card inner zone boxes
+    expect(stage.querySelector('.office-zone')).toBeNull();
+    expect(stage.querySelector('.office-standee')).toBeNull();
+    expect(within(stage).getByTestId('office-holo-table')).toBeInTheDocument();
     expect(
-      within(stage).getByTestId('office-zone-workstations'),
+      within(stage).getByTestId('office-gate-terminals'),
     ).toBeInTheDocument();
-    expect(within(stage).getByTestId('office-zone-gates')).toBeInTheDocument();
 
-    // All 7 permanent Loop characters render with bundled PNG assets
+    // All 7 permanent Loop characters render with bundled PNG assets and (x, y) coordinates
     const expectedCharacters: { id: string; fileFragment: string }[] = [
       { id: 'nOMWV1Hacco', fileFragment: '07-secretary-clara' },
       { id: 'yEfP99g5IZw', fileFragment: '01-product-manager' },
@@ -53,13 +59,15 @@ describe('2.5D Virtual Office Stage & Key Activity Handoffs', () => {
     ];
 
     for (const { id, fileFragment } of expectedCharacters) {
-      const standee = within(stage).getByTestId(`office-character-${id}`);
-      const img = within(standee).getByRole('img');
+      const sprite = within(stage).getByTestId(`office-character-${id}`);
+      expect(sprite).toHaveAttribute('data-x');
+      expect(sprite).toHaveAttribute('data-y');
+      const img = within(sprite).getByRole('img');
       expect(img).toHaveAttribute('src');
       expect(img.getAttribute('src')).toContain(fileFragment);
     }
 
-    // Quality gate telemetry pills
+    // Quality gate telemetry pills on the 3 sleek gate terminals
     expect(screen.getByTestId('gate-pill-Up1trh_F8Hw')).toHaveTextContent(
       'WCAG AA',
     );
@@ -69,24 +77,40 @@ describe('2.5D Virtual Office Stage & Key Activity Handoffs', () => {
     expect(screen.getByTestId('gate-pill-Z5RnqIOqgY4')).toHaveTextContent(
       '0 告警',
     );
+
+    // All 7 workflow stages appear in the progress bar
+    const progressBar = screen.getByTestId('workflow-progress-bar');
+    const stageIds = [
+      'intake_translate',
+      'pm_analysis',
+      'dev_dispatch',
+      'pr_review',
+      'qa_ci',
+      'gate_audit',
+      'deploy_release',
+    ];
+    for (const stageId of stageIds) {
+      expect(
+        within(progressBar).getByTestId(`workflow-stage-${stageId}`),
+      ).toBeInTheDocument();
+    }
+
+    // Subtle replay toggle defaults to off (auto-driven by real state)
+    expect(screen.getByTestId('office-replay-toggle')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
   });
 
-  it('materializes the 3 temporary collaborators on 派发子任务 and hides them when switching to other scenarios', async () => {
+  it('brings in all 3 temporary collaborators in Stage 3 (dev_dispatch) and hides them in non-collaborator stages', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Initially in pr_handoff — temporary collaborators are departed/hidden
-    expect(
-      screen.queryByTestId('temporary-collaborators-bay'),
-    ).not.toBeInTheDocument();
+    // Jump to Stage 3 (派发与协同开发)
+    await user.click(screen.getByTestId('workflow-stage-dev_dispatch'));
 
-    // Switch to 派发子任务 (dispatch)
-    const dispatchTab = screen.getByTestId('office-scenario-dispatch');
-    await user.click(dispatchTab);
-    expect(dispatchTab).toHaveAttribute('aria-selected', 'true');
-
-    const bay = screen.getByTestId('temporary-collaborators-bay');
-    expect(bay).toBeInTheDocument();
+    const stage = screen.getByTestId('virtual-office-stage');
+    expect(stage).toHaveAttribute('data-stage', 'dev_dispatch');
 
     const expectedTemp = [
       { id: 'temp-dev-engineer', name: '研发工程师', file: '03-dev-engineer' },
@@ -99,38 +123,30 @@ describe('2.5D Virtual Office Stage & Key Activity Handoffs', () => {
     ];
 
     for (const temp of expectedTemp) {
-      const card = within(bay).getByTestId(`temp-collaborator-${temp.id}`);
-      expect(card).toHaveTextContent(temp.name);
-      const img = within(card).getByRole('img');
+      const sprite = within(stage).getByTestId(`temp-collaborator-${temp.id}`);
+      expect(sprite).toHaveTextContent(temp.name);
+      const img = within(sprite).getByRole('img');
       expect(img.getAttribute('src')).toContain(temp.file);
     }
 
     // Click a temporary collaborator to inspect their dispatched sub-task
     await user.click(
-      within(bay).getByTestId('temp-collaborator-temp-dev-engineer'),
+      within(stage).getByTestId('temp-collaborator-temp-dev-engineer'),
     );
     expect(screen.getByTestId('loop-inspector')).toHaveTextContent('研发工程师');
     expect(screen.getByTestId('loop-inspector')).toHaveTextContent(
       'SchedulerPool',
     );
 
-    // Switch to 开会拆解 — temporary collaborators depart
-    await user.click(screen.getByTestId('office-scenario-meeting'));
+    // Switch to Stage 6 (gate_audit) — temporary collaborators are dismissed
+    await user.click(screen.getByTestId('workflow-stage-gate_audit'));
     expect(
-      screen.queryByTestId('temporary-collaborators-bay'),
+      screen.queryByTestId('temp-collaborator-temp-dev-engineer'),
     ).not.toBeInTheDocument();
-    expect(screen.getByTestId('hub-active-badge')).toHaveTextContent(
-      '焦点: 战术会议桌',
-    );
-
-    // Switch to 门禁巡检 — quality gate focus
-    await user.click(screen.getByTestId('office-scenario-gate_guard'));
-    expect(screen.getByTestId('hub-active-badge')).toHaveTextContent(
-      '焦点: 三大专项门禁卡位',
-    );
+    expect(screen.getByTestId('hub-active-badge')).toHaveTextContent('专项门禁');
   });
 
-  it('links PR handoff bridge and gate status to real live GitHub PRs and Actions runs', async () => {
+  it('maps real live GitHub PR awaiting review to pr_review and running CI to qa_ci automatically', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => {
@@ -140,7 +156,7 @@ describe('2.5D Virtual Office Stage & Key Activity Handoffs', () => {
             jsonResponse([
               {
                 number: 95,
-                title: 'feat(office): 2.5D virtual office stage',
+                title: 'feat(office): unified 2.5D virtual office stage',
                 state: 'open',
                 merged_at: null,
                 draft: false,
@@ -159,9 +175,9 @@ describe('2.5D Virtual Office Stage & Key Activity Handoffs', () => {
                 {
                   id: 777,
                   name: 'CI',
-                  status: 'completed',
-                  conclusion: 'success',
-                  head_branch: 'main',
+                  status: 'in_progress',
+                  conclusion: null,
+                  head_branch: 'stitch/25d-virtual-office',
                   updated_at: new Date().toISOString(),
                   html_url:
                     'https://github.com/Clara-rgb-bit/sloop/actions/runs/777',
@@ -192,17 +208,161 @@ describe('2.5D Virtual Office Stage & Key Activity Handoffs', () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByTestId('pr-handoff-pill')).toHaveTextContent('PR #95');
+      expect(screen.getByTestId('virtual-office-stage')).toHaveAttribute(
+        'data-stage',
+        'qa_ci',
+      );
     });
-    expect(screen.getByTestId('pr-handoff-pill')).toHaveTextContent('CI PASS');
-    expect(screen.getByTestId('office-gates-ci-summary')).toHaveTextContent(
-      'LIVE PASS',
+    expect(screen.getByTestId('pr-handoff-pill')).toHaveTextContent('PR #95');
+    expect(screen.getByTestId('pr-handoff-pill')).toHaveTextContent('CI RUN');
+    expect(screen.getByTestId('workflow-drive-mode')).toHaveTextContent(
+      'GitHub 实时驱动',
+    );
+    expect(
+      screen.getByTestId('temp-collaborator-temp-test-engineer'),
+    ).toBeInTheDocument();
+  });
+
+  it('derives all live GitHub workflow mappings accurately (qa_ci, pr_review, deploy_release, and workflow-state fallback)', () => {
+    // 1. OPEN PR + queued/running CI -> qa_ci
+    const qaCiState = deriveLiveWorkflowState({
+      githubSource: 'live',
+      pulls: [
+        {
+          number: 42,
+          title: 'feat: live workflow',
+          state: 'OPEN',
+          isDraft: false,
+          branch: 'feat/live',
+          author: 'Clara-rgb-bit',
+          updatedAt: new Date().toISOString(),
+          url: 'https://github.com/Clara-rgb-bit/sloop/pull/42',
+        },
+      ],
+      workflowRuns: [
+        {
+          id: 101,
+          name: 'CI',
+          status: 'in_progress',
+          conclusion: 'in_progress',
+          branch: 'feat/live',
+          updatedAt: new Date().toISOString(),
+          url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/101',
+        },
+      ],
+      fallbackState: DEFAULT_WORKFLOW_STATE,
+    });
+    expect(qaCiState.stage).toBe('qa_ci');
+    expect(qaCiState.prNumber).toBe(42);
+    expect(qaCiState.mode).toBe('live_github');
+
+    // 2. OPEN PR awaiting review (CI passed) -> pr_review
+    const prReviewState = deriveLiveWorkflowState({
+      githubSource: 'live',
+      pulls: [
+        {
+          number: 43,
+          title: 'feat: awaiting review',
+          state: 'OPEN',
+          isDraft: false,
+          branch: 'feat/review',
+          author: 'Clara-rgb-bit',
+          updatedAt: new Date().toISOString(),
+          url: 'https://github.com/Clara-rgb-bit/sloop/pull/43',
+        },
+      ],
+      workflowRuns: [
+        {
+          id: 102,
+          name: 'CI',
+          status: 'completed',
+          conclusion: 'success',
+          branch: 'feat/review',
+          updatedAt: new Date().toISOString(),
+          url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/102',
+        },
+      ],
+      fallbackState: DEFAULT_WORKFLOW_STATE,
+    });
+    expect(prReviewState.stage).toBe('pr_review');
+    expect(prReviewState.prNumber).toBe(43);
+
+    // 3. No open PR, latest main run is Deploy to GitHub Pages -> deploy_release
+    const deployState = deriveLiveWorkflowState({
+      githubSource: 'live',
+      pulls: [],
+      workflowRuns: [
+        {
+          id: 205,
+          name: 'Deploy to GitHub Pages',
+          status: 'completed',
+          conclusion: 'success',
+          branch: 'main',
+          updatedAt: new Date().toISOString(),
+          url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/205',
+        },
+      ],
+      fallbackState: DEFAULT_WORKFLOW_STATE,
+    });
+    expect(deployState.stage).toBe('deploy_release');
+    expect(deployState.runId).toBe(205);
+
+    // 4. Demo source -> falls back cleanly to workflow-state.json snapshot
+    const fallback = deriveLiveWorkflowState({
+      githubSource: 'demo',
+      pulls: [],
+      workflowRuns: [],
+      fallbackState: {
+        ...DEFAULT_WORKFLOW_STATE,
+        stage: 'pm_analysis',
+        requirementId: 'SL-999',
+      },
+    });
+    expect(fallback.stage).toBe('pm_analysis');
+    expect(fallback.requirementId).toBe('SL-999');
+    expect(fallback.mode).toBe('workflow_state');
+  });
+
+  it('starts the 7-stage live workflow progression when creating a new task via + 新建研发任务', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: /\+ 新建研发任务/ }));
+    const dialog = screen.getByRole('dialog', { name: '新建研发任务' });
+    await user.type(
+      within(dialog).getByLabelText('任务标题 *'),
+      '实现黑曜石一体式 2.5D 实时工作流驱动',
+    );
+    await user.click(within(dialog).getByRole('button', { name: '创建任务' }));
+
+    expect(screen.getByTestId('virtual-office-stage')).toHaveAttribute(
+      'data-stage',
+      'intake_translate',
+    );
+    expect(screen.getByTestId('workflow-drive-mode')).toHaveTextContent(
+      '新任务自动驱动',
+    );
+    expect(screen.getByTestId('workflow-broadcast')).toHaveTextContent(
+      '实现黑曜石一体式 2.5D 实时工作流驱动',
+    );
+    expect(screen.getByTestId('workflow-handoff-artifact')).toHaveTextContent(
+      '需求水晶',
     );
   });
 
-  it('clicks a character to filter tasks, inspect Loop metrics, and open the TaskDetailDrawer', async () => {
+  it('toggles subtle 流程回放 replay mode and preserves character click -> Loop inspector & TaskDetailDrawer', async () => {
     const user = userEvent.setup();
     render(<App />);
+
+    // Toggle Replay ON and OFF
+    const replayBtn = screen.getByTestId('office-replay-toggle');
+    await user.click(replayBtn);
+    expect(replayBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('workflow-drive-mode')).toHaveTextContent(
+      '流程回放中',
+    );
+    await user.click(replayBtn);
+    expect(replayBtn).toHaveAttribute('aria-pressed', 'false');
 
     // Click 研发主管 (bJ12_be9kYk)
     await user.click(screen.getByTestId('office-character-bJ12_be9kYk'));
@@ -221,5 +381,17 @@ describe('2.5D Virtual Office Stage & Key Activity Handoffs', () => {
         name: '异步调度引擎重构与优先级队列背压控制',
       }),
     ).toBeInTheDocument();
+  });
+
+  it('serves live workflow state from Cloudflare Pages /api/workflow function with static asset fallback', async () => {
+    const res = await workflowOnRequestGet({
+      request: new Request('https://sloop.pages.dev/api/workflow'),
+      env: {},
+      waitUntil: () => {},
+    });
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { stage: string; requirementId: string };
+    expect(data.stage).toBe('pr_review');
+    expect(data.requirementId).toBe('SL-408');
   });
 });

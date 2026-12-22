@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import { ArrowUpRight, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import {
-  OFFICE_SCENARIOS,
   PERMANENT_OFFICE_CHARACTERS,
   TEMPORARY_COLLABORATORS,
-  type OfficeScenarioId,
+  WORKFLOW_STAGES,
 } from '../data/officeCharacters';
 import { AUTONOMY_META, ROLE_GROUPS } from '../data/seedData';
+import { useWorkflowEngine } from '../hooks/useWorkflowEngine';
 import { selectFeaturedWorkflowRuns } from '../services/github';
 import type {
   GitHubDataSource,
@@ -22,6 +22,7 @@ interface OrchestrationHubCardProps {
   loops: LoopAgent[];
   tasks: KanbanTask[];
   activePrTask: KanbanTask | null;
+  drivenTask?: KanbanTask | null;
   githubPulls?: GitHubPullRequest[];
   workflowRuns?: GitHubWorkflowRun[];
   githubSource?: GitHubDataSource;
@@ -39,6 +40,7 @@ export function OrchestrationHubCard({
   loops,
   tasks,
   activePrTask,
+  drivenTask = null,
   githubPulls = [],
   workflowRuns = [],
   githubSource = 'demo',
@@ -51,10 +53,29 @@ export function OrchestrationHubCard({
   onOpenTaskDetail,
   onJumpToPrStream,
 }: OrchestrationHubCardProps) {
-  const [scenario, setScenario] = useState<OfficeScenarioId>('pr_handoff');
   const [selectedCollaboratorId, setSelectedCollaboratorId] = useState<
     string | null
   >(null);
+
+  const {
+    workflow,
+    isReplaying,
+    toggleReplay,
+    selectStageOverride,
+    clearManualOverride,
+    hasManualOverride,
+  } = useWorkflowEngine({
+    githubSource,
+    githubPulls,
+    workflowRuns,
+    drivenTask,
+  });
+
+  const activeStageMeta =
+    WORKFLOW_STAGES.find((stage) => stage.id === workflow.stage) ??
+    WORKFLOW_STAGES[0];
+
+  const activeTempCount = activeStageMeta.activeTempIds.length;
 
   const centerLoop =
     loops.find((loop) => loop.id === 'nOMWV1Hacco') ?? loops[0];
@@ -66,16 +87,16 @@ export function OrchestrationHubCard({
 
   const inspectedCollaborator = useMemo(
     () =>
-      scenario === 'dispatch' && selectedCollaboratorId
-        ? TEMPORARY_COLLABORATORS.find((c) => c.id === selectedCollaboratorId) ??
-          null
+      selectedCollaboratorId &&
+      activeStageMeta.activeTempIds.includes(selectedCollaboratorId)
+        ? TEMPORARY_COLLABORATORS.find(
+            (c) => c.id === selectedCollaboratorId,
+          ) ?? null
         : null,
-    [scenario, selectedCollaboratorId],
+    [activeStageMeta.activeTempIds, selectedCollaboratorId],
   );
 
   const activeCount = loops.filter((l) => l.active).length;
-  const activeScenarioMeta =
-    OFFICE_SCENARIOS.find((s) => s.id === scenario) ?? OFFICE_SCENARIOS[0];
 
   const healthMeta = inspectedLoop
     ? getHealthMeta(inspectedLoop.healthScore)
@@ -106,7 +127,11 @@ export function OrchestrationHubCard({
         ? githubPulls.find((pr) => pr.state === 'OPEN') ?? githubPulls[0]
         : null;
 
-    const prNumber = livePr?.number ?? activePrTask?.pipeline?.prNumber ?? 1284;
+    const prNumber =
+      livePr?.number ??
+      workflow.prNumber ??
+      activePrTask?.pipeline?.prNumber ??
+      1284;
 
     if (githubSource === 'live' && featuredRuns.length > 0) {
       const hasFailed = featuredRuns.some((r) => r.conclusion === 'failure');
@@ -162,14 +187,13 @@ export function OrchestrationHubCard({
       ciTone: 'emerald' as const,
       actionsSummary: 'Actions · 全绿通过',
     };
-  }, [githubSource, githubPulls, featuredRuns, activePrTask]);
-
-  const handleSelectScenario = (next: OfficeScenarioId) => {
-    setScenario(next);
-    if (next !== 'dispatch') {
-      setSelectedCollaboratorId(null);
-    }
-  };
+  }, [
+    githubSource,
+    githubPulls,
+    featuredRuns,
+    workflow.prNumber,
+    activePrTask,
+  ]);
 
   const handleSelectPermanentLoop = (loopId: string) => {
     setSelectedCollaboratorId(null);
@@ -197,15 +221,15 @@ export function OrchestrationHubCard({
         <div>
           <div className="bento-eyebrow">
             <span className="eyebrow-dot cyan" aria-hidden="true" />
-            <span>2.5D VIRTUAL OFFICE · ORCHESTRATION HUB</span>
+            <span>LIVE WORKFLOW · UNIFIED 2.5D VIRTUAL OFFICE</span>
           </div>
           <div className="office-title-cluster">
             <h2 id="hub-card-heading" className="bento-title">
               实时 2.5D 虚拟办公室
             </h2>
             <span className="office-member-pill mono-value">
-              3 个活跃区域 · {activeCount} 位成员在线
-              {scenario === 'dispatch' ? ' (+3 临时支援)' : ''}
+              一体式黑曜石空间 · {activeCount} 位常驻成员
+              {activeTempCount > 0 ? ` (+${activeTempCount} 临时支援)` : ''}
             </span>
           </div>
         </div>
@@ -222,28 +246,28 @@ export function OrchestrationHubCard({
             </button>
           )}
           <span className="office-latency-pill mono-value">同步延迟 14ms</span>
-          <span
-            className="cyan-status-pill"
-            data-testid="hub-active-badge"
-          >
-            焦点: {activeScenarioMeta.focusZoneLabel}
+          <span className="cyan-status-pill" data-testid="hub-active-badge">
+            阶段 {activeStageMeta.stepNumber}/7 · {activeStageMeta.shortLabel}
           </span>
         </div>
       </div>
 
-      {/* Interactive 2.5D Virtual Office Stage */}
+      {/* Unified Live Workflow-Driven 2.5D Virtual Office Stage */}
       <VirtualOfficeStage
         loops={loops}
         selectedLoopId={selectedLoopId}
         selectedCollaboratorId={selectedCollaboratorId}
-        scenario={scenario}
+        workflow={workflow}
+        isReplaying={isReplaying}
+        hasManualOverride={hasManualOverride}
         taskCountByLoop={taskCountByLoop}
         activePrNumber={handoffTelemetry.prNumber}
         activePrCiLabel={handoffTelemetry.ciLabel}
         activePrCiTone={handoffTelemetry.ciTone}
-        activeSprintTaskId={activePrTask?.id ?? 'SL-408'}
         githubActionsSummary={handoffTelemetry.actionsSummary}
-        onSelectScenario={handleSelectScenario}
+        onToggleReplay={toggleReplay}
+        onSelectStage={selectStageOverride}
+        onClearStageOverride={clearManualOverride}
         onSelectLoop={handleSelectPermanentLoop}
         onSelectCollaborator={handleSelectCollaborator}
         onInspectPrHandoff={onJumpToPrStream}

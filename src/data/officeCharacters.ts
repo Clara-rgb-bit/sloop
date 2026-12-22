@@ -8,25 +8,13 @@ import claraAvatar from '../assets/characters/07-secretary-clara.png';
 import a11yAvatar from '../assets/characters/08-accessibility.png';
 import perfAvatar from '../assets/characters/09-performance.png';
 import securityAvatar from '../assets/characters/10-security.png';
+import type {
+  CharacterCoordinate,
+  WorkflowStageDefinition,
+  WorkflowStageId,
+} from '../types/workflow';
 
 export type OfficeZoneId = 'meeting' | 'workstations' | 'gates';
-
-export type OfficeScenarioId =
-  | 'meeting'
-  | 'dispatch'
-  | 'pr_handoff'
-  | 'gate_guard';
-
-export interface OfficeScenarioConfig {
-  id: OfficeScenarioId;
-  label: string;
-  shortLabel: string;
-  focusZone: OfficeZoneId;
-  focusZoneLabel: string;
-  headline: string;
-  description: string;
-  showCollaborators: boolean;
-}
 
 export interface PermanentOfficeCharacter {
   loopId: string;
@@ -37,7 +25,8 @@ export interface PermanentOfficeCharacter {
   avatarSrc: string;
   accent: 'cyan' | 'violet' | 'emerald' | 'amber';
   gateMetricPrefix?: string;
-  scenarioStatus: Record<OfficeScenarioId, string>;
+  stagePositions: Record<WorkflowStageId, CharacterCoordinate>;
+  stageBubbles: Record<WorkflowStageId, string>;
 }
 
 export interface TemporaryCollaborator {
@@ -52,52 +41,134 @@ export interface TemporaryCollaborator {
   subtaskTitle: string;
   statusBubble: string;
   stationLabel: string;
+  entrancePosition: CharacterCoordinate;
+  stagePositions: Partial<Record<WorkflowStageId, CharacterCoordinate>>;
+  stageBubbles: Partial<Record<WorkflowStageId, string>>;
 }
 
-export const OFFICE_SCENARIOS: OfficeScenarioConfig[] = [
+export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
   {
-    id: 'meeting',
-    label: '开会拆解',
-    shortLabel: '开会拆解',
-    focusZone: 'meeting',
-    focusZoneLabel: '战术会议桌',
-    headline: 'Clara · 产品经理 正在圆桌拆解 SL-408',
-    description:
-      '围绕高优需求 SL-408 梳理技术边界、验收标准与排期，准备向管理层派发子任务。',
-    showCollaborators: false,
+    id: 'intake_translate',
+    stepNumber: 1,
+    label: '需求接单转译',
+    shortLabel: '接单转译',
+    handoffLabel: 'Clara → 产品经理',
+    focusAreaLabel: '全息会议圆桌',
+    defaultBroadcast: 'Clara 正在转译原始需求并将发光需求水晶移交产品经理',
+    activeRoles: ['nOMWV1Hacco', 'yEfP99g5IZw'],
+    collaboratorPresence: 'hidden',
+    activeTempIds: [],
+    handoffArc: {
+      from: { x: 16, y: 36 },
+      to: { x: 34, y: 36 },
+      artifactType: 'crystal',
+      label: '需求水晶',
+      accent: 'cyan',
+    },
   },
   {
-    id: 'dispatch',
-    label: '派发子任务',
-    shortLabel: '派发子任务',
-    focusZone: 'workstations',
-    focusZoneLabel: '协作者支援工位',
-    headline: '3 位临时协作者已按需入场执行子任务',
-    description:
-      '研发工程师、测试工程师与运维工程师响应子任务派发临时进入工位，完成后自动离场释放资源。',
-    showCollaborators: true,
+    id: 'pm_analysis',
+    stepNumber: 2,
+    label: '需求分析拆解',
+    shortLabel: '分析拆解',
+    handoffLabel: '产品经理 → 研发主管',
+    focusAreaLabel: '全息会议圆桌',
+    defaultBroadcast: 'Clara 与产品经理在全息圆桌拆解任务规格并交接至研发主管',
+    activeRoles: ['nOMWV1Hacco', 'yEfP99g5IZw', 'bJ12_be9kYk'],
+    collaboratorPresence: 'hidden',
+    activeTempIds: [],
+    handoffArc: {
+      from: { x: 35, y: 38 },
+      to: { x: 56, y: 35 },
+      artifactType: 'spec',
+      label: '任务规格书',
+      accent: 'violet',
+    },
   },
   {
-    id: 'pr_handoff',
-    label: 'PR 提测交接',
-    shortLabel: 'PR 提测交接',
-    focusZone: 'workstations',
-    focusZoneLabel: '研发与测试工位',
-    headline: '研发主管 → 测试主管 · 全息 PR 立方体交接',
-    description:
-      '代码实现与 CI 检查完成后，PR 产物通过发光能量弧实时移交测试主管进行自动化回归验收。',
-    showCollaborators: false,
+    id: 'dev_dispatch',
+    stepNumber: 3,
+    label: '派发与协同开发',
+    shortLabel: '派发开发',
+    handoffLabel: '研发主管 → 3 位临时协作者',
+    focusAreaLabel: '研发与测试双屏工位',
+    defaultBroadcast: '研发主管在工位派发子任务，研发/测试/运维 3 位临时协作者入场协同',
+    activeRoles: ['bJ12_be9kYk', 'KLtMgzvhtP8'],
+    collaboratorPresence: 'active',
+    activeTempIds: [
+      'temp-dev-engineer',
+      'temp-test-engineer',
+      'temp-ops-engineer',
+    ],
   },
   {
-    id: 'gate_guard',
-    label: '门禁巡检',
-    shortLabel: '门禁巡检',
-    focusZone: 'gates',
-    focusZoneLabel: '三大专项门禁卡位',
-    headline: '无障碍 · 性能 · 安全三大专项门禁全绿护航',
-    description:
-      '持续校验 WCAG 2.2 AA、LCP 首屏性能与零高危漏洞，联动 GitHub Actions 实时状态放行。',
-    showCollaborators: false,
+    id: 'pr_review',
+    stepNumber: 4,
+    label: '提交 PR 与代码审查',
+    shortLabel: 'PR 审查',
+    handoffLabel: '研发主管 → 测试主管',
+    focusAreaLabel: '研发与测试双屏工位',
+    defaultBroadcast: '研发主管沿全息能量弧向测试主管移交 PR 代码立方体',
+    activeRoles: ['bJ12_be9kYk', 'KLtMgzvhtP8'],
+    collaboratorPresence: 'active',
+    activeTempIds: ['temp-dev-engineer', 'temp-test-engineer'],
+    handoffArc: {
+      from: { x: 58, y: 31 },
+      to: { x: 84, y: 31 },
+      artifactType: 'pr_cube',
+      label: '全息 PR 立方体',
+      accent: 'cyan',
+    },
+  },
+  {
+    id: 'qa_ci',
+    stepNumber: 5,
+    label: '测试与 CI 验证',
+    shortLabel: '测试 CI',
+    handoffLabel: '测试主管 ↔ 测试工程师',
+    focusAreaLabel: '测试与 CI 联调工位',
+    defaultBroadcast: '测试主管与测试工程师联动执行回归测试与实时 GitHub CI 验证',
+    activeRoles: ['KLtMgzvhtP8', 'bJ12_be9kYk'],
+    collaboratorPresence: 'active',
+    activeTempIds: ['temp-test-engineer'],
+    handoffArc: {
+      from: { x: 74, y: 52 },
+      to: { x: 83, y: 36 },
+      artifactType: 'ci_pulse',
+      label: 'CI 实时验证',
+      accent: 'emerald',
+    },
+  },
+  {
+    id: 'gate_audit',
+    stepNumber: 6,
+    label: '专项门禁巡检',
+    shortLabel: '专项门禁',
+    handoffLabel: '无障碍 · 性能 · 安全三门禁',
+    focusAreaLabel: '三大专项门禁终端',
+    defaultBroadcast: '无障碍 (WCAG AA)、性能 (LCP 0.8s) 与安全 (0 告警) 门禁终端协同放行',
+    activeRoles: ['Up1trh_F8Hw', '6q03Q_Kh-H4', 'Z5RnqIOqgY4'],
+    collaboratorPresence: 'hidden',
+    activeTempIds: [],
+  },
+  {
+    id: 'deploy_release',
+    stepNumber: 7,
+    label: '自动合并与部署',
+    shortLabel: '合并部署',
+    handoffLabel: '研发/运维 → Clara 汇报完成',
+    focusAreaLabel: '自动部署与交付中枢',
+    defaultBroadcast: '研发主管与运维工程师完成合入与 Pages 部署，临时协作者离场，Clara 汇报完成',
+    activeRoles: ['bJ12_be9kYk', 'nOMWV1Hacco'],
+    collaboratorPresence: 'exiting',
+    activeTempIds: ['temp-ops-engineer'],
+    handoffArc: {
+      from: { x: 62, y: 38 },
+      to: { x: 25, y: 44 },
+      artifactType: 'deploy_beam',
+      label: 'Pages 已部署',
+      accent: 'emerald',
+    },
   },
 ];
 
@@ -110,14 +181,26 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     displayName: 'Clara',
     roleTitle: '统筹中枢 · 个人秘书',
     zone: 'meeting',
-    stationLabel: '圆桌主位',
+    stationLabel: '全息圆桌主位',
     avatarSrc: claraAvatar,
     accent: 'cyan',
-    scenarioStatus: {
-      meeting: '拆解 SL-408 里程碑',
-      dispatch: '派发 3 项子任务支援',
-      pr_handoff: '同步 PR 提测节奏',
-      gate_guard: '汇总门禁放行报告',
+    stagePositions: {
+      intake_translate: { x: 16, y: 40 },
+      pm_analysis: { x: 18, y: 43 },
+      dev_dispatch: { x: 15, y: 38 },
+      pr_review: { x: 15, y: 38 },
+      qa_ci: { x: 15, y: 38 },
+      gate_audit: { x: 17, y: 42 },
+      deploy_release: { x: 24, y: 46 },
+    },
+    stageBubbles: {
+      intake_translate: '需求已接单 · 转译移交水晶',
+      pm_analysis: '圆桌记录拆解里程碑',
+      dev_dispatch: '同步子任务派发进度',
+      pr_review: '跟进 PR 审查节奏',
+      qa_ci: '监听实时 CI 验证结果',
+      gate_audit: '汇总三大门禁巡检报告',
+      deploy_release: '已合入并部署完成 ✓',
     },
   },
   yEfP99g5IZw: {
@@ -125,14 +208,26 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     displayName: '产品经理',
     roleTitle: '需求规划与优先级',
     zone: 'meeting',
-    stationLabel: '圆桌策略位',
+    stationLabel: '全息圆桌策略位',
     avatarSrc: pmAvatar,
     accent: 'violet',
-    scenarioStatus: {
-      meeting: '确认验收标准 · SL-408',
-      dispatch: '对齐子任务优先级',
-      pr_handoff: '复核交互体验细节',
-      gate_guard: '审阅发布上线清单',
+    stagePositions: {
+      intake_translate: { x: 34, y: 40 },
+      pm_analysis: { x: 35, y: 42 },
+      dev_dispatch: { x: 33, y: 37 },
+      pr_review: { x: 33, y: 37 },
+      qa_ci: { x: 33, y: 37 },
+      gate_audit: { x: 33, y: 38 },
+      deploy_release: { x: 36, y: 40 },
+    },
+    stageBubbles: {
+      intake_translate: '接收需求水晶 · 校验上下文',
+      pm_analysis: '拆解规格书 → 交接研发主管',
+      dev_dispatch: '对齐子任务验收标准',
+      pr_review: '复核交互体验与边界',
+      qa_ci: '确认回归验收用例',
+      gate_audit: '核验发布上线清单',
+      deploy_release: '确认需求闭环上线',
     },
   },
   bJ12_be9kYk: {
@@ -140,14 +235,26 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     displayName: '研发主管',
     roleTitle: '研发架构与运维交付',
     zone: 'workstations',
-    stationLabel: '研发主工位',
+    stationLabel: '研发双屏工位',
     avatarSrc: devLeadAvatar,
     accent: 'cyan',
-    scenarioStatus: {
-      meeting: '评估调度器架构方案',
-      dispatch: '召唤研发/运维支援',
-      pr_handoff: '移交 PR 全息代码包',
-      gate_guard: '响应门禁优化建议',
+    stagePositions: {
+      intake_translate: { x: 58, y: 36 },
+      pm_analysis: { x: 55, y: 38 },
+      dev_dispatch: { x: 58, y: 35 },
+      pr_review: { x: 58, y: 36 },
+      qa_ci: { x: 59, y: 35 },
+      gate_audit: { x: 59, y: 35 },
+      deploy_release: { x: 61, y: 38 },
+    },
+    stageBubbles: {
+      intake_translate: '待命 · 监听新需求转译',
+      pm_analysis: '接收规格书 · 架构评估',
+      dev_dispatch: '派发 3 项子任务 · 协作者入场',
+      pr_review: '提交全息 PR 立方体 → 提测',
+      qa_ci: '配合 CI 日志排查调优',
+      gate_audit: '响应性能与安全门禁建议',
+      deploy_release: 'Squash 合并 · 触发 Pages 部署',
     },
   },
   KLtMgzvhtP8: {
@@ -155,14 +262,26 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     displayName: '测试主管',
     roleTitle: '质量门禁与自动化测试',
     zone: 'workstations',
-    stationLabel: '测试主工位',
+    stationLabel: '测试双屏工位',
     avatarSrc: testLeadAvatar,
     accent: 'emerald',
-    scenarioStatus: {
-      meeting: '制定回归测试策略',
-      dispatch: '召唤测试工程师压测',
-      pr_handoff: '接收 PR 执行回归验证',
-      gate_guard: '签署发布验收门禁',
+    stagePositions: {
+      intake_translate: { x: 84, y: 36 },
+      pm_analysis: { x: 84, y: 36 },
+      dev_dispatch: { x: 84, y: 36 },
+      pr_review: { x: 84, y: 36 },
+      qa_ci: { x: 83, y: 38 },
+      gate_audit: { x: 84, y: 37 },
+      deploy_release: { x: 84, y: 36 },
+    },
+    stageBubbles: {
+      intake_translate: '准备验收基线',
+      pm_analysis: '同步测试策略与覆盖率',
+      dev_dispatch: '协同测试工程师编写用例',
+      pr_review: '接收 PR · 审查代码变更',
+      qa_ci: '执行自动化测试与 CI 验证',
+      gate_audit: '复核三大门禁放行结论',
+      deploy_release: '签署生产发布验收',
     },
   },
   Up1trh_F8Hw: {
@@ -170,15 +289,27 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     displayName: 'Web Accessibility',
     roleTitle: '无障碍专项门禁',
     zone: 'gates',
-    stationLabel: '无障碍门禁卡位',
+    stationLabel: '无障碍门禁终端',
     avatarSrc: a11yAvatar,
     accent: 'emerald',
-    gateMetricPrefix: 'WCAG AA ✓',
-    scenarioStatus: {
-      meeting: '标注键盘可达性要求',
-      dispatch: '监听新组件 ARIA 语义',
-      pr_handoff: '校验 PR 焦点与对比度',
-      gate_guard: 'WCAG AA 98.5% 通过',
+    gateMetricPrefix: 'WCAG AA',
+    stagePositions: {
+      intake_translate: { x: 22, y: 81 },
+      pm_analysis: { x: 22, y: 81 },
+      dev_dispatch: { x: 22, y: 81 },
+      pr_review: { x: 22, y: 81 },
+      qa_ci: { x: 22, y: 81 },
+      gate_audit: { x: 22, y: 78 },
+      deploy_release: { x: 22, y: 81 },
+    },
+    stageBubbles: {
+      intake_translate: '标注 WCAG AA 要求',
+      pm_analysis: '检查交互键盘路径',
+      dev_dispatch: '监听新组件 ARIA 语义',
+      pr_review: '预审 PR 焦点与对比度',
+      qa_ci: '校验可访问性断言',
+      gate_audit: 'WCAG AA 98.5% · 门禁通过 ✓',
+      deploy_release: '无障碍合规已放行',
     },
   },
   '6q03Q_Kh-H4': {
@@ -186,15 +317,27 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     displayName: 'Performance',
     roleTitle: '性能专项门禁',
     zone: 'gates',
-    stationLabel: '性能门禁卡位',
+    stationLabel: '性能门禁终端',
     avatarSrc: perfAvatar,
     accent: 'cyan',
     gateMetricPrefix: 'LCP 0.8s',
-    scenarioStatus: {
-      meeting: '设定 14ms 延迟预算',
-      dispatch: '剖析子任务包体增量',
-      pr_handoff: '基准测试调度吞吐',
-      gate_guard: 'LCP 0.8s · 14.2ms 达标',
+    stagePositions: {
+      intake_translate: { x: 50, y: 81 },
+      pm_analysis: { x: 50, y: 81 },
+      dev_dispatch: { x: 50, y: 81 },
+      pr_review: { x: 50, y: 81 },
+      qa_ci: { x: 50, y: 81 },
+      gate_audit: { x: 50, y: 78 },
+      deploy_release: { x: 50, y: 81 },
+    },
+    stageBubbles: {
+      intake_translate: '设定 LCP 预算',
+      pm_analysis: '评估渲染开销',
+      dev_dispatch: '监控子任务包体增量',
+      pr_review: '分析 PR 帧率与体积',
+      qa_ci: '采样构建产物性能',
+      gate_audit: 'LCP 0.8s · 延迟 14.2ms ✓',
+      deploy_release: '性能指标全绿达标',
     },
   },
   Z5RnqIOqgY4: {
@@ -202,15 +345,27 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     displayName: 'Security',
     roleTitle: '安全专项门禁',
     zone: 'gates',
-    stationLabel: '安全门禁卡位',
+    stationLabel: '安全门禁终端',
     avatarSrc: securityAvatar,
     accent: 'violet',
     gateMetricPrefix: '0 告警',
-    scenarioStatus: {
-      meeting: '审查外链与存储边界',
-      dispatch: '沙箱隔离协作者权限',
-      pr_handoff: '扫描 PR 依赖与 XSS',
-      gate_guard: '0 高危告警 · 100% 放行',
+    stagePositions: {
+      intake_translate: { x: 78, y: 81 },
+      pm_analysis: { x: 78, y: 81 },
+      dev_dispatch: { x: 78, y: 81 },
+      pr_review: { x: 78, y: 81 },
+      qa_ci: { x: 78, y: 81 },
+      gate_audit: { x: 78, y: 78 },
+      deploy_release: { x: 78, y: 81 },
+    },
+    stageBubbles: {
+      intake_translate: '核查数据边界',
+      pm_analysis: '评估接口安全策略',
+      dev_dispatch: '隔离协作者沙箱权限',
+      pr_review: '扫描 PR 依赖与 XSS',
+      qa_ci: '复核 CI 安全扫描',
+      gate_audit: '0 高危告警 · 安全放行 ✓',
+      deploy_release: '安全门禁已签名',
     },
   },
 };
@@ -226,8 +381,19 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     dispatchedByName: '研发主管',
     taskId: 'SL-408',
     subtaskTitle: '实现 SchedulerPool 优先级队列与退避重试单测',
-    statusBubble: '编码子任务 · SL-408',
-    stationLabel: '临时研发支援位',
+    statusBubble: '编码子任务 · 协同实现',
+    stationLabel: '研发协同位',
+    entrancePosition: { x: 6, y: 57 },
+    stagePositions: {
+      dev_dispatch: { x: 48, y: 59 },
+      pr_review: { x: 49, y: 60 },
+      deploy_release: { x: 8, y: 59 },
+    },
+    stageBubbles: {
+      dev_dispatch: '已入场 · 编码实现子任务',
+      pr_review: '提交变更 · 协助 PR 审查',
+      deploy_release: '任务完成 · 正在离场',
+    },
   },
   {
     id: 'temp-test-engineer',
@@ -239,8 +405,21 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     dispatchedByName: '测试主管',
     taskId: 'SL-409',
     subtaskTitle: '执行 Vitest 回归套件与 2.5D 交互边界断言',
-    statusBubble: '自动化回归 · SL-409',
-    stationLabel: '临时测试支援位',
+    statusBubble: '自动化回归 · CI 验证',
+    stationLabel: '测试协同位',
+    entrancePosition: { x: 6, y: 57 },
+    stagePositions: {
+      dev_dispatch: { x: 73, y: 59 },
+      pr_review: { x: 74, y: 60 },
+      qa_ci: { x: 73, y: 58 },
+      deploy_release: { x: 8, y: 59 },
+    },
+    stageBubbles: {
+      dev_dispatch: '已入场 · 编写自动化用例',
+      pr_review: '预跑 PR 回归用例集',
+      qa_ci: '与测试主管联动验证 CI',
+      deploy_release: '验证完成 · 正在离场',
+    },
   },
   {
     id: 'temp-ops-engineer',
@@ -252,7 +431,16 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     dispatchedByName: '研发主管',
     taskId: 'SL-415',
     subtaskTitle: '校验 /sloop/ 静态资源打包与 GitHub Pages 发布',
-    statusBubble: '构建部署校验 · Pages',
-    stationLabel: '临时运维支援位',
+    statusBubble: 'CI/CD 流水线部署',
+    stationLabel: '运维部署位',
+    entrancePosition: { x: 6, y: 57 },
+    stagePositions: {
+      dev_dispatch: { x: 61, y: 60 },
+      deploy_release: { x: 46, y: 59 },
+    },
+    stageBubbles: {
+      dev_dispatch: '已入场 · 预检 CI/CD 环境',
+      deploy_release: 'Pages 部署完成 · 即将离场',
+    },
   },
 ];

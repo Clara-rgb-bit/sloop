@@ -1,0 +1,10 @@
+{
+  "requirementId": "SL-408",
+  "requirementTitle": "异步调度引擎重构与优先级队列背压控制",
+  "stage": "pr_review",
+  "activeRoles": ["bJ12_be9kYk", "KLtMgzvhtP8"],
+  "broadcast": "研发主管已提交 PR #1284，全息 PR 立方体正沿能量弧移交测试主管审查",
+  "updatedAt": "2026-12-21T22:50:00Z",
+  "prNumber": 1284,
+  "runId": null
+}

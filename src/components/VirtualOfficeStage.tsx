@@ -1,108 +1,164 @@
 import {
   Box,
-  Cpu,
+  Check,
+  Diamond,
+  FileCode2,
   GitPullRequest,
+  Play,
+  Radio,
+  Rocket,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
-  Users,
-  Zap,
+  Square,
 } from 'lucide-react';
 import {
-  OFFICE_SCENARIOS,
   PERMANENT_OFFICE_CHARACTERS,
   TEMPORARY_COLLABORATORS,
-  type OfficeScenarioId,
+  WORKFLOW_STAGES,
   type PermanentOfficeCharacter,
 } from '../data/officeCharacters';
 import type { LoopAgent } from '../types/stitch';
+import type {
+  ResolvedWorkflowState,
+  WorkflowStageId,
+} from '../types/workflow';
 
 interface VirtualOfficeStageProps {
   loops: LoopAgent[];
   selectedLoopId: string | 'ALL';
   selectedCollaboratorId: string | null;
-  scenario: OfficeScenarioId;
+  workflow: ResolvedWorkflowState;
+  isReplaying: boolean;
+  hasManualOverride: boolean;
   taskCountByLoop: Map<string, number>;
   activePrNumber: number;
   activePrCiLabel: string;
   activePrCiTone: 'emerald' | 'cyan' | 'amber' | 'red';
-  activeSprintTaskId: string;
   githubActionsSummary: string;
-  onSelectScenario: (scenario: OfficeScenarioId) => void;
+  onToggleReplay: () => void;
+  onSelectStage: (stage: WorkflowStageId) => void;
+  onClearStageOverride: () => void;
   onSelectLoop: (loopId: string) => void;
   onSelectCollaborator: (collaboratorId: string) => void;
   onInspectPrHandoff?: () => void;
 }
 
-interface CharacterStandeeProps {
+const PERMANENT_ORDER = [
+  'nOMWV1Hacco',
+  'yEfP99g5IZw',
+  'bJ12_be9kYk',
+  'KLtMgzvhtP8',
+  'Up1trh_F8Hw',
+  '6q03Q_Kh-H4',
+  'Z5RnqIOqgY4',
+];
+
+const GATE_TERMINALS = [
+  {
+    loopId: 'Up1trh_F8Hw',
+    x: 22,
+    y: 90,
+    label: 'Web Accessibility · WCAG AA ✓',
+    shortMetric: 'WCAG AA',
+    accent: 'emerald' as const,
+  },
+  {
+    loopId: '6q03Q_Kh-H4',
+    x: 50,
+    y: 90,
+    label: 'Performance · LCP 0.8s',
+    shortMetric: 'LCP 0.8s',
+    accent: 'cyan' as const,
+  },
+  {
+    loopId: 'Z5RnqIOqgY4',
+    x: 78,
+    y: 90,
+    label: 'Security · 0 告警',
+    shortMetric: '0 告警',
+    accent: 'violet' as const,
+  },
+];
+
+function getDriveModeLabel(mode: ResolvedWorkflowState['mode']): string {
+  switch (mode) {
+    case 'live_github':
+      return 'GitHub 实时驱动';
+    case 'task_driven':
+      return '新任务自动驱动';
+    case 'replay':
+      return '流程回放中';
+    default:
+      return '工作流实时状态';
+  }
+}
+
+interface CharacterSpriteProps {
   loop: LoopAgent;
   character: PermanentOfficeCharacter;
-  scenario: OfficeScenarioId;
+  stage: WorkflowStageId;
   isSelected: boolean;
-  isSpotlighted: boolean;
+  isStageActive: boolean;
   taskCount: number;
-  compact?: boolean;
-  gateTelemetryLabel?: string;
   onSelect: () => void;
 }
 
-function CharacterStandee({
+function CharacterSprite({
   loop,
   character,
-  scenario,
+  stage,
   isSelected,
-  isSpotlighted,
+  isStageActive,
   taskCount,
-  compact = false,
-  gateTelemetryLabel,
   onSelect,
-}: CharacterStandeeProps) {
-  const statusText = character.scenarioStatus[scenario];
+}: CharacterSpriteProps) {
+  const pos = character.stagePositions[stage];
+  const bubbleText = character.stageBubbles[stage];
+  const isGateRole = character.zone === 'gates';
 
   return (
     <button
       type="button"
       data-testid={`office-character-${loop.id}`}
-      className={`office-standee accent-${character.accent}${
+      data-x={pos.x}
+      data-y={pos.y}
+      className={`office-sprite accent-${character.accent}${
         isSelected ? ' is-selected' : ''
-      }${isSpotlighted ? ' is-spotlighted' : ''}${
-        compact ? ' is-compact' : ''
+      }${isStageActive ? ' is-stage-active' : ''}${
+        isGateRole ? ' is-gate-role' : ''
       }`}
+      style={{
+        left: `${pos.x}%`,
+        top: `${pos.y}%`,
+      }}
       aria-pressed={isSelected}
-      aria-label={`${loop.name} (${loop.id})，${character.stationLabel}，${statusText}，${taskCount} 项任务，点击筛选并查看详情`}
+      aria-label={`${loop.name} (${loop.id})，${character.stationLabel}，${bubbleText}，${taskCount} 项任务，点击查看详情`}
       onClick={onSelect}
     >
-      <span className="standee-status-bubble" aria-hidden="true">
+      <span
+        className={`sprite-speech-bubble${isStageActive ? ' is-visible' : ''}`}
+        aria-hidden="true"
+      >
         <span className={`node-status-dot accent-${character.accent}`} />
-        <span className="standee-status-text">{statusText}</span>
+        <span className="sprite-speech-text">{bubbleText}</span>
       </span>
 
-      <span className="standee-figure-stage">
-        <span className="standee-pedestal-ring" aria-hidden="true" />
+      <span className="sprite-figure-wrap">
+        <span className="sprite-floor-glow" aria-hidden="true" />
         <img
           src={character.avatarSrc}
           alt={`${loop.name} 3D Q版骨架角色`}
-          className="standee-avatar-img"
+          className="office-sprite-img"
           loading="eager"
           decoding="async"
         />
       </span>
 
-      <span className="standee-nameplate">
-        <span className="standee-name-row">
-          <span className="standee-name">{character.displayName}</span>
-          <span className="standee-task-badge mono-value">{taskCount}</span>
-        </span>
-        <span className="standee-id mono-value">{loop.id}</span>
+      <span className="sprite-nameplate">
+        <span className="sprite-name">{character.displayName}</span>
+        <span className="sprite-task-count mono-value">{taskCount}</span>
       </span>
-
-      {gateTelemetryLabel && (
-        <span
-          className={`gate-telemetry-pill accent-${character.accent} mono-value`}
-          data-testid={`gate-pill-${loop.id}`}
-        >
-          {gateTelemetryLabel}
-        </span>
-      )}
     </button>
   );
 }
@@ -111,363 +167,559 @@ export function VirtualOfficeStage({
   loops,
   selectedLoopId,
   selectedCollaboratorId,
-  scenario,
+  workflow,
+  isReplaying,
+  hasManualOverride,
   taskCountByLoop,
   activePrNumber,
   activePrCiLabel,
   activePrCiTone,
-  activeSprintTaskId,
   githubActionsSummary,
-  onSelectScenario,
+  onToggleReplay,
+  onSelectStage,
+  onClearStageOverride,
   onSelectLoop,
   onSelectCollaborator,
   onInspectPrHandoff,
 }: VirtualOfficeStageProps) {
-  const activeScenario =
-    OFFICE_SCENARIOS.find((item) => item.id === scenario) ??
-    OFFICE_SCENARIOS[0];
-
+  const stageDef =
+    WORKFLOW_STAGES.find((item) => item.id === workflow.stage) ??
+    WORKFLOW_STAGES[0];
   const loopById = new Map(loops.map((loop) => [loop.id, loop]));
 
-  const meetingIds = ['nOMWV1Hacco', 'yEfP99g5IZw'];
-  const workstationIds = ['bJ12_be9kYk', 'KLtMgzvhtP8'];
-  const gateIds = ['Up1trh_F8Hw', '6q03Q_Kh-H4', 'Z5RnqIOqgY4'];
+  const activeTempCollaborators = TEMPORARY_COLLABORATORS.filter((collab) =>
+    stageDef.activeTempIds.includes(collab.id),
+  );
+  const showEntranceGlow =
+    stageDef.collaboratorPresence === 'active' ||
+    stageDef.collaboratorPresence === 'exiting';
 
-  const renderPermanentStandee = (
-    loopId: string,
-    compact = false,
-    gateTelemetryLabel?: string,
-  ) => {
-    const loop = loopById.get(loopId);
-    const character = PERMANENT_OFFICE_CHARACTERS[loopId];
-    if (!loop || !character) return null;
+  const handoffArc = stageDef.handoffArc;
+  const arcMid = handoffArc
+    ? {
+        x: (handoffArc.from.x + handoffArc.to.x) / 2,
+        y: Math.max(13, Math.min(handoffArc.from.y, handoffArc.to.y) - 14),
+      }
+    : null;
 
-    const isSpotlighted =
-      (scenario === 'meeting' && character.zone === 'meeting') ||
-      (scenario === 'dispatch' &&
-        (loopId === 'nOMWV1Hacco' ||
-          loopId === 'bJ12_be9kYk' ||
-          loopId === 'KLtMgzvhtP8')) ||
-      (scenario === 'pr_handoff' && character.zone === 'workstations') ||
-      (scenario === 'gate_guard' && character.zone === 'gates');
-
-    return (
-      <CharacterStandee
-        key={loop.id}
-        loop={loop}
-        character={character}
-        scenario={scenario}
-        isSelected={selectedLoopId === loop.id}
-        isSpotlighted={isSpotlighted}
-        taskCount={taskCountByLoop.get(loop.id) ?? 0}
-        compact={compact}
-        gateTelemetryLabel={gateTelemetryLabel}
-        onSelect={() => onSelectLoop(loop.id)}
-      />
-    );
-  };
+  const isPrArcStage =
+    workflow.stage === 'pr_review' || workflow.stage === 'qa_ci';
 
   return (
     <div className="virtual-office-wrapper">
-      {/* Scenario Switcher Controls */}
-      <div className="office-controls-bar">
-        <div
-          className="office-scenario-tabs"
-          role="tablist"
-          aria-label="虚拟办公室关键活动场景切换"
-        >
-          {OFFICE_SCENARIOS.map((item) => {
-            const isActive = item.id === scenario;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                id={`scenario-tab-${item.id}`}
-                data-testid={`office-scenario-${item.id}`}
-                aria-selected={isActive}
-                className={`office-scenario-btn${isActive ? ' is-active' : ''}`}
-                onClick={() => onSelectScenario(item.id)}
-              >
-                <span className="scenario-btn-dot" aria-hidden="true" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+      {/* Live Workflow Broadcast Bar + Subtle Replay Toggle */}
+      <div className="office-live-bar">
+        <div className="office-live-status" aria-live="polite">
+          <span
+            className={`office-drive-pill mode-${workflow.mode}`}
+            data-testid="workflow-drive-mode"
+          >
+            <Radio size={11} aria-hidden="true" />
+            <span>{getDriveModeLabel(workflow.mode)}</span>
+          </span>
+          <span className="office-req-chip mono-value">
+            {workflow.requirementId}
+          </span>
+          <span
+            className="office-broadcast-text"
+            data-testid="workflow-broadcast"
+            title={workflow.broadcast}
+          >
+            {workflow.broadcast}
+          </span>
         </div>
 
-        <div className="office-scenario-ticker" aria-live="polite">
-          <Sparkles size={12} className="text-cyan" aria-hidden="true" />
-          <span>{activeScenario.headline}</span>
+        <div className="office-live-controls">
+          {hasManualOverride && (
+            <button
+              type="button"
+              className="office-subtle-btn"
+              onClick={onClearStageOverride}
+              title="恢复由真实 GitHub 与工作流状态自动驱动"
+            >
+              <RotateCcw size={11} aria-hidden="true" />
+              <span>恢复实时</span>
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="office-replay-toggle"
+            className={`office-subtle-btn${isReplaying ? ' is-active' : ''}`}
+            aria-pressed={isReplaying}
+            onClick={onToggleReplay}
+            title="切换 7 阶段全流程动画回放"
+          >
+            {isReplaying ? (
+              <Square size={10} aria-hidden="true" />
+            ) : (
+              <Play size={10} aria-hidden="true" />
+            )}
+            <span>{isReplaying ? '停止回放' : '流程回放'}</span>
+          </button>
         </div>
       </div>
 
-      {/* 2.5D Isometric Virtual Office Stage */}
+      {/* Unified 2.5D Obsidian Isometric Room Stage (Zero Card-in-Card) */}
       <div
-        className={`virtual-office-stage scenario-${scenario}`}
+        className={`virtual-office-stage stage-${workflow.stage}`}
         data-testid="virtual-office-stage"
+        data-stage={workflow.stage}
         role="region"
-        aria-label="实时 2.5D 虚拟办公室主舞台"
+        aria-label="需求全流程驱动的一体式 2.5D 虚拟办公室主舞台"
       >
-        {/* Obsidian Isometric Grid Floor */}
+        {/* Layer 1: Unified Isometric Obsidian Floor, Ambient Lighting & Frosted Architectural Dividers */}
         <svg
-          className="office-iso-grid-svg"
-          viewBox="0 0 800 460"
+          className="office-room-architecture-svg"
+          viewBox="0 0 1000 520"
           preserveAspectRatio="none"
           aria-hidden="true"
         >
           <defs>
             <pattern
               id="obsidian-iso-pattern"
-              width="64"
-              height="36"
+              width="68"
+              height="38"
               patternUnits="userSpaceOnUse"
             >
               <path
-                d="M 32 0 L 64 18 L 32 36 L 0 18 Z"
+                d="M 34 0 L 68 19 L 34 38 L 0 19 Z"
                 fill="none"
-                stroke="rgba(76, 215, 246, 0.11)"
+                stroke="rgba(76, 215, 246, 0.085)"
                 strokeWidth="0.9"
               />
             </pattern>
-            <radialGradient id="office-floor-glow" cx="50%" cy="42%" r="60%">
+            <radialGradient id="room-center-glow" cx="50%" cy="38%" r="58%">
               <stop offset="0%" stopColor="rgba(6, 182, 212, 0.14)" />
-              <stop offset="55%" stopColor="rgba(139, 92, 246, 0.06)" />
+              <stop offset="55%" stopColor="rgba(139, 92, 246, 0.07)" />
               <stop offset="100%" stopColor="rgba(9, 9, 11, 0)" />
             </radialGradient>
+            <linearGradient
+              id="frosted-divider-v"
+              x1="0%"
+              y1="0%"
+              x2="0%"
+              y2="100%"
+            >
+              <stop offset="0%" stopColor="rgba(76, 215, 246, 0)" />
+              <stop offset="25%" stopColor="rgba(148, 163, 184, 0.24)" />
+              <stop offset="75%" stopColor="rgba(76, 215, 246, 0.28)" />
+              <stop offset="100%" stopColor="rgba(76, 215, 246, 0)" />
+            </linearGradient>
+            <linearGradient
+              id="frosted-divider-h"
+              x1="0%"
+              y1="0%"
+              x2="100%"
+              y2="0%"
+            >
+              <stop offset="0%" stopColor="rgba(76, 215, 246, 0)" />
+              <stop offset="20%" stopColor="rgba(148, 163, 184, 0.22)" />
+              <stop offset="50%" stopColor="rgba(52, 211, 153, 0.28)" />
+              <stop offset="80%" stopColor="rgba(139, 92, 246, 0.22)" />
+              <stop offset="100%" stopColor="rgba(139, 92, 246, 0)" />
+            </linearGradient>
           </defs>
-          <rect width="800" height="460" fill="url(#obsidian-iso-pattern)" />
-          <rect width="800" height="460" fill="url(#office-floor-glow)" />
+
+          {/* Isometric grid & ambient lighting */}
+          <rect width="1000" height="520" fill="url(#obsidian-iso-pattern)" />
+          <rect width="1000" height="520" fill="url(#room-center-glow)" />
+
+          {/* Architectural back wall rim */}
+          <path
+            d="M 28 52 L 500 18 L 972 52"
+            fill="none"
+            stroke="rgba(255, 255, 255, 0.08)"
+            strokeWidth="1.2"
+          />
+
+          {/* Sleek translucent frosted-glass vertical divider (Conference | Workstations) */}
+          <line
+            x1="435"
+            y1="44"
+            x2="435"
+            y2="322"
+            stroke="url(#frosted-divider-v)"
+            strokeWidth="2"
+          />
+          <rect
+            x="431"
+            y="64"
+            width="8"
+            height="236"
+            rx="4"
+            fill="rgba(148, 163, 184, 0.05)"
+          />
+
+          {/* Sleek translucent frosted-glass horizontal divider (Main Floor | Quality Gate Terminals) */}
+          <line
+            x1="48"
+            y1="348"
+            x2="952"
+            y2="348"
+            stroke="url(#frosted-divider-h)"
+            strokeWidth="1.6"
+          />
+          <rect
+            x="76"
+            y="344"
+            width="848"
+            height="8"
+            rx="4"
+            fill="rgba(148, 163, 184, 0.04)"
+          />
+
+          {/* Isometric Dual-Monitor Dev Workstation Desk (top-center-right) */}
+          <g className="room-desk-prop" opacity="0.92">
+            <polygon
+              points="528,128 632,128 648,154 512,154"
+              fill="rgba(18, 24, 38, 0.85)"
+              stroke="rgba(76, 215, 246, 0.32)"
+              strokeWidth="1.1"
+            />
+            {/* Dual monitors */}
+            <rect
+              x="544"
+              y="102"
+              width="32"
+              height="20"
+              rx="3"
+              fill="rgba(6, 182, 212, 0.16)"
+              stroke="rgba(76, 215, 246, 0.55)"
+              strokeWidth="1"
+            />
+            <rect
+              x="582"
+              y="102"
+              width="32"
+              height="20"
+              rx="3"
+              fill="rgba(139, 92, 246, 0.16)"
+              stroke="rgba(167, 139, 250, 0.5)"
+              strokeWidth="1"
+            />
+          </g>
+
+          {/* Isometric Dual-Monitor QA Workstation Desk (top-right) */}
+          <g className="room-desk-prop" opacity="0.92">
+            <polygon
+              points="788,128 892,128 908,154 772,154"
+              fill="rgba(18, 24, 38, 0.85)"
+              stroke="rgba(52, 211, 153, 0.34)"
+              strokeWidth="1.1"
+            />
+            <rect
+              x="804"
+              y="102"
+              width="32"
+              height="20"
+              rx="3"
+              fill="rgba(16, 185, 129, 0.16)"
+              stroke="rgba(52, 211, 153, 0.55)"
+              strokeWidth="1"
+            />
+            <rect
+              x="842"
+              y="102"
+              width="32"
+              height="20"
+              rx="3"
+              fill="rgba(6, 182, 212, 0.16)"
+              stroke="rgba(76, 215, 246, 0.5)"
+              strokeWidth="1"
+            />
+          </g>
         </svg>
 
-        {/* Upper Deck: Tactical Meeting Round Table + Dev & QA Workstations */}
-        <div className="office-upper-deck">
-          {/* Zone 1: Tactical Meeting Round Table */}
-          <section
-            className={`office-zone office-zone-meeting${
-              scenario === 'meeting' ? ' is-focused' : ''
-            }`}
-            data-testid="office-zone-meeting"
-            aria-label="战术会议圆桌区"
-          >
-            <div className="office-zone-header">
-              <span className="office-zone-badge cyan">
-                <Users size={11} aria-hidden="true" />
-                <span>战术会议圆桌区</span>
-              </span>
-              <span className="office-zone-meta mono-value">
-                {activeSprintTaskId}
-              </span>
-            </div>
+        {/* Subtle Architectural Floor Stencils (Not Cards) */}
+        <span className="room-floor-stencil stencil-conference" aria-hidden="true">
+          CONFERENCE · 全息圆桌
+        </span>
+        <span
+          className="room-floor-stencil stencil-workstations"
+          aria-hidden="true"
+        >
+          WORKSTATIONS · 双屏研发 / 测试工位
+        </span>
+        <span className="room-floor-stencil stencil-gates" aria-hidden="true">
+          QUALITY GATES · 专项门禁终端
+        </span>
+        <span
+          className="room-ci-hud mono-value"
+          data-testid="office-gates-ci-summary"
+        >
+          <ShieldCheck size={11} aria-hidden="true" />
+          <span>{githubActionsSummary}</span>
+        </span>
 
-            <div className="meeting-arena">
-              <div className="meeting-characters-row">
-                {meetingIds.map((id) => renderPermanentStandee(id))}
-              </div>
-
-              <div className="holo-round-table" aria-hidden="true">
-                <div className="holo-table-ring" />
-                <div className="holo-table-core" />
-                <div className="holo-table-callout">
-                  <span className="holo-callout-dot" />
-                  <span>Clara · 产品经理</span>
-                  <span className="holo-callout-task mono-value">
-                    开会拆解 · {activeSprintTaskId}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          {/* Zone 2: Dev & QA Workstations + Holographic PR Handoff */}
-          <section
-            className={`office-zone office-zone-workstations${
-              scenario === 'pr_handoff' || scenario === 'dispatch'
-                ? ' is-focused'
-                : ''
-            }`}
-            data-testid="office-zone-workstations"
-            aria-label="研发与测试工位区"
-          >
-            <div className="office-zone-header">
-              <span className="office-zone-badge violet">
-                <Cpu size={11} aria-hidden="true" />
-                <span>研发与测试工位区</span>
-              </span>
-              <span className="office-zone-meta mono-value">
-                PR #{activePrNumber}
-              </span>
-            </div>
-
-            {/* Glowing PR Handoff Bridge */}
-            <div
-              className={`pr-handoff-bridge${
-                scenario === 'pr_handoff' ? ' is-active-handoff' : ''
-              }`}
-              data-testid="pr-handoff-bridge"
-            >
-              <svg
-                className="pr-handoff-arc-svg"
-                viewBox="0 0 260 54"
-                preserveAspectRatio="none"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient
-                    id="pr-energy-arc-grad"
-                    x1="0%"
-                    y1="0%"
-                    x2="100%"
-                    y2="0%"
-                  >
-                    <stop offset="0%" stopColor="#06B6D4" />
-                    <stop offset="50%" stopColor="#4CD7F6" />
-                    <stop offset="100%" stopColor="#34D399" />
-                  </linearGradient>
-                </defs>
-                <path
-                  d="M 18 46 Q 130 -4 242 46"
-                  fill="none"
-                  stroke="url(#pr-energy-arc-grad)"
-                  strokeWidth={scenario === 'pr_handoff' ? 2.6 : 1.5}
-                  strokeDasharray="6 5"
-                  className="pr-energy-arc-path"
-                />
-              </svg>
-
-              <button
-                type="button"
-                className="pr-holo-cube-pill"
-                data-testid="pr-handoff-pill"
-                onClick={onInspectPrHandoff}
-                aria-label={`研发主管向测试主管交接 PR #${activePrNumber}，状态 ${activePrCiLabel}`}
-              >
-                <span className="pr-holo-cube-icon" aria-hidden="true">
-                  <Box size={13} />
-                </span>
-                <span className="pr-handoff-text">
-                  <span className="pr-handoff-route">研发主管 → 测试主管</span>
-                  <span className="pr-handoff-badges">
-                    <span className="pr-handoff-num mono-value">
-                      <GitPullRequest size={10} aria-hidden="true" />
-                      PR #{activePrNumber}
-                    </span>
-                    <span
-                      className={`pr-handoff-ci tone-${activePrCiTone} mono-value`}
-                    >
-                      {activePrCiLabel}
-                    </span>
-                  </span>
-                </span>
-              </button>
-            </div>
-
-            <div className="workstation-characters-row">
-              {workstationIds.map((id) => renderPermanentStandee(id))}
-            </div>
-          </section>
+        {/* Room Entrance Portal (Left-Middle Edge for Temporary Collaborators) */}
+        <div
+          className={`room-entrance-portal${showEntranceGlow ? ' is-active' : ''}`}
+          aria-hidden="true"
+        >
+          <span className="entrance-portal-beam" />
+          <span className="entrance-portal-label mono-value">ENTRANCE</span>
         </div>
 
-        {/* Dynamic Temporary Collaborators Dispatch Bay */}
-        {activeScenario.showCollaborators && (
-          <section
-            className="office-dispatch-bay"
-            data-testid="temporary-collaborators-bay"
-            aria-label="临时协作者支援工位"
-          >
-            <div className="dispatch-bay-header">
-              <span className="dispatch-bay-title">
-                <Zap size={12} className="text-amber" aria-hidden="true" />
-                <span>子任务派发中 · 临时协作者已入场</span>
-              </span>
-              <span className="dispatch-bay-meta mono-value">
-                +3 临时协作者 · 完成后自动离场
-              </span>
-            </div>
+        {/* Central Holographic Round Table (Conference Area) */}
+        <div
+          className={`room-holo-table${
+            workflow.stage === 'intake_translate' ||
+            workflow.stage === 'pm_analysis' ||
+            workflow.stage === 'deploy_release'
+              ? ' is-active'
+              : ''
+          }`}
+          data-testid="office-holo-table"
+          aria-hidden="true"
+        >
+          <span className="holo-table-outer-ring" />
+          <span className="holo-table-inner-core" />
+          <span className="holo-table-caption mono-value">
+            {workflow.requirementId}
+          </span>
+        </div>
 
-            <div className="dispatch-collaborators-grid">
-              {TEMPORARY_COLLABORATORS.map((collab) => {
-                const isSelected = selectedCollaboratorId === collab.id;
-                return (
-                  <button
-                    key={collab.id}
-                    type="button"
-                    data-testid={`temp-collaborator-${collab.id}`}
-                    className={`temp-collaborator-card accent-${collab.accent}${
-                      isSelected ? ' is-selected' : ''
-                    }`}
-                    aria-pressed={isSelected}
-                    aria-label={`临时协作者 ${collab.name}，由${collab.dispatchedByName}派发，${collab.statusBubble}`}
-                    onClick={() => onSelectCollaborator(collab.id)}
-                  >
-                    <span className="temp-avatar-frame">
-                      <img
-                        src={collab.avatarSrc}
-                        alt={`${collab.name} 3D Q版骨架临时协作者`}
-                        className="temp-avatar-img"
-                      />
-                    </span>
-                    <span className="temp-collab-info">
-                      <span className="temp-collab-top">
-                        <span className="temp-collab-name">{collab.name}</span>
-                        <span className="temp-tag-pill">临时支援</span>
-                      </span>
-                      <span className="temp-collab-status mono-value">
-                        {collab.statusBubble}
-                      </span>
-                      <span className="temp-collab-parent">
-                        派发自：{collab.dispatchedByName}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
+        {/* Three Sleek Gate Terminals along Lower Perimeter */}
+        <div
+          className={`room-gate-terminals${
+            workflow.stage === 'gate_audit' ? ' is-auditing' : ''
+          }`}
+          data-testid="office-gate-terminals"
+        >
+          {GATE_TERMINALS.map((terminal, idx) => (
+            <div
+              key={terminal.loopId}
+              className={`gate-terminal-console accent-${terminal.accent}${
+                workflow.stage === 'gate_audit' ? ' is-lit' : ''
+              }`}
+              style={{
+                left: `${terminal.x}%`,
+                top: `${terminal.y}%`,
+                transitionDelay: `${idx * 90}ms`,
+              }}
+            >
+              <span className="gate-terminal-beam" aria-hidden="true" />
+              <span
+                className={`gate-telemetry-pill accent-${terminal.accent} mono-value`}
+                data-testid={`gate-pill-${terminal.loopId}`}
+              >
+                {terminal.label}
+              </span>
             </div>
-          </section>
+          ))}
+        </div>
+
+        {/* Dynamic Energy Handoff Arc Overlay */}
+        {handoffArc && arcMid && (
+          <svg
+            className="office-handoff-arc-svg"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            aria-hidden="true"
+          >
+            <defs>
+              <linearGradient
+                id="workflow-arc-grad"
+                x1="0%"
+                y1="0%"
+                x2="100%"
+                y2="0%"
+              >
+                <stop offset="0%" stopColor="#06B6D4" />
+                <stop offset="50%" stopColor="#A78BFA" />
+                <stop offset="100%" stopColor="#34D399" />
+              </linearGradient>
+            </defs>
+            <path
+              d={`M ${handoffArc.from.x} ${handoffArc.from.y} Q ${arcMid.x} ${arcMid.y - 6} ${handoffArc.to.x} ${handoffArc.to.y}`}
+              fill="none"
+              stroke="url(#workflow-arc-grad)"
+              strokeWidth="0.55"
+              strokeDasharray="1.8 1.2"
+              className="pr-energy-arc-path"
+            />
+          </svg>
         )}
 
-        {/* Frosted-Glass Divider + Zone 3: Three Quality Gate Stations */}
-        <section
-          className={`office-zone office-zone-gates${
-            scenario === 'gate_guard' ? ' is-focused' : ''
-          }`}
-          data-testid="office-zone-gates"
-          aria-label="三大专项门禁卡位"
-        >
-          <div className="office-zone-header">
-            <span className="office-zone-badge emerald">
-              <ShieldCheck size={11} aria-hidden="true" />
-              <span>三大专项门禁卡位</span>
+        {/* Floating Holographic Handoff Artifact Pill */}
+        {handoffArc && arcMid && !isPrArcStage && (
+          <div
+            className={`room-handoff-artifact accent-${handoffArc.accent}`}
+            data-testid="workflow-handoff-artifact"
+            style={{ left: `${arcMid.x}%`, top: `${arcMid.y}%` }}
+            aria-hidden="true"
+          >
+            <span className="artifact-icon-orb">
+              {handoffArc.artifactType === 'crystal' && <Diamond size={12} />}
+              {handoffArc.artifactType === 'spec' && <FileCode2 size={12} />}
+              {handoffArc.artifactType === 'deploy_beam' && (
+                <Rocket size={12} />
+              )}
             </span>
-            <span
-              className="office-zone-meta mono-value"
-              data-testid="office-gates-ci-summary"
-            >
-              {githubActionsSummary}
-            </span>
+            <span className="artifact-label">{handoffArc.label}</span>
           </div>
+        )}
 
-          <div className="gates-cubicles-grid">
-            {gateIds.map((loopId) => {
-              const char = PERMANENT_OFFICE_CHARACTERS[loopId];
-              const gateLabel =
-                loopId === 'Up1trh_F8Hw'
-                  ? 'Web Accessibility · WCAG AA ✓'
-                  : loopId === '6q03Q_Kh-H4'
-                    ? 'Performance · LCP 0.8s'
-                    : 'Security · 0 告警';
-              return (
-                <div
-                  key={loopId}
-                  className={`gate-cubicle accent-${char?.accent ?? 'cyan'}`}
-                >
-                  {renderPermanentStandee(loopId, true, gateLabel)}
-                </div>
-              );
-            })}
-          </div>
-        </section>
+        {/* Holographic PR Cube (Highlighted on Energy Arc during PR Review / QA CI, Docked near Workstations otherwise) */}
+        <button
+          type="button"
+          className={`room-pr-cube-beacon${
+            isPrArcStage ? ' is-arc-active' : ' is-docked'
+          }`}
+          data-testid="pr-handoff-pill"
+          style={
+            isPrArcStage && arcMid
+              ? { left: `${arcMid.x}%`, top: `${arcMid.y}%` }
+              : { left: '71%', top: '18%' }
+          }
+          onClick={onInspectPrHandoff}
+          aria-label={`查看 PR #${activePrNumber}，状态 ${activePrCiLabel}`}
+        >
+          <span className="pr-holo-cube-icon" aria-hidden="true">
+            <Box size={12} />
+          </span>
+          <span className="pr-handoff-badges">
+            <span className="pr-handoff-num mono-value">
+              <GitPullRequest size={10} aria-hidden="true" />
+              PR #{activePrNumber}
+            </span>
+            <span className={`pr-handoff-ci tone-${activePrCiTone} mono-value`}>
+              {activePrCiLabel}
+            </span>
+          </span>
+        </button>
+
+        {/* Layer 2: All 7 Permanent Transparent-Background Skeleton Characters */}
+        <div className="office-characters-layer">
+          {PERMANENT_ORDER.map((loopId) => {
+            const loop = loopById.get(loopId);
+            const character = PERMANENT_OFFICE_CHARACTERS[loopId];
+            if (!loop || !character) return null;
+
+            const isStageActive =
+              stageDef.activeRoles.includes(loop.id) ||
+              workflow.activeRoles.includes(loop.id);
+
+            return (
+              <CharacterSprite
+                key={loop.id}
+                loop={loop}
+                character={character}
+                stage={workflow.stage}
+                isSelected={selectedLoopId === loop.id}
+                isStageActive={isStageActive}
+                taskCount={taskCountByLoop.get(loop.id) ?? 0}
+                onSelect={() => onSelectLoop(loop.id)}
+              />
+            );
+          })}
+
+          {/* Layer 3: Dynamic Temporary Collaborators Entering / Collaborating / Exiting */}
+          {activeTempCollaborators.map((collab) => {
+            const pos =
+              collab.stagePositions[workflow.stage] ?? collab.entrancePosition;
+            const bubble =
+              collab.stageBubbles[workflow.stage] ?? collab.statusBubble;
+            const isSelected = selectedCollaboratorId === collab.id;
+            const isExiting = stageDef.collaboratorPresence === 'exiting';
+
+            return (
+              <button
+                key={collab.id}
+                type="button"
+                data-testid={`temp-collaborator-${collab.id}`}
+                data-x={pos.x}
+                data-y={pos.y}
+                className={`office-sprite is-temp-collaborator accent-${collab.accent}${
+                  isSelected ? ' is-selected' : ''
+                }${isExiting ? ' is-exiting' : ' is-stage-active'}`}
+                style={{
+                  left: `${pos.x}%`,
+                  top: `${pos.y}%`,
+                }}
+                aria-pressed={isSelected}
+                aria-label={`临时协作者 ${collab.name}，由${collab.dispatchedByName}派发，${bubble}`}
+                onClick={() => onSelectCollaborator(collab.id)}
+              >
+                <span className="sprite-speech-bubble is-visible" aria-hidden="true">
+                  <span className="temp-bubble-tag">临时支援</span>
+                  <span className="sprite-speech-text">{bubble}</span>
+                </span>
+
+                <span className="sprite-figure-wrap">
+                  <span className="sprite-floor-glow" aria-hidden="true" />
+                  <img
+                    src={collab.avatarSrc}
+                    alt={`${collab.name} 3D Q版骨架临时协作者`}
+                    className="office-sprite-img"
+                    loading="eager"
+                    decoding="async"
+                  />
+                </span>
+
+                <span className="sprite-nameplate is-temp">
+                  <span className="sprite-name">{collab.name}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
+
+      {/* 7-Stage Requirement Workflow Progress Bar */}
+      <nav
+        className="workflow-progress-bar"
+        data-testid="workflow-progress-bar"
+        aria-label="7 阶段需求全流程进度条"
+      >
+        <div className="workflow-progress-header">
+          <span className="workflow-progress-current">
+            <Sparkles size={12} className="text-cyan" aria-hidden="true" />
+            <span>
+              Stage {stageDef.stepNumber}/7 · {stageDef.label}
+            </span>
+          </span>
+          <span
+            className="workflow-handoff-direction mono-value"
+            data-testid="workflow-handoff-direction"
+          >
+            {stageDef.handoffLabel}
+          </span>
+        </div>
+
+        <ol className="workflow-steps-track">
+          {WORKFLOW_STAGES.map((item, idx) => {
+            const isCurrent = item.id === workflow.stage;
+            const isCompleted = idx < workflow.stageIndex;
+            return (
+              <li
+                key={item.id}
+                className={`workflow-step-item${isCurrent ? ' is-current' : ''}${
+                  isCompleted ? ' is-completed' : ''
+                }`}
+              >
+                <button
+                  type="button"
+                  data-testid={`workflow-stage-${item.id}`}
+                  className="workflow-step-btn"
+                  aria-current={isCurrent ? 'step' : undefined}
+                  onClick={() => onSelectStage(item.id)}
+                  title={`${item.stepNumber}. ${item.label}（${item.handoffLabel}）`}
+                >
+                  <span className="workflow-step-node mono-value">
+                    {isCompleted ? (
+                      <Check size={10} aria-hidden="true" />
+                    ) : (
+                      item.stepNumber
+                    )}
+                  </span>
+                  <span className="workflow-step-label">{item.shortLabel}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      </nav>
     </div>
   );
 }
