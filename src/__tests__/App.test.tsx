@@ -16,7 +16,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
       screen.getByRole('heading', { name: '多智能体研发编排矩阵' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: 'Clara · 主控编排中枢' }),
+      screen.getByRole('heading', { name: '实时 2.5D 虚拟办公室' }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: '实时 PR 代码流' }),
@@ -33,7 +33,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
 
     expect(screen.getByTestId('active-loops-ratio')).toHaveTextContent('7/7');
 
-    // All 7 real Loops present in the constellation
+    // All 7 real Loops present in the 2.5D Virtual Office stage
     const activeLoopIds = [
       'nOMWV1Hacco',
       'yEfP99g5IZw',
@@ -44,7 +44,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
       'Z5RnqIOqgY4',
     ];
     for (const id of activeLoopIds) {
-      expect(screen.getByTestId(`constellation-node-${id}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`office-character-${id}`)).toBeInTheDocument();
     }
 
     // Deleted execution Loops must not appear
@@ -54,7 +54,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
     }
   });
 
-  it('selects a constellation node to inspect Loop details and filter the sprint task stream', async () => {
+  it('selects a 2.5D office character to inspect Loop details and filter the sprint task stream', async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -62,8 +62,8 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
     expect(within(sprintList).getByTestId('sprint-task-SL-408')).toBeInTheDocument();
     expect(within(sprintList).getByTestId('sprint-task-SL-409')).toBeInTheDocument();
 
-    // Click 测试主管 (KLtMgzvhtP8) node in constellation
-    const qaLeadNode = screen.getByTestId('constellation-node-KLtMgzvhtP8');
+    // Click 测试主管 (KLtMgzvhtP8) character in 2.5D virtual office
+    const qaLeadNode = screen.getByTestId('office-character-KLtMgzvhtP8');
     await user.click(qaLeadNode);
 
     expect(qaLeadNode).toHaveAttribute('aria-pressed', 'true');
