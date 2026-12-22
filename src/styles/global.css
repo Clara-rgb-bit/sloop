@@ -4550,9 +4550,14 @@ textarea:focus-visible {
     flex-wrap: wrap;
     width: 100%;
     max-width: 100%;
+    min-width: 0;
   }
 
   .office-live-headline {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: normal;
     line-height: 1.35;
   }
@@ -4629,13 +4634,10 @@ textarea:focus-visible {
   position: absolute;
   left: 0;
   top: 0;
-  display: flex;
+  display: inline-flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
-  margin-left: -50px;
-  margin-top: -28px;
-  width: 100px;
   will-change: transform;
   transition: opacity 140ms ease;
 }
@@ -4807,13 +4809,11 @@ textarea:focus-visible {
   }
 
   .office-3d-tag {
-    width: 92px;
-    margin-left: -46px;
-    margin-top: -22px;
+    gap: 3px;
   }
 
   .office-3d-bubble {
-    max-width: 152px;
+    max-width: 156px;
     font-size: 0.6rem;
     padding: 2px 7px;
   }

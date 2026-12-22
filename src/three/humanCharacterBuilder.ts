@@ -294,39 +294,58 @@ export function buildArticulatedHuman(
   root.add(pelvis);
 
   const pelvisMesh = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.135 * s, 0.145 * s, 0.16 * s, 12)),
+    trackGeo(new THREE.CylinderGeometry(0.156 * s, 0.168 * s, 0.17 * s, 14)),
     bottomMat,
   );
-  pelvisMesh.scale.set(1.12, 1, 0.78);
+  pelvisMesh.scale.set(1.15, 1, 0.82);
   pelvisMesh.castShadow = true;
   pelvis.add(pelvisMesh);
+
+  // Subtle belt / waistband detail
+  const beltMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.158 * s, 0.158 * s, 0.036 * s, 14)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.3 })),
+  );
+  beltMesh.scale.set(1.15, 1, 0.83);
+  beltMesh.position.y = 0.072 * s;
+  pelvis.add(beltMesh);
 
   // Optional tailored skirt for Clara
   if (cfg.isSkirt) {
     const skirt = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.14 * s, 0.16 * s, 0.34 * s, 14)),
+      trackGeo(new THREE.CylinderGeometry(0.16 * s, 0.178 * s, 0.36 * s, 14)),
       bottomMat,
     );
-    skirt.scale.set(1.08, 1, 0.8);
+    skirt.scale.set(1.1, 1, 0.82);
     skirt.position.y = -0.15 * s;
     skirt.castShadow = true;
     pelvis.add(skirt);
   }
 
-  // Spine & Chest
+  // Spine & Chest (fuller tailored jacket/shirt silhouette)
   const spine = new THREE.Group();
   spine.position.y = 0.08 * s;
   pelvis.add(spine);
 
   const torsoMesh = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.165 * s, 0.13 * s, 0.44 * s, 14)),
+    trackGeo(new THREE.CylinderGeometry(0.192 * s, 0.154 * s, 0.45 * s, 14)),
     topMat,
   );
-  torsoMesh.scale.set(1.14, 1, 0.72);
-  torsoMesh.position.y = 0.22 * s;
+  torsoMesh.scale.set(1.16, 1, 0.78);
+  torsoMesh.position.y = 0.225 * s;
   torsoMesh.castShadow = true;
   torsoMesh.receiveShadow = true;
   spine.add(torsoMesh);
+
+  // Clean shirt collar / neckline ring
+  const collarMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.088 * s, 0.105 * s, 0.055 * s, 12)),
+    role === 'pm' || role === 'qa-lead'
+      ? trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 }))
+      : topMat,
+  );
+  collarMesh.position.y = 0.445 * s;
+  spine.add(collarMesh);
 
   // Role-specific chest accent / collar / scarf / badge
   if (cfg.prop === 'scarf') {
@@ -464,17 +483,17 @@ export function buildArticulatedHuman(
   headWorldAnchor.position.set(0, 0.32 * s, 0);
   head.add(headWorldAnchor);
 
-  // Arms helper (with spherical shoulder & elbow caps to prevent detachment)
+  // Arms helper (fuller tailored sleeves + spherical shoulder & elbow caps to prevent detachment)
   const upperArmLen = 0.28 * s;
-  const forearmLen = 0.26 * s;
-  const jointCapGeo = trackGeo(new THREE.SphereGeometry(0.044 * s, 10, 8));
-  const upperArmGeo = trackGeo(new THREE.CylinderGeometry(0.042 * s, 0.037 * s, upperArmLen, 10));
-  const forearmGeo = trackGeo(new THREE.CylinderGeometry(0.036 * s, 0.03 * s, forearmLen, 10));
-  const handGeo = trackGeo(new THREE.SphereGeometry(0.034 * s, 8, 8));
+  const forearmLen = 0.25 * s;
+  const jointCapGeo = trackGeo(new THREE.SphereGeometry(0.06 * s, 12, 10));
+  const upperArmGeo = trackGeo(new THREE.CylinderGeometry(0.058 * s, 0.049 * s, upperArmLen, 12));
+  const forearmGeo = trackGeo(new THREE.CylinderGeometry(0.048 * s, 0.039 * s, forearmLen, 12));
+  const handGeo = trackGeo(new THREE.SphereGeometry(0.038 * s, 10, 8));
 
   function buildArm(side: -1 | 1): { shoulder: THREE.Group; elbow: THREE.Group } {
     const shoulder = new THREE.Group();
-    shoulder.position.set(side * 0.215 * s, 0.4 * s, 0);
+    shoulder.position.set(side * 0.228 * s, 0.405 * s, 0);
     spine.add(shoulder);
 
     const sCap = new THREE.Mesh(jointCapGeo, topMat);
@@ -490,7 +509,7 @@ export function buildArticulatedHuman(
     shoulder.add(elbow);
 
     const eCap = new THREE.Mesh(jointCapGeo, topMat);
-    eCap.scale.setScalar(0.84);
+    eCap.scale.setScalar(0.8);
     elbow.add(eCap);
 
     const fArm = new THREE.Mesh(forearmGeo, topMat);
@@ -499,7 +518,8 @@ export function buildArticulatedHuman(
     elbow.add(fArm);
 
     const hand = new THREE.Mesh(handGeo, skinMat);
-    hand.position.y = -forearmLen - 0.015 * s;
+    hand.scale.set(0.85, 1.12, 0.68);
+    hand.position.y = -forearmLen - 0.018 * s;
     elbow.add(hand);
 
     // Held props on right hand
@@ -534,16 +554,16 @@ export function buildArticulatedHuman(
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
 
-  // Legs helper (with spherical hip & knee caps, flat grounded shoe)
-  const hipCapGeo = trackGeo(new THREE.SphereGeometry(0.062 * s, 10, 8));
-  const kneeCapGeo = trackGeo(new THREE.SphereGeometry(0.05 * s, 10, 8));
-  const thighGeo = trackGeo(new THREE.CylinderGeometry(0.062 * s, 0.05 * s, thighLen, 10));
-  const shinGeo = trackGeo(new THREE.CylinderGeometry(0.048 * s, 0.038 * s, shinLen, 10));
-  const shoeGeo = trackGeo(new THREE.BoxGeometry(0.082 * s, footH, 0.19 * s));
+  // Legs helper (natural fuller trouser silhouette + spherical hip & knee caps, flat grounded shoe)
+  const hipCapGeo = trackGeo(new THREE.SphereGeometry(0.078 * s, 12, 10));
+  const kneeCapGeo = trackGeo(new THREE.SphereGeometry(0.062 * s, 12, 10));
+  const thighGeo = trackGeo(new THREE.CylinderGeometry(0.08 * s, 0.065 * s, thighLen, 12));
+  const shinGeo = trackGeo(new THREE.CylinderGeometry(0.062 * s, 0.049 * s, shinLen, 12));
+  const shoeGeo = trackGeo(new THREE.BoxGeometry(0.096 * s, footH, 0.21 * s));
 
   function buildLeg(side: -1 | 1): { hip: THREE.Group; knee: THREE.Group } {
     const hip = new THREE.Group();
-    hip.position.set(side * 0.092 * s, -0.04 * s, 0);
+    hip.position.set(side * 0.1 * s, -0.04 * s, 0);
     pelvis.add(hip);
 
     const hCap = new THREE.Mesh(hipCapGeo, bottomMat);
@@ -666,21 +686,21 @@ export function updateArticulatedHumanPose(
     pelvisY = rig.standingPelvisY + Math.abs(sinP) * 0.022;
     spinePitch = 0.04;
   } else if (pose === 'sit_type') {
-    // Clean seated posture on chair cushion (y = 0.48), feet planted at y = 0, hands typing over keyboard
+    // Clean seated posture on chair cushion (y = 0.48), feet planted at y = 0, forearms resting naturally over keyboard
     pelvisY = 0.5;
-    pelvisZ = 0.05;
+    pelvisZ = 0.12;
     lHip = -1.48;
     rHip = -1.48;
     lKnee = 1.48;
     rKnee = 1.48;
-    spinePitch = 0.05;
+    spinePitch = 0.07;
 
-    const typeWave = Math.sin(elapsedSec * 9.5 + rig.stridePhase) * 0.045;
-    lShoulder = -0.62 + typeWave;
-    rShoulder = -0.62 - typeWave;
-    lElbow = -0.98 - typeWave;
-    rElbow = -0.98 + typeWave;
-    headYaw = Math.sin(elapsedSec * 0.8 + rig.stridePhase) * 0.1;
+    const typeWave = Math.sin(elapsedSec * 9.5 + rig.stridePhase) * 0.03;
+    lShoulder = -0.44 + typeWave;
+    rShoulder = -0.44 - typeWave;
+    lElbow = -1.14 - typeWave;
+    rElbow = -1.14 + typeWave;
+    headYaw = Math.sin(elapsedSec * 0.8 + rig.stridePhase) * 0.08;
   } else if (pose === 'present_discuss') {
     // Expressive gesturing / presenting at dashboard or meeting table
     const breathe = Math.sin(elapsedSec * 2.1 + rig.stridePhase) * 0.01;
@@ -761,13 +781,25 @@ export function updateArticulatedHumanPose(
   );
   rig.leftShoulder.rotation.z = damp(
     rig.leftShoulder.rotation.z,
-    !isWalking && pose === 'sit_type' ? 0.1 : 0,
+    !isWalking && pose === 'sit_type' ? 0.06 : 0,
     blendRate,
     dt,
   );
   rig.rightShoulder.rotation.z = damp(
     rig.rightShoulder.rotation.z,
-    !isWalking && pose === 'sit_type' ? -0.1 : 0,
+    !isWalking && pose === 'sit_type' ? -0.06 : 0,
+    blendRate,
+    dt,
+  );
+  rig.leftShoulder.rotation.y = damp(
+    rig.leftShoulder.rotation.y,
+    !isWalking && pose === 'sit_type' ? 0.16 : 0,
+    blendRate,
+    dt,
+  );
+  rig.rightShoulder.rotation.y = damp(
+    rig.rightShoulder.rotation.y,
+    !isWalking && pose === 'sit_type' ? -0.16 : 0,
     blendRate,
     dt,
   );

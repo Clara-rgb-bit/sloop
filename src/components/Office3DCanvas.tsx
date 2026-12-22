@@ -110,74 +110,140 @@ function getResponsivePresetCamera(
 
 /**
  * Clamps projected HUD tags strictly inside the canvas safe area and runs an
- * iterative collision-avoidance pass so nameplates & speech bubbles never overlap.
+ * exact bottom-anchored 2D bounding-box collision-avoidance pass so nameplates
+ * & speech bubbles never overlap or clip off-screen on desktop or mobile.
  */
 function layoutProjectedOverlays(
   items: ProjectedOverlayItem[],
   width: number,
   height: number,
 ): ProjectedOverlayItem[] {
-  const isCompact = width < 540;
-  const padX = isCompact ? 48 : 64;
-  const topSafe = isCompact ? 86 : 62;
-  const bottomSafe = isCompact ? 56 : 62;
+  const isCompact = width < 560;
+  const topSafe = isCompact ? 80 : 58;
+  const bottomSafe = isCompact ? 54 : 60;
+  const edgePad = isCompact ? 8 : 10;
 
-  // Priority order: selected > Clara > others
+  // Priority order: selected > Clara > roles with active tasks > others
   const sorted = items
     .filter((it) => it.visible)
     .map((it) => ({
       ...it,
-      // On narrow mobile viewports, keep speech bubbles only for selected or Clara to prevent clutter
+      // On narrow mobile viewports, keep speech bubbles only for selected or Clara
       showBubble: isCompact
         ? Boolean(it.showBubble && (it.isSelected || it.isClara))
         : it.showBubble,
     }))
     .sort((a, b) => {
-      const pa = (a.isSelected ? 4 : 0) + (a.isClara ? 2 : 0);
-      const pb = (b.isSelected ? 4 : 0) + (b.isClara ? 2 : 0);
+      const pa =
+        (a.isSelected ? 8 : 0) +
+        (a.isClara ? 4 : 0) +
+        ((a.taskCount ?? 0) > 0 ? 2 : 0);
+      const pb =
+        (b.isSelected ? 8 : 0) +
+        (b.isClara ? 4 : 0) +
+        ((b.taskCount ?? 0) > 0 ? 2 : 0);
       if (pb !== pa) return pb - pa;
       return a.screenY - b.screenY;
     });
 
-  // 1. Clamp initial positions inside safe viewport bounds
-  for (const it of sorted) {
-    const halfW = it.showBubble ? Math.min(92, width * 0.28) : padX;
-    const extraTop = it.showBubble ? 26 : 0;
-    it.screenX = Math.max(halfW, Math.min(width - halfW, it.screenX));
-    it.screenY = Math.max(topSafe + extraTop, Math.min(height - bottomSafe, it.screenY));
+  interface Rect {
+    left: number;
+    right: number;
+    top: number;
+    bottom: number;
   }
 
-  // 2. Iterative 2D bounding-box separation pass (zero overlapping pills/bubbles)
-  const placed: { x: number; y: number; w: number; h: number }[] = [];
+  const overlaps = (a: Rect, b: Rect): boolean =>
+    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+  const placed: Rect[] = [];
   const result: ProjectedOverlayItem[] = [];
+  const maxMobileLabels = 5;
 
   for (const it of sorted) {
-    const boxW = it.showBubble ? (isCompact ? 156 : 182) : (isCompact ? 96 : 114);
-    const boxH = it.showBubble ? (isCompact ? 54 : 58) : (isCompact ? 28 : 30);
-
-    let cx = it.screenX;
-    let cy = it.screenY;
-
-    for (let iter = 0; iter < 6; iter++) {
-      let collided = false;
-      for (const other of placed) {
-        const overlapX = (boxW + other.w) * 0.5 - Math.abs(cx - other.x);
-        const overlapY = (boxH + other.h) * 0.5 - Math.abs(cy - other.y);
-        if (overlapX > 0 && overlapY > 0) {
-          collided = true;
-          // Push vertically first; if near top edge push downward
-          const pushDir = cy <= other.y && cy - overlapY > topSafe + 16 ? -1 : 1;
-          cy += pushDir * (overlapY + 4);
-          cy = Math.max(topSafe + (it.showBubble ? 24 : 0), Math.min(height - bottomSafe, cy));
-        }
-      }
-      if (!collided) break;
+    if (isCompact && result.length >= maxMobileLabels && !it.isSelected && !it.isClara) {
+      continue;
     }
 
-    const halfW = boxW * 0.5 + 4;
-    cx = Math.max(halfW, Math.min(width - halfW, cx));
-    placed.push({ x: cx, y: cy, w: boxW, h: boxH });
-    result.push({ ...it, screenX: Math.round(cx), screenY: Math.round(cy) });
+    const nameCharW = isCompact ? 9.5 : 11;
+    const pillW = Math.min(
+      isCompact ? 118 : 148,
+      36 + it.displayName.length * nameCharW + (typeof it.taskCount === 'number' ? 20 : 0),
+    );
+    const bubbleW =
+      it.showBubble && it.bubble
+        ? Math.min(isCompact ? 162 : 206, 26 + it.bubble.length * (isCompact ? 9.5 : 10.5))
+        : 0;
+    const boxW = Math.max(pillW, bubbleW) + 8;
+    const boxH = it.showBubble ? (isCompact ? 50 : 58) : (isCompact ? 24 : 28);
+
+    const minX = boxW * 0.5 + edgePad;
+    const maxX = Math.max(minX, width - boxW * 0.5 - edgePad);
+    const minY = topSafe + boxH;
+    const maxY = Math.max(minY, height - bottomSafe);
+
+    const baseX = Math.max(minX, Math.min(maxX, it.screenX));
+    const baseY = Math.max(minY, Math.min(maxY, it.screenY));
+
+    const offsets: [number, number][] = isCompact
+      ? [
+          [0, 0],
+          [0, -24],
+          [0, 26],
+          [-18, -24],
+          [18, -24],
+          [0, -42],
+        ]
+      : [
+          [0, 0],
+          [0, -24],
+          [0, 28],
+          [0, -48],
+          [0, 52],
+          [-26, -24],
+          [26, -24],
+          [-26, 28],
+          [26, 28],
+        ];
+
+    let chosenX = baseX;
+    let chosenY = baseY;
+    let foundClean = false;
+
+    for (const [dx, dy] of offsets) {
+      const cx = Math.max(minX, Math.min(maxX, baseX + dx));
+      const cy = Math.max(minY, Math.min(maxY, baseY + dy));
+      const rect: Rect = {
+        left: cx - boxW * 0.5,
+        right: cx + boxW * 0.5,
+        top: cy - boxH,
+        bottom: cy,
+      };
+      if (!placed.some((other) => overlaps(rect, other))) {
+        chosenX = cx;
+        chosenY = cy;
+        foundClean = true;
+        break;
+      }
+    }
+
+    // On mobile, gracefully hide colliding secondary labels instead of overlapping or drifting far away
+    if (!foundClean && isCompact && !it.isSelected && !it.isClara) {
+      continue;
+    }
+
+    const finalRect: Rect = {
+      left: chosenX - boxW * 0.5,
+      right: chosenX + boxW * 0.5,
+      top: chosenY - boxH,
+      bottom: chosenY,
+    };
+    placed.push(finalRect);
+    result.push({
+      ...it,
+      screenX: Math.round(chosenX),
+      screenY: Math.round(chosenY),
+    });
   }
 
   return result;
@@ -309,19 +375,20 @@ export function Office3DCanvas({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.08;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(renderer.domElement);
 
-    // 2. Scene & PMREM Environment IBL
+    // 2. Scene & PMREM Environment IBL (tuned for deep obsidian contrast)
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0b1019);
-    scene.fog = new THREE.FogExp2(0x0b1019, 0.015);
+    scene.background = new THREE.Color(0x070b12);
+    scene.fog = new THREE.FogExp2(0x070b12, 0.013);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.42;
     roomEnv.dispose();
 
     // 3. Camera & Bounded Damped OrbitControls
@@ -350,12 +417,12 @@ export function Office3DCanvas({
     };
     controls.addEventListener('start', cancelFlight);
 
-    // 4. Studio Lighting (Balanced Hemisphere + Soft Shadow Directional Key + Warm/Cyan Accents)
-    const hemiLight = new THREE.HemisphereLight(0xcfe8ff, 0x1e2433, 0.72);
+    // 4. Studio Lighting (Deep Obsidian Contrast + Crisp Directional Key + Warm Amber & Cyan Accents)
+    const hemiLight = new THREE.HemisphereLight(0xbfdfff, 0x0a0e16, 0.38);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff4e6, 1.55);
-    keyLight.position.set(9.5, 16.5, 11.0);
+    const keyLight = new THREE.DirectionalLight(0xfff2e0, 2.15);
+    keyLight.position.set(11.5, 16.5, 9.5);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.near = 2;
@@ -368,19 +435,27 @@ export function Office3DCanvas({
     keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
-    const rimFill = new THREE.DirectionalLight(0x7dd3fc, 0.45);
-    rimFill.position.set(-10, 8, -8);
+    const rimFill = new THREE.DirectionalLight(0x56ccf2, 0.55);
+    rimFill.position.set(-11, 7.5, -8);
     scene.add(rimFill);
 
-    const loungeWarmLight = new THREE.PointLight(0xf5b971, 2.2, 9.5, 1.8);
-    loungeWarmLight.position.set(-8.0, 2.8, 1.2);
+    const loungeWarmLight = new THREE.PointLight(0xf5a855, 2.8, 10.0, 1.7);
+    loungeWarmLight.position.set(-8.2, 2.9, 1.0);
     scene.add(loungeWarmLight);
 
-    const meetingPendantLight = new THREE.PointLight(0xffcf8b, 2.4, 9.0, 1.8);
+    const daisWarmLight = new THREE.PointLight(0xffb86b, 2.9, 10.5, 1.7);
+    daisWarmLight.position.set(-6.6, 2.9, -4.5);
+    scene.add(daisWarmLight);
+
+    const meetingPendantLight = new THREE.PointLight(0xffcf8b, 2.6, 9.5, 1.7);
     meetingPendantLight.position.set(1.5, 2.4, -3.0);
     scene.add(meetingPendantLight);
 
-    const serverCyanLight = new THREE.PointLight(0x22d3ee, 2.1, 8.0, 1.8);
+    const meetingCyanLight = new THREE.PointLight(0x22d3ee, 2.0, 7.5, 1.8);
+    meetingCyanLight.position.set(-1.1, 1.0, -0.4);
+    scene.add(meetingCyanLight);
+
+    const serverCyanLight = new THREE.PointLight(0x22d3ee, 2.4, 8.5, 1.7);
     serverCyanLight.position.set(9.0, 2.5, -4.4);
     scene.add(serverCyanLight);
 
@@ -579,8 +654,8 @@ export function Office3DCanvas({
               const ox = sim.x - other.x;
               const oz = sim.z - other.z;
               const od = Math.hypot(ox, oz);
-              if (od > 0.01 && od < 0.68) {
-                const push = ((0.68 - od) / 0.68) * 1.1;
+              if (od > 0.01 && od < 1.3) {
+                const push = ((1.3 - od) / 1.3) * 1.45;
                 vx += (ox / od) * push;
                 vz += (oz / od) * push;
               }
@@ -613,6 +688,43 @@ export function Office3DCanvas({
           sim.input.isSelected || curProps.hoveredCharId === sim.input.id,
           Boolean(sim.input.isSyncPulsing),
         );
+      }
+
+      // Runtime character-to-character separation enforcement (>= 1.3m clearance for non-seated pairs)
+      const MIN_CHAR_CLEARANCE = 1.3;
+      for (let i = 0; i < allSims.length; i++) {
+        for (let j = i + 1; j < allSims.length; j++) {
+          const a = allSims[i];
+          const b = allSims[j];
+          const aSeated = a.targetStation.pose === 'sit_type' && a.waypoints.length === 0;
+          const bSeated = b.targetStation.pose === 'sit_type' && b.waypoints.length === 0;
+          if (aSeated && bSeated) continue;
+
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const d = Math.hypot(dx, dz);
+          if (d < MIN_CHAR_CLEARANCE) {
+            const nx = d > 0.001 ? dx / d : 1;
+            const nz = d > 0.001 ? dz / d : 0;
+            const overlap = (MIN_CHAR_CLEARANCE - d) * Math.min(1, dt * 8);
+            if (aSeated) {
+              b.x = Math.max(-10.2, Math.min(10.2, b.x + nx * overlap));
+              b.z = Math.max(-5.6, Math.min(5.8, b.z + nz * overlap));
+              b.rig.root.position.set(b.x, 0, b.z);
+            } else if (bSeated) {
+              a.x = Math.max(-10.2, Math.min(10.2, a.x - nx * overlap));
+              a.z = Math.max(-5.6, Math.min(5.8, a.z - nz * overlap));
+              a.rig.root.position.set(a.x, 0, a.z);
+            } else {
+              a.x = Math.max(-10.2, Math.min(10.2, a.x - nx * overlap * 0.5));
+              a.z = Math.max(-5.6, Math.min(5.8, a.z - nz * overlap * 0.5));
+              b.x = Math.max(-10.2, Math.min(10.2, b.x + nx * overlap * 0.5));
+              b.z = Math.max(-5.6, Math.min(5.8, b.z + nz * overlap * 0.5));
+              a.rig.root.position.set(a.x, 0, a.z);
+              b.rig.root.position.set(b.x, 0, b.z);
+            }
+          }
+        }
       }
 
       // Update dynamic 3D handoff arc & Clara tether
@@ -742,7 +854,7 @@ export function Office3DCanvas({
                 item.isSelected ? ' is-selected' : ''
               }`}
               style={{
-                transform: `translate3d(${item.screenX}px, ${item.screenY}px, 0)`,
+                transform: `translate3d(${item.screenX}px, ${item.screenY}px, 0) translate(-50%, -100%)`,
               }}
             >
               {item.showBubble && item.bubble && (

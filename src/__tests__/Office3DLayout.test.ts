@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
 import {
@@ -6,6 +7,7 @@ import {
   updateArticulatedHumanPose,
 } from '../three/humanCharacterBuilder';
 import {
+  CAMERA_PRESETS,
   CLARA_PATROL_3D,
   COLLABORATOR_STATIONS_3D,
   computeCorridorPath,
@@ -14,6 +16,10 @@ import {
   PERMANENT_STATIONS_3D,
   pointIntersectsFurniture,
 } from '../three/officeLayout';
+import { buildOfficeScene } from '../three/officeSceneBuilder';
+import { createOfficeScreenTextures } from '../three/screenTextures';
+import { isWebGLAvailable } from '../three/webglSupport';
+import type { WorkflowStageId } from '../types/workflow';
 
 function aabbsOverlap(
   a: { minX: number; maxX: number; minZ: number; maxZ: number },
@@ -132,5 +138,79 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       }
       rig.dispose();
     }
+  });
+
+  it('maintains >= 1.3m clearance between all simultaneous role stations and Clara patrol targets', () => {
+    const stages: WorkflowStageId[] = [
+      'intake_translate',
+      'pm_analysis',
+      'dev_dispatch',
+      'pr_review',
+      'qa_ci',
+      'gate_audit',
+      'deploy_release',
+    ];
+    const loopIds = Object.keys(PERMANENT_STATIONS_3D);
+
+    // Check every pair of permanent roles in every workflow stage
+    for (const stage of stages) {
+      for (let i = 0; i < loopIds.length; i++) {
+        for (let j = i + 1; j < loopIds.length; j++) {
+          const a = PERMANENT_STATIONS_3D[loopIds[i]][stage];
+          const b = PERMANENT_STATIONS_3D[loopIds[j]][stage];
+          const dist = Math.hypot(a.x - b.x, a.z - b.z);
+          expect(
+            dist,
+            `Stage "${stage}": "${loopIds[i]}" and "${loopIds[j]}" are only ${dist.toFixed(2)}m apart`,
+          ).toBeGreaterThanOrEqual(1.3);
+        }
+      }
+    }
+
+    // Check every Clara patrol target against every non-Clara permanent station across all stages
+    for (const [patrolTargetId, claraPt] of Object.entries(CLARA_PATROL_3D)) {
+      for (const stage of stages) {
+        for (const loopId of loopIds) {
+          if (loopId === 'nOMWV1Hacco') continue;
+          const other = PERMANENT_STATIONS_3D[loopId][stage];
+          const dist = Math.hypot(claraPt.x - other.x, claraPt.z - other.z);
+          expect(
+            dist,
+            `Clara patrol "${patrolTargetId}" vs "${loopId}" in "${stage}" is only ${dist.toFixed(2)}m`,
+          ).toBeGreaterThanOrEqual(1.3);
+        }
+      }
+    }
+  });
+
+  it('builds all 8 architectural studio zones with dynamic arcs, camera presets, and safe jsdom WebGL detection', () => {
+    expect(CAMERA_PRESETS).toHaveLength(4);
+    expect(isWebGLAvailable()).toBe(false);
+
+    const textures = createOfficeScreenTextures({
+      stage: 'dev_dispatch',
+      stageLabel: '研发派发',
+      requirementId: 'SL-408',
+      prNumber: 14,
+      ciLabel: 'CI PASS',
+      ciTone: 'emerald',
+      tick: 0,
+    });
+    const built = buildOfficeScene(textures);
+    expect(built.root.children.length).toBeGreaterThanOrEqual(8);
+
+    built.updateHandoffArc(
+      new THREE.Vector3(-2, 1.4, -2),
+      new THREE.Vector3(2, 1.4, 1),
+      0x22d3ee,
+    );
+    built.updateClaraTether(
+      new THREE.Vector3(0, 1.3, 0),
+      new THREE.Vector3(3, 1.3, 2),
+    );
+    built.updateAmbient(1.5, true, true);
+
+    built.dispose();
+    textures.dispose();
   });
 });
