@@ -1044,12 +1044,6 @@ export function VirtualOfficeStage({
           <>
             <Office3DCanvas
               characters={characters3D}
-              stage={workflow.stage}
-              stageLabel={stageDef.label}
-              requirementId={workflow.requirementId}
-              prNumber={activePrNumber}
-              ciLabel={activePrCiLabel}
-              ciTone={activePrCiTone}
               isEntranceActive={showEntranceGlow && !isBreakMode}
               isHoloActive={isHoloActive && !isBreakMode}
               isBreakMode={isBreakMode}

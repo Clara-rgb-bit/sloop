@@ -208,15 +208,11 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     expect(CAMERA_PRESETS).toHaveLength(4);
     expect(isWebGLAvailable()).toBe(false);
 
-    const textures = createOfficeScreenTextures({
-      stage: 'dev_dispatch',
-      stageLabel: '研发派发',
-      requirementId: 'SL-408',
-      prNumber: 14,
-      ciLabel: 'CI PASS',
-      ciTone: 'emerald',
-      tick: 0,
-    });
+    const textures = createOfficeScreenTextures();
+    expect(textures.productWall).toBeInstanceOf(THREE.CanvasTexture);
+    expect(textures.perfWall).toBeInstanceOf(THREE.CanvasTexture);
+    expect(textures.meetingTv).toBeInstanceOf(THREE.CanvasTexture);
+    expect('updateDynamic' in textures).toBe(false);
     const built = buildOfficeScene(textures);
     expect(built.root.children.length).toBeGreaterThanOrEqual(8);
 

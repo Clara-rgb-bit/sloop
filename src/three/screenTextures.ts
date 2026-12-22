@@ -1,18 +1,4 @@
 import * as THREE from 'three';
-import type { WorkflowStageId } from '../types/workflow';
-
-export interface ScreenTelemetryInput {
-  stage: WorkflowStageId;
-  stageLabel: string;
-  requirementId: string;
-  prNumber: number;
-  ciLabel: string;
-  ciTone: 'emerald' | 'cyan' | 'amber' | 'red';
-  tick: number;
-  isBreakMode?: boolean;
-  isReleaseBeat?: boolean;
-  reducedMotion?: boolean;
-}
 
 export interface OfficeScreenTextures {
   productWall: THREE.CanvasTexture;
@@ -22,7 +8,6 @@ export interface OfficeScreenTextures {
   qaMonitor: THREE.CanvasTexture;
   meetingTv: THREE.CanvasTexture;
   whiteboard: THREE.CanvasTexture;
-  updateDynamic: (input: ScreenTelemetryInput) => void;
   dispose: () => void;
 }
 
@@ -62,7 +47,6 @@ function drawProductWall(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  input: ScreenTelemetryInput,
 ) {
   // Deep obsidian glass backdrop
   const bg = ctx.createLinearGradient(0, 0, w, h);
@@ -85,17 +69,9 @@ function drawProductWall(
   ctx.font = 'bold 20px ui-monospace, SFMono-Regular, monospace';
   ctx.fillText('SLOOP · PRODUCT & LOOP COMMAND TELEMETRY', 24, 34);
 
-  ctx.fillStyle = input.isBreakMode || input.isReleaseBeat ? '#34d399' : '#f5c16c';
+  ctx.fillStyle = '#34d399';
   ctx.font = 'bold 18px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText(
-    input.isBreakMode
-      ? 'ALL GREEN · BREAK & LOUNGE'
-      : input.isReleaseBeat
-        ? 'RELEASE LIVE · ALL GREEN ✓'
-        : `${input.requirementId} · ${input.stageLabel}`,
-    w - 340,
-    34,
-  );
+  ctx.fillText('7-LOOP STUDIO · ALL GREEN ✓', w - 340, 34);
 
   // Panel 1 (Top-Left): Area Trend Chart
   drawRoundedRect(ctx, 24, 74, 460, 198, 12);
@@ -120,12 +96,12 @@ function drawProductWall(
     ctx.stroke();
   }
 
-  // Animated sine-like area chart
+  // Static preset area chart
   const pts: [number, number][] = [];
   for (let i = 0; i <= 14; i++) {
     const px = 42 + (i / 14) * 424;
     const wave =
-      Math.sin(i * 0.65 + input.tick * 0.4) * 24 +
+      Math.sin(i * 0.65) * 24 +
       Math.cos(i * 0.35) * 18;
     const py = 188 - wave;
     pts.push([px, py]);
@@ -221,8 +197,7 @@ function drawProductWall(
   bars.forEach((val, idx) => {
     const bw = 28;
     const bx = 48 + idx * 41;
-    const pulse = Math.sin(input.tick * 0.5 + idx) * 0.05;
-    const bh = Math.max(24, (val + pulse) * 130);
+    const bh = Math.max(24, val * 130);
     const by = 468 - bh;
     const g = ctx.createLinearGradient(0, by, 0, 468);
     g.addColorStop(0, idx % 3 === 0 ? '#34d399' : '#22d3ee');
@@ -240,21 +215,14 @@ function drawProductWall(
   ctx.stroke();
 
   ctx.fillStyle = '#94a3b8';
-  ctx.fillText('LIVE PIPELINE GATEWAY', 524, 316);
+  ctx.fillText('PIPELINE GATEWAY PRESET', 524, 316);
 
   ctx.fillStyle = '#e2e8f0';
   ctx.font = 'bold 28px ui-monospace, monospace';
-  ctx.fillText(`PR #${input.prNumber}`, 524, 368);
+  ctx.fillText('SLOOP · MAIN', 524, 368);
 
-  const badgeColor =
-    input.ciTone === 'red'
-      ? '#f87171'
-      : input.ciTone === 'amber'
-        ? '#fbbf24'
-        : input.ciTone === 'cyan'
-          ? '#22d3ee'
-          : '#34d399';
-  drawRoundedRect(ctx, 720, 336, 160, 42, 8);
+  const badgeColor = '#34d399';
+  drawRoundedRect(ctx, 740, 336, 152, 42, 8);
   ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
   ctx.fill();
   ctx.strokeStyle = badgeColor;
@@ -262,7 +230,7 @@ function drawProductWall(
   ctx.stroke();
   ctx.fillStyle = badgeColor;
   ctx.font = 'bold 18px ui-monospace, monospace';
-  ctx.fillText(input.ciLabel, 748, 363);
+  ctx.fillText('CI PASS ✓', 766, 363);
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '16px ui-monospace, monospace';
@@ -275,7 +243,6 @@ function drawPerfWall(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  input: ScreenTelemetryInput,
 ) {
   ctx.fillStyle = '#08121f';
   ctx.fillRect(0, 0, w, h);
@@ -299,7 +266,7 @@ function drawPerfWall(
     ctx.beginPath();
     for (let i = 0; i <= 24; i++) {
       const px = 44 + (i / 24) * (w - 88);
-      const py = baseY - Math.sin(i * 0.5 + input.tick * 0.6 + phase) * amp;
+      const py = baseY - Math.sin(i * 0.5 + phase) * amp;
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
@@ -441,18 +408,17 @@ function drawMeetingTv(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  input: ScreenTelemetryInput,
 ) {
   ctx.fillStyle = '#091423';
   ctx.fillRect(0, 0, w, h);
 
   ctx.fillStyle = '#38bdf8';
   ctx.font = 'bold 20px ui-monospace, monospace';
-  ctx.fillText(`SYNC HUB · ${input.requirementId}`, 24, 42);
+  ctx.fillText('SYNC HUB · SLOOP STUDIO', 24, 42);
 
   ctx.fillStyle = '#f8fafc';
   ctx.font = 'bold 26px system-ui, sans-serif';
-  ctx.fillText(input.stageLabel, 24, 96);
+  ctx.fillText('7-Loop Architecture Board', 24, 96);
 
   // 7-stage progress nodes
   for (let i = 0; i < 7; i++) {
@@ -509,9 +475,13 @@ function drawWhiteboard(ctx: CanvasRenderingContext2D, w: number, h: number) {
   }
 }
 
-export function createOfficeScreenTextures(
-  initial: ScreenTelemetryInput,
-): OfficeScreenTextures {
+/**
+ * Creates lightweight, static one-time-baked preset CanvasTextures for all
+ * in-scene 3D displays (workstation monitors, meeting room TV, wall data
+ * displays, and whiteboard). Drawn once at scene creation and never redrawn
+ * in the animation loop so GPU/CPU budget stays dedicated to 60fps animation.
+ */
+export function createOfficeScreenTextures(): OfficeScreenTextures {
   const pw = createCanvas(1024, 512);
   const perf = createCanvas(1024, 512);
   const a11y = createCanvas(512, 256);
@@ -520,12 +490,12 @@ export function createOfficeScreenTextures(
   const tv = createCanvas(512, 256);
   const wb = createCanvas(512, 320);
 
-  if (pw.ctx) drawProductWall(pw.ctx, 1024, 512, initial);
-  if (perf.ctx) drawPerfWall(perf.ctx, 1024, 512, initial);
+  if (pw.ctx) drawProductWall(pw.ctx, 1024, 512);
+  if (perf.ctx) drawPerfWall(perf.ctx, 1024, 512);
   if (a11y.ctx) drawA11yMonitor(a11y.ctx, 512, 256);
   if (code.ctx) drawCodeMonitor(code.ctx, 512, 256);
   if (qa.ctx) drawQaMonitor(qa.ctx, 512, 256);
-  if (tv.ctx) drawMeetingTv(tv.ctx, 512, 256, initial);
+  if (tv.ctx) drawMeetingTv(tv.ctx, 512, 256);
   if (wb.ctx) drawWhiteboard(wb.ctx, 512, 320);
 
   const makeTex = (canvas: HTMLCanvasElement) => {
@@ -544,12 +514,6 @@ export function createOfficeScreenTextures(
   const meetingTv = makeTex(tv.canvas);
   const whiteboard = makeTex(wb.canvas);
 
-  const makeSignature = (inp: ScreenTelemetryInput) =>
-    `${inp.stage}|${inp.stageLabel}|${inp.requirementId}|${inp.prNumber}|${inp.ciLabel}|${inp.ciTone}|${inp.isBreakMode ? '1' : '0'}|${inp.isReleaseBeat ? '1' : '0'}`;
-
-  let lastDataSig = makeSignature(initial);
-  let lastWaveTick = initial.tick;
-
   return {
     productWall,
     perfWall,
@@ -558,35 +522,6 @@ export function createOfficeScreenTextures(
     qaMonitor,
     meetingTv,
     whiteboard,
-    updateDynamic(input: ScreenTelemetryInput) {
-      const nextSig = makeSignature(input);
-      const dataChanged = nextSig !== lastDataSig;
-      const tickChanged = !input.reducedMotion && input.tick !== lastWaveTick;
-
-      if (!dataChanged && !tickChanged) {
-        return;
-      }
-
-      if (dataChanged || tickChanged) {
-        if (pw.ctx) {
-          drawProductWall(pw.ctx, 1024, 512, input);
-          productWall.needsUpdate = true;
-        }
-        if (perf.ctx) {
-          drawPerfWall(perf.ctx, 1024, 512, input);
-          perfWall.needsUpdate = true;
-        }
-        lastWaveTick = input.tick;
-      }
-
-      // Meeting TV only redraws when underlying workflow/mode data actually changes
-      if (dataChanged && tv.ctx) {
-        drawMeetingTv(tv.ctx, 512, 256, input);
-        meetingTv.needsUpdate = true;
-      }
-
-      lastDataSig = nextSig;
-    },
     dispose() {
       productWall.dispose();
       perfWall.dispose();
