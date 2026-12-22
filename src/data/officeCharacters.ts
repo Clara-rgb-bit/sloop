@@ -174,6 +174,143 @@ export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
 
 export const CLARA_LOOP_ID = 'nOMWV1Hacco';
 
+export interface ClaraPatrolWaypoint {
+  id: string;
+  targetLoopId: string;
+  departmentLabel: string;
+  position: CharacterCoordinate;
+  bubble: string;
+  patrolStatus: string;
+}
+
+export interface ClaraDepartmentResponse {
+  targetLoopId: string;
+  departmentLabel: string;
+  position: CharacterCoordinate;
+  bubble: string;
+  patrolStatus: string;
+}
+
+/**
+ * Ambient idle patrol loop ("平时巡检溜达"):
+ * Clara smoothly strolls across all 6 departments (PM, Dev Lead, QA Lead,
+ * and the 3 Quality Gate terminals) checking progress when no single-point
+ * handoff/blocker or department summon is active.
+ */
+export const CLARA_PATROL_LOOP: ClaraPatrolWaypoint[] = [
+  {
+    id: 'patrol-pm',
+    targetLoopId: 'yEfP99g5IZw',
+    departmentLabel: '产品经理',
+    position: { x: 22, y: 42 },
+    bubble: '同步各部门最新进展',
+    patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：同步各部门最新进展',
+  },
+  {
+    id: 'patrol-dev',
+    targetLoopId: 'bJ12_be9kYk',
+    departmentLabel: '研发主管',
+    position: { x: 48, y: 46 },
+    bubble: '正在巡检研发进度',
+    patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：正在巡检研发进度',
+  },
+  {
+    id: 'patrol-qa',
+    targetLoopId: 'KLtMgzvhtP8',
+    departmentLabel: '测试主管',
+    position: { x: 68, y: 48 },
+    bubble: '巡检测试与 CI 验证进展',
+    patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：巡检测试与 CI 进展',
+  },
+  {
+    id: 'patrol-a11y',
+    targetLoopId: 'Up1trh_F8Hw',
+    departmentLabel: 'Web Accessibility',
+    position: { x: 31, y: 71 },
+    bubble: '查看无障碍与性能门禁状态',
+    patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：查看无障碍与性能门禁状态',
+  },
+  {
+    id: 'patrol-perf',
+    targetLoopId: '6q03Q_Kh-H4',
+    departmentLabel: 'Performance',
+    position: { x: 42, y: 71 },
+    bubble: '查看无障碍与性能门禁状态',
+    patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：核验性能门禁 LCP 0.8s',
+  },
+  {
+    id: 'patrol-security',
+    targetLoopId: 'Z5RnqIOqgY4',
+    departmentLabel: 'Security',
+    position: { x: 69, y: 71 },
+    bubble: '同步各部门最新进展',
+    patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：巡检安全门禁终端',
+  },
+];
+
+/**
+ * On-call department coordination stations ("随叫随到协同"):
+ * Whenever any department has an active handoff, issue report, or is clicked/summoned,
+ * Clara immediately walks smoothly to that station to coordinate directly.
+ */
+export const CLARA_DEPARTMENT_RESPONSES: Record<
+  string,
+  ClaraDepartmentResponse
+> = {
+  yEfP99g5IZw: {
+    targetLoopId: 'yEfP99g5IZw',
+    departmentLabel: '产品经理',
+    position: { x: 22, y: 42 },
+    bubble: '已对齐产品需求，正在派发',
+    patrolStatus: 'Clara 巡检同步 · 随叫随到：已对齐产品需求，正在派发',
+  },
+  bJ12_be9kYk: {
+    targetLoopId: 'bJ12_be9kYk',
+    departmentLabel: '研发主管',
+    position: { x: 48, y: 46 },
+    bubble: '正在了解研发进度',
+    patrolStatus: 'Clara 巡检同步 · 随叫随到：正在了解研发进度',
+  },
+  KLtMgzvhtP8: {
+    targetLoopId: 'KLtMgzvhtP8',
+    departmentLabel: '测试主管',
+    position: { x: 68, y: 48 },
+    bubble: '已收到测试反馈，先由我协调',
+    patrolStatus: 'Clara 巡检同步 · 随叫随到：已收到测试反馈，先由我协调',
+  },
+  Up1trh_F8Hw: {
+    targetLoopId: 'Up1trh_F8Hw',
+    departmentLabel: 'Web Accessibility',
+    position: { x: 31, y: 71 },
+    bubble: '查看无障碍与性能门禁状态',
+    patrolStatus: 'Clara 巡检同步 · 随叫随到：协同无障碍门禁巡检',
+  },
+  '6q03Q_Kh-H4': {
+    targetLoopId: '6q03Q_Kh-H4',
+    departmentLabel: 'Performance',
+    position: { x: 42, y: 71 },
+    bubble: '查看无障碍与性能门禁状态',
+    patrolStatus: 'Clara 巡检同步 · 随叫随到：协同性能门禁指标核验',
+  },
+  Z5RnqIOqgY4: {
+    targetLoopId: 'Z5RnqIOqgY4',
+    departmentLabel: 'Security',
+    position: { x: 69, y: 71 },
+    bubble: '仅在无法确认时升级请示老板',
+    patrolStatus: 'Clara 巡检同步 · 随叫随到：安全策略核验，无法确认时请示老板',
+  },
+};
+
+export const CLARA_STAGE_TARGET_LOOP: Record<WorkflowStageId, string | null> = {
+  intake_translate: 'yEfP99g5IZw',
+  pm_analysis: 'yEfP99g5IZw',
+  dev_dispatch: 'bJ12_be9kYk',
+  pr_review: 'bJ12_be9kYk',
+  qa_ci: 'KLtMgzvhtP8',
+  gate_audit: '6q03Q_Kh-H4',
+  deploy_release: null,
+};
+
 export const CLARA_COORDINATION_DUTIES: string[] = [
   '阶段 1 需求接单转译与圆桌交接',
   '主动轮询巡检各工位 PR / CI / 门禁 / 部署进度',
@@ -204,21 +341,21 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     avatarSrc: claraAvatar,
     accent: 'cyan',
     stagePositions: {
-      intake_translate: { x: 16, y: 40 },
-      pm_analysis: { x: 18, y: 43 },
-      dev_dispatch: { x: 35, y: 56 },
-      pr_review: { x: 36, y: 56 },
-      qa_ci: { x: 55, y: 57 },
-      gate_audit: { x: 36, y: 58 },
+      intake_translate: { x: 22, y: 42 },
+      pm_analysis: { x: 22, y: 42 },
+      dev_dispatch: { x: 48, y: 46 },
+      pr_review: { x: 48, y: 46 },
+      qa_ci: { x: 68, y: 48 },
+      gate_audit: { x: 42, y: 71 },
       deploy_release: { x: 24, y: 46 },
     },
     stageBubbles: {
-      intake_translate: '接单转译 · 驱动移交需求水晶',
-      pm_analysis: '圆桌记录 · 杂活统筹与拆解对齐',
-      dev_dispatch: '巡检研发工位 · 同步协作者进度',
-      pr_review: '轮询 PR 状态 · 驱动审查交接',
-      qa_ci: '同步 GitHub CI · 实时广播进展',
-      gate_audit: '巡检三大门禁 · 汇总放行与统筹',
+      intake_translate: '已对齐产品需求，正在派发',
+      pm_analysis: '已对齐产品需求，正在派发',
+      dev_dispatch: '正在了解研发进度',
+      pr_review: '正在了解研发进度',
+      qa_ci: '已收到测试反馈，先由我协调',
+      gate_audit: '查看无障碍与性能门禁状态',
       deploy_release: '核验部署完成 · 全员广播汇报 ✓',
     },
   },

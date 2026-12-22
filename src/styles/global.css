@@ -2445,8 +2445,10 @@ textarea:focus-visible {
   .room-pr-cube-beacon,
   .room-handoff-artifact,
   .office-sprite.is-temp-collaborator,
+  .office-sprite.is-clara-coordinator,
   .clara-sync-pulse-ring,
-  .clara-patrol-dot {
+  .clara-patrol-dot,
+  .clara-tether-path {
     animation: none !important;
     transition: none !important;
   }
@@ -3656,6 +3658,65 @@ textarea:focus-visible {
 
 .office-sprite.is-selected {
   z-index: 10;
+}
+
+.office-sprite.is-clara-coordinator {
+  z-index: 11;
+  transition:
+    left 1.15s cubic-bezier(0.32, 0.72, 0, 1),
+    top 1.15s cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 0.55s ease,
+    transform 0.35s ease;
+}
+
+.office-sprite.is-clara-coordinator.is-clara-walking .office-sprite-img {
+  animation: clara-walk-step 0.44s ease-in-out infinite;
+}
+
+.office-sprite.is-clara-coordinator.is-clara-responding .sprite-speech-bubble {
+  border-color: rgba(76, 215, 246, 0.48);
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.55),
+    0 0 12px rgba(6, 182, 212, 0.28);
+}
+
+.office-clara-tether-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.clara-tether-path {
+  stroke-linecap: round;
+  animation: clara-tether-flow 1.4s linear infinite;
+}
+
+@keyframes clara-walk-step {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-4px) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(0) rotate(0deg);
+  }
+  75% {
+    transform: translateY(-4px) rotate(2deg);
+  }
+}
+
+@keyframes clara-tether-flow {
+  from {
+    stroke-dashoffset: 6;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 .office-sprite:focus-visible {

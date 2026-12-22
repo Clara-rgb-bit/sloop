@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Box,
@@ -14,8 +15,11 @@ import {
   Square,
 } from 'lucide-react';
 import {
+  CLARA_DEPARTMENT_RESPONSES,
   CLARA_LOOP_ID,
+  CLARA_PATROL_LOOP,
   CLARA_PATROL_STATUS_BY_STAGE,
+  CLARA_STAGE_TARGET_LOOP,
   PERMANENT_OFFICE_CHARACTERS,
   TEMPORARY_COLLABORATORS,
   WORKFLOW_STAGES,
@@ -23,6 +27,7 @@ import {
 } from '../data/officeCharacters';
 import type { LoopAgent } from '../types/stitch';
 import type {
+  CharacterCoordinate,
   ResolvedWorkflowState,
   WorkflowStageId,
 } from '../types/workflow';
@@ -98,6 +103,9 @@ function getDriveModeLabel(mode: ResolvedWorkflowState['mode']): string {
   }
 }
 
+const CLARA_PATROL_INTERVAL_MS = 3200;
+const CLARA_WALK_STEP_MS = 950;
+
 interface CharacterSpriteProps {
   loop: LoopAgent;
   character: PermanentOfficeCharacter;
@@ -106,6 +114,11 @@ interface CharacterSpriteProps {
   isStageActive: boolean;
   isClaraCoordinator: boolean;
   isSyncPulsing: boolean;
+  positionOverride?: CharacterCoordinate;
+  bubbleOverride?: string;
+  claraMode?: 'patrolling' | 'responding';
+  claraTargetLoopId?: string | null;
+  isClaraWalking?: boolean;
   taskCount: number;
   onSelect: () => void;
 }
@@ -118,13 +131,18 @@ function CharacterSprite({
   isStageActive,
   isClaraCoordinator,
   isSyncPulsing,
+  positionOverride,
+  bubbleOverride,
+  claraMode,
+  claraTargetLoopId,
+  isClaraWalking = false,
   taskCount,
   onSelect,
 }: CharacterSpriteProps) {
-  const pos = character.stagePositions[stage];
-  const bubbleText = character.stageBubbles[stage];
+  const pos = positionOverride ?? character.stagePositions[stage];
+  const bubbleText = bubbleOverride ?? character.stageBubbles[stage];
   const isGateRole = character.zone === 'gates';
-  const showBubble = isStageActive || (isClaraCoordinator && isSyncPulsing);
+  const showBubble = isStageActive || isClaraCoordinator;
 
   return (
     <button
@@ -135,12 +153,23 @@ function CharacterSprite({
       data-sync-pulsing={
         isClaraCoordinator ? (isSyncPulsing ? 'true' : 'false') : undefined
       }
+      data-clara-mode={isClaraCoordinator ? claraMode : undefined}
+      data-clara-target={
+        isClaraCoordinator && claraTargetLoopId ? claraTargetLoopId : undefined
+      }
+      data-clara-walking={
+        isClaraCoordinator ? (isClaraWalking ? 'true' : 'false') : undefined
+      }
       className={`office-sprite accent-${character.accent}${
         isSelected ? ' is-selected' : ''
       }${isStageActive ? ' is-stage-active' : ''}${
         isGateRole ? ' is-gate-role' : ''
       }${isClaraCoordinator ? ' is-clara-coordinator' : ''}${
         isClaraCoordinator && isSyncPulsing ? ' is-sync-pulsing' : ''
+      }${isClaraCoordinator && isClaraWalking ? ' is-clara-walking' : ''}${
+        isClaraCoordinator && claraMode === 'responding'
+          ? ' is-clara-responding'
+          : ''
       }`}
       style={{
         left: `${pos.x}%`,
@@ -232,7 +261,134 @@ export function VirtualOfficeStage({
 
   const isPrArcStage =
     workflow.stage === 'pr_review' || workflow.stage === 'qa_ci';
-  const claraPatrolStatus = CLARA_PATROL_STATUS_BY_STAGE[workflow.stage];
+
+  // Clara animation state machine:
+  // 1) Idle Patrol / Strolling ("平时巡检溜达") during ambient live state
+  // 2) On-Call / Respond-to-Department ("随叫随到协同") on click/summon, CI issue, or active stage handoff
+  const [patrolIndex, setPatrolIndex] = useState(0);
+  const [isClaraWalking, setIsClaraWalking] = useState(false);
+
+  const summonedDepartmentId = useMemo(() => {
+    if (selectedCollaboratorId) {
+      const collab = TEMPORARY_COLLABORATORS.find(
+        (item) => item.id === selectedCollaboratorId,
+      );
+      if (collab && CLARA_DEPARTMENT_RESPONSES[collab.dispatchedByLoopId]) {
+        return collab.dispatchedByLoopId;
+      }
+    }
+    if (
+      selectedLoopId !== 'ALL' &&
+      selectedLoopId !== CLARA_LOOP_ID &&
+      CLARA_DEPARTMENT_RESPONSES[selectedLoopId]
+    ) {
+      return selectedLoopId;
+    }
+    return null;
+  }, [selectedCollaboratorId, selectedLoopId]);
+
+  const isIssueAlert = activePrCiTone === 'red';
+  const isActiveHandoff =
+    hasManualOverride || isReplaying || workflow.mode === 'task_driven';
+  const isAmbientIdlePatrol =
+    !summonedDepartmentId && !isIssueAlert && !isActiveHandoff;
+
+  useEffect(() => {
+    if (!isAmbientIdlePatrol) return;
+    const timer = window.setInterval(() => {
+      setPatrolIndex((prev) => (prev + 1) % CLARA_PATROL_LOOP.length);
+    }, CLARA_PATROL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [isAmbientIdlePatrol]);
+
+  const claraMotion = useMemo(() => {
+    if (summonedDepartmentId) {
+      const response = CLARA_DEPARTMENT_RESPONSES[summonedDepartmentId];
+      return {
+        mode: 'responding' as const,
+        position: response.position,
+        bubble: response.bubble,
+        patrolStatus: response.patrolStatus,
+        targetLoopId: response.targetLoopId,
+        showTether: true,
+        metaLabel: `随叫随到 · ${response.departmentLabel}`,
+      };
+    }
+
+    if (isIssueAlert) {
+      const qaResponse = CLARA_DEPARTMENT_RESPONSES['KLtMgzvhtP8'];
+      return {
+        mode: 'responding' as const,
+        position: qaResponse.position,
+        bubble: qaResponse.bubble,
+        patrolStatus: 'Clara 巡检同步 · 告警响应：已收到测试反馈，先由我协调',
+        targetLoopId: qaResponse.targetLoopId,
+        showTether: true,
+        metaLabel: '随叫随到 · 异常协调',
+      };
+    }
+
+    if (isActiveHandoff) {
+      const claraChar = PERMANENT_OFFICE_CHARACTERS[CLARA_LOOP_ID];
+      return {
+        mode: 'responding' as const,
+        position: claraChar.stagePositions[workflow.stage],
+        bubble: claraChar.stageBubbles[workflow.stage],
+        patrolStatus: CLARA_PATROL_STATUS_BY_STAGE[workflow.stage],
+        targetLoopId: CLARA_STAGE_TARGET_LOOP[workflow.stage],
+        showTether: false,
+        metaLabel: claraSyncPulse ? '状态已同步 · 驱动切换' : '随叫随到 · 阶段协同',
+      };
+    }
+
+    const waypoint =
+      CLARA_PATROL_LOOP[patrolIndex % CLARA_PATROL_LOOP.length] ??
+      CLARA_PATROL_LOOP[0];
+    return {
+      mode: 'patrolling' as const,
+      position: waypoint.position,
+      bubble: waypoint.bubble,
+      patrolStatus: waypoint.patrolStatus,
+      targetLoopId: waypoint.targetLoopId,
+      showTether: false,
+      metaLabel: claraSyncPulse ? '状态已同步 · 巡检中' : '平时巡检溜达',
+    };
+  }, [
+    summonedDepartmentId,
+    isIssueAlert,
+    isActiveHandoff,
+    workflow.stage,
+    patrolIndex,
+    claraSyncPulse,
+  ]);
+
+  const prevClaraPosRef = useRef<string | null>(null);
+  const claraPosSignature = `${claraMotion.position.x},${claraMotion.position.y}`;
+
+  useEffect(() => {
+    if (prevClaraPosRef.current === null) {
+      prevClaraPosRef.current = claraPosSignature;
+      return;
+    }
+    if (prevClaraPosRef.current === claraPosSignature) {
+      return;
+    }
+    prevClaraPosRef.current = claraPosSignature;
+    setIsClaraWalking(true);
+    const timer = window.setTimeout(() => {
+      setIsClaraWalking(false);
+    }, CLARA_WALK_STEP_MS);
+    return () => window.clearTimeout(timer);
+  }, [claraPosSignature]);
+
+  const claraTetherTargetPos =
+    claraMotion.showTether && claraMotion.targetLoopId
+      ? PERMANENT_OFFICE_CHARACTERS[claraMotion.targetLoopId]?.stagePositions[
+          workflow.stage
+        ] ?? null
+      : null;
+
+  const claraPatrolStatus = claraMotion.patrolStatus;
 
   return (
     <div className="virtual-office-wrapper">
@@ -296,7 +452,7 @@ export function VirtualOfficeStage({
           <Activity size={11} className="text-cyan" aria-hidden="true" />
           <span className="clara-patrol-text">{claraPatrolStatus}</span>
           <span className="clara-patrol-meta mono-value">
-            {claraSyncPulse ? '状态已同步 · 驱动切换' : '全工位轮询中'}
+            {claraMotion.metaLabel}
           </span>
         </div>
       </div>
@@ -551,6 +707,26 @@ export function VirtualOfficeStage({
           ))}
         </div>
 
+        {/* Clara On-Call Coordination Tether (when summoned to assist a department) */}
+        {claraTetherTargetPos && (
+          <svg
+            className="office-clara-tether-svg"
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            data-testid="clara-coordination-tether"
+            aria-hidden="true"
+          >
+            <path
+              d={`M ${claraMotion.position.x} ${claraMotion.position.y - 3} Q ${(claraMotion.position.x + claraTetherTargetPos.x) / 2} ${Math.min(claraMotion.position.y, claraTetherTargetPos.y) - 9} ${claraTetherTargetPos.x} ${claraTetherTargetPos.y - 3}`}
+              fill="none"
+              stroke="rgba(76, 215, 246, 0.72)"
+              strokeWidth="0.48"
+              strokeDasharray="1.5 1.2"
+              className="clara-tether-path"
+            />
+          </svg>
+        )}
+
         {/* Dynamic Energy Handoff Arc Overlay */}
         {handoffArc && arcMid && (
           <svg
@@ -642,6 +818,7 @@ export function VirtualOfficeStage({
               stageDef.activeRoles.includes(loop.id) ||
               workflow.activeRoles.includes(loop.id);
 
+            const isClara = loop.id === CLARA_LOOP_ID;
             return (
               <CharacterSprite
                 key={loop.id}
@@ -650,8 +827,15 @@ export function VirtualOfficeStage({
                 stage={workflow.stage}
                 isSelected={selectedLoopId === loop.id}
                 isStageActive={isStageActive}
-                isClaraCoordinator={loop.id === CLARA_LOOP_ID}
+                isClaraCoordinator={isClara}
                 isSyncPulsing={claraSyncPulse}
+                positionOverride={isClara ? claraMotion.position : undefined}
+                bubbleOverride={isClara ? claraMotion.bubble : undefined}
+                claraMode={isClara ? claraMotion.mode : undefined}
+                claraTargetLoopId={
+                  isClara ? claraMotion.targetLoopId : undefined
+                }
+                isClaraWalking={isClara ? isClaraWalking : false}
                 taskCount={taskCountByLoop.get(loop.id) ?? 0}
                 onSelect={() => onSelectLoop(loop.id)}
               />
