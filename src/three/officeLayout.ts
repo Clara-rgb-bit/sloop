@@ -62,8 +62,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'overview',
     label: '全景视角',
-    position: { x: 0.4, y: 12.4, z: 16.4 },
-    target: { x: 0.0, y: 1.0, z: 0.1 },
+    position: { x: -6.8, y: 11.2, z: 15.6 },
+    target: { x: 0.3, y: 0.85, z: -0.4 },
   },
   {
     id: 'desks',
@@ -74,7 +74,7 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'meeting',
     label: '玻璃会议室',
-    position: { x: -2.2, y: 5.6, z: 5.8 },
+    position: { x: -2.6, y: 5.8, z: 6.2 },
     target: { x: 1.4, y: 1.1, z: -2.8 },
   },
   {
@@ -303,33 +303,33 @@ export const PERMANENT_STATIONS_3D: Record<
   string,
   Record<WorkflowStageId, CharacterStation3D>
 > = {
-  // Clara (Personal Secretary / Master Coordinator) — patrols central corridor
+  // Clara (Personal Secretary / Master Coordinator) — patrols central corridor (>= 1.35m from every other role)
   nOMWV1Hacco: {
     intake_translate: { x: -1.1, z: 0.45, facingY: -0.9, pose: 'patrol' },
-    pm_analysis: { x: -0.55, z: -2.1, facingY: 1.2, pose: 'present_discuss' },
-    dev_dispatch: { x: -2.2, z: 0.45, facingY: -2.4, pose: 'patrol' },
-    pr_review: { x: -0.55, z: 1.6, facingY: -1.2, pose: 'patrol' },
-    qa_ci: { x: -0.55, z: 3.4, facingY: -1.6, pose: 'patrol' },
-    gate_audit: { x: 4.3, z: 1.2, facingY: 0.8, pose: 'patrol' },
-    deploy_release: { x: 1.2, z: 0.65, facingY: 0.2, pose: 'present_discuss' },
+    pm_analysis: { x: -0.55, z: -1.85, facingY: 1.2, pose: 'present_discuss' },
+    dev_dispatch: { x: -1.45, z: 0.45, facingY: -2.1, pose: 'patrol' },
+    pr_review: { x: -0.55, z: 1.55, facingY: -1.2, pose: 'patrol' },
+    qa_ci: { x: -0.55, z: 4.55, facingY: -1.6, pose: 'patrol' },
+    gate_audit: { x: 4.15, z: 1.35, facingY: 0.8, pose: 'patrol' },
+    deploy_release: { x: 1.4, z: 0.85, facingY: 0.2, pose: 'present_discuss' },
   },
   // Product Manager — Upper-left Product Data Wall & Meeting Room
   yEfP99g5IZw: {
-    intake_translate: { x: -6.4, z: -3.2, facingY: Math.PI, pose: 'present_discuss' },
-    pm_analysis: { x: -0.55, z: -3.3, facingY: Math.PI / 2, pose: 'present_discuss' },
-    dev_dispatch: { x: -6.4, z: -3.2, facingY: Math.PI * 0.85, pose: 'present_discuss' },
-    pr_review: { x: -6.4, z: -3.2, facingY: Math.PI * 0.85, pose: 'present_discuss' },
-    qa_ci: { x: -6.4, z: -3.2, facingY: Math.PI * 0.85, pose: 'present_discuss' },
-    gate_audit: { x: -6.2, z: -3.1, facingY: Math.PI * 0.75, pose: 'idle' },
-    deploy_release: { x: -0.55, z: -3.0, facingY: Math.PI / 2, pose: 'present_discuss' },
+    intake_translate: { x: -7.1, z: -3.6, facingY: Math.PI * 0.92, pose: 'present_discuss' },
+    pm_analysis: { x: -0.45, z: -3.45, facingY: Math.PI / 2, pose: 'present_discuss' },
+    dev_dispatch: { x: -7.1, z: -3.6, facingY: Math.PI * 0.88, pose: 'present_discuss' },
+    pr_review: { x: -7.1, z: -3.6, facingY: Math.PI * 0.88, pose: 'present_discuss' },
+    qa_ci: { x: -7.1, z: -3.6, facingY: Math.PI * 0.88, pose: 'present_discuss' },
+    gate_audit: { x: -7.0, z: -3.5, facingY: Math.PI * 0.8, pose: 'idle' },
+    deploy_release: { x: -0.45, z: -3.2, facingY: Math.PI / 2, pose: 'present_discuss' },
   },
   // Dev Lead — R&D Workstation Island upper corridor
   bJ12_be9kYk: {
     intake_translate: { x: -4.2, z: 0.2, facingY: 0.3, pose: 'idle' },
-    pm_analysis: { x: -0.7, z: -1.4, facingY: Math.PI, pose: 'present_discuss' },
-    dev_dispatch: { x: -3.8, z: 0.35, facingY: 0.1, pose: 'present_discuss' },
-    pr_review: { x: -3.6, z: 0.35, facingY: 0.4, pose: 'present_discuss' },
-    qa_ci: { x: -2.8, z: 0.45, facingY: 0.8, pose: 'idle' },
+    pm_analysis: { x: -2.85, z: -0.15, facingY: 0.8, pose: 'present_discuss' },
+    dev_dispatch: { x: -3.9, z: 0.3, facingY: 0.1, pose: 'present_discuss' },
+    pr_review: { x: -3.7, z: 0.3, facingY: 0.4, pose: 'present_discuss' },
+    qa_ci: { x: -3.2, z: 0.3, facingY: 0.6, pose: 'idle' },
     gate_audit: { x: -4.2, z: 0.2, facingY: 0.3, pose: 'idle' },
     deploy_release: { x: 7.4, z: -1.2, facingY: 1.2, pose: 'present_discuss' },
   },
@@ -340,7 +340,7 @@ export const PERMANENT_STATIONS_3D: Record<
     dev_dispatch: { x: -0.65, z: 3.4, facingY: -1.5, pose: 'present_discuss' },
     pr_review: { x: -0.65, z: 4.1, facingY: -1.4, pose: 'present_discuss' },
     qa_ci: { x: -0.65, z: 2.6, facingY: -1.7, pose: 'present_discuss' },
-    gate_audit: { x: 0.3, z: 4.8, facingY: 1.1, pose: 'idle' },
+    gate_audit: { x: -0.75, z: 4.55, facingY: 1.1, pose: 'idle' },
     deploy_release: { x: -0.65, z: 4.6, facingY: -1.1, pose: 'idle' },
   },
   // Web Accessibility — Front-center WCAG Workstation (Seated at chair-a11y facing desk -Z)
@@ -370,21 +370,22 @@ export const PERMANENT_STATIONS_3D: Record<
     dev_dispatch: { x: 9.5, z: 2.3, facingY: -Math.PI * 0.35, pose: 'idle' },
     pr_review: { x: 9.5, z: 2.3, facingY: -Math.PI * 0.35, pose: 'idle' },
     qa_ci: { x: 9.5, z: 2.3, facingY: -Math.PI * 0.35, pose: 'idle' },
-    gate_audit: { x: 8.6, z: 2.4, facingY: -Math.PI * 0.5, pose: 'present_discuss' },
+    gate_audit: { x: 9.1, z: 2.35, facingY: -Math.PI * 0.5, pose: 'present_discuss' },
     deploy_release: { x: 9.5, z: 2.3, facingY: -Math.PI * 0.35, pose: 'idle' },
   },
 };
 
 /**
  * Clara's 3D patrol loop waypoints matching the 6 departments in CLARA_PATROL_LOOP.
+ * Every stand-off target maintains >= 1.35m clearance from every other role's station.
  */
 export const CLARA_PATROL_3D: Record<string, CharacterStation3D> = {
-  yEfP99g5IZw: { x: -4.6, z: -1.45, facingY: -2.4, pose: 'patrol' },
-  bJ12_be9kYk: { x: -2.4, z: 0.35, facingY: -1.7, pose: 'patrol' },
-  KLtMgzvhtP8: { x: -0.65, z: 3.1, facingY: -0.6, pose: 'patrol' },
-  Up1trh_F8Hw: { x: 0.45, z: 4.9, facingY: 1.2, pose: 'patrol' },
-  '6q03Q_Kh-H4': { x: 4.6, z: 0.65, facingY: 1.5, pose: 'patrol' },
-  Z5RnqIOqgY4: { x: 7.9, z: 2.2, facingY: 1.4, pose: 'patrol' },
+  yEfP99g5IZw: { x: -4.2, z: -2.1, facingY: -2.2, pose: 'patrol' },
+  bJ12_be9kYk: { x: -1.45, z: 0.35, facingY: -1.55, pose: 'patrol' },
+  KLtMgzvhtP8: { x: 0.85, z: 2.45, facingY: -1.8, pose: 'patrol' },
+  Up1trh_F8Hw: { x: 3.85, z: 4.85, facingY: -1.55, pose: 'patrol' },
+  '6q03Q_Kh-H4': { x: 4.25, z: 0.85, facingY: 1.3, pose: 'patrol' },
+  Z5RnqIOqgY4: { x: 7.45, z: 2.35, facingY: 1.55, pose: 'patrol' },
 };
 
 /**
@@ -392,9 +393,9 @@ export const CLARA_PATROL_3D: Record<string, CharacterStation3D> = {
  */
 export const AMBIENT_STROLL_3D: Record<string, CharacterStation3D[]> = {
   bJ12_be9kYk: [
-    { x: -4.2, z: 0.25, facingY: 0.3, pose: 'idle' },
-    { x: -2.1, z: 0.35, facingY: 0.8, pose: 'idle' },
-    { x: -3.4, z: 0.3, facingY: -0.4, pose: 'idle' },
+    { x: -4.4, z: 0.25, facingY: 0.3, pose: 'idle' },
+    { x: -3.2, z: 0.3, facingY: 0.6, pose: 'idle' },
+    { x: -3.8, z: 0.25, facingY: -0.3, pose: 'idle' },
   ],
   KLtMgzvhtP8: [
     { x: -0.65, z: 4.8, facingY: -1.2, pose: 'idle' },
