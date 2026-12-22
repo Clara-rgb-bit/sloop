@@ -181,13 +181,20 @@ export interface BreakModeResolutionInput {
   workflowMode: ResolvedWorkflowState['mode'];
   isReplaying: boolean;
   isIssueAlert: boolean;
+  /**
+   * When false during deploy_release, keeps characters in 'work' (Release celebration beat)
+   * until the short wrap-up timer completes, then smoothly transitions into 'break' (Idle).
+   * Defaults to true for backwards compatibility.
+   */
+  releaseWrapupComplete?: boolean;
 }
 
 /**
  * Resolves whether the virtual office should currently run in 'work' or 'break' mode.
  * - Manual override ('work' | 'break') takes immediate effect.
- * - In 'auto' mode, automatically enters Break/Social Mode when workflow reaches
- *   completed state ('deploy_release') with no active replay, alert, or task-driven run.
+ * - In 'auto' mode, enters Break/Social Mode once workflow reaches completed state
+ *   ('deploy_release') AND the release wrap-up celebration beat finishes (including after
+ *   task-driven runs complete), with no active alert or mid-stage replay.
  */
 export function resolveOfficeBreakMode(
   input: BreakModeResolutionInput,
@@ -195,11 +202,12 @@ export function resolveOfficeBreakMode(
   if (input.override === 'work' || input.override === 'break') {
     return input.override;
   }
+  const wrapupDone = input.releaseWrapupComplete ?? true;
   if (
     input.stage === 'deploy_release' &&
+    wrapupDone &&
     !input.isReplaying &&
-    !input.isIssueAlert &&
-    input.workflowMode !== 'task_driven'
+    !input.isIssueAlert
   ) {
     return 'break';
   }

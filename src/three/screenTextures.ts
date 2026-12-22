@@ -10,6 +10,7 @@ export interface ScreenTelemetryInput {
   ciTone: 'emerald' | 'cyan' | 'amber' | 'red';
   tick: number;
   isBreakMode?: boolean;
+  isReleaseBeat?: boolean;
   reducedMotion?: boolean;
 }
 
@@ -84,12 +85,14 @@ function drawProductWall(
   ctx.font = 'bold 20px ui-monospace, SFMono-Regular, monospace';
   ctx.fillText('SLOOP · PRODUCT & LOOP COMMAND TELEMETRY', 24, 34);
 
-  ctx.fillStyle = input.isBreakMode ? '#34d399' : '#f5c16c';
+  ctx.fillStyle = input.isBreakMode || input.isReleaseBeat ? '#34d399' : '#f5c16c';
   ctx.font = 'bold 18px ui-monospace, SFMono-Regular, monospace';
   ctx.fillText(
     input.isBreakMode
       ? 'ALL GREEN · BREAK & LOUNGE'
-      : `${input.requirementId} · ${input.stageLabel}`,
+      : input.isReleaseBeat
+        ? 'RELEASE LIVE · ALL GREEN ✓'
+        : `${input.requirementId} · ${input.stageLabel}`,
     w - 340,
     34,
   );
@@ -542,7 +545,7 @@ export function createOfficeScreenTextures(
   const whiteboard = makeTex(wb.canvas);
 
   const makeSignature = (inp: ScreenTelemetryInput) =>
-    `${inp.stage}|${inp.stageLabel}|${inp.requirementId}|${inp.prNumber}|${inp.ciLabel}|${inp.ciTone}|${inp.isBreakMode ? '1' : '0'}`;
+    `${inp.stage}|${inp.stageLabel}|${inp.requirementId}|${inp.prNumber}|${inp.ciLabel}|${inp.ciTone}|${inp.isBreakMode ? '1' : '0'}|${inp.isReleaseBeat ? '1' : '0'}`;
 
   let lastDataSig = makeSignature(initial);
   let lastWaveTick = initial.tick;

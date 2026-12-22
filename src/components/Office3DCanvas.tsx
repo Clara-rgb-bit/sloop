@@ -19,6 +19,11 @@ import {
   type CharacterStation3D,
   type Vec2XZ,
 } from '../three/officeLayout';
+import {
+  classifyLifecycleTransition,
+  computeTransitionStaggerSec,
+  type LifecyclePhaseId,
+} from '../three/lifecycleChoreography';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { createOfficeScreenTextures } from '../three/screenTextures';
 import type { WorkflowStageId } from '../types/workflow';
@@ -35,6 +40,8 @@ export interface Office3DCharacterInput {
   /** True only when character is actively speaking or performing a live collaboration action */
   isSpeaking?: boolean;
   hasCoffeeCup?: boolean;
+  /** True if this character's current station is a seated chair (used for seated celebration beat) */
+  isSeatedStation?: boolean;
   isClara?: boolean;
   isSyncPulsing?: boolean;
   taskCount?: number;
@@ -52,6 +59,7 @@ export interface Office3DCanvasProps {
   isEntranceActive: boolean;
   isHoloActive: boolean;
   isBreakMode?: boolean;
+  lifecyclePhase?: LifecyclePhaseId;
   handoffFromId?: string | null;
   handoffToId?: string | null;
   handoffColorHex?: number;
@@ -72,6 +80,11 @@ interface CharacterSimState {
   currentSpeed: number;
   waypoints: Vec2XZ[];
   targetStation: CharacterStation3D;
+  /** Queued target station waiting for staggered human reaction delay (错峰接力) */
+  pendingStation: CharacterStation3D | null;
+  reactionDelayRemaining: number;
+  /** Brief stand-up beat before a seated character walks out into the corridor */
+  standupDelayRemaining: number;
   input: Office3DCharacterInput;
 }
 
@@ -303,6 +316,7 @@ export function Office3DCanvas({
   isEntranceActive,
   isHoloActive,
   isBreakMode = false,
+  lifecyclePhase = 'working',
   handoffFromId = null,
   handoffToId = null,
   handoffColorHex = 0x22d3ee,
@@ -359,6 +373,7 @@ export function Office3DCanvas({
     isEntranceActive,
     isHoloActive,
     isBreakMode,
+    lifecyclePhase,
     handoffFromId,
     handoffToId,
     handoffColorHex,
@@ -381,6 +396,7 @@ export function Office3DCanvas({
     isEntranceActive,
     isHoloActive,
     isBreakMode,
+    lifecyclePhase,
     handoffFromId,
     handoffToId,
     handoffColorHex,
@@ -589,15 +605,41 @@ export function Office3DCanvas({
       ciTone: initP.ciTone,
       tick: 0,
       isBreakMode: initP.isBreakMode,
+      isReleaseBeat: initP.lifecyclePhase === 'release',
       reducedMotion: initP.reducedMotion,
     });
     const officeScene = buildOfficeScene(screenTextures);
     scene.add(officeScene.root);
 
-    // 6. Articulated 3D Character Registry
+    // 6. Articulated 3D Character Registry (persistent rigs + staggered reaction queue)
     const simMap = simMapRef.current;
     simMap.clear();
-    const syncCharacters = (list: Office3DCharacterInput[]) => {
+    let lastSyncedPhase: LifecyclePhaseId = initP.lifecyclePhase;
+
+    const commitStationTarget = (sim: CharacterSimState, nextStation: CharacterStation3D) => {
+      const moved =
+        Math.hypot(sim.x - nextStation.x, sim.z - nextStation.z) > 0.15;
+      sim.targetStation = nextStation;
+      if (moved) {
+        sim.waypoints = computeCorridorPath(
+          { x: sim.x, z: sim.z },
+          { x: nextStation.x, z: nextStation.z },
+        );
+        // If character is currently seated, give a brief 280ms stand-up beat before walking
+        if (sim.rig.sitWeight > 0.35 && !propsRef.current.reducedMotion) {
+          sim.standupDelayRemaining = Math.max(sim.standupDelayRemaining, 0.28);
+        }
+      } else {
+        sim.waypoints = [];
+      }
+    };
+
+    const syncCharacters = (list: Office3DCharacterInput[], currentPhase: LifecyclePhaseId) => {
+      const transition = classifyLifecycleTransition(lastSyncedPhase, currentPhase);
+      if (transition !== 'steady') {
+        lastSyncedPhase = currentPhase;
+      }
+
       const nextIds = new Set(list.map((c) => c.id));
       // Remove departed characters
       for (const [id, sim] of simMap.entries()) {
@@ -626,26 +668,38 @@ export function Office3DCanvas({
             currentSpeed: 0,
             waypoints: [],
             targetStation: item.station,
+            pendingStation: null,
+            reactionDelayRemaining: 0,
+            standupDelayRemaining: 0,
             input: item,
           });
         } else {
-          const moved =
-            Math.hypot(
-              existing.targetStation.x - item.station.x,
-              existing.targetStation.z - item.station.z,
-            ) > 0.15;
           existing.input = item;
-          existing.targetStation = item.station;
-          if (moved) {
-            existing.waypoints = computeCorridorPath(
-              { x: existing.x, z: existing.z },
-              { x: item.station.x, z: item.station.z },
-            );
+          const refStation = existing.pendingStation ?? existing.targetStation;
+          const stationChanged =
+            Math.hypot(refStation.x - item.station.x, refStation.z - item.station.z) > 0.15 ||
+            refStation.pose !== item.station.pose ||
+            Math.abs(refStation.facingY - item.station.facingY) > 0.08;
+
+          if (stationChanged) {
+            const staggerSec =
+              transition !== 'steady' && !propsRef.current.reducedMotion
+                ? computeTransitionStaggerSec(item.id, transition)
+                : 0;
+
+            if (staggerSec > 0.01) {
+              existing.pendingStation = item.station;
+              existing.reactionDelayRemaining = staggerSec;
+            } else {
+              existing.pendingStation = null;
+              existing.reactionDelayRemaining = 0;
+              commitStationTarget(existing, item.station);
+            }
           }
         }
       }
     };
-    syncCharacters(propsRef.current.characters);
+    syncCharacters(propsRef.current.characters, propsRef.current.lifecyclePhase);
 
     // 7. Raycasting for Click-to-Inspect & Hover
     const raycaster = new THREE.Raycaster();
@@ -737,7 +791,7 @@ export function Office3DCanvas({
       elapsedSec += dt;
 
       const curProps = propsRef.current;
-      syncCharacters(curProps.characters);
+      syncCharacters(curProps.characters, curProps.lifecyclePhase);
 
       // Smooth camera preset flight (or immediate snap when prefers-reduced-motion is active)
       if (cameraGoalRef.current.active) {
@@ -764,11 +818,31 @@ export function Office3DCanvas({
       const baseSpeed = curProps.isBreakMode ? BREAK_WALK_SPEED : WALK_SPEED;
 
       for (const sim of allSims) {
+        // Tick staggered human reaction delay (错峰接力) before committing queued move/pose
+        if (sim.pendingStation) {
+          sim.reactionDelayRemaining -= dt;
+          if (sim.reactionDelayRemaining <= 0) {
+            const nextStation = sim.pendingStation;
+            sim.pendingStation = null;
+            sim.reactionDelayRemaining = 0;
+            commitStationTarget(sim, nextStation);
+          }
+        }
+
         let desiredSpeed = 0;
         let desiredHeading = sim.targetStation.facingY;
         let pose: CharacterPoseType = sim.targetStation.pose;
 
-        if (sim.waypoints.length > 0) {
+        if (sim.standupDelayRemaining > 0) {
+          // Smoothly rise from chair to standing before stepping out into the corridor
+          sim.standupDelayRemaining = Math.max(0, sim.standupDelayRemaining - dt);
+          sim.currentSpeed = expDamp(sim.currentSpeed, 0, 12.0, dt);
+          pose = 'idle';
+          if (sim.waypoints.length > 0) {
+            const wp = sim.waypoints[0];
+            desiredHeading = Math.atan2(wp.x - sim.x, wp.z - sim.z);
+          }
+        } else if (sim.waypoints.length > 0) {
           const wp = sim.waypoints[0];
           const dx = wp.x - sim.x;
           const dz = wp.z - sim.z;
@@ -833,6 +907,7 @@ export function Office3DCanvas({
           {
             hasCoffeeCup: Boolean(sim.input.hasCoffeeCup),
             reducedMotion: Boolean(curProps.reducedMotion),
+            isSeated: Boolean(sim.input.isSeatedStation),
           },
         );
       }
@@ -909,7 +984,8 @@ export function Office3DCanvas({
       );
 
       // Dirty-checked + low-frequency throttled CanvasTexture redraws (never every frame!)
-      const nextScreenDataSig = `${curProps.stage}|${curProps.stageLabel}|${curProps.requirementId}|${curProps.prNumber}|${curProps.ciLabel}|${curProps.ciTone}|${curProps.isBreakMode ? '1' : '0'}`;
+      const isReleaseBeat = curProps.lifecyclePhase === 'release';
+      const nextScreenDataSig = `${curProps.stage}|${curProps.stageLabel}|${curProps.requirementId}|${curProps.prNumber}|${curProps.ciLabel}|${curProps.ciTone}|${curProps.isBreakMode ? '1' : '0'}|${isReleaseBeat ? '1' : '0'}`;
       const screenDataDirty = nextScreenDataSig !== lastScreenDataSig;
       const waveReady = !curProps.reducedMotion && now - lastScreenWaveUpdate > 1250;
       if (screenDataDirty || waveReady) {
@@ -927,6 +1003,7 @@ export function Office3DCanvas({
           ciTone: curProps.ciTone,
           tick: screenTick,
           isBreakMode: curProps.isBreakMode,
+          isReleaseBeat,
           reducedMotion: curProps.reducedMotion,
         });
       }
