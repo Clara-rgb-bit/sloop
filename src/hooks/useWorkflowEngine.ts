@@ -34,9 +34,12 @@ export interface UseWorkflowEngineResult {
   selectStageOverride: (stage: WorkflowStageId) => void;
   clearManualOverride: () => void;
   hasManualOverride: boolean;
+  claraSyncPulse: boolean;
+  claraSyncSeq: number;
 }
 
 const DEFAULT_STEP_INTERVAL_MS = 2600;
+const CLARA_SYNC_PULSE_MS = 1800;
 
 export function useWorkflowEngine({
   githubSource,
@@ -52,9 +55,12 @@ export function useWorkflowEngine({
   const [replayIndex, setReplayIndex] = useState(0);
   const [taskStageIndex, setTaskStageIndex] = useState<number | null>(null);
   const [manualStage, setManualStage] = useState<WorkflowStageId | null>(null);
+  const [claraSyncPulse, setClaraSyncPulse] = useState(false);
+  const [claraSyncSeq, setClaraSyncSeq] = useState(0);
 
   const mountedRef = useRef(true);
   const lastDrivenTaskIdRef = useRef<string | null>(null);
+  const lastSyncSignatureRef = useRef<string | null>(null);
 
   // Fetch public/workflow-state.json or /api/workflow on mount
   useEffect(() => {
@@ -189,6 +195,24 @@ export function useWorkflowEngine({
     return liveDerived;
   }, [isReplaying, replayIndex, manualStage, drivenTask, taskStageIndex, liveDerived]);
 
+  // Trigger a brief Clara heartbeat/sync pulse whenever real workflow state updates or transitions stages
+  const syncSignature = `${workflow.stage}|${workflow.mode}|${workflow.requirementId}|${workflow.updatedAt}|${workflow.prNumber ?? ''}|${workflow.runId ?? ''}`;
+
+  useEffect(() => {
+    if (lastSyncSignatureRef.current === syncSignature) {
+      return;
+    }
+    lastSyncSignatureRef.current = syncSignature;
+    setClaraSyncPulse(true);
+    setClaraSyncSeq((prev) => prev + 1);
+
+    const timer = window.setTimeout(() => {
+      setClaraSyncPulse(false);
+    }, CLARA_SYNC_PULSE_MS);
+
+    return () => window.clearTimeout(timer);
+  }, [syncSignature]);
+
   const toggleReplay = useCallback(() => {
     setManualStage(null);
     setIsReplaying((prev) => {
@@ -216,5 +240,7 @@ export function useWorkflowEngine({
     selectStageOverride,
     clearManualOverride,
     hasManualOverride: manualStage !== null,
+    claraSyncPulse,
+    claraSyncSeq,
   };
 }

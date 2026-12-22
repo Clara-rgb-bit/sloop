@@ -12,6 +12,11 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {
+  CLARA_COORDINATION_DUTIES,
+  CLARA_LOOP_ID,
+  PERMANENT_OFFICE_CHARACTERS,
+} from '../data/officeCharacters';
 import { AUTONOMY_META, KANBAN_STAGES } from '../data/seedData';
 import type {
   CICheckStatus,
@@ -160,7 +165,28 @@ export function TaskDetailDrawer({
                   </span>
                 )}
               </div>
+              {loop && PERMANENT_OFFICE_CHARACTERS[loop.id] && (
+                <div
+                  className="detail-role-subtitle"
+                  data-testid="drawer-role-subtitle"
+                >
+                  {PERMANENT_OFFICE_CHARACTERS[loop.id].roleTitle}
+                </div>
+              )}
               {loop && <p className="detail-muted-text">{loop.responsibility}</p>}
+              {loop?.id === CLARA_LOOP_ID && (
+                <ul
+                  className="detail-clara-duties"
+                  data-testid="clara-drawer-duties"
+                  aria-label="Clara 核心统筹职责"
+                >
+                  {CLARA_COORDINATION_DUTIES.map((duty) => (
+                    <li key={duty} className="detail-clara-duty-item">
+                      {duty}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
 

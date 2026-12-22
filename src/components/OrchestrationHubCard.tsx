@@ -64,6 +64,7 @@ export function OrchestrationHubCard({
     selectStageOverride,
     clearManualOverride,
     hasManualOverride,
+    claraSyncPulse,
   } = useWorkflowEngine({
     githubSource,
     githubPulls,
@@ -260,6 +261,7 @@ export function OrchestrationHubCard({
         workflow={workflow}
         isReplaying={isReplaying}
         hasManualOverride={hasManualOverride}
+        claraSyncPulse={claraSyncPulse}
         taskCountByLoop={taskCountByLoop}
         activePrNumber={handoffTelemetry.prNumber}
         activePrCiLabel={handoffTelemetry.ciLabel}
@@ -341,6 +343,14 @@ export function OrchestrationHubCard({
                 </strong>
                 <code className="mono-chip">{inspectedLoop.id}</code>
                 <span className="role-pill">{roleLabel}</span>
+                {inspectedCharacter && (
+                  <span
+                    className="inspector-role-subtitle"
+                    data-testid="inspector-role-subtitle"
+                  >
+                    {inspectedCharacter.roleTitle}
+                  </span>
+                )}
               </div>
 
               <div className="loop-inspector-badges">
