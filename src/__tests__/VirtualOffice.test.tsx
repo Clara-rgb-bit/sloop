@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { onRequestGet as workflowOnRequestGet } from '../../functions/api/workflow';
@@ -393,5 +393,137 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     const data = (await res.json()) as { stage: string; requirementId: string };
     expect(data.stage).toBe('pr_review');
     expect(data.requirementId).toBe('SL-408');
+  });
+
+  it('reflects Clara as personal secretary & master coordinator with patrol movement, sync pulse, header indicator, and detail drawer duties', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Clara is the default inspected Loop — verify role subtitle & coordinator responsibilities
+    const inspector = screen.getByTestId('loop-inspector');
+    expect(inspector).toHaveTextContent('Clara');
+    expect(screen.getByTestId('inspector-role-subtitle')).toHaveTextContent(
+      '个人秘书 · 巡检同步与杂活统筹',
+    );
+    expect(inspector).toHaveTextContent('杂活统筹');
+    expect(inspector).toHaveTextContent('工位巡检同步');
+
+    // Unified stage header/broadcast bar displays Clara's sync/patrol indicator
+    const patrolIndicator = screen.getByTestId('clara-patrol-indicator');
+    expect(patrolIndicator).toHaveTextContent('Clara 巡检同步');
+    expect(patrolIndicator).toHaveAttribute('data-pulsing', 'true');
+
+    // Clara sprite renders heartbeat/sync pulse ring and patrols across stations as stages transition
+    const claraSprite = screen.getByTestId('office-character-nOMWV1Hacco');
+    expect(
+      within(claraSprite).getByTestId('clara-sync-pulse-ring'),
+    ).toBeInTheDocument();
+    expect(claraSprite).toHaveAttribute('data-sync-pulsing', 'true');
+    const initialX = claraSprite.getAttribute('data-x');
+
+    // Transition to Stage 5 (qa_ci): Clara patrols toward QA station & updates patrol indicator
+    await user.click(screen.getByTestId('workflow-stage-qa_ci'));
+    expect(claraSprite.getAttribute('data-x')).not.toBe(initialX);
+    expect(patrolIndicator).toHaveTextContent('GitHub CI');
+
+    // Transition to Stage 6 (gate_audit): Clara patrols toward Quality Gates
+    await user.click(screen.getByTestId('workflow-stage-gate_audit'));
+    expect(patrolIndicator).toHaveTextContent('三大门禁');
+
+    // Open Clara's task detail drawer from the inspector and verify detail drawer responsibilities
+    await user.click(screen.getByTestId('inspector-open-task-btn'));
+    const drawer = screen.getByRole('dialog');
+    expect(within(drawer).getByTestId('drawer-role-subtitle')).toHaveTextContent(
+      '个人秘书 · 巡检同步与杂活统筹',
+    );
+    const duties = within(drawer).getByTestId('clara-drawer-duties');
+    expect(duties).toHaveTextContent('PR / CI / 门禁 / 部署');
+    expect(duties).toHaveTextContent('杂活统筹');
+  });
+
+  it('strolls Clara along the idle patrol loop across all 6 departments during ambient live state', () => {
+    vi.useFakeTimers();
+    try {
+      render(<App />);
+
+      const claraSprite = screen.getByTestId('office-character-nOMWV1Hacco');
+      expect(claraSprite).toHaveAttribute('data-clara-mode', 'patrolling');
+      expect(claraSprite).toHaveAttribute('data-clara-target', 'yEfP99g5IZw');
+      expect(claraSprite).toHaveTextContent('同步各部门最新进展');
+
+      // Advance to Dev Lead station
+      act(() => {
+        vi.advanceTimersByTime(3200);
+      });
+      expect(claraSprite).toHaveAttribute('data-clara-target', 'bJ12_be9kYk');
+      expect(claraSprite).toHaveTextContent('正在巡检研发进度');
+      expect(claraSprite).toHaveAttribute('data-clara-walking', 'true');
+
+      // Advance to QA Lead station
+      act(() => {
+        vi.advanceTimersByTime(3200);
+      });
+      expect(claraSprite).toHaveAttribute('data-clara-target', 'KLtMgzvhtP8');
+      expect(claraSprite).toHaveTextContent('巡检测试与 CI 验证进展');
+
+      // Advance to Web Accessibility & Performance gate terminals
+      act(() => {
+        vi.advanceTimersByTime(3200);
+      });
+      expect(claraSprite).toHaveAttribute('data-clara-target', 'Up1trh_F8Hw');
+      expect(claraSprite).toHaveTextContent('查看无障碍与性能门禁状态');
+
+      act(() => {
+        vi.advanceTimersByTime(3200);
+      });
+      expect(claraSprite).toHaveAttribute('data-clara-target', '6q03Q_Kh-H4');
+      expect(claraSprite).toHaveTextContent('查看无障碍与性能门禁状态');
+
+      // Advance to Security gate terminal
+      act(() => {
+        vi.advanceTimersByTime(3200);
+      });
+      expect(claraSprite).toHaveAttribute('data-clara-target', 'Z5RnqIOqgY4');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('responds immediately on-call to clicked departments with contextual bubbles and returns to idle patrol when cleared', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const claraSprite = screen.getByTestId('office-character-nOMWV1Hacco');
+    const patrolIndicator = screen.getByTestId('clara-patrol-indicator');
+
+    // Click Dev Lead -> Clara walks to Dev station with contextual bubble
+    await user.click(screen.getByTestId('office-character-bJ12_be9kYk'));
+    expect(claraSprite).toHaveAttribute('data-clara-mode', 'responding');
+    expect(claraSprite).toHaveAttribute('data-clara-target', 'bJ12_be9kYk');
+    expect(claraSprite).toHaveTextContent('正在了解研发进度');
+    expect(patrolIndicator).toHaveTextContent('正在了解研发进度');
+    expect(screen.getByTestId('clara-coordination-tether')).toBeInTheDocument();
+
+    // Click QA Lead -> Clara walks to QA station
+    await user.click(screen.getByTestId('office-character-KLtMgzvhtP8'));
+    expect(claraSprite).toHaveAttribute('data-clara-target', 'KLtMgzvhtP8');
+    expect(claraSprite).toHaveTextContent('已收到测试反馈，先由我协调');
+
+    // Click Product Manager -> Clara walks to PM station
+    await user.click(screen.getByTestId('office-character-yEfP99g5IZw'));
+    expect(claraSprite).toHaveAttribute('data-clara-target', 'yEfP99g5IZw');
+    expect(claraSprite).toHaveTextContent('已对齐产品需求，正在派发');
+
+    // Click Security Gate -> Clara shows boss-escalation boundary bubble
+    await user.click(screen.getByTestId('office-character-Z5RnqIOqgY4'));
+    expect(claraSprite).toHaveAttribute('data-clara-target', 'Z5RnqIOqgY4');
+    expect(claraSprite).toHaveTextContent('仅在无法确认时升级请示老板');
+
+    // Clear selection -> Clara returns smoothly to idle patrol strolling
+    await user.click(screen.getByRole('button', { name: /显示全部 7 Loop/ }));
+    expect(claraSprite).toHaveAttribute('data-clara-mode', 'patrolling');
+    expect(
+      screen.queryByTestId('clara-coordination-tether'),
+    ).not.toBeInTheDocument();
   });
 });
