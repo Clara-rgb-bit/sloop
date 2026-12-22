@@ -221,6 +221,7 @@ export interface ArticulatedHumanRig {
   stridePhase: number;
   microSeed: number;
   walkWeight: number;
+  sitWeight: number;
   standingPelvisY: number;
   role: HumanRoleKey;
   dispose: () => void;
@@ -912,6 +913,7 @@ export function buildArticulatedHuman(
     stridePhase: hashCharacterSeed(characterId) * Math.PI * 2,
     microSeed: hashCharacterSeed(characterId),
     walkWeight: 0,
+    sitWeight: 0,
     standingPelvisY,
     role,
     dispose() {
@@ -924,6 +926,8 @@ export function buildArticulatedHuman(
 export interface HumanPoseOptions {
   hasCoffeeCup?: boolean;
   reducedMotion?: boolean;
+  /** Keep seated leg posture during seated celebration/wrap-up beats */
+  isSeated?: boolean;
 }
 
 /**
@@ -943,10 +947,16 @@ export function updateArticulatedHumanPose(
 ): void {
   const reducedMotion = Boolean(options?.reducedMotion);
   const baseHasCoffee = Boolean(options?.hasCoffeeCup);
+  const keepSeated = Boolean(options?.isSeated);
   const blendRate = reducedMotion ? 18 : 9.2;
   const targetWalkWeight = moveSpeed > 0.05 ? Math.min(1, moveSpeed / 0.65) : 0;
   rig.walkWeight = expDamp(rig.walkWeight, targetWalkWeight, 11, dt);
   const isWalking = rig.walkWeight > 0.06;
+  const targetSitWeight =
+    !isWalking && (pose === 'sit_type' || pose === 'sip_coffee' || (pose === 'celebrate' && keepSeated))
+      ? 1
+      : 0;
+  rig.sitWeight = expDamp(rig.sitWeight, targetSitWeight, 8.5, dt);
 
   // Per-character phase-offset time so no two people animate in robotic lockstep
   const phase = rig.microSeed * Math.PI * 2;
@@ -1200,6 +1210,61 @@ export function updateArticulatedHumanPose(
     headPitch = 0.28 * tabletGlance - 0.03 * engageGesture + Math.sin(t * 2.1) * 0.03 * engageGesture;
     headYaw = (1 - tabletGlance) * Math.sin(t * 1.15) * 0.22;
     headRoll = Math.sin(t * 0.85) * 0.045 * engageGesture;
+  } else if (pose === 'celebrate') {
+    // Subtle, lifelike Release / Live wrap-up beat: fist-pump, relieved nod, or satisfied stretch
+    const breathe = Math.sin(t * 2.1 + phase) * 0.008;
+    if (keepSeated) {
+      pelvisY = 0.5 + breathe;
+      pelvisZ = 0.12;
+      lHip = -1.48;
+      rHip = -1.48;
+      lKnee = 1.48;
+      rKnee = 1.48;
+    } else {
+      pelvisY = rig.standingPelvisY + breathe;
+    }
+
+    const cycle = (t + rig.microSeed * 4.5) % 4.2;
+    const beat = cycle < 2.2 ? smoothstep(Math.sin((cycle / 2.2) * Math.PI)) : 0;
+
+    if (rig.microSeed < 0.38) {
+      // Variant A: Brief confident fist-pump + appreciative nod
+      const pumpPulse = Math.sin(cycle * Math.PI * 2.4) * 0.12 * beat;
+      spinePitch = -0.04 * beat;
+      spineRoll = Math.sin(t * 1.2 + phase) * 0.03;
+      rShoulder = -0.35 - 0.82 * beat + pumpPulse;
+      rElbow = -0.75 - 0.65 * beat;
+      rShoulderZ = -0.12 * beat;
+      lShoulder = keepSeated ? -0.34 : -0.14;
+      lElbow = keepSeated ? -0.92 : -0.32;
+      headPitch = -0.05 * beat + Math.sin(cycle * Math.PI * 3) * 0.06 * beat;
+      headYaw = Math.sin(t * 0.9 + phase) * 0.14;
+    } else if (rig.microSeed < 0.72) {
+      // Variant B: Relieved double nod + subtle open-hand approval gesture
+      spinePitch = -0.02 * beat;
+      spineRoll = Math.sin(t * 0.9 + phase) * 0.032;
+      rShoulder = -0.45 - 0.28 * beat;
+      rElbow = -0.82 - 0.22 * beat;
+      lShoulder = -0.38 - 0.24 * beat;
+      lElbow = -0.78 - 0.2 * beat;
+      lShoulderZ = 0.1 * beat;
+      rShoulderZ = -0.1 * beat;
+      headPitch = Math.sin(cycle * Math.PI * 3.5) * 0.1 * beat;
+      headYaw = Math.sin(t * 0.8 + phase) * 0.12;
+      headRoll = Math.sin(t * 1.1 + phase) * 0.05 * beat;
+    } else {
+      // Variant C: Satisfied wrap-up stretch & deep relief breath
+      spinePitch = -0.1 * beat;
+      lShoulder = -0.22 - 0.96 * beat;
+      rShoulder = -0.22 - 0.96 * beat;
+      lElbow = -0.34 - 0.26 * beat;
+      rElbow = -0.34 - 0.26 * beat;
+      lShoulderZ = 0.22 * beat;
+      rShoulderZ = -0.22 * beat;
+      headPitch = -0.09 * beat;
+      headRoll = Math.sin(t * 1.3 + phase) * 0.09 * beat;
+    }
+    showCoffeeMug = false;
   } else {
     // Relaxed natural idle breathing + subtle weight shift
     const breathe = Math.sin(t * 1.75 + phase) * 0.008;

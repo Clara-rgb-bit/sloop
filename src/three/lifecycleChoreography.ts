@@ -1,0 +1,252 @@
+import type { WorkflowStageId } from '../types/workflow';
+import type { OfficeActivityMode } from './socialBreakMode';
+
+export type LifecyclePhaseId =
+  | 'intake'
+  | 'dispatch'
+  | 'working'
+  | 'release'
+  | 'idle';
+
+export type LifecycleTransitionKind =
+  | 'intake'
+  | 'dispatch'
+  | 'working'
+  | 'release'
+  | 'release_to_idle'
+  | 'idle_to_intake'
+  | 'steady';
+
+export interface LifecyclePhaseDefinition {
+  id: LifecyclePhaseId;
+  stepNumber: number;
+  label: string;
+  enLabel: string;
+  subtitle: string;
+  /** Workflow stage jumped to when user clicks this lifecycle phase pill (null for idle/break) */
+  targetStage: WorkflowStageId | null;
+}
+
+/**
+ * Duration of the "上线 (Release / Live)" wrap-up celebration beat before smoothly
+ * transitioning characters (with staggered timing) into "待机 (Idle / Social Break Mode)".
+ */
+export const RELEASE_WRAPUP_DURATION_MS = 4200;
+
+/**
+ * The 5 human-readable end-to-end lifecycle phases mapped cleanly onto the 7 granular workflow stages + Break Mode.
+ */
+export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
+  {
+    id: 'intake',
+    stepNumber: 1,
+    label: '派活',
+    enLabel: 'Intake',
+    subtitle: 'Clara 沿走廊赴产品白板面对面交接需求',
+    targetStage: 'intake_translate',
+  },
+  {
+    id: 'dispatch',
+    stepNumber: 2,
+    label: '分发',
+    enLabel: 'Dispatch',
+    subtitle: '研发主管错峰派发任务，成员依次响应就位',
+    targetStage: 'dev_dispatch',
+  },
+  {
+    id: 'working',
+    stepNumber: 3,
+    label: '工作',
+    enLabel: 'Working',
+    subtitle: '工位协同编码、PR 审查、CI 验证与门禁巡检',
+    targetStage: 'pr_review',
+  },
+  {
+    id: 'release',
+    stepNumber: 4,
+    label: '上线',
+    enLabel: 'Release',
+    subtitle: '构建通过部署上线，全员工位收尾微庆祝',
+    targetStage: 'deploy_release',
+  },
+  {
+    id: 'idle',
+    stepNumber: 5,
+    label: '待机',
+    enLabel: 'Idle',
+    subtitle: '错峰离座进入茶歇社交，三三两两轻松闲聊',
+    targetStage: null,
+  },
+];
+
+/**
+ * Maps the current granular workflow stage and office activity mode to one of the 5 lifecycle phases.
+ */
+export function resolveLifecyclePhase(
+  stage: WorkflowStageId,
+  activityMode: OfficeActivityMode,
+): LifecyclePhaseId {
+  if (activityMode === 'break') {
+    return 'idle';
+  }
+  switch (stage) {
+    case 'intake_translate':
+    case 'pm_analysis':
+      return 'intake';
+    case 'dev_dispatch':
+      return 'dispatch';
+    case 'pr_review':
+    case 'qa_ci':
+    case 'gate_audit':
+      return 'working';
+    case 'deploy_release':
+      return 'release';
+  }
+}
+
+export function getLifecyclePhaseIndex(phase: LifecyclePhaseId): number {
+  const idx = LIFECYCLE_PHASES.findIndex((p) => p.id === phase);
+  return idx === -1 ? 0 : idx;
+}
+
+/**
+ * Classifies a lifecycle phase transition so the 3D character controller can apply
+ * natural, role-ordered staggered reaction delays (错峰接力) rather than robotic unison starts.
+ */
+export function classifyLifecycleTransition(
+  prevPhase: LifecyclePhaseId,
+  nextPhase: LifecyclePhaseId,
+): LifecycleTransitionKind {
+  if (prevPhase === nextPhase) return 'steady';
+  if (prevPhase === 'idle' && nextPhase !== 'idle') return 'idle_to_intake';
+  if (nextPhase === 'idle') return 'release_to_idle';
+  if (nextPhase === 'dispatch') return 'dispatch';
+  if (nextPhase === 'intake') return 'intake';
+  if (nextPhase === 'release') return 'release';
+  return 'working';
+}
+
+/**
+ * Ordered reaction rosters for each transition type.
+ * Index 0 is the initiator (0ms delay); subsequent roles respond with staggered
+ * 180–420ms human reaction intervals so no two teammates snap on the exact same frame.
+ */
+const DISPATCH_ORDER = [
+  'bJ12_be9kYk', // Dev Lead initiates dispatch (0ms)
+  'nOMWV1Hacco', // Clara acknowledges (+200ms)
+  'temp-dev-engineer', // Dev Eng reacts (+400ms)
+  'KLtMgzvhtP8', // Test Lead reacts (+620ms)
+  'temp-test-engineer', // Test Eng reacts (+840ms)
+  'temp-ops-engineer', // Ops Eng reacts (+1060ms)
+  'yEfP99g5IZw', // PM returns to command wall (+1260ms)
+  'Up1trh_F8Hw', // A11y (+1440ms)
+  '6q03Q_Kh-H4', // Perf (+1620ms)
+  'Z5RnqIOqgY4', // Security (+1800ms)
+];
+
+const RELEASE_TO_IDLE_ORDER = [
+  'nOMWV1Hacco', // Clara wraps up & heads to lounge first (0ms)
+  'bJ12_be9kYk', // Dev Lead stands up (+240ms)
+  'yEfP99g5IZw', // PM heads to whiteboard chat (+480ms)
+  'KLtMgzvhtP8', // Test Lead joins PM (+720ms)
+  'temp-dev-engineer', // Dev Eng stands up from desk (+960ms)
+  '6q03Q_Kh-H4', // Perf heads to pantry (+1200ms)
+  'temp-ops-engineer', // Ops Eng leaves server bay (+1440ms)
+  'Z5RnqIOqgY4', // Security strolls over (+1680ms)
+  'temp-test-engineer', // Test Eng stretches & strolls (+1920ms)
+  'Up1trh_F8Hw', // A11y wraps up at desk (+2160ms)
+];
+
+const IDLE_TO_INTAKE_ORDER = [
+  'nOMWV1Hacco', // Clara responds immediately to new request (0ms)
+  'yEfP99g5IZw', // PM finishes coffee & walks to whiteboard (+210ms)
+  'bJ12_be9kYk', // Dev Lead heads back to workstation island (+420ms)
+  'KLtMgzvhtP8', // Test Lead (+640ms)
+  'temp-dev-engineer', // Dev Eng (+860ms)
+  'temp-test-engineer', // Test Eng (+1080ms)
+  'temp-ops-engineer', // Ops Eng (+1300ms)
+  '6q03Q_Kh-H4', // Perf (+1520ms)
+  'Z5RnqIOqgY4', // Security (+1740ms)
+  'Up1trh_F8Hw', // A11y (+1940ms)
+];
+
+const INTAKE_ORDER = [
+  'nOMWV1Hacco', // Clara walks to PM immediately (0ms)
+  'yEfP99g5IZw', // PM turns to greet Clara (+180ms)
+  'bJ12_be9kYk', // Dev Lead (+380ms)
+  'KLtMgzvhtP8', // Test Lead (+580ms)
+  'temp-dev-engineer',
+  'temp-test-engineer',
+  'temp-ops-engineer',
+  'Up1trh_F8Hw',
+  '6q03Q_Kh-H4',
+  'Z5RnqIOqgY4',
+];
+
+function normalizeCharId(id: string): string {
+  return id.startsWith('ambient-') ? id.slice('ambient-'.length) : id;
+}
+
+/**
+ * Computes a deterministic, human-like staggered reaction delay (in seconds) for a character
+ * during a lifecycle phase transition. Step spacing is 180–260ms between consecutive responders
+ * (never everyone snapping in unison on frame 0).
+ */
+export function computeTransitionStaggerSec(
+  rawCharId: string,
+  transition: LifecycleTransitionKind,
+): number {
+  if (transition === 'steady') return 0;
+  const id = normalizeCharId(rawCharId);
+
+  let roster: string[];
+  let stepSec: number;
+
+  switch (transition) {
+    case 'dispatch':
+      roster = DISPATCH_ORDER;
+      stepSec = 0.22; // 220ms per responder
+      break;
+    case 'release_to_idle':
+      roster = RELEASE_TO_IDLE_ORDER;
+      stepSec = 0.24; // 240ms staggered stand-up into break mode
+      break;
+    case 'idle_to_intake':
+      roster = IDLE_TO_INTAKE_ORDER;
+      stepSec = 0.21; // 210ms staggered wrap-up returning to work
+      break;
+    case 'intake':
+      roster = INTAKE_ORDER;
+      stepSec = 0.19; // 190ms
+      break;
+    case 'release':
+      roster = DISPATCH_ORDER;
+      stepSec = 0.18; // 180ms subtle wave of relief/celebration
+      break;
+    default:
+      roster = DISPATCH_ORDER;
+      stepSec = 0.18;
+      break;
+  }
+
+  const idx = roster.indexOf(id);
+  if (idx <= 0) return 0;
+  return Number((idx * stepSec).toFixed(3));
+}
+
+/**
+ * Natural Chinese release wrap-up bubbles shown during the "上线 (Release)" beat
+ * before characters transition into "待机 (Idle / Social Break Mode)".
+ */
+export const RELEASE_CELEBRATION_BUBBLES: Record<string, string> = {
+  nOMWV1Hacco: '上线成功！辛苦大家，稍后去茶歇区歇会 ✓',
+  yEfP99g5IZw: '新需求顺利上线，体验验收完美通过 ✓',
+  bJ12_be9kYk: 'PR 合入且构建全绿，收尾打卡！',
+  KLtMgzvhtP8: '回归与门禁全绿放行，今晚安心了 ✓',
+  Up1trh_F8Hw: 'WCAG AA 合规上线，伸个懒腰～',
+  '6q03Q_Kh-H4': 'LCP 0.8s 稳稳上线，性能达标 ✓',
+  Z5RnqIOqgY4: '安全零告警上线，值守完毕 ✓',
+  'temp-dev-engineer': '代码顺利上线，太丝滑了！',
+  'temp-test-engineer': '自动化全绿通过，收工！',
+  'temp-ops-engineer': 'Cloudflare Pages 已正式上线 ✓',
+};

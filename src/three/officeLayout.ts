@@ -29,7 +29,8 @@ export type CharacterPoseType =
   | 'chat_talk'
   | 'chat_listen'
   | 'stretch'
-  | 'sip_coffee';
+  | 'sip_coffee'
+  | 'celebrate';
 
 export interface CharacterStation3D {
   x: number;
@@ -352,25 +353,25 @@ export const PERMANENT_STATIONS_3D: Record<
   string,
   Record<WorkflowStageId, CharacterStation3D>
 > = {
-  // Clara (Personal Secretary / Master Coordinator) — patrols central corridor (>= 1.35m from every other role)
+  // Clara (Personal Secretary / Master Coordinator) — walks to PM/whiteboard for face-to-face intake (>= 1.55m clearance)
   nOMWV1Hacco: {
-    intake_translate: { x: -1.1, z: 0.45, facingY: -0.9, pose: 'patrol' },
+    intake_translate: { x: -5.65, z: -2.95, facingY: -1.99, pose: 'present_discuss' },
     pm_analysis: { x: -0.55, z: -1.85, facingY: 1.2, pose: 'present_discuss' },
     dev_dispatch: { x: -1.45, z: 0.45, facingY: -2.1, pose: 'patrol' },
     pr_review: { x: -0.55, z: 1.55, facingY: -1.2, pose: 'patrol' },
     qa_ci: { x: -0.55, z: 4.55, facingY: -1.6, pose: 'patrol' },
     gate_audit: { x: 4.15, z: 1.35, facingY: 0.8, pose: 'patrol' },
-    deploy_release: { x: 1.4, z: 0.85, facingY: 0.2, pose: 'present_discuss' },
+    deploy_release: { x: 1.4, z: 0.85, facingY: 0.2, pose: 'celebrate' },
   },
-  // Product Manager — Upper-left Product Data Wall & Meeting Room
+  // Product Manager — Upper-left Product Data Wall & Meeting Room (turns face-to-face with Clara during intake)
   yEfP99g5IZw: {
-    intake_translate: { x: -7.1, z: -3.6, facingY: Math.PI * 0.92, pose: 'present_discuss' },
+    intake_translate: { x: -7.1, z: -3.6, facingY: 1.15, pose: 'present_discuss' },
     pm_analysis: { x: -0.45, z: -3.45, facingY: Math.PI / 2, pose: 'present_discuss' },
     dev_dispatch: { x: -7.1, z: -3.6, facingY: Math.PI * 0.88, pose: 'present_discuss' },
     pr_review: { x: -7.1, z: -3.6, facingY: Math.PI * 0.88, pose: 'present_discuss' },
     qa_ci: { x: -7.1, z: -3.6, facingY: Math.PI * 0.88, pose: 'present_discuss' },
     gate_audit: { x: -7.0, z: -3.5, facingY: Math.PI * 0.8, pose: 'idle' },
-    deploy_release: { x: -0.45, z: -3.2, facingY: Math.PI / 2, pose: 'present_discuss' },
+    deploy_release: { x: -0.45, z: -3.2, facingY: Math.PI / 2, pose: 'celebrate' },
   },
   // Dev Lead — R&D Workstation Island upper corridor
   bJ12_be9kYk: {
@@ -471,7 +472,7 @@ export const COLLABORATOR_STATIONS_3D: Record<
     stages: {
       dev_dispatch: { x: -4.8, z: 4.68, facingY: Math.PI, pose: 'sit_type' },
       pr_review: { x: -4.8, z: 4.68, facingY: Math.PI, pose: 'sit_type' },
-      deploy_release: { x: 7.9, z: 2.4, facingY: Math.PI / 2, pose: 'walk' },
+      deploy_release: { x: -4.8, z: 4.68, facingY: Math.PI, pose: 'celebrate' },
     },
   },
   'temp-test-engineer': {
@@ -482,7 +483,7 @@ export const COLLABORATOR_STATIONS_3D: Record<
       dev_dispatch: { x: -2.7, z: 1.62, facingY: 0, pose: 'sit_type' },
       pr_review: { x: -2.7, z: 1.62, facingY: 0, pose: 'sit_type' },
       qa_ci: { x: -2.7, z: 1.62, facingY: 0, pose: 'sit_type' },
-      deploy_release: { x: 7.9, z: 2.4, facingY: Math.PI / 2, pose: 'walk' },
+      deploy_release: { x: -2.7, z: 1.62, facingY: 0, pose: 'celebrate' },
     },
   },
   'temp-ops-engineer': {
@@ -491,7 +492,7 @@ export const COLLABORATOR_STATIONS_3D: Record<
     entrance: { x: 8.1, z: 2.4, facingY: -Math.PI / 2, pose: 'walk' },
     stages: {
       dev_dispatch: { x: 9.0, z: -3.55, facingY: Math.PI, pose: 'present_discuss' },
-      deploy_release: { x: 9.0, z: -3.55, facingY: Math.PI, pose: 'present_discuss' },
+      deploy_release: { x: 9.0, z: -3.55, facingY: Math.PI, pose: 'celebrate' },
     },
   },
 };
