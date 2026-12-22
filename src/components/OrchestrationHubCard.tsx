@@ -218,21 +218,19 @@ export function OrchestrationHubCard({
       highlighted={highlighted}
       ariaLabelledBy="hub-card-heading"
     >
-      <div className="bento-header">
-        <div>
-          <div className="bento-eyebrow">
+      <div className="bento-header office-hub-header">
+        <div className="office-title-cluster">
+          <div className="bento-eyebrow office-eyebrow-inline">
             <span className="eyebrow-dot cyan" aria-hidden="true" />
-            <span>LIVE WORKFLOW · UNIFIED 2.5D VIRTUAL OFFICE</span>
+            <span>LIVE 2.5D OFFICE</span>
           </div>
-          <div className="office-title-cluster">
-            <h2 id="hub-card-heading" className="bento-title">
-              实时 2.5D 虚拟办公室
-            </h2>
-            <span className="office-member-pill mono-value">
-              一体式黑曜石空间 · {activeCount} 位常驻成员
-              {activeTempCount > 0 ? ` (+${activeTempCount} 临时支援)` : ''}
-            </span>
-          </div>
+          <h2 id="hub-card-heading" className="bento-title">
+            实时 2.5D 虚拟办公室
+          </h2>
+          <span className="office-member-pill mono-value">
+            一体式黑曜石空间 · {activeCount} 位常驻成员
+            {activeTempCount > 0 ? ` (+${activeTempCount} 临时支援)` : ''}
+          </span>
         </div>
 
         <div className="bento-header-actions">
