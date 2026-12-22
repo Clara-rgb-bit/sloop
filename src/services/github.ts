@@ -82,7 +82,7 @@ export const DEMO_GITHUB_SNAPSHOT: GitHubLiveSnapshot = {
     },
     {
       id: 9002,
-      name: 'Deploy to GitHub Pages',
+      name: 'Auto Merge',
       status: 'completed',
       conclusion: 'success',
       branch: 'main',
@@ -416,9 +416,6 @@ export function shouldUseGitHubProxy(hostname?: string): boolean {
 
   const normalized = resolvedHost.trim().toLowerCase();
   if (!normalized) return false;
-  if (normalized === 'github.io' || normalized.endsWith('.github.io')) {
-    return false;
-  }
   if (LOCAL_HOSTNAMES.has(normalized)) {
     return false;
   }
@@ -599,7 +596,7 @@ export function selectFeaturedWorkflowRuns(
   runs: GitHubWorkflowRun[],
 ): GitHubWorkflowRun[] {
   const seen = new Set<string>();
-  const preferredOrder = ['CI', 'Deploy to GitHub Pages'];
+  const preferredOrder = ['CI', 'Auto Merge'];
   const picked: GitHubWorkflowRun[] = [];
 
   for (const preferredName of preferredOrder) {

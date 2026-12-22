@@ -8,7 +8,6 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  actions: write
 
 concurrency:
   group: auto-merge-${{ github.event.workflow_run.head_sha }}
@@ -23,7 +22,7 @@ jobs:
       github.event.workflow_run.event == 'pull_request'
 
     steps:
-      - name: Validate PR safety rules, squash-merge, and trigger Pages deploy
+      - name: Validate PR safety rules and squash-merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -54,8 +53,6 @@ jobs:
             echo "No pull requests found for head SHA ${HEAD_SHA} — nothing to auto-merge."
             exit 0
           fi
-
-          MERGED_ANY=false
 
           while IFS= read -r PR_NUMBER; do
             echo "Checking PR #${PR_NUMBER}..."
@@ -128,7 +125,6 @@ jobs:
 
             if [[ "${MERGE_STATUS}" -eq 0 ]]; then
               echo "Successfully squash-merged PR #${PR_NUMBER}."
-              MERGED_ANY=true
               continue
             fi
 
@@ -145,7 +141,6 @@ jobs:
               if [[ "${AFTER_MERGED_BY}" == "github-actions[bot]" ]] \
                 && ! grep -qiE "already merged|is not open" <<< "${MERGE_OUTPUT}"; then
                 echo "::notice::PR #${PR_NUMBER} was merged by github-actions[bot] (branch cleanup reported a non-fatal notice)."
-                MERGED_ANY=true
               else
                 echo "::notice::PR #${PR_NUMBER} was already merged (merged_by=${AFTER_MERGED_BY}) — skipping."
               fi
@@ -171,13 +166,3 @@ jobs:
             echo "::error::Unexpected failure merging PR #${PR_NUMBER} (exit code ${MERGE_STATUS})."
             exit "${MERGE_STATUS}"
           done <<< "${PR_NUMBERS}"
-
-          # Merges performed with GITHUB_TOKEN do not trigger downstream on:push workflows.
-          # Explicitly dispatch GitHub Pages deployment only when this workflow merged a PR.
-          if [[ "${MERGED_ANY}" == "true" ]]; then
-            echo "Triggering Deploy to GitHub Pages workflow on main..."
-            gh workflow run deploy-pages.yml --repo "${REPO}" --ref main
-            echo "Successfully dispatched deploy-pages.yml for main."
-          else
-            echo "No PRs were merged by this run — skipping Pages deployment dispatch."
-          fi

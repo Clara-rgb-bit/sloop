@@ -37,7 +37,7 @@ function createLiveFetchMock() {
           },
           {
             number: 87,
-            title: 'fix(ci): harden GitHub Pages deploy workflow',
+            title: 'fix(ci): harden Cloudflare Pages build workflow',
             state: 'closed',
             merged_at: new Date().toISOString(),
             draft: false,
@@ -66,7 +66,7 @@ function createLiveFetchMock() {
             },
             {
               id: 5002,
-              name: 'Deploy to GitHub Pages',
+              name: 'Auto Merge',
               status: 'completed',
               conclusion: 'success',
               head_branch: 'main',
@@ -165,7 +165,7 @@ describe('GitHub Live Data & Quick Links UI Integration', () => {
     // GitHub Actions CI telemetry inside SecurityGatewayCard
     const ciTelemetry = screen.getByTestId('github-ci-telemetry');
     expect(ciTelemetry).toHaveTextContent('CI');
-    expect(ciTelemetry).toHaveTextContent('Deploy to GitHub Pages');
+    expect(ciTelemetry).toHaveTextContent('Auto Merge');
     expect(ciTelemetry).toHaveTextContent('LIVE');
   });
 
