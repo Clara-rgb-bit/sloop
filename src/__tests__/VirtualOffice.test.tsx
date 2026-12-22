@@ -619,36 +619,71 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     ).toBeInTheDocument();
   });
 
-  it('supports one-click 办公模式 / 摸鱼休息 toggle, auto-enters break mode on deploy_release, and seamlessly returns to work on stage change', async () => {
-    const user = userEvent.setup();
-    render(<App />);
+  it('supports one-click 办公模式 / 摸鱼休息 toggle, plays Release wrap-up beat before auto-entering Idle/Break mode, and walks smoothly across all 5 lifecycle phases', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({
+        advanceTimers: (ms) => vi.advanceTimersByTime(ms),
+      });
+      render(<App />);
 
-    const stage = screen.getByTestId('virtual-office-stage');
-    const workBtn = screen.getByTestId('office-mode-toggle-work');
-    const breakBtn = screen.getByTestId('office-mode-toggle-break');
+      const stage = screen.getByTestId('virtual-office-stage');
+      const workBtn = screen.getByTestId('office-mode-toggle-work');
+      const breakBtn = screen.getByTestId('office-mode-toggle-break');
 
-    // Default stage (pr_review) starts in work mode
-    expect(stage).toHaveAttribute('data-office-mode', 'work');
-    expect(workBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(breakBtn).toHaveAttribute('aria-pressed', 'false');
+      // Default stage (pr_review) starts in working lifecycle phase & work mode
+      expect(stage).toHaveAttribute('data-office-mode', 'work');
+      expect(stage).toHaveAttribute('data-lifecycle-phase', 'working');
+      expect(workBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(breakBtn).toHaveAttribute('aria-pressed', 'false');
 
-    // One-click switch to 摸鱼休息 (Break/Social Mode)
-    await user.click(breakBtn);
-    expect(stage).toHaveAttribute('data-office-mode', 'break');
-    expect(breakBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(workBtn).toHaveAttribute('aria-pressed', 'false');
+      // 1. 派活 (Intake)
+      await user.click(screen.getByTestId('lifecycle-phase-intake'));
+      expect(stage).toHaveAttribute('data-stage', 'intake_translate');
+      expect(stage).toHaveAttribute('data-lifecycle-phase', 'intake');
+      expect(stage).toHaveAttribute('data-office-mode', 'work');
 
-    // Selecting an active workflow stage seamlessly returns to work mode
-    await user.click(screen.getByTestId('workflow-stage-dev_dispatch'));
-    expect(stage).toHaveAttribute('data-office-mode', 'work');
-    expect(workBtn).toHaveAttribute('aria-pressed', 'true');
+      // 2. 分发 (Dispatch)
+      await user.click(screen.getByTestId('lifecycle-phase-dispatch'));
+      expect(stage).toHaveAttribute('data-stage', 'dev_dispatch');
+      expect(stage).toHaveAttribute('data-lifecycle-phase', 'dispatch');
 
-    // Reaching completed deploy_release stage automatically enters break mode
-    await user.click(screen.getByTestId('workflow-stage-deploy_release'));
-    expect(stage).toHaveAttribute('data-office-mode', 'break');
+      // 3. 工作 (Working)
+      await user.click(screen.getByTestId('lifecycle-phase-working'));
+      expect(stage).toHaveAttribute('data-stage', 'pr_review');
+      expect(stage).toHaveAttribute('data-lifecycle-phase', 'working');
 
-    // Manual override back to 办公模式 works even in deploy_release
-    await user.click(workBtn);
-    expect(stage).toHaveAttribute('data-office-mode', 'work');
+      // 4. 上线 (Release) — plays Release wrap-up celebration beat first before transitioning to Idle
+      await user.click(screen.getByTestId('lifecycle-phase-release'));
+      expect(stage).toHaveAttribute('data-stage', 'deploy_release');
+      expect(stage).toHaveAttribute('data-lifecycle-phase', 'release');
+      expect(stage).toHaveAttribute('data-office-mode', 'work');
+      expect(screen.getByTestId('workflow-handoff-direction')).toHaveTextContent(
+        '上线收尾',
+      );
+
+      // 5. After Release wrap-up beat (4.2s), smoothly transitions to 待机 (Idle / Break Mode)
+      act(() => {
+        vi.advanceTimersByTime(4400);
+      });
+      expect(stage).toHaveAttribute('data-lifecycle-phase', 'idle');
+      expect(stage).toHaveAttribute('data-office-mode', 'break');
+      expect(breakBtn).toHaveAttribute('aria-pressed', 'true');
+
+      // 6. Returning to a new 派活 (Intake) round smoothly exits Break Mode back to work
+      await user.click(screen.getByTestId('lifecycle-phase-intake'));
+      expect(stage).toHaveAttribute('data-lifecycle-phase', 'intake');
+      expect(stage).toHaveAttribute('data-office-mode', 'work');
+      expect(workBtn).toHaveAttribute('aria-pressed', 'true');
+
+      // One-click preview toggle to 摸鱼休息 and back to 办公模式
+      await user.click(breakBtn);
+      expect(stage).toHaveAttribute('data-office-mode', 'break');
+      expect(stage).toHaveAttribute('data-lifecycle-phase', 'idle');
+      await user.click(workBtn);
+      expect(stage).toHaveAttribute('data-office-mode', 'work');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -31,6 +31,12 @@ import {
   resolveOfficeBreakMode,
   SOCIAL_BREAK_CLUSTERS,
 } from '../three/socialBreakMode';
+import {
+  classifyLifecycleTransition,
+  computeTransitionStaggerSec,
+  LIFECYCLE_PHASES,
+  resolveLifecyclePhase,
+} from '../three/lifecycleChoreography';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { createOfficeScreenTextures } from '../three/screenTextures';
 import { isWebGLAvailable } from '../three/webglSupport';
@@ -440,7 +446,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       }),
     ).toBe('break');
 
-    // Stays in work mode during active stages, replay, alerts, or task_driven runs
+    // Stays in work mode during active stages, replay, alerts, or during deploy_release wrap-up beat
     expect(
       resolveOfficeBreakMode({
         override: 'auto',
@@ -457,8 +463,20 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
         workflowMode: 'task_driven',
         isReplaying: false,
         isIssueAlert: false,
+        releaseWrapupComplete: false,
       }),
     ).toBe('work');
+    // Transitions cleanly to break mode once task-driven deploy_release wrap-up beat completes
+    expect(
+      resolveOfficeBreakMode({
+        override: 'auto',
+        stage: 'deploy_release',
+        workflowMode: 'task_driven',
+        isReplaying: false,
+        isIssueAlert: false,
+        releaseWrapupComplete: true,
+      }),
+    ).toBe('break');
     expect(
       resolveOfficeBreakMode({
         override: 'auto',
@@ -488,5 +506,94 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
         isIssueAlert: false,
       }),
     ).toBe('work');
+  });
+
+  it('verifies 5-Stage Lifecycle Choreography (派活 → 分发 → 工作 → 上线 → 待机): staggered timing, face-to-face intake, and celebrate pose limits', () => {
+    // 1. All 5 lifecycle phases map cleanly from workflow stages & activity mode
+    expect(LIFECYCLE_PHASES.map((p) => p.label)).toEqual([
+      '派活',
+      '分发',
+      '工作',
+      '上线',
+      '待机',
+    ]);
+    expect(resolveLifecyclePhase('intake_translate', 'work')).toBe('intake');
+    expect(resolveLifecyclePhase('pm_analysis', 'work')).toBe('intake');
+    expect(resolveLifecyclePhase('dev_dispatch', 'work')).toBe('dispatch');
+    expect(resolveLifecyclePhase('pr_review', 'work')).toBe('working');
+    expect(resolveLifecyclePhase('qa_ci', 'work')).toBe('working');
+    expect(resolveLifecyclePhase('gate_audit', 'work')).toBe('working');
+    expect(resolveLifecyclePhase('deploy_release', 'work')).toBe('release');
+    expect(resolveLifecyclePhase('deploy_release', 'break')).toBe('idle');
+
+    // 2. Staggered reaction delays (错峰接力) — initiator at 0ms, subsequent responders staggered by 180–260ms
+    expect(classifyLifecycleTransition('intake', 'dispatch')).toBe('dispatch');
+    expect(classifyLifecycleTransition('release', 'idle')).toBe('release_to_idle');
+    expect(classifyLifecycleTransition('idle', 'intake')).toBe('idle_to_intake');
+
+    const dispatchDelays = [
+      'bJ12_be9kYk',
+      'nOMWV1Hacco',
+      'temp-dev-engineer',
+      'KLtMgzvhtP8',
+      'temp-test-engineer',
+    ].map((id) => computeTransitionStaggerSec(id, 'dispatch'));
+    expect(dispatchDelays[0]).toBe(0);
+    for (let i = 1; i < dispatchDelays.length; i++) {
+      const gapMs = Math.round((dispatchDelays[i] - dispatchDelays[i - 1]) * 1000);
+      expect(gapMs).toBeGreaterThanOrEqual(180);
+      expect(gapMs).toBeLessThanOrEqual(450);
+    }
+
+    const idleDelays = [
+      'nOMWV1Hacco',
+      'bJ12_be9kYk',
+      'yEfP99g5IZw',
+      'KLtMgzvhtP8',
+    ].map((id) => computeTransitionStaggerSec(id, 'release_to_idle'));
+    expect(idleDelays[0]).toBe(0);
+    expect(new Set(idleDelays).size).toBe(idleDelays.length);
+
+    // 3. Clara & PM face each other cleanly at the whiteboard during Intake (派活) with >= 1.5m clearance
+    const claraIntake = PERMANENT_STATIONS_3D.nOMWV1Hacco.intake_translate;
+    const pmIntake = PERMANENT_STATIONS_3D.yEfP99g5IZw.intake_translate;
+    const intakeDist = Math.hypot(
+      claraIntake.x - pmIntake.x,
+      claraIntake.z - pmIntake.z,
+    );
+    expect(intakeDist).toBeGreaterThanOrEqual(1.5);
+    expect(intakeDist).toBeLessThanOrEqual(2.2);
+    const claraDir = { x: Math.sin(claraIntake.facingY), z: Math.cos(claraIntake.facingY) };
+    const pmDir = { x: Math.sin(pmIntake.facingY), z: Math.cos(pmIntake.facingY) };
+    const facingDot = claraDir.x * pmDir.x + claraDir.z * pmDir.z;
+    expect(facingDot).toBeLessThan(-0.95); // Strictly facing each other
+
+    // 4. Celebrate pose obeys strict physiological joint limits for both standing and seated characters
+    for (const [role, isSeated] of [
+      ['clara', false],
+      ['dev-lead', false],
+      ['dev-eng', true],
+      ['a11y', true],
+      ['ops', false],
+    ] as const) {
+      const rig = buildArticulatedHuman(`celebrate-${role}`, 'permanent', role);
+      for (let step = 0; step < 24; step++) {
+        updateArticulatedHumanPose(rig, 'celebrate', 0, step * 0.2, 0.033, false, false, {
+          isSeated,
+        });
+        expect(rig.leftKnee.rotation.x).toBeGreaterThanOrEqual(JOINT_LIMITS.kneePitchMin - 1e-6);
+        expect(rig.leftKnee.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.kneePitchMax + 1e-6);
+        expect(rig.rightElbow.rotation.x).toBeGreaterThanOrEqual(JOINT_LIMITS.elbowPitchMin - 1e-6);
+        expect(rig.rightElbow.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.elbowPitchMax + 1e-6);
+        expect(rig.rightShoulder.rotation.x).toBeGreaterThanOrEqual(JOINT_LIMITS.shoulderPitchMin - 1e-6);
+        expect(rig.rightShoulder.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.shoulderPitchMax + 1e-6);
+      }
+      if (isSeated) {
+        expect(rig.sitWeight).toBeGreaterThan(0.8);
+      } else {
+        expect(rig.sitWeight).toBeLessThan(0.1);
+      }
+      rig.dispose();
+    }
   });
 });
