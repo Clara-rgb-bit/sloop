@@ -22,14 +22,14 @@ function createWoodPlankFloorTexture(): THREE.CanvasTexture {
   canvas.height = 512;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#1d222c';
+    ctx.fillStyle = '#11161f';
     ctx.fillRect(0, 0, 512, 512);
     const plankH = 32;
     for (let y = 0; y < 512; y += plankH) {
-      const shade = 25 + ((y / plankH) % 3) * 4;
-      ctx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 11})`;
+      const shade = 16 + ((y / plankH) % 3) * 3;
+      ctx.fillStyle = `rgb(${shade}, ${shade + 4}, ${shade + 10})`;
       ctx.fillRect(0, y, 512, plankH - 1);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
       ctx.fillRect(0, y + plankH - 1, 512, 1);
       // Subtle vertical plank seam
       const seamX = ((y * 7) % 380) + 64;
@@ -68,98 +68,98 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const floorMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: floorTex,
-      roughness: 0.72,
-      metalness: 0.08,
+      roughness: 0.46,
+      metalness: 0.16,
     }),
   );
   const plinthMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x0d1118,
-      roughness: 0.85,
-      metalness: 0.2,
+      color: 0x070a10,
+      roughness: 0.8,
+      metalness: 0.25,
     }),
   );
   const wallDarkMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1a202c,
-      roughness: 0.82,
-      metalness: 0.1,
+      color: 0x10151f,
+      roughness: 0.72,
+      metalness: 0.16,
     }),
   );
   const woodWarmMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x8b5e3c,
-      roughness: 0.62,
+      color: 0x9c663a,
+      roughness: 0.54,
       metalness: 0.05,
     }),
   );
   const woodLightMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xb08056,
-      roughness: 0.56,
+      color: 0xc28f5e,
+      roughness: 0.5,
       metalness: 0.04,
     }),
   );
   const brushedMetalMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2a3240,
-      roughness: 0.34,
-      metalness: 0.78,
+      color: 0x1e2633,
+      roughness: 0.3,
+      metalness: 0.82,
     }),
   );
   const darkDeskMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x222936,
-      roughness: 0.48,
-      metalness: 0.22,
+      color: 0x171d28,
+      roughness: 0.42,
+      metalness: 0.26,
     }),
   );
   const chairFabricMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2b3342,
+      color: 0x202736,
       roughness: 0.84,
       metalness: 0.04,
     }),
   );
   const sofaTealMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x2c566b,
-      roughness: 0.86,
+      color: 0x255268,
+      roughness: 0.84,
       metalness: 0.04,
     }),
   );
   const rugMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x273242,
+      color: 0x1b2433,
       roughness: 0.94,
       metalness: 0.02,
     }),
   );
   const glassMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x99d9ea,
+      color: 0x8ad8f0,
       transparent: true,
-      opacity: 0.19,
-      roughness: 0.08,
-      metalness: 0.1,
+      opacity: 0.22,
+      roughness: 0.06,
+      metalness: 0.12,
       transmission: 0.35,
       depthWrite: false,
     }),
   );
   const amberLedMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffd28a,
+      color: 0xffe0a3,
       emissive: 0xf59e0b,
-      emissiveIntensity: 1.6,
-      roughness: 0.2,
+      emissiveIntensity: 2.4,
+      roughness: 0.18,
     }),
   );
   const cyanLedMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x67e8f9,
+      color: 0x80f0ff,
       emissive: 0x06b6d4,
-      emissiveIntensity: 1.8,
-      roughness: 0.2,
+      emissiveIntensity: 2.5,
+      roughness: 0.18,
     }),
   );
   const entranceGlowMat = trackMat(
@@ -468,9 +468,17 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   pwScreen.position.set(-6.6, 2.1, -6.28);
   root.add(pwScreen);
 
-  // Warm amber top LED bar & cool cyan lower LED bar
-  const pwTopLed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.2, 0.06, 0.08)), amberLedMat);
-  pwTopLed.position.set(-6.6, 3.45, -6.34);
+  // Warm amber cove LED along top of left wood-slat wall
+  const leftWallCoveLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.06, 0.055, 5.2)),
+    amberLedMat,
+  );
+  leftWallCoveLed.position.set(-10.92, 3.55, 0.6);
+  root.add(leftWallCoveLed);
+
+  // Warm amber top cove LED bar along entire back wood-slat wall + dais amber ledge + cyan base LED
+  const pwTopLed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(8.8, 0.06, 0.08)), amberLedMat);
+  pwTopLed.position.set(-6.4, 3.55, -6.34);
   root.add(pwTopLed);
 
   const pwCredenza = new THREE.Mesh(
@@ -482,7 +490,11 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   pwCredenza.receiveShadow = true;
   root.add(pwCredenza);
 
-  const pwBottomLed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.1, 0.04, 0.05)), cyanLedMat);
+  const pwDaisAmberLed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.15, 0.04, 0.05)), amberLedMat);
+  pwDaisAmberLed.position.set(-6.6, 0.53, -5.4);
+  root.add(pwDaisAmberLed);
+
+  const pwBottomLed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(6.15, 0.045, 0.05)), cyanLedMat);
   pwBottomLed.position.set(-6.6, 0.04, -5.39);
   root.add(pwBottomLed);
 
@@ -643,13 +655,34 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   glassFrontRight.position.set((0.2 + mrMaxX) / 2, mrH / 2, mrMaxZ);
   root.add(glassFrontRight);
 
-  // Cyan floor-edge LED strip along glass meeting room base
+  // Cyan floor-edge & vertical corner LED strips along glass meeting room frame
   const mrFloorLed = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(mrMaxX - 0.2, 0.035, 0.04)),
+    trackGeo(new THREE.BoxGeometry(mrMaxX - 0.2, 0.045, 0.05)),
     cyanLedMat,
   );
-  mrFloorLed.position.set((0.2 + mrMaxX) / 2, 0.02, mrMaxZ + 0.05);
+  mrFloorLed.position.set((0.2 + mrMaxX) / 2, 0.025, mrMaxZ + 0.06);
   root.add(mrFloorLed);
+
+  const mrLeftFloorLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.05, 0.045, mrD)),
+    cyanLedMat,
+  );
+  mrLeftFloorLed.position.set(mrMinX - 0.06, 0.025, mrCZ);
+  root.add(mrLeftFloorLed);
+
+  const mrCornerVertLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.045, mrH - 0.14, 0.045)),
+    cyanLedMat,
+  );
+  mrCornerVertLed.position.set(mrMinX - 0.05, mrH / 2, mrMaxZ + 0.05);
+  root.add(mrCornerVertLed);
+
+  const mrTopFrontLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(mrW, 0.04, 0.045)),
+    cyanLedMat,
+  );
+  mrTopFrontLed.position.set(mrCX, mrH + 0.08, mrMaxZ + 0.06);
+  root.add(mrTopFrontLed);
 
   // Warm wood-slat roof canopy overhead (InstancedMesh)
   const canopySlatGeo = trackGeo(new THREE.BoxGeometry(4.4, 0.07, 0.18));
