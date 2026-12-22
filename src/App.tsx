@@ -287,9 +287,11 @@ export function App() {
       />
 
       <main id="main-content" className="showcase-main">
-        {/* Repo Context Hero Bar */}
+        {/* Compact Repo Context Hero Bar */}
         <section id="showcase-top" className="showcase-hero-bar">
-          <div>
+          <div className="hero-primary-cluster">
+            <h1 className="showcase-headline">多智能体研发编排矩阵</h1>
+
             <div className="hero-meta-row">
               <div className="repo-context-pill">
                 <span className="mono-value text-cyan">
@@ -361,8 +363,6 @@ export function App() {
               </div>
             </div>
 
-            <h1 className="showcase-headline">多智能体研发编排矩阵</h1>
-
             {githubSnapshot.latestCommit && (
               <div
                 className="latest-commit-strip"
@@ -402,8 +402,8 @@ export function App() {
           </div>
 
           <p className="showcase-subtitle">
-            7 个自治 Stitch Loop 协同驱动需求拆解、代码生成、自动化测试与安全门禁闭环，按{' '}
-            <kbd className="inline-kbd">⌘K</kbd> 随时唤起全局命令面板。
+            7 个自治 Stitch Loop 协同驱动，按{' '}
+            <kbd className="inline-kbd">⌘K</kbd> 唤起命令面板
           </p>
         </section>
 
