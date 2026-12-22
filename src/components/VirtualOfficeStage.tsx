@@ -3,7 +3,9 @@ import {
   Activity,
   ArrowUpRight,
   Box,
+  Briefcase,
   Check,
+  Coffee,
   Diamond,
   FileCode2,
   GitPullRequest,
@@ -39,6 +41,11 @@ import {
   COLLABORATOR_STATIONS_3D,
   PERMANENT_STATIONS_3D,
 } from '../three/officeLayout';
+import {
+  computeBreakCharacterState,
+  resolveOfficeBreakMode,
+  type OfficeModeOverride,
+} from '../three/socialBreakMode';
 import { isWebGLAvailable } from '../three/webglSupport';
 import { HumanCharacter3D, type HumanPosture } from './HumanCharacter3D';
 import {
@@ -125,6 +132,7 @@ const CLARA_PATROL_INTERVAL_MS = 3200;
 const CLARA_WALK_STEP_MS = 1350;
 const CHARACTER_WALK_STEP_MS = 1050;
 const AMBIENT_STROLL_INTERVAL_MS = 5400;
+const BREAK_CHAT_INTERVAL_MS = 4600;
 
 interface CharacterMotionState {
   isWalking: boolean;
@@ -478,9 +486,12 @@ export function VirtualOfficeStage({
   const isPrArcStage =
     workflow.stage === 'pr_review' || workflow.stage === 'qa_ci';
 
-  // Clara animation state machine + ambient strolling tick for Dev Lead & QA Lead
+  // Clara animation state machine + ambient strolling tick + autonomous Social/Break Mode
   const [patrolIndex, setPatrolIndex] = useState(0);
   const [strollTick, setStrollTick] = useState(0);
+  const [breakTick, setBreakTick] = useState(0);
+  const [officeModeOverride, setOfficeModeOverride] =
+    useState<OfficeModeOverride>('auto');
   const [isClaraWalking, setIsClaraWalking] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -524,8 +535,34 @@ export function VirtualOfficeStage({
   const isIssueAlert = activePrCiTone === 'red';
   const isActiveHandoff =
     hasManualOverride || isReplaying || workflow.mode === 'task_driven';
+
+  // Seamlessly return to work when a new task triggers or replay starts
+  useEffect(() => {
+    if (workflow.mode === 'task_driven' || isReplaying) {
+      setOfficeModeOverride('auto');
+    }
+  }, [workflow.mode, isReplaying]);
+
+  const officeActivityMode = resolveOfficeBreakMode({
+    override: officeModeOverride,
+    stage: workflow.stage,
+    workflowMode: workflow.mode,
+    isReplaying,
+    isIssueAlert,
+  });
+  const isBreakMode = officeActivityMode === 'break';
+
   const isAmbientIdlePatrol =
-    !summonedDepartmentId && !isIssueAlert && !isActiveHandoff;
+    !isBreakMode && !summonedDepartmentId && !isIssueAlert && !isActiveHandoff;
+
+  // Rotate casual break-mode conversations & leisurely corridor strolling
+  useEffect(() => {
+    if (!isBreakMode || prefersReducedMotion) return;
+    const timer = window.setInterval(() => {
+      setBreakTick((prev) => prev + 1);
+    }, BREAK_CHAT_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [isBreakMode, prefersReducedMotion]);
 
   useEffect(() => {
     if (!isAmbientIdlePatrol || prefersReducedMotion) return;
@@ -664,8 +701,21 @@ export function VirtualOfficeStage({
       let station =
         PERMANENT_STATIONS_3D[loopId]?.[workflow.stage] ??
         PERMANENT_STATIONS_3D[CLARA_LOOP_ID].intake_translate;
+      let bubble = isClara ? claraMotion.bubble : character.stageBubbles[workflow.stage];
+      let isSpeaking =
+        (isClara && claraMotion.mode === 'responding') ||
+        (isActiveHandoff && handoff3D.from === loop.id);
+      let hasCoffeeCup = false;
 
-      if (isClara) {
+      if (isBreakMode) {
+        const breakState = computeBreakCharacterState(loop.id, breakTick);
+        if (breakState) {
+          station = breakState.station;
+          bubble = breakState.bubble ?? bubble;
+          isSpeaking = breakState.isSpeaking;
+          hasCoffeeCup = breakState.hasCoffeeCup;
+        }
+      } else if (isClara) {
         if (claraMotion.targetLoopId && CLARA_PATROL_3D[claraMotion.targetLoopId]) {
           station = CLARA_PATROL_3D[claraMotion.targetLoopId];
         }
@@ -675,11 +725,6 @@ export function VirtualOfficeStage({
         station = strolls[(strollTick + offset) % strolls.length];
       }
 
-      // 1A: Only mark as actively speaking during live collaboration/handoff/on-call response (never clutter calm overview)
-      const isSpeaking =
-        (isClara && claraMotion.mode === 'responding') ||
-        (isActiveHandoff && handoff3D.from === loop.id);
-
       list.push({
         id: loop.id,
         kind: 'permanent',
@@ -687,11 +732,12 @@ export function VirtualOfficeStage({
         displayName: character.displayName,
         accent: character.accent,
         station,
-        bubble: isClara ? claraMotion.bubble : character.stageBubbles[workflow.stage],
+        bubble,
         isSelected: selectedLoopId === loop.id,
         isSpeaking,
+        hasCoffeeCup,
         isClara,
-        isSyncPulsing: isClara && claraSyncPulse,
+        isSyncPulsing: !isBreakMode && isClara && claraSyncPulse,
         taskCount: taskCountByLoop.get(loop.id) ?? 0,
       });
     }
@@ -699,8 +745,21 @@ export function VirtualOfficeStage({
     for (const collab of activeTempCollaborators) {
       const cfg = COLLABORATOR_STATIONS_3D[collab.id];
       if (!cfg) continue;
-      const station = cfg.stages[workflow.stage] ?? cfg.entrance;
-      const isSpeaking = isActiveHandoff && handoff3D.from === collab.id;
+      let station = cfg.stages[workflow.stage] ?? cfg.entrance;
+      let bubble = collab.stageBubbles[workflow.stage] ?? collab.statusBubble;
+      let isSpeaking = isActiveHandoff && handoff3D.from === collab.id;
+      let hasCoffeeCup = false;
+
+      if (isBreakMode) {
+        const breakState = computeBreakCharacterState(collab.id, breakTick);
+        if (breakState) {
+          station = breakState.station;
+          bubble = breakState.bubble ?? bubble;
+          isSpeaking = breakState.isSpeaking;
+          hasCoffeeCup = breakState.hasCoffeeCup;
+        }
+      }
+
       list.push({
         id: collab.id,
         kind: 'temp',
@@ -708,9 +767,10 @@ export function VirtualOfficeStage({
         displayName: collab.name,
         accent: collab.accent,
         station,
-        bubble: collab.stageBubbles[workflow.stage] ?? collab.statusBubble,
+        bubble,
         isSelected: selectedCollaboratorId === collab.id,
         isSpeaking,
+        hasCoffeeCup,
         dispatchedByLoopId: collab.dispatchedByLoopId,
       });
     }
@@ -718,15 +778,32 @@ export function VirtualOfficeStage({
     for (const resident of ambientResidents) {
       const cfg = COLLABORATOR_STATIONS_3D[resident.id];
       if (!cfg) continue;
+      let station = cfg.ambient;
+      let bubble: string | undefined;
+      let isSpeaking = false;
+      let hasCoffeeCup = false;
+
+      if (isBreakMode) {
+        const breakState = computeBreakCharacterState(resident.id, breakTick);
+        if (breakState) {
+          station = breakState.station;
+          bubble = breakState.bubble;
+          isSpeaking = breakState.isSpeaking;
+          hasCoffeeCup = breakState.hasCoffeeCup;
+        }
+      }
+
       list.push({
         id: `ambient-${resident.id}`,
         kind: 'ambient',
         roleKey: resident.roleKey,
         displayName: resident.name,
         accent: resident.accent,
-        station: cfg.ambient,
+        station,
+        bubble,
         isSelected: false,
-        isSpeaking: false,
+        isSpeaking,
+        hasCoffeeCup,
         dispatchedByLoopId: resident.dispatchedByLoopId,
       });
     }
@@ -740,6 +817,8 @@ export function VirtualOfficeStage({
     claraMotion.mode,
     isAmbientIdlePatrol,
     isActiveHandoff,
+    isBreakMode,
+    breakTick,
     handoff3D.from,
     strollTick,
     selectedLoopId,
@@ -828,6 +907,36 @@ export function VirtualOfficeStage({
         </div>
 
         <div className="office-live-controls">
+          <div
+            className="office-mode-toggle"
+            role="group"
+            aria-label="办公室状态切换：办公模式或摸鱼休息"
+            data-testid="office-mode-toggle"
+          >
+            <button
+              type="button"
+              data-testid="office-mode-toggle-work"
+              className={`office-mode-btn${!isBreakMode ? ' is-active' : ''}`}
+              aria-pressed={!isBreakMode}
+              onClick={() => setOfficeModeOverride('work')}
+              title="切换至高效办公模式，成员自动回到工位"
+            >
+              <Briefcase size={10} aria-hidden="true" />
+              <span>办公模式</span>
+            </button>
+            <button
+              type="button"
+              data-testid="office-mode-toggle-break"
+              className={`office-mode-btn is-break${isBreakMode ? ' is-active' : ''}`}
+              aria-pressed={isBreakMode}
+              onClick={() => setOfficeModeOverride('break')}
+              title="切换至下班/休整摸鱼聊天模式，成员三三两两在沙发与茶水间闲聊"
+            >
+              <Coffee size={10} aria-hidden="true" />
+              <span>摸鱼休息</span>
+            </button>
+          </div>
+
           {hasManualOverride && (
             <button
               type="button"
@@ -874,9 +983,10 @@ export function VirtualOfficeStage({
       <div
         className={`virtual-office-stage stage-${workflow.stage}${
           webglReady ? ' is-webgl-3d' : ''
-        }`}
+        }${isBreakMode ? ' is-break-mode' : ''}`}
         data-testid="virtual-office-stage"
         data-stage={workflow.stage}
+        data-office-mode={officeActivityMode}
         data-renderer={webglReady ? 'threejs-webgl' : 'svg-fallback'}
         data-render-mode={webglReady ? 'webgl3d' : 'fallback2d'}
         role="region"
@@ -892,13 +1002,16 @@ export function VirtualOfficeStage({
               prNumber={activePrNumber}
               ciLabel={activePrCiLabel}
               ciTone={activePrCiTone}
-              isEntranceActive={showEntranceGlow}
-              isHoloActive={isHoloActive}
-              handoffFromId={handoff3D.from}
-              handoffToId={handoff3D.to}
+              isEntranceActive={showEntranceGlow && !isBreakMode}
+              isHoloActive={isHoloActive && !isBreakMode}
+              isBreakMode={isBreakMode}
+              handoffFromId={isBreakMode ? null : handoff3D.from}
+              handoffToId={isBreakMode ? null : handoff3D.to}
               handoffColorHex={handoff3D.color}
               claraTetherTargetId={
-                claraMotion.showTether ? claraMotion.targetLoopId : null
+                !isBreakMode && claraMotion.showTether
+                  ? claraMotion.targetLoopId
+                  : null
               }
               focusedCharacterId={focusedCharacterId}
               hasRightDrawerOpen={Boolean(focusedDetail)}
@@ -1321,7 +1434,12 @@ export function VirtualOfficeStage({
                   data-testid={`workflow-stage-${item.id}`}
                   className="workflow-step-btn"
                   aria-current={isCurrent ? 'step' : undefined}
-                  onClick={() => onSelectStage(item.id)}
+                  onClick={() => {
+                    if (item.id !== 'deploy_release') {
+                      setOfficeModeOverride('auto');
+                    }
+                    onSelectStage(item.id);
+                  }}
                   title={`${item.stepNumber}. ${item.label}（${item.handoffLabel}）`}
                 >
                   <span className="workflow-step-node mono-value">

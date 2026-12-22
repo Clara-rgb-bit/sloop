@@ -7,7 +7,9 @@ import {
 } from '../components/Office3DCanvas';
 import {
   buildArticulatedHuman,
+  expDamp,
   JOINT_LIMITS,
+  smoothstep,
   updateArticulatedHumanPose,
 } from '../three/humanCharacterBuilder';
 import {
@@ -21,6 +23,14 @@ import {
   PERMANENT_STATIONS_3D,
   pointIntersectsFurniture,
 } from '../three/officeLayout';
+import {
+  BREAK_STROLL_WAYPOINTS,
+  computeBreakCharacterState,
+  computeFacingAngle,
+  getAllBreakModeAnchors,
+  resolveOfficeBreakMode,
+  SOCIAL_BREAK_CLUSTERS,
+} from '../three/socialBreakMode';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { createOfficeScreenTextures } from '../three/screenTextures';
 import { isWebGLAvailable } from '../three/webglSupport';
@@ -295,5 +305,188 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
         expect(selected!.screenX).toBeLessThanOrEqual(w - 316);
       }
     }
+  });
+
+  it('guarantees frame-rate-independent exponential damping and smoothstep easing invariants', () => {
+    // 2 steps of 16ms should match 1 step of 32ms identically for expDamp
+    const oneStep = expDamp(0, 10, 8, 0.032);
+    const twoSteps = expDamp(expDamp(0, 10, 8, 0.016), 10, 8, 0.016);
+    expect(twoSteps).toBeCloseTo(oneStep, 6);
+    expect(expDamp(5, 10, 8, 0)).toBe(5);
+
+    // Smoothstep endpoints & symmetry
+    expect(smoothstep(-0.5)).toBe(0);
+    expect(smoothstep(0)).toBe(0);
+    expect(smoothstep(0.5)).toBeCloseTo(0.5, 6);
+    expect(smoothstep(1)).toBe(1);
+    expect(smoothstep(1.5)).toBe(1);
+  });
+
+  it('enforces strict physiological joint limits across all new lifelike micro-behavior & social poses', () => {
+    const poses = ['chat_talk', 'chat_listen', 'stretch', 'sip_coffee', 'sit_type', 'patrol'] as const;
+    const roles: HumanRoleKey[] = ['clara', 'pm', 'dev-lead', 'a11y', 'dev-eng'];
+
+    for (const role of roles) {
+      const rig = buildArticulatedHuman(`micro-${role}`, 'permanent', role);
+      for (const pose of poses) {
+        for (let step = 0; step < 30; step++) {
+          updateArticulatedHumanPose(rig, pose, 0, step * 0.75, 0.033, false, false, {
+            hasCoffeeCup: pose === 'chat_listen' || pose === 'sip_coffee',
+          });
+          expect(rig.leftKnee.rotation.x).toBeGreaterThanOrEqual(JOINT_LIMITS.kneePitchMin - 1e-6);
+          expect(rig.leftKnee.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.kneePitchMax + 1e-6);
+          expect(rig.rightKnee.rotation.x).toBeGreaterThanOrEqual(JOINT_LIMITS.kneePitchMin - 1e-6);
+          expect(rig.rightKnee.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.kneePitchMax + 1e-6);
+          expect(rig.leftElbow.rotation.x).toBeGreaterThanOrEqual(JOINT_LIMITS.elbowPitchMin - 1e-6);
+          expect(rig.leftElbow.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.elbowPitchMax + 1e-6);
+          expect(rig.rightElbow.rotation.x).toBeGreaterThanOrEqual(JOINT_LIMITS.elbowPitchMin - 1e-6);
+          expect(rig.rightElbow.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.elbowPitchMax + 1e-6);
+          expect(rig.leftShoulder.rotation.x).toBeGreaterThanOrEqual(JOINT_LIMITS.shoulderPitchMin - 1e-6);
+          expect(rig.leftShoulder.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.shoulderPitchMax + 1e-6);
+          expect(rig.rightShoulder.rotation.x).toBeGreaterThanOrEqual(JOINT_LIMITS.shoulderPitchMin - 1e-6);
+          expect(rig.rightShoulder.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.shoulderPitchMax + 1e-6);
+        }
+      }
+      // Verify coffee mug toggles cleanly when holding coffee in chat_listen
+      updateArticulatedHumanPose(rig, 'chat_listen', 0, 2.0, 0.033, false, false, {
+        hasCoffeeCup: true,
+      });
+      expect(rig.coffeeMug.visible).toBe(true);
+      rig.dispose();
+    }
+  });
+
+  it('enforces zero furniture clipping, >= 1.25m inter-character spacing, face-to-face angles, and valid corridor paths for Social/Break Mode', () => {
+    const chairIds = new Set(['a11y-chair']);
+    const anchors = getAllBreakModeAnchors();
+    expect(anchors.length).toBe(10);
+
+    // 1. All 10 break anchors & stroll waypoints strictly outside furniture AABBs
+    for (const anchor of anchors) {
+      const ignore = anchor.station.pose === 'sip_coffee' ? chairIds : undefined;
+      expect(
+        pointIntersectsFurniture(anchor.station, 0.12, ignore),
+        `Break anchor for "${anchor.id}" (${anchor.station.x}, ${anchor.station.z}) clips furniture`,
+      ).toBe(false);
+    }
+    for (const wp of BREAK_STROLL_WAYPOINTS) {
+      expect(
+        pointIntersectsFurniture(wp, 0.15),
+        `Break stroll waypoint (${wp.x}, ${wp.z}) clips furniture`,
+      ).toBe(false);
+    }
+
+    // 2. Pairwise inter-character spacing >= 1.25m (strictly exceeding >= 1.1m requirement) across multiple breakTicks
+    const allIds = anchors.map((a) => a.id);
+    for (let tick = 0; tick < 6; tick++) {
+      const states = allIds.map((id) => ({
+        id,
+        state: computeBreakCharacterState(id, tick)!,
+      }));
+      for (let i = 0; i < states.length; i++) {
+        expect(states[i].state).not.toBeNull();
+        for (let j = i + 1; j < states.length; j++) {
+          const a = states[i].state.station;
+          const b = states[j].state.station;
+          const dist = Math.hypot(a.x - b.x, a.z - b.z);
+          expect(
+            dist,
+            `Break tick ${tick}: "${states[i].id}" and "${states[j].id}" are only ${dist.toFixed(2)}m apart`,
+          ).toBeGreaterThanOrEqual(1.25);
+        }
+      }
+    }
+
+    // 3. Every cluster participant faces toward their group center
+    for (const cluster of SOCIAL_BREAK_CLUSTERS) {
+      expect(cluster.members.length).toBeGreaterThanOrEqual(2);
+      expect(cluster.members.length).toBeLessThanOrEqual(3);
+      for (const m of cluster.members) {
+        const st = computeBreakCharacterState(m.id, 0)!;
+        const expectedFacing = computeFacingAngle({ x: m.x, z: m.z }, cluster.center);
+        expect(st.station.facingY).toBeCloseTo(expectedFacing, 5);
+      }
+    }
+
+    // 4. Every corridor path from work station -> break station and back stays clear of furniture
+    for (const anchor of anchors) {
+      const workStation =
+        PERMANENT_STATIONS_3D[anchor.id]?.pr_review ??
+        COLLABORATOR_STATIONS_3D[anchor.id]?.ambient;
+      expect(workStation).toBeDefined();
+      const toBreak = computeCorridorPath(workStation!, anchor.station);
+      const backToWork = computeCorridorPath(anchor.station, workStation!);
+      expect(toBreak.length).toBeGreaterThanOrEqual(1);
+      expect(backToWork.length).toBeGreaterThanOrEqual(1);
+      // Intermediate corridor nodes must all be obstacle-free
+      for (const wp of toBreak.slice(0, -1)) {
+        expect(pointIntersectsFurniture(wp, 0.12)).toBe(false);
+      }
+      for (const wp of backToWork.slice(0, -1)) {
+        expect(pointIntersectsFurniture(wp, 0.12)).toBe(false);
+      }
+    }
+  });
+
+  it('resolves autonomous Break Mode state machine transitions cleanly', () => {
+    // Auto-enters break mode on deploy_release when idle
+    expect(
+      resolveOfficeBreakMode({
+        override: 'auto',
+        stage: 'deploy_release',
+        workflowMode: 'workflow_state',
+        isReplaying: false,
+        isIssueAlert: false,
+      }),
+    ).toBe('break');
+
+    // Stays in work mode during active stages, replay, alerts, or task_driven runs
+    expect(
+      resolveOfficeBreakMode({
+        override: 'auto',
+        stage: 'pr_review',
+        workflowMode: 'live_github',
+        isReplaying: false,
+        isIssueAlert: false,
+      }),
+    ).toBe('work');
+    expect(
+      resolveOfficeBreakMode({
+        override: 'auto',
+        stage: 'deploy_release',
+        workflowMode: 'task_driven',
+        isReplaying: false,
+        isIssueAlert: false,
+      }),
+    ).toBe('work');
+    expect(
+      resolveOfficeBreakMode({
+        override: 'auto',
+        stage: 'deploy_release',
+        workflowMode: 'replay',
+        isReplaying: true,
+        isIssueAlert: false,
+      }),
+    ).toBe('work');
+
+    // Manual preview toggle overrides auto cleanly
+    expect(
+      resolveOfficeBreakMode({
+        override: 'break',
+        stage: 'pr_review',
+        workflowMode: 'live_github',
+        isReplaying: false,
+        isIssueAlert: false,
+      }),
+    ).toBe('break');
+    expect(
+      resolveOfficeBreakMode({
+        override: 'work',
+        stage: 'deploy_release',
+        workflowMode: 'workflow_state',
+        isReplaying: false,
+        isIssueAlert: false,
+      }),
+    ).toBe('work');
   });
 });

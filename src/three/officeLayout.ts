@@ -25,7 +25,11 @@ export type CharacterPoseType =
   | 'walk'
   | 'sit_type'
   | 'present_discuss'
-  | 'patrol';
+  | 'patrol'
+  | 'chat_talk'
+  | 'chat_listen'
+  | 'stretch'
+  | 'sip_coffee';
 
 export interface CharacterStation3D {
   x: number;
@@ -183,6 +187,10 @@ export interface CorridorNode {
 
 export const CORRIDOR_NODES: CorridorNode[] = [
   { id: 'n_pm', x: -6.2, z: -2.6 },
+  { id: 'n_lounge_north', x: -7.8, z: -0.4 },
+  { id: 'n_lounge_south', x: -8.15, z: 2.35 },
+  { id: 'n_south_west', x: -8.15, z: 5.55 },
+  { id: 'n_south_mid', x: -3.6, z: 5.55 },
   { id: 'n_nw_aisle', x: -6.2, z: 0.35 },
   { id: 'n_dev_aisle', x: -3.6, z: 0.35 },
   { id: 'n_center_west', x: -0.65, z: 0.35 },
@@ -203,6 +211,11 @@ export const CORRIDOR_NODES: CorridorNode[] = [
 
 export const CORRIDOR_EDGES: [string, string][] = [
   ['n_pm', 'n_nw_aisle'],
+  ['n_pm', 'n_lounge_north'],
+  ['n_lounge_north', 'n_nw_aisle'],
+  ['n_lounge_south', 'n_south_west'],
+  ['n_south_west', 'n_south_mid'],
+  ['n_south_mid', 'n_qa_aisle'],
   ['n_nw_aisle', 'n_dev_aisle'],
   ['n_dev_aisle', 'n_center_west'],
   ['n_center_west', 'n_meeting_door'],

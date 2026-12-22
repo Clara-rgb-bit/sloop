@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -6,6 +6,7 @@ import { Camera, RotateCcw } from 'lucide-react';
 import type { HumanRoleKey } from './HumanCharacter3D';
 import {
   buildArticulatedHuman,
+  expDamp,
   updateArticulatedHumanPose,
   type ArticulatedHumanRig,
 } from '../three/humanCharacterBuilder';
@@ -33,6 +34,7 @@ export interface Office3DCharacterInput {
   isSelected: boolean;
   /** True only when character is actively speaking or performing a live collaboration action */
   isSpeaking?: boolean;
+  hasCoffeeCup?: boolean;
   isClara?: boolean;
   isSyncPulsing?: boolean;
   taskCount?: number;
@@ -49,6 +51,7 @@ export interface Office3DCanvasProps {
   ciTone: 'emerald' | 'cyan' | 'amber' | 'red';
   isEntranceActive: boolean;
   isHoloActive: boolean;
+  isBreakMode?: boolean;
   handoffFromId?: string | null;
   handoffToId?: string | null;
   handoffColorHex?: number;
@@ -65,6 +68,8 @@ interface CharacterSimState {
   x: number;
   z: number;
   facingY: number;
+  facingQuat: THREE.Quaternion;
+  currentSpeed: number;
   waypoints: Vec2XZ[];
   targetStation: CharacterStation3D;
   input: Office3DCharacterInput;
@@ -283,20 +288,9 @@ export function layoutProjectedOverlays(
   return result;
 }
 
-function normalizeAngle(a: number): number {
-  let res = a;
-  while (res > Math.PI) res -= Math.PI * 2;
-  while (res < -Math.PI) res += Math.PI * 2;
-  return res;
-}
-
-function dampAngle(current: number, target: number, lambda: number, dt: number): number {
-  const diff = normalizeAngle(target - current);
-  const alpha = 1 - Math.exp(-lambda * Math.min(dt, 0.1));
-  return normalizeAngle(current + diff * alpha);
-}
-
 const WALK_SPEED = 1.85; // meters/sec
+const BREAK_WALK_SPEED = 1.38; // leisurely stroll speed in break mode
+const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
 export function Office3DCanvas({
   characters,
@@ -308,6 +302,7 @@ export function Office3DCanvas({
   ciTone,
   isEntranceActive,
   isHoloActive,
+  isBreakMode = false,
   handoffFromId = null,
   handoffToId = null,
   handoffColorHex = 0x22d3ee,
@@ -321,7 +316,36 @@ export function Office3DCanvas({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [activePreset, setActivePreset] = useState<CameraPreset['id'] | 'character'>('overview');
   const [hoveredCharId, setHoveredCharId] = useState<string | null>(null);
-  const [overlays, setOverlays] = useState<ProjectedOverlayItem[]>([]);
+
+  // Direct DOM refs for 2D projected HUD tags so 60fps position updates bypass React re-renders completely
+  const tagDomRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const tagScreenPosRef = useRef<Map<string, { x: number; y: number; initialized: boolean }>>(
+    new Map(),
+  );
+
+  // Structural/text overlay metadata lives in React (changes only when characters/selection/hover/speech change)
+  const overlayMeta = useMemo(() => {
+    return characters.map((char) => {
+      const isHovered = hoveredCharId === char.id;
+      const isSpeaking = Boolean(char.isSpeaking);
+      const isExpanded = Boolean(char.isSelected || isHovered || isSpeaking);
+      return {
+        id: char.id,
+        kind: char.kind,
+        dispatchedByLoopId: char.dispatchedByLoopId,
+        displayName: char.displayName,
+        accent: char.accent,
+        bubble: char.bubble,
+        isExpanded,
+        showBubble: Boolean(char.bubble && isExpanded),
+        isSelected: char.isSelected,
+        isHovered,
+        isSpeaking,
+        isClara: char.isClara,
+        taskCount: char.taskCount,
+      };
+    });
+  }, [characters, hoveredCharId]);
 
   // Latest props ref so the 60fps animation loop always reads fresh React state without recreating WebGL context
   const propsRef = useRef({
@@ -334,6 +358,7 @@ export function Office3DCanvas({
     ciTone,
     isEntranceActive,
     isHoloActive,
+    isBreakMode,
     handoffFromId,
     handoffToId,
     handoffColorHex,
@@ -355,6 +380,7 @@ export function Office3DCanvas({
     ciTone,
     isEntranceActive,
     isHoloActive,
+    isBreakMode,
     handoffFromId,
     handoffToId,
     handoffColorHex,
@@ -562,6 +588,8 @@ export function Office3DCanvas({
       ciLabel: initP.ciLabel,
       ciTone: initP.ciTone,
       tick: 0,
+      isBreakMode: initP.isBreakMode,
+      reducedMotion: initP.reducedMotion,
     });
     const officeScene = buildOfficeScene(screenTextures);
     scene.add(officeScene.root);
@@ -577,6 +605,7 @@ export function Office3DCanvas({
           scene.remove(sim.rig.root);
           sim.rig.dispose();
           simMap.delete(id);
+          tagScreenPosRef.current.delete(id);
         }
       }
       // Add or update active characters
@@ -584,14 +613,17 @@ export function Office3DCanvas({
         const existing = simMap.get(item.id);
         if (!existing) {
           const rig = buildArticulatedHuman(item.id, item.kind, item.roleKey);
+          const initQuat = new THREE.Quaternion().setFromAxisAngle(UP_AXIS, item.station.facingY);
           rig.root.position.set(item.station.x, 0, item.station.z);
-          rig.root.rotation.y = item.station.facingY;
+          rig.root.quaternion.copy(initQuat);
           scene.add(rig.root);
           simMap.set(item.id, {
             rig,
             x: item.station.x,
             z: item.station.z,
             facingY: item.station.facingY,
+            facingQuat: initQuat,
+            currentSpeed: 0,
             waypoints: [],
             targetStation: item.station,
             input: item,
@@ -684,18 +716,23 @@ export function Office3DCanvas({
     });
     resizeObserver.observe(container);
 
-    // 9. Animation Loop
+    // 9. Animation Loop (Decoupled from React setState: zero per-frame React re-renders)
     let rafId = 0;
     let lastTime = performance.now();
     let elapsedSec = 0;
-    let lastScreenUpdate = 0;
-    let lastOverlayUpdate = 0;
+    let lastScreenWaveUpdate = 0;
     let screenTick = 0;
     const projVec = new THREE.Vector3();
+    const targetQuat = new THREE.Quaternion();
+    const arcFromVec = new THREE.Vector3();
+    const arcToVec = new THREE.Vector3();
+    const tetherFromVec = new THREE.Vector3();
+    const tetherToVec = new THREE.Vector3();
+    let lastScreenDataSig = '';
 
     const animate = (now: number) => {
       rafId = window.requestAnimationFrame(animate);
-      const dt = Math.min((now - lastTime) / 1000, 0.08);
+      const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.08);
       lastTime = now;
       elapsedSec += dt;
 
@@ -709,12 +746,12 @@ export function Office3DCanvas({
           controls.target.copy(cameraGoalRef.current.target);
           cameraGoalRef.current.active = false;
         } else {
-          const alpha = 1 - Math.exp(-5.5 * dt);
+          const alpha = 1 - Math.exp(-5.2 * dt);
           camera.position.lerp(cameraGoalRef.current.pos, alpha);
           controls.target.lerp(cameraGoalRef.current.target, alpha);
           if (
-            camera.position.distanceTo(cameraGoalRef.current.pos) < 0.05 &&
-            controls.target.distanceTo(cameraGoalRef.current.target) < 0.05
+            camera.position.distanceTo(cameraGoalRef.current.pos) < 0.04 &&
+            controls.target.distanceTo(cameraGoalRef.current.target) < 0.04
           ) {
             cameraGoalRef.current.active = false;
           }
@@ -722,10 +759,13 @@ export function Office3DCanvas({
       }
       controls.update();
 
-      // Update characters: corridor pathfinding + soft separation + velocity-synced stride
+      // Update characters: corridor pathfinding + smooth velocity damping + quaternion slerp + velocity-synced stride
       const allSims = Array.from(simMap.values());
+      const baseSpeed = curProps.isBreakMode ? BREAK_WALK_SPEED : WALK_SPEED;
+
       for (const sim of allSims) {
-        let moveSpeed = 0;
+        let desiredSpeed = 0;
+        let desiredHeading = sim.targetStation.facingY;
         let pose: CharacterPoseType = sim.targetStation.pose;
 
         if (sim.waypoints.length > 0) {
@@ -734,13 +774,19 @@ export function Office3DCanvas({
           const dz = wp.z - sim.z;
           const dist = Math.hypot(dx, dz);
 
-          if (dist < 0.09) {
+          if (dist < 0.08) {
             sim.x = wp.x;
             sim.z = wp.z;
             sim.waypoints.shift();
           } else {
-            let vx = (dx / dist) * WALK_SPEED;
-            let vz = (dz / dist) * WALK_SPEED;
+            // Smooth braking when approaching final destination so stops never snap
+            const isFinalWp = sim.waypoints.length === 1;
+            const arriveScale = isFinalWp ? Math.min(1, Math.max(0.32, dist / 0.55)) : 1;
+            desiredSpeed = baseSpeed * arriveScale;
+            sim.currentSpeed = expDamp(sim.currentSpeed, desiredSpeed, 9.5, dt);
+
+            let vx = (dx / dist) * sim.currentSpeed;
+            let vz = (dz / dist) * sim.currentSpeed;
 
             // Soft character-to-character separation while walking so characters never clip through each other
             for (const other of allSims) {
@@ -748,50 +794,61 @@ export function Office3DCanvas({
               const ox = sim.x - other.x;
               const oz = sim.z - other.z;
               const od = Math.hypot(ox, oz);
-              if (od > 0.01 && od < 1.3) {
-                const push = ((1.3 - od) / 1.3) * 1.45;
+              if (od > 0.01 && od < 1.25) {
+                const push = ((1.25 - od) / 1.25) * 1.25;
                 vx += (ox / od) * push;
                 vz += (oz / od) * push;
               }
             }
 
-            const step = Math.min(dist, Math.hypot(vx, vz) * dt);
             const vMag = Math.hypot(vx, vz) || 1;
+            const step = Math.min(dist, vMag * dt);
             sim.x += (vx / vMag) * step;
             sim.z += (vz / vMag) * step;
-            moveSpeed = step / Math.max(dt, 0.001);
             pose = 'walk';
-
-            const desiredHeading = Math.atan2(vx, vz);
-            sim.facingY = dampAngle(sim.facingY, desiredHeading, 10, dt);
+            desiredHeading = Math.atan2(vx, vz);
           }
         } else {
-          // Smoothly face target desk/partner orientation
-          sim.facingY = dampAngle(sim.facingY, sim.targetStation.facingY, 7.5, dt);
+          sim.currentSpeed = expDamp(sim.currentSpeed, 0, 11.0, dt);
         }
 
+        // Frame-rate-independent quaternion slerp for silky-smooth yaw turns
+        const turnLambda = sim.waypoints.length > 0 ? 9.0 : 6.8;
+        targetQuat.setFromAxisAngle(UP_AXIS, desiredHeading);
+        const turnAlpha = curProps.reducedMotion ? 1 : 1 - Math.exp(-turnLambda * dt);
+        sim.facingQuat.slerp(targetQuat, turnAlpha);
+        sim.facingY = desiredHeading;
+
         sim.rig.root.position.set(sim.x, 0, sim.z);
-        sim.rig.root.rotation.y = sim.facingY;
+        sim.rig.root.quaternion.copy(sim.facingQuat);
 
         updateArticulatedHumanPose(
           sim.rig,
           pose,
-          moveSpeed,
+          sim.currentSpeed,
           curProps.reducedMotion ? 0 : elapsedSec,
           dt,
           sim.input.isSelected || curProps.hoveredCharId === sim.input.id,
           Boolean(sim.input.isSyncPulsing),
+          {
+            hasCoffeeCup: Boolean(sim.input.hasCoffeeCup),
+            reducedMotion: Boolean(curProps.reducedMotion),
+          },
         );
       }
 
-      // Runtime character-to-character separation enforcement (>= 1.3m clearance for non-seated pairs)
-      const MIN_CHAR_CLEARANCE = 1.3;
+      // Runtime character-to-character separation enforcement (>= 1.2m clearance for non-seated pairs)
+      const MIN_CHAR_CLEARANCE = 1.22;
       for (let i = 0; i < allSims.length; i++) {
         for (let j = i + 1; j < allSims.length; j++) {
           const a = allSims[i];
           const b = allSims[j];
-          const aSeated = a.targetStation.pose === 'sit_type' && a.waypoints.length === 0;
-          const bSeated = b.targetStation.pose === 'sit_type' && b.waypoints.length === 0;
+          const aSeated =
+            (a.targetStation.pose === 'sit_type' || a.targetStation.pose === 'sip_coffee') &&
+            a.waypoints.length === 0;
+          const bSeated =
+            (b.targetStation.pose === 'sit_type' || b.targetStation.pose === 'sip_coffee') &&
+            b.waypoints.length === 0;
           if (aSeated && bSeated) continue;
 
           const dx = b.x - a.x;
@@ -800,7 +857,7 @@ export function Office3DCanvas({
           if (d < MIN_CHAR_CLEARANCE) {
             const nx = d > 0.001 ? dx / d : 1;
             const nz = d > 0.001 ? dz / d : 0;
-            const overlap = (MIN_CHAR_CLEARANCE - d) * Math.min(1, dt * 8);
+            const overlap = (MIN_CHAR_CLEARANCE - d) * (1 - Math.exp(-8 * dt));
             if (aSeated) {
               b.x = Math.max(-10.2, Math.min(10.2, b.x + nx * overlap));
               b.z = Math.max(-5.6, Math.min(5.8, b.z + nz * overlap));
@@ -821,25 +878,28 @@ export function Office3DCanvas({
         }
       }
 
-      // Update dynamic 3D handoff arc & Clara tether
+      // Update dynamic 3D handoff arc & Clara tether (zero per-frame Vector3 allocation)
       const fromSim = curProps.handoffFromId ? simMap.get(curProps.handoffFromId) : null;
       const toSim = curProps.handoffToId ? simMap.get(curProps.handoffToId) : null;
-      officeScene.updateHandoffArc(
-        fromSim ? new THREE.Vector3(fromSim.x, 1.45, fromSim.z) : null,
-        toSim ? new THREE.Vector3(toSim.x, 1.45, toSim.z) : null,
-        curProps.handoffColorHex,
-      );
+      if (fromSim && toSim) {
+        arcFromVec.set(fromSim.x, 1.45, fromSim.z);
+        arcToVec.set(toSim.x, 1.45, toSim.z);
+        officeScene.updateHandoffArc(arcFromVec, arcToVec, curProps.handoffColorHex);
+      } else {
+        officeScene.updateHandoffArc(null, null, curProps.handoffColorHex);
+      }
 
       const claraSim = simMap.get('nOMWV1Hacco');
       const tetherTargetSim = curProps.claraTetherTargetId
         ? simMap.get(curProps.claraTetherTargetId)
         : null;
-      officeScene.updateClaraTether(
-        claraSim && tetherTargetSim ? new THREE.Vector3(claraSim.x, 1.3, claraSim.z) : null,
-        claraSim && tetherTargetSim
-          ? new THREE.Vector3(tetherTargetSim.x, 1.3, tetherTargetSim.z)
-          : null,
-      );
+      if (claraSim && tetherTargetSim) {
+        tetherFromVec.set(claraSim.x, 1.3, claraSim.z);
+        tetherToVec.set(tetherTargetSim.x, 1.3, tetherTargetSim.z);
+        officeScene.updateClaraTether(tetherFromVec, tetherToVec);
+      } else {
+        officeScene.updateClaraTether(null, null);
+      }
 
       // Ambient server LEDs & entrance/holo animations (calmed under prefers-reduced-motion)
       officeScene.updateAmbient(
@@ -848,10 +908,16 @@ export function Office3DCanvas({
         curProps.isHoloActive,
       );
 
-      // Refresh CanvasTexture telemetry at ~3 Hz (efficient, zero frame drops)
-      if (now - lastScreenUpdate > 360) {
-        lastScreenUpdate = now;
-        screenTick += 1;
+      // Dirty-checked + low-frequency throttled CanvasTexture redraws (never every frame!)
+      const nextScreenDataSig = `${curProps.stage}|${curProps.stageLabel}|${curProps.requirementId}|${curProps.prNumber}|${curProps.ciLabel}|${curProps.ciTone}|${curProps.isBreakMode ? '1' : '0'}`;
+      const screenDataDirty = nextScreenDataSig !== lastScreenDataSig;
+      const waveReady = !curProps.reducedMotion && now - lastScreenWaveUpdate > 1250;
+      if (screenDataDirty || waveReady) {
+        lastScreenDataSig = nextScreenDataSig;
+        if (waveReady) {
+          lastScreenWaveUpdate = now;
+          screenTick += 1;
+        }
         screenTextures.updateDynamic({
           stage: curProps.stage,
           stageLabel: curProps.stageLabel,
@@ -860,17 +926,18 @@ export function Office3DCanvas({
           ciLabel: curProps.ciLabel,
           ciTone: curProps.ciTone,
           tick: screenTick,
+          isBreakMode: curProps.isBreakMode,
+          reducedMotion: curProps.reducedMotion,
         });
       }
 
       renderer.render(scene, camera);
 
-      // Update projected 2D HUD nameplates/bubbles at ~15 Hz to minimize React re-renders
-      if (now - lastOverlayUpdate > 66) {
-        lastOverlayUpdate = now;
-        const w = renderer.domElement.clientWidth;
-        const h = renderer.domElement.clientHeight;
-        const nextOverlays: ProjectedOverlayItem[] = [];
+      // Direct GPU-composited DOM transform update at full 60fps — ZERO React setState calls!
+      const w = renderer.domElement.clientWidth;
+      const h = renderer.domElement.clientHeight;
+      if (w > 0 && h > 0) {
+        const rawProjected: ProjectedOverlayItem[] = [];
         for (const sim of allSims) {
           sim.rig.headWorldAnchor.getWorldPosition(projVec);
           projVec.project(camera);
@@ -886,7 +953,7 @@ export function Office3DCanvas({
           const isHovered = curProps.hoveredCharId === sim.input.id;
           const isSpeaking = Boolean(sim.input.isSpeaking);
           const isExpanded = Boolean(sim.input.isSelected || isHovered || isSpeaking);
-          nextOverlays.push({
+          rawProjected.push({
             id: sim.input.id,
             kind: sim.input.kind,
             dispatchedByLoopId: sim.input.dispatchedByLoopId,
@@ -905,9 +972,37 @@ export function Office3DCanvas({
             visible,
           });
         }
-        setOverlays(
-          layoutProjectedOverlays(nextOverlays, w, h, Boolean(curProps.hasRightDrawerOpen)),
+
+        const laidOut = layoutProjectedOverlays(
+          rawProjected,
+          w,
+          h,
+          Boolean(curProps.hasRightDrawerOpen),
         );
+        const laidOutMap = new Map(laidOut.map((item) => [item.id, item]));
+
+        for (const [id, el] of tagDomRefs.current.entries()) {
+          const placed = laidOutMap.get(id);
+          if (!placed || !placed.visible) {
+            el.style.opacity = '0';
+            el.style.pointerEvents = 'none';
+            continue;
+          }
+
+          let posState = tagScreenPosRef.current.get(id);
+          if (!posState || !posState.initialized || curProps.reducedMotion) {
+            posState = { x: placed.screenX, y: placed.screenY, initialized: true };
+            tagScreenPosRef.current.set(id, posState);
+          } else {
+            // Smoothly damp screen coordinates so badges track heads cleanly without jitter
+            posState.x = expDamp(posState.x, placed.screenX, 24, dt);
+            posState.y = expDamp(posState.y, placed.screenY, 24, dt);
+          }
+
+          el.style.transform = `translate3d(${posState.x.toFixed(1)}px, ${posState.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+          el.style.opacity = '1';
+          el.style.pointerEvents = 'auto';
+        }
       }
     };
 
@@ -944,55 +1039,65 @@ export function Office3DCanvas({
         aria-label="Three.js 3D 虚拟办公室交互画布，支持拖拽旋转、滚轮缩放与点击角色查看详情"
       />
 
-      {/* 1A: Minimal Floating Role Dots at Overview; Expand Nameplate + Speech Bubble on Hover / Speaking / Selection */}
+      {/* 1A: Minimal Floating Role Dots at Overview; Expand Nameplate + Speech Bubble on Hover / Speaking / Selection (GPU-composited via refs) */}
       <div className="office-3d-overlay-layer">
-        {overlays.map((item) =>
-          item.visible ? (
-            <button
-              key={item.id}
-              type="button"
-              data-testid={`office-3d-tag-${item.id}`}
-              data-expanded={item.isExpanded ? 'true' : 'false'}
-              className={`office-3d-tag accent-${item.accent}${
-                item.isExpanded ? ' is-expanded' : ' is-compact'
-              }${item.isSelected ? ' is-selected' : ''}${
-                item.isHovered ? ' is-hovered' : ''
-              }${item.isSpeaking ? ' is-speaking' : ''}`}
-              style={{
-                transform: `translate3d(${item.screenX}px, ${item.screenY}px, 0) translate(-50%, -100%)`,
-              }}
-              aria-label={`${item.displayName}${item.bubble ? `，${item.bubble}` : ''}，点击聚焦并查看详情`}
-              onMouseEnter={() => setHoveredCharId(item.id)}
-              onMouseLeave={() =>
-                setHoveredCharId((prev) => (prev === item.id ? null : prev))
+        {overlayMeta.map((item) => (
+          <button
+            key={item.id}
+            ref={(el) => {
+              if (el) {
+                tagDomRefs.current.set(item.id, el);
+                const cached = tagScreenPosRef.current.get(item.id);
+                if (cached?.initialized) {
+                  el.style.transform = `translate3d(${cached.x.toFixed(1)}px, ${cached.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+                  el.style.opacity = '1';
+                  el.style.pointerEvents = 'auto';
+                }
+              } else {
+                tagDomRefs.current.delete(item.id);
               }
-              onClick={() =>
-                onSelectCharacter(item.id, item.kind, item.dispatchedByLoopId)
-              }
-            >
-              {item.isExpanded ? (
-                <>
-                  {item.showBubble && item.bubble && (
-                    <span className="office-3d-bubble">{item.bubble}</span>
-                  )}
-                  <span className="office-3d-pill">
-                    <span className={`node-status-dot accent-${item.accent}`} />
-                    <span>{item.displayName}</span>
-                    {typeof item.taskCount === 'number' && (
-                      <span className="mono-value office-3d-pill-count">
-                        {item.taskCount}
-                      </span>
-                    )}
-                  </span>
-                </>
-              ) : (
-                <span className="office-3d-dot-badge" title={item.displayName}>
+            }}
+            type="button"
+            data-testid={`office-3d-tag-${item.id}`}
+            data-expanded={item.isExpanded ? 'true' : 'false'}
+            className={`office-3d-tag accent-${item.accent}${
+              item.isExpanded ? ' is-expanded' : ' is-compact'
+            }${item.isSelected ? ' is-selected' : ''}${
+              item.isHovered ? ' is-hovered' : ''
+            }${item.isSpeaking ? ' is-speaking' : ''}${
+              isBreakMode && item.showBubble ? ' is-break-bubble' : ''
+            }`}
+            aria-label={`${item.displayName}${item.bubble ? `，${item.bubble}` : ''}，点击聚焦并查看详情`}
+            onMouseEnter={() => setHoveredCharId(item.id)}
+            onMouseLeave={() =>
+              setHoveredCharId((prev) => (prev === item.id ? null : prev))
+            }
+            onClick={() =>
+              onSelectCharacter(item.id, item.kind, item.dispatchedByLoopId)
+            }
+          >
+            {item.isExpanded ? (
+              <>
+                {item.showBubble && item.bubble && (
+                  <span className="office-3d-bubble">{item.bubble}</span>
+                )}
+                <span className="office-3d-pill">
                   <span className={`node-status-dot accent-${item.accent}`} />
+                  <span>{item.displayName}</span>
+                  {typeof item.taskCount === 'number' && (
+                    <span className="mono-value office-3d-pill-count">
+                      {item.taskCount}
+                    </span>
+                  )}
                 </span>
-              )}
-            </button>
-          ) : null,
-        )}
+              </>
+            ) : (
+              <span className="office-3d-dot-badge" title={item.displayName}>
+                <span className={`node-status-dot accent-${item.accent}`} />
+              </span>
+            )}
+          </button>
+        ))}
       </div>
 
       {/* Camera Preset Toolbar (Bottom-Left) + One-Click Reset Overview */}
