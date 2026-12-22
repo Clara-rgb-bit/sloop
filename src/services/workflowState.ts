@@ -165,7 +165,7 @@ export function deriveLiveWorkflowState({
         stage: 'qa_ci',
         stageIndex: getStageIndex('qa_ci'),
         activeRoles: ['KLtMgzvhtP8', 'bJ12_be9kYk'],
-        broadcast: `实时 CI (${activeCiRun.name}) 运行中 · 测试主管与测试工程师正在验证 PR #${openPr.number}`,
+        broadcast: `Clara 已同步实时 CI (${activeCiRun.name}) 运行中 · 测试主管与测试工程师正在验证 PR #${openPr.number}`,
         updatedAt: activeCiRun.updatedAt || openPr.updatedAt,
         prNumber: openPr.number,
         runId: activeCiRun.id,
@@ -180,7 +180,7 @@ export function deriveLiveWorkflowState({
         stage: 'pr_review',
         stageIndex: getStageIndex('pr_review'),
         activeRoles: ['bJ12_be9kYk', 'KLtMgzvhtP8'],
-        broadcast: `研发主管已提交 PR #${openPr.number}（${openPr.title}），正移交测试主管进行代码审查`,
+        broadcast: `Clara 已同步 PR #${openPr.number}（${openPr.title}）· 研发主管正移交测试主管进行代码审查`,
         updatedAt: openPr.updatedAt,
         prNumber: openPr.number,
         runId: null,
@@ -207,8 +207,8 @@ export function deriveLiveWorkflowState({
         stageIndex: getStageIndex('deploy_release'),
         activeRoles: ['bJ12_be9kYk', 'nOMWV1Hacco'],
         broadcast: isInProgress
-          ? `研发主管与运维工程师正在执行 ${latestMainRun.name} 自动部署流水线`
-          : `${latestMainRun.name} 已部署完成，临时协作者离场，Clara 正在汇报交付结果`,
+          ? `Clara 已同步部署流水线 · 研发主管与运维工程师正在执行 ${latestMainRun.name}`
+          : `Clara 核验 ${latestMainRun.name} 部署完成，临时协作者离场，正在全员汇报交付结果`,
         updatedAt: latestMainRun.updatedAt,
         prNumber: fallbackState.prNumber,
         runId: latestMainRun.id,

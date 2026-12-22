@@ -1,4 +1,5 @@
 import {
+  Activity,
   Box,
   Check,
   Diamond,
@@ -13,6 +14,8 @@ import {
   Square,
 } from 'lucide-react';
 import {
+  CLARA_LOOP_ID,
+  CLARA_PATROL_STATUS_BY_STAGE,
   PERMANENT_OFFICE_CHARACTERS,
   TEMPORARY_COLLABORATORS,
   WORKFLOW_STAGES,
@@ -31,6 +34,7 @@ interface VirtualOfficeStageProps {
   workflow: ResolvedWorkflowState;
   isReplaying: boolean;
   hasManualOverride: boolean;
+  claraSyncPulse?: boolean;
   taskCountByLoop: Map<string, number>;
   activePrNumber: number;
   activePrCiLabel: string;
@@ -100,6 +104,8 @@ interface CharacterSpriteProps {
   stage: WorkflowStageId;
   isSelected: boolean;
   isStageActive: boolean;
+  isClaraCoordinator: boolean;
+  isSyncPulsing: boolean;
   taskCount: number;
   onSelect: () => void;
 }
@@ -110,12 +116,15 @@ function CharacterSprite({
   stage,
   isSelected,
   isStageActive,
+  isClaraCoordinator,
+  isSyncPulsing,
   taskCount,
   onSelect,
 }: CharacterSpriteProps) {
   const pos = character.stagePositions[stage];
   const bubbleText = character.stageBubbles[stage];
   const isGateRole = character.zone === 'gates';
+  const showBubble = isStageActive || (isClaraCoordinator && isSyncPulsing);
 
   return (
     <button
@@ -123,21 +132,26 @@ function CharacterSprite({
       data-testid={`office-character-${loop.id}`}
       data-x={pos.x}
       data-y={pos.y}
+      data-sync-pulsing={
+        isClaraCoordinator ? (isSyncPulsing ? 'true' : 'false') : undefined
+      }
       className={`office-sprite accent-${character.accent}${
         isSelected ? ' is-selected' : ''
       }${isStageActive ? ' is-stage-active' : ''}${
         isGateRole ? ' is-gate-role' : ''
+      }${isClaraCoordinator ? ' is-clara-coordinator' : ''}${
+        isClaraCoordinator && isSyncPulsing ? ' is-sync-pulsing' : ''
       }`}
       style={{
         left: `${pos.x}%`,
         top: `${pos.y}%`,
       }}
       aria-pressed={isSelected}
-      aria-label={`${loop.name} (${loop.id})，${character.stationLabel}，${bubbleText}，${taskCount} 项任务，点击查看详情`}
+      aria-label={`${loop.name} (${loop.id})，${character.roleTitle}，${character.stationLabel}，${bubbleText}，${taskCount} 项任务，点击查看详情`}
       onClick={onSelect}
     >
       <span
-        className={`sprite-speech-bubble${isStageActive ? ' is-visible' : ''}`}
+        className={`sprite-speech-bubble${showBubble ? ' is-visible' : ''}`}
         aria-hidden="true"
       >
         <span className={`node-status-dot accent-${character.accent}`} />
@@ -145,6 +159,19 @@ function CharacterSprite({
       </span>
 
       <span className="sprite-figure-wrap">
+        {isClaraCoordinator && (
+          <>
+            <span
+              className="clara-sync-pulse-ring"
+              data-testid="clara-sync-pulse-ring"
+              aria-hidden="true"
+            />
+            <span
+              className="clara-sync-pulse-ring is-secondary"
+              aria-hidden="true"
+            />
+          </>
+        )}
         <span className="sprite-floor-glow" aria-hidden="true" />
         <img
           src={character.avatarSrc}
@@ -170,6 +197,7 @@ export function VirtualOfficeStage({
   workflow,
   isReplaying,
   hasManualOverride,
+  claraSyncPulse = false,
   taskCountByLoop,
   activePrNumber,
   activePrCiLabel,
@@ -204,10 +232,11 @@ export function VirtualOfficeStage({
 
   const isPrArcStage =
     workflow.stage === 'pr_review' || workflow.stage === 'qa_ci';
+  const claraPatrolStatus = CLARA_PATROL_STATUS_BY_STAGE[workflow.stage];
 
   return (
     <div className="virtual-office-wrapper">
-      {/* Live Workflow Broadcast Bar + Subtle Replay Toggle */}
+      {/* Live Workflow Broadcast Bar + Clara Sync/Patrol Indicator + Subtle Replay Toggle */}
       <div className="office-live-bar">
         <div className="office-live-status" aria-live="polite">
           <span
@@ -256,6 +285,19 @@ export function VirtualOfficeStage({
             )}
             <span>{isReplaying ? '停止回放' : '流程回放'}</span>
           </button>
+        </div>
+
+        <div
+          className={`office-clara-patrol-bar${claraSyncPulse ? ' is-pulsing' : ''}`}
+          data-testid="clara-patrol-indicator"
+          data-pulsing={claraSyncPulse ? 'true' : 'false'}
+        >
+          <span className="clara-patrol-dot" aria-hidden="true" />
+          <Activity size={11} className="text-cyan" aria-hidden="true" />
+          <span className="clara-patrol-text">{claraPatrolStatus}</span>
+          <span className="clara-patrol-meta mono-value">
+            {claraSyncPulse ? '状态已同步 · 驱动切换' : '全工位轮询中'}
+          </span>
         </div>
       </div>
 
@@ -608,6 +650,8 @@ export function VirtualOfficeStage({
                 stage={workflow.stage}
                 isSelected={selectedLoopId === loop.id}
                 isStageActive={isStageActive}
+                isClaraCoordinator={loop.id === CLARA_LOOP_ID}
+                isSyncPulsing={claraSyncPulse}
                 taskCount={taskCountByLoop.get(loop.id) ?? 0}
                 onSelect={() => onSelectLoop(loop.id)}
               />

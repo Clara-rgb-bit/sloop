@@ -172,6 +172,25 @@ export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
   },
 ];
 
+export const CLARA_LOOP_ID = 'nOMWV1Hacco';
+
+export const CLARA_COORDINATION_DUTIES: string[] = [
+  '阶段 1 需求接单转译与圆桌交接',
+  '主动轮询巡检各工位 PR / CI / 门禁 / 部署进度',
+  '同步 GitHub 与工作流实时状态，驱动阶段与动画切换',
+  '跨工位杂活统筹、进度提醒与阻塞跟进',
+];
+
+export const CLARA_PATROL_STATUS_BY_STAGE: Record<WorkflowStageId, string> = {
+  intake_translate: 'Clara 巡检同步 · 接单转译并驱动阶段 1 交接',
+  pm_analysis: 'Clara 巡检同步 · 圆桌跟进拆解与杂活统筹',
+  dev_dispatch: 'Clara 巡检同步 · 巡检研发工位与协作者派发进度',
+  pr_review: 'Clara 巡检同步 · 轮询 PR 审查进度并驱动交接动画',
+  qa_ci: 'Clara 巡检同步 · 实时拉取 GitHub CI 并同步工位状态',
+  gate_audit: 'Clara 巡检同步 · 巡检三大门禁终端并汇总放行结论',
+  deploy_release: 'Clara 巡检同步 · 核验 Pages 部署并广播交付完成',
+};
+
 export const PERMANENT_OFFICE_CHARACTERS: Record<
   string,
   PermanentOfficeCharacter
@@ -179,28 +198,28 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
   nOMWV1Hacco: {
     loopId: 'nOMWV1Hacco',
     displayName: 'Clara',
-    roleTitle: '统筹中枢 · 个人秘书',
+    roleTitle: '个人秘书 · 巡检同步与杂活统筹',
     zone: 'meeting',
-    stationLabel: '全息圆桌主位',
+    stationLabel: '全息圆桌 · 全场巡检中枢',
     avatarSrc: claraAvatar,
     accent: 'cyan',
     stagePositions: {
       intake_translate: { x: 16, y: 40 },
       pm_analysis: { x: 18, y: 43 },
-      dev_dispatch: { x: 15, y: 38 },
-      pr_review: { x: 15, y: 38 },
-      qa_ci: { x: 15, y: 38 },
-      gate_audit: { x: 17, y: 42 },
+      dev_dispatch: { x: 35, y: 56 },
+      pr_review: { x: 36, y: 56 },
+      qa_ci: { x: 55, y: 57 },
+      gate_audit: { x: 36, y: 58 },
       deploy_release: { x: 24, y: 46 },
     },
     stageBubbles: {
-      intake_translate: '需求已接单 · 转译移交水晶',
-      pm_analysis: '圆桌记录拆解里程碑',
-      dev_dispatch: '同步子任务派发进度',
-      pr_review: '跟进 PR 审查节奏',
-      qa_ci: '监听实时 CI 验证结果',
-      gate_audit: '汇总三大门禁巡检报告',
-      deploy_release: '已合入并部署完成 ✓',
+      intake_translate: '接单转译 · 驱动移交需求水晶',
+      pm_analysis: '圆桌记录 · 杂活统筹与拆解对齐',
+      dev_dispatch: '巡检研发工位 · 同步协作者进度',
+      pr_review: '轮询 PR 状态 · 驱动审查交接',
+      qa_ci: '同步 GitHub CI · 实时广播进展',
+      gate_audit: '巡检三大门禁 · 汇总放行与统筹',
+      deploy_release: '核验部署完成 · 全员广播汇报 ✓',
     },
   },
   yEfP99g5IZw: {
@@ -385,8 +404,8 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     stationLabel: '研发协同位',
     entrancePosition: { x: 6, y: 57 },
     stagePositions: {
-      dev_dispatch: { x: 48, y: 59 },
-      pr_review: { x: 49, y: 60 },
+      dev_dispatch: { x: 52, y: 60 },
+      pr_review: { x: 54, y: 60 },
       deploy_release: { x: 8, y: 59 },
     },
     stageBubbles: {
@@ -409,9 +428,9 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     stationLabel: '测试协同位',
     entrancePosition: { x: 6, y: 57 },
     stagePositions: {
-      dev_dispatch: { x: 73, y: 59 },
-      pr_review: { x: 74, y: 60 },
-      qa_ci: { x: 73, y: 58 },
+      dev_dispatch: { x: 77, y: 59 },
+      pr_review: { x: 76, y: 60 },
+      qa_ci: { x: 74, y: 58 },
       deploy_release: { x: 8, y: 59 },
     },
     stageBubbles: {
@@ -435,7 +454,7 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     stationLabel: '运维部署位',
     entrancePosition: { x: 6, y: 57 },
     stagePositions: {
-      dev_dispatch: { x: 61, y: 60 },
+      dev_dispatch: { x: 64, y: 60 },
       deploy_release: { x: 46, y: 59 },
     },
     stageBubbles: {

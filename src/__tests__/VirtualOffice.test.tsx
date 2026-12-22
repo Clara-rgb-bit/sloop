@@ -394,4 +394,50 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(data.stage).toBe('pr_review');
     expect(data.requirementId).toBe('SL-408');
   });
+
+  it('reflects Clara as personal secretary & master coordinator with patrol movement, sync pulse, header indicator, and detail drawer duties', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    // Clara is the default inspected Loop — verify role subtitle & coordinator responsibilities
+    const inspector = screen.getByTestId('loop-inspector');
+    expect(inspector).toHaveTextContent('Clara');
+    expect(screen.getByTestId('inspector-role-subtitle')).toHaveTextContent(
+      '个人秘书 · 巡检同步与杂活统筹',
+    );
+    expect(inspector).toHaveTextContent('杂活统筹');
+    expect(inspector).toHaveTextContent('工位巡检同步');
+
+    // Unified stage header/broadcast bar displays Clara's sync/patrol indicator
+    const patrolIndicator = screen.getByTestId('clara-patrol-indicator');
+    expect(patrolIndicator).toHaveTextContent('Clara 巡检同步');
+    expect(patrolIndicator).toHaveAttribute('data-pulsing', 'true');
+
+    // Clara sprite renders heartbeat/sync pulse ring and patrols across stations as stages transition
+    const claraSprite = screen.getByTestId('office-character-nOMWV1Hacco');
+    expect(
+      within(claraSprite).getByTestId('clara-sync-pulse-ring'),
+    ).toBeInTheDocument();
+    expect(claraSprite).toHaveAttribute('data-sync-pulsing', 'true');
+    const initialX = claraSprite.getAttribute('data-x');
+
+    // Transition to Stage 5 (qa_ci): Clara patrols toward QA station & updates patrol indicator
+    await user.click(screen.getByTestId('workflow-stage-qa_ci'));
+    expect(claraSprite.getAttribute('data-x')).not.toBe(initialX);
+    expect(patrolIndicator).toHaveTextContent('GitHub CI');
+
+    // Transition to Stage 6 (gate_audit): Clara patrols toward Quality Gates
+    await user.click(screen.getByTestId('workflow-stage-gate_audit'));
+    expect(patrolIndicator).toHaveTextContent('三大门禁');
+
+    // Open Clara's task detail drawer from the inspector and verify detail drawer responsibilities
+    await user.click(screen.getByTestId('inspector-open-task-btn'));
+    const drawer = screen.getByRole('dialog');
+    expect(within(drawer).getByTestId('drawer-role-subtitle')).toHaveTextContent(
+      '个人秘书 · 巡检同步与杂活统筹',
+    );
+    const duties = within(drawer).getByTestId('clara-drawer-duties');
+    expect(duties).toHaveTextContent('PR / CI / 门禁 / 部署');
+    expect(duties).toHaveTextContent('杂活统筹');
+  });
 });

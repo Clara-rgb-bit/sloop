@@ -17,7 +17,8 @@ export const ROLE_GROUPS: {
     id: 'coordinator',
     label: '统筹',
     englishLabel: 'Coordinator',
-    description: '个人贴身秘书，全局目标拆解、跨 Loop 协调与交付闭环编排',
+    description:
+      '个人贴身秘书与全局统筹中枢，主动巡检各工位 PR/CI/门禁/部署进度、同步实时状态并驱动阶段切换与杂活统筹',
   },
   {
     id: 'management',
@@ -107,13 +108,14 @@ export const SEED_LOOPS: LoopAgent[] = [
     shortName: 'Clara',
     roleGroup: 'coordinator',
     responsibility:
-      '个人贴身秘书，负责日常事务跟进、信息整理、进度提醒与协调支持。',
+      '个人贴身秘书与全局统筹中枢：不仅负责阶段 1 需求接单与转译，还主动轮询巡检各工位（PR、CI、专项门禁、部署）进度，同步 GitHub 与工作流实时状态、驱动阶段与动画切换，并承接跨工位杂活统筹与阻塞跟进。',
     autonomyLevel: 'SUBMIT_ASSETS',
     healthScore: 3,
     active: true,
     accentColor: 'cyan',
     metrics: [
       { label: '跨 Loop 闭环率', value: '99.6%', trend: 'up' },
+      { label: '工位巡检同步', value: '实时', trend: 'up' },
       { label: '阻塞平均消解', value: '1.2h', trend: 'down' },
     ],
   },
@@ -504,15 +506,15 @@ export const SEED_TASKS: KanbanTask[] = [
     id: 'SL-412',
     title: '统一跨 Loop 日常进度对齐与阻塞 SLA 自动提醒',
     description:
-      'Clara 统筹 7 个 Loop 的每日洞察优先级、跨角色依赖协调与高优任务超时提醒。',
+      'Clara 作为个人秘书与全局统筹中枢，持续轮询巡检各工位 PR、CI、专项门禁与部署进度，实时同步状态驱动阶段切换，并承接跨角色杂活统筹与超时提醒。',
     stage: 'solutions',
     priority: 'P1',
     altitude: 'HIGH',
     loopId: 'nOMWV1Hacco',
     insightSummary:
-      '精简至 7 Loop 后协作链路更短，需要统一由 Clara 聚合各管理与专项 Loop 的状态摘要。',
+      '7 Loop 协作链路需要由 Clara 主动巡检各工位状态并同步至实时办公室，避免 PR/CI/门禁信息割裂。',
     solutionProposal:
-      '在主控编排中枢引入实时节点选态联动，点击任意星图节点即刻查看该 Loop 指标与阻塞项。',
+      '由 Clara 持续轮询 GitHub 与工作流状态，触发阶段交接动画与实时播报，并在抽屉中沉淀巡检与杂活统筹清单。',
     progress: 48,
     updatedAt: '45 分钟前',
   },
