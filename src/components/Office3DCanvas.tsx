@@ -15,10 +15,15 @@ import {
   computeCharacterFocusCamera,
   computeCorridorPath,
   type CameraPreset,
-  type CharacterPoseType,
   type CharacterStation3D,
-  type Vec2XZ,
 } from '../three/officeLayout';
+import {
+  createNavAgentState,
+  deconflictTargetStations,
+  stepCharacterNavigation,
+  type NavAgentState,
+} from '../three/characterNavigation';
+import type { SpeechBeatRole } from '../three/handoffDialogue';
 import {
   classifyLifecycleTransition,
   computeTransitionStaggerSec,
@@ -38,6 +43,8 @@ export interface Office3DCharacterInput {
   isSelected: boolean;
   /** True only when character is actively speaking or performing a live collaboration action */
   isSpeaking?: boolean;
+  /** Sequential Q&A beat role when displaying a transient handoff speech bubble */
+  speechBeatRole?: SpeechBeatRole;
   hasCoffeeCup?: boolean;
   /** True if this character's current station is a seated chair (used for seated celebration beat) */
   isSeatedStation?: boolean;
@@ -53,10 +60,6 @@ export interface Office3DCanvasProps {
   isHoloActive: boolean;
   isBreakMode?: boolean;
   lifecyclePhase?: LifecyclePhaseId;
-  handoffFromId?: string | null;
-  handoffToId?: string | null;
-  handoffColorHex?: number;
-  claraTetherTargetId?: string | null;
   focusedCharacterId?: string | null;
   hasRightDrawerOpen?: boolean;
   reducedMotion?: boolean;
@@ -66,13 +69,8 @@ export interface Office3DCanvasProps {
 
 interface CharacterSimState {
   rig: ArticulatedHumanRig;
-  x: number;
-  z: number;
-  facingY: number;
+  nav: NavAgentState;
   facingQuat: THREE.Quaternion;
-  currentSpeed: number;
-  waypoints: Vec2XZ[];
-  targetStation: CharacterStation3D;
   /** Queued target station waiting for staggered human reaction delay (错峰接力) */
   pendingStation: CharacterStation3D | null;
   reactionDelayRemaining: number;
@@ -304,10 +302,6 @@ export function Office3DCanvas({
   isHoloActive,
   isBreakMode = false,
   lifecyclePhase = 'working',
-  handoffFromId = null,
-  handoffToId = null,
-  handoffColorHex = 0x22d3ee,
-  claraTetherTargetId = null,
   focusedCharacterId = null,
   hasRightDrawerOpen = false,
   reducedMotion = false,
@@ -342,6 +336,7 @@ export function Office3DCanvas({
         isSelected: char.isSelected,
         isHovered,
         isSpeaking,
+        speechBeatRole: char.speechBeatRole,
         isClara: char.isClara,
         taskCount: char.taskCount,
       };
@@ -355,10 +350,6 @@ export function Office3DCanvas({
     isHoloActive,
     isBreakMode,
     lifecyclePhase,
-    handoffFromId,
-    handoffToId,
-    handoffColorHex,
-    claraTetherTargetId,
     focusedCharacterId,
     hasRightDrawerOpen,
     reducedMotion,
@@ -372,10 +363,6 @@ export function Office3DCanvas({
     isHoloActive,
     isBreakMode,
     lifecyclePhase,
-    handoffFromId,
-    handoffToId,
-    handoffColorHex,
-    claraTetherTargetId,
     focusedCharacterId,
     hasRightDrawerOpen,
     reducedMotion,
@@ -437,7 +424,7 @@ export function Office3DCanvas({
       const liveSim = simMapRef.current.get(focusedCharacterId);
       const charInput = characters.find((c) => c.id === focusedCharacterId);
       const focusPoint = liveSim
-        ? { x: liveSim.x, z: liveSim.z, facingY: liveSim.facingY }
+        ? { x: liveSim.nav.x, z: liveSim.nav.z, facingY: liveSim.nav.facingY }
         : charInput?.station ?? null;
 
       if (focusPoint) {
@@ -582,11 +569,16 @@ export function Office3DCanvas({
 
     const commitStationTarget = (sim: CharacterSimState, nextStation: CharacterStation3D) => {
       const moved =
-        Math.hypot(sim.x - nextStation.x, sim.z - nextStation.z) > 0.15;
-      sim.targetStation = nextStation;
+        Math.hypot(sim.nav.x - nextStation.x, sim.nav.z - nextStation.z) > 0.15;
+      sim.nav.targetStation = nextStation;
+      sim.nav.stuckCount = 0;
+      sim.nav.progressTimer = 0;
+      sim.nav.lastCheckX = sim.nav.x;
+      sim.nav.lastCheckZ = sim.nav.z;
+      sim.nav.sidestepTimer = 0;
       if (moved) {
-        sim.waypoints = computeCorridorPath(
-          { x: sim.x, z: sim.z },
+        sim.nav.waypoints = computeCorridorPath(
+          { x: sim.nav.x, z: sim.nav.z },
           { x: nextStation.x, z: nextStation.z },
         );
         // If character is currently seated, give a brief 280ms stand-up beat before walking
@@ -594,7 +586,7 @@ export function Office3DCanvas({
           sim.standupDelayRemaining = Math.max(sim.standupDelayRemaining, 0.28);
         }
       } else {
-        sim.waypoints = [];
+        sim.nav.waypoints = [];
       }
     };
 
@@ -603,6 +595,11 @@ export function Office3DCanvas({
       if (transition !== 'steady') {
         lastSyncedPhase = currentPhase;
       }
+
+      // De-conflict target slots across all characters so no two share an exact stand/chat coordinate
+      const safeStations = deconflictTargetStations(
+        list.map((c) => ({ id: c.id, station: c.station })),
+      );
 
       const nextIds = new Set(list.map((c) => c.id));
       // Remove departed characters
@@ -616,22 +613,18 @@ export function Office3DCanvas({
       }
       // Add or update active characters
       for (const item of list) {
+        const resolvedStation = safeStations.get(item.id) ?? item.station;
         const existing = simMap.get(item.id);
         if (!existing) {
           const rig = buildArticulatedHuman(item.id, item.kind, item.roleKey);
-          const initQuat = new THREE.Quaternion().setFromAxisAngle(UP_AXIS, item.station.facingY);
-          rig.root.position.set(item.station.x, 0, item.station.z);
+          const initQuat = new THREE.Quaternion().setFromAxisAngle(UP_AXIS, resolvedStation.facingY);
+          rig.root.position.set(resolvedStation.x, 0, resolvedStation.z);
           rig.root.quaternion.copy(initQuat);
           scene.add(rig.root);
           simMap.set(item.id, {
             rig,
-            x: item.station.x,
-            z: item.station.z,
-            facingY: item.station.facingY,
+            nav: createNavAgentState(item.id, resolvedStation),
             facingQuat: initQuat,
-            currentSpeed: 0,
-            waypoints: [],
-            targetStation: item.station,
             pendingStation: null,
             reactionDelayRemaining: 0,
             standupDelayRemaining: 0,
@@ -639,11 +632,11 @@ export function Office3DCanvas({
           });
         } else {
           existing.input = item;
-          const refStation = existing.pendingStation ?? existing.targetStation;
+          const refStation = existing.pendingStation ?? existing.nav.targetStation;
           const stationChanged =
-            Math.hypot(refStation.x - item.station.x, refStation.z - item.station.z) > 0.15 ||
-            refStation.pose !== item.station.pose ||
-            Math.abs(refStation.facingY - item.station.facingY) > 0.08;
+            Math.hypot(refStation.x - resolvedStation.x, refStation.z - resolvedStation.z) > 0.15 ||
+            refStation.pose !== resolvedStation.pose ||
+            Math.abs(refStation.facingY - resolvedStation.facingY) > 0.08;
 
           if (stationChanged) {
             const staggerSec =
@@ -652,12 +645,12 @@ export function Office3DCanvas({
                 : 0;
 
             if (staggerSec > 0.01) {
-              existing.pendingStation = item.station;
+              existing.pendingStation = resolvedStation;
               existing.reactionDelayRemaining = staggerSec;
             } else {
               existing.pendingStation = null;
               existing.reactionDelayRemaining = 0;
-              commitStationTarget(existing, item.station);
+              commitStationTarget(existing, resolvedStation);
             }
           }
         }
@@ -740,10 +733,6 @@ export function Office3DCanvas({
     let elapsedSec = 0;
     const projVec = new THREE.Vector3();
     const targetQuat = new THREE.Quaternion();
-    const arcFromVec = new THREE.Vector3();
-    const arcToVec = new THREE.Vector3();
-    const tetherFromVec = new THREE.Vector3();
-    const tetherToVec = new THREE.Vector3();
 
     const animate = (now: number) => {
       rafId = window.requestAnimationFrame(animate);
@@ -774,7 +763,7 @@ export function Office3DCanvas({
       }
       controls.update();
 
-      // Update characters: corridor pathfinding + smooth velocity damping + quaternion slerp + velocity-synced stride
+      // Update characters: staggered reaction queue + dynamic avoidance navigation + quaternion slerp + velocity-synced stride
       const allSims = Array.from(simMap.values());
       const baseSpeed = curProps.isBreakMode ? BREAK_WALK_SPEED : WALK_SPEED;
 
@@ -790,77 +779,39 @@ export function Office3DCanvas({
           }
         }
 
-        let desiredSpeed = 0;
-        let desiredHeading = sim.targetStation.facingY;
-        let pose: CharacterPoseType = sim.targetStation.pose;
-
         if (sim.standupDelayRemaining > 0) {
-          // Smoothly rise from chair to standing before stepping out into the corridor
           sim.standupDelayRemaining = Math.max(0, sim.standupDelayRemaining - dt);
-          sim.currentSpeed = expDamp(sim.currentSpeed, 0, 12.0, dt);
-          pose = 'idle';
-          if (sim.waypoints.length > 0) {
-            const wp = sim.waypoints[0];
-            desiredHeading = Math.atan2(wp.x - sim.x, wp.z - sim.z);
-          }
-        } else if (sim.waypoints.length > 0) {
-          const wp = sim.waypoints[0];
-          const dx = wp.x - sim.x;
-          const dz = wp.z - sim.z;
-          const dist = Math.hypot(dx, dz);
-
-          if (dist < 0.08) {
-            sim.x = wp.x;
-            sim.z = wp.z;
-            sim.waypoints.shift();
-          } else {
-            // Smooth braking when approaching final destination so stops never snap
-            const isFinalWp = sim.waypoints.length === 1;
-            const arriveScale = isFinalWp ? Math.min(1, Math.max(0.32, dist / 0.55)) : 1;
-            desiredSpeed = baseSpeed * arriveScale;
-            sim.currentSpeed = expDamp(sim.currentSpeed, desiredSpeed, 9.5, dt);
-
-            let vx = (dx / dist) * sim.currentSpeed;
-            let vz = (dz / dist) * sim.currentSpeed;
-
-            // Soft character-to-character separation while walking so characters never clip through each other
-            for (const other of allSims) {
-              if (other === sim) continue;
-              const ox = sim.x - other.x;
-              const oz = sim.z - other.z;
-              const od = Math.hypot(ox, oz);
-              if (od > 0.01 && od < 1.25) {
-                const push = ((1.25 - od) / 1.25) * 1.25;
-                vx += (ox / od) * push;
-                vz += (oz / od) * push;
-              }
-            }
-
-            const vMag = Math.hypot(vx, vz) || 1;
-            const step = Math.min(dist, vMag * dt);
-            sim.x += (vx / vMag) * step;
-            sim.z += (vz / vMag) * step;
-            pose = 'walk';
-            desiredHeading = Math.atan2(vx, vz);
-          }
+          sim.nav.isStandingUp = true;
         } else {
-          sim.currentSpeed = expDamp(sim.currentSpeed, 0, 11.0, dt);
+          sim.nav.isStandingUp = false;
         }
+      }
+
+      const navResults = stepCharacterNavigation(
+        allSims.map((s) => s.nav),
+        dt,
+        baseSpeed,
+      );
+
+      for (const sim of allSims) {
+        const stepOut = navResults.get(sim.nav.id);
+        const pose = stepOut?.pose ?? sim.nav.targetStation.pose;
+        const desiredHeading = stepOut?.desiredHeading ?? sim.nav.targetStation.facingY;
 
         // Frame-rate-independent quaternion slerp for silky-smooth yaw turns
-        const turnLambda = sim.waypoints.length > 0 ? 9.0 : 6.8;
+        const turnLambda = sim.nav.waypoints.length > 0 ? 9.0 : 6.8;
         targetQuat.setFromAxisAngle(UP_AXIS, desiredHeading);
         const turnAlpha = curProps.reducedMotion ? 1 : 1 - Math.exp(-turnLambda * dt);
         sim.facingQuat.slerp(targetQuat, turnAlpha);
-        sim.facingY = desiredHeading;
+        sim.nav.facingY = desiredHeading;
 
-        sim.rig.root.position.set(sim.x, 0, sim.z);
+        sim.rig.root.position.set(sim.nav.x, 0, sim.nav.z);
         sim.rig.root.quaternion.copy(sim.facingQuat);
 
         updateArticulatedHumanPose(
           sim.rig,
           pose,
-          sim.currentSpeed,
+          sim.nav.currentSpeed,
           curProps.reducedMotion ? 0 : elapsedSec,
           dt,
           sim.input.isSelected || curProps.hoveredCharId === sim.input.id,
@@ -871,70 +822,6 @@ export function Office3DCanvas({
             isSeated: Boolean(sim.input.isSeatedStation),
           },
         );
-      }
-
-      // Runtime character-to-character separation enforcement (>= 1.2m clearance for non-seated pairs)
-      const MIN_CHAR_CLEARANCE = 1.22;
-      for (let i = 0; i < allSims.length; i++) {
-        for (let j = i + 1; j < allSims.length; j++) {
-          const a = allSims[i];
-          const b = allSims[j];
-          const aSeated =
-            (a.targetStation.pose === 'sit_type' || a.targetStation.pose === 'sip_coffee') &&
-            a.waypoints.length === 0;
-          const bSeated =
-            (b.targetStation.pose === 'sit_type' || b.targetStation.pose === 'sip_coffee') &&
-            b.waypoints.length === 0;
-          if (aSeated && bSeated) continue;
-
-          const dx = b.x - a.x;
-          const dz = b.z - a.z;
-          const d = Math.hypot(dx, dz);
-          if (d < MIN_CHAR_CLEARANCE) {
-            const nx = d > 0.001 ? dx / d : 1;
-            const nz = d > 0.001 ? dz / d : 0;
-            const overlap = (MIN_CHAR_CLEARANCE - d) * (1 - Math.exp(-8 * dt));
-            if (aSeated) {
-              b.x = Math.max(-10.2, Math.min(10.2, b.x + nx * overlap));
-              b.z = Math.max(-5.6, Math.min(5.8, b.z + nz * overlap));
-              b.rig.root.position.set(b.x, 0, b.z);
-            } else if (bSeated) {
-              a.x = Math.max(-10.2, Math.min(10.2, a.x - nx * overlap));
-              a.z = Math.max(-5.6, Math.min(5.8, a.z - nz * overlap));
-              a.rig.root.position.set(a.x, 0, a.z);
-            } else {
-              a.x = Math.max(-10.2, Math.min(10.2, a.x - nx * overlap * 0.5));
-              a.z = Math.max(-5.6, Math.min(5.8, a.z - nz * overlap * 0.5));
-              b.x = Math.max(-10.2, Math.min(10.2, b.x + nx * overlap * 0.5));
-              b.z = Math.max(-5.6, Math.min(5.8, b.z + nz * overlap * 0.5));
-              a.rig.root.position.set(a.x, 0, a.z);
-              b.rig.root.position.set(b.x, 0, b.z);
-            }
-          }
-        }
-      }
-
-      // Update dynamic 3D handoff arc & Clara tether (zero per-frame Vector3 allocation)
-      const fromSim = curProps.handoffFromId ? simMap.get(curProps.handoffFromId) : null;
-      const toSim = curProps.handoffToId ? simMap.get(curProps.handoffToId) : null;
-      if (fromSim && toSim) {
-        arcFromVec.set(fromSim.x, 1.45, fromSim.z);
-        arcToVec.set(toSim.x, 1.45, toSim.z);
-        officeScene.updateHandoffArc(arcFromVec, arcToVec, curProps.handoffColorHex);
-      } else {
-        officeScene.updateHandoffArc(null, null, curProps.handoffColorHex);
-      }
-
-      const claraSim = simMap.get('nOMWV1Hacco');
-      const tetherTargetSim = curProps.claraTetherTargetId
-        ? simMap.get(curProps.claraTetherTargetId)
-        : null;
-      if (claraSim && tetherTargetSim) {
-        tetherFromVec.set(claraSim.x, 1.3, claraSim.z);
-        tetherToVec.set(tetherTargetSim.x, 1.3, tetherTargetSim.z);
-        officeScene.updateClaraTether(tetherFromVec, tetherToVec);
-      } else {
-        officeScene.updateClaraTether(null, null);
       }
 
       // Ambient server LEDs & entrance/holo animations (calmed under prefers-reduced-motion)
@@ -1078,6 +965,12 @@ export function Office3DCanvas({
             }${item.isSelected ? ' is-selected' : ''}${
               item.isHovered ? ' is-hovered' : ''
             }${item.isSpeaking ? ' is-speaking' : ''}${
+              item.speechBeatRole === 'sender'
+                ? ' is-beat-sender'
+                : item.speechBeatRole === 'receiver'
+                  ? ' is-beat-receiver'
+                  : ''
+            }${
               isBreakMode && item.showBubble ? ' is-break-bubble' : ''
             }`}
             aria-label={`${item.displayName}${item.bubble ? `，${item.bubble}` : ''}，点击聚焦并查看详情`}

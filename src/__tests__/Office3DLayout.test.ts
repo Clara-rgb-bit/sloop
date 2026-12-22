@@ -37,6 +37,19 @@ import {
   LIFECYCLE_PHASES,
   resolveLifecyclePhase,
 } from '../three/lifecycleChoreography';
+import {
+  evaluateHandoffExchange,
+  EXCHANGE_TOTAL_DURATION_MS,
+  RECEIVER_BEAT_DELAY_MS,
+  resolveHandoffDialogueExchange,
+  SENDER_BUBBLE_DURATION_MS,
+} from '../three/handoffDialogue';
+import {
+  createNavAgentState,
+  deconflictTargetStations,
+  NAV_CONSTANTS,
+  stepCharacterNavigation,
+} from '../three/characterNavigation';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { createOfficeScreenTextures } from '../three/screenTextures';
 import { isWebGLAvailable } from '../three/webglSupport';
@@ -204,7 +217,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     }
   });
 
-  it('builds all 8 architectural studio zones with dynamic arcs, camera presets, and safe jsdom WebGL detection', () => {
+  it('builds all 8 architectural studio zones with ZERO persistent 3D tether/arc geometry, static screens, camera presets, and safe jsdom WebGL detection', () => {
     expect(CAMERA_PRESETS).toHaveLength(4);
     expect(isWebGLAvailable()).toBe(false);
 
@@ -216,15 +229,12 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     const built = buildOfficeScene(textures);
     expect(built.root.children.length).toBeGreaterThanOrEqual(8);
 
-    built.updateHandoffArc(
-      new THREE.Vector3(-2, 1.4, -2),
-      new THREE.Vector3(2, 1.4, 1),
-      0x22d3ee,
-    );
-    built.updateClaraTether(
-      new THREE.Vector3(0, 1.3, 0),
-      new THREE.Vector3(3, 1.3, 2),
-    );
+    // Persistent 3D handoff tether lines/arcs must be completely removed
+    expect('handoffArcMesh' in built).toBe(false);
+    expect('claraTetherMesh' in built).toBe(false);
+    expect('updateHandoffArc' in built).toBe(false);
+    expect('updateClaraTether' in built).toBe(false);
+
     built.updateAmbient(1.5, true, true);
 
     built.dispose();
@@ -589,6 +599,241 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       } else {
         expect(rig.sitWeight).toBeLessThan(0.1);
       }
+      rig.dispose();
+    }
+  });
+
+  it('orchestrates crisp sequential two-beat Q&A speech bubbles (Sender -> Receiver "收到") with clean auto-dismiss and zero lingering bubbles', () => {
+    const allStages: WorkflowStageId[] = [
+      'intake_translate',
+      'pm_analysis',
+      'dev_dispatch',
+      'pr_review',
+      'qa_ci',
+      'gate_audit',
+      'deploy_release',
+    ];
+
+    for (const stage of allStages) {
+      const exchange = resolveHandoffDialogueExchange({
+        stage,
+        isBreakMode: false,
+        summonedDepartmentId: null,
+        isIssueAlert: false,
+      });
+      expect(exchange).not.toBeNull();
+      expect(exchange!.senderId).not.toBe(exchange!.receiverId);
+      expect(exchange!.receiverLine).toContain('收到');
+
+      // Beat 1 (t = 0ms): Only sender bubble is visible
+      const beat1 = evaluateHandoffExchange(exchange, 0);
+      expect(beat1.isComplete).toBe(false);
+      expect(Object.keys(beat1.activeBubbles)).toEqual([exchange!.senderId]);
+      expect(beat1.activeBubbles[exchange!.senderId].role).toBe('sender');
+
+      // Beat 2 (t = RECEIVER_BEAT_DELAY_MS): Receiver pops up concise acknowledgment
+      const beat2 = evaluateHandoffExchange(exchange, RECEIVER_BEAT_DELAY_MS);
+      expect(beat2.isComplete).toBe(false);
+      expect(beat2.activeBubbles[exchange!.receiverId]).toBeDefined();
+      expect(beat2.activeBubbles[exchange!.receiverId].role).toBe('receiver');
+      expect(beat2.activeBubbles[exchange!.receiverId].text).toContain('收到');
+
+      // After sender duration: sender auto-dismissed, receiver finishes concisely
+      const receiverOnly = evaluateHandoffExchange(exchange, SENDER_BUBBLE_DURATION_MS);
+      expect(receiverOnly.activeBubbles[exchange!.senderId]).toBeUndefined();
+      expect(receiverOnly.activeBubbles[exchange!.receiverId]).toBeDefined();
+
+      // After total duration: both bubbles auto-dismiss cleanly (zero stuck bubbles)
+      const done = evaluateHandoffExchange(exchange, EXCHANGE_TOTAL_DURATION_MS);
+      expect(done.isComplete).toBe(true);
+      expect(Object.keys(done.activeBubbles)).toHaveLength(0);
+    }
+
+    // Department summon produces Clara -> Department sequential Q&A
+    const summon = resolveHandoffDialogueExchange({
+      stage: 'pr_review',
+      isBreakMode: false,
+      summonedDepartmentId: 'bJ12_be9kYk',
+      isIssueAlert: false,
+    });
+    expect(summon?.senderId).toBe('nOMWV1Hacco');
+    expect(summon?.receiverId).toBe('bJ12_be9kYk');
+    expect(summon?.receiverLine).toContain('收到');
+
+    // Break mode suppresses work handoff Q&A so casual social bubbles remain undisturbed
+    expect(
+      resolveHandoffDialogueExchange({
+        stage: 'deploy_release',
+        isBreakMode: true,
+        summonedDepartmentId: null,
+        isIssueAlert: false,
+      }),
+    ).toBeNull();
+  });
+
+  it('prevents head-on deadlock, de-conflicts targets, and converges all 10 concurrent characters across lifecycle & break transitions', () => {
+    // 1. Target slot de-confliction keeps seated chairs exact and separates overlapping standing targets
+    const deconflicted = deconflictTargetStations([
+      { id: 'seated-dev', station: { x: -4.8, z: 4.68, facingY: Math.PI, pose: 'sit_type' } },
+      { id: 'walker-a', station: { x: -0.65, z: 0.35, facingY: 0, pose: 'idle' } },
+      { id: 'walker-b', station: { x: -0.65, z: 0.35, facingY: Math.PI, pose: 'idle' } },
+    ]);
+    expect(deconflicted.get('seated-dev')!.x).toBeCloseTo(-4.8, 5);
+    expect(deconflicted.get('seated-dev')!.z).toBeCloseTo(4.68, 5);
+    const wa = deconflicted.get('walker-a')!;
+    const wb = deconflicted.get('walker-b')!;
+    expect(Math.hypot(wa.x - wb.x, wa.z - wb.z)).toBeGreaterThanOrEqual(
+      NAV_CONSTANTS.minTargetClearance - 0.01,
+    );
+
+    // 2. Head-on corridor crossing (2 oncoming characters on Z = 0.35 main aisle)
+    const eastbound = createNavAgentState('char-east', {
+      x: -5.8,
+      z: 0.35,
+      facingY: Math.PI / 2,
+      pose: 'idle',
+    });
+    const westbound = createNavAgentState('char-west', {
+      x: 3.8,
+      z: 0.35,
+      facingY: -Math.PI / 2,
+      pose: 'idle',
+    });
+    eastbound.targetStation = { x: 3.8, z: 0.35, facingY: Math.PI / 2, pose: 'idle' };
+    westbound.targetStation = { x: -5.8, z: 0.35, facingY: -Math.PI / 2, pose: 'idle' };
+    eastbound.waypoints = computeCorridorPath({ x: eastbound.x, z: eastbound.z }, eastbound.targetStation);
+    westbound.waypoints = computeCorridorPath({ x: westbound.x, z: westbound.z }, westbound.targetStation);
+
+    let minPassingDist = Infinity;
+    for (let step = 0; step < 360; step++) {
+      stepCharacterNavigation([eastbound, westbound], 1 / 30, 1.85);
+      minPassingDist = Math.min(
+        minPassingDist,
+        Math.hypot(eastbound.x - westbound.x, eastbound.z - westbound.z),
+      );
+    }
+    expect(eastbound.waypoints).toHaveLength(0);
+    expect(westbound.waypoints).toHaveLength(0);
+    expect(Math.hypot(eastbound.x - 3.8, eastbound.z - 0.35)).toBeLessThan(0.15);
+    expect(Math.hypot(westbound.x - -5.8, westbound.z - 0.35)).toBeLessThan(0.15);
+    expect(minPassingDist).toBeGreaterThan(0.75);
+
+    // 3. Full 10-character concurrent simulation across Intake -> Dispatch -> Working -> Release -> Break -> Intake
+    const allIds = [
+      ...Object.keys(PERMANENT_STATIONS_3D),
+      ...Object.keys(COLLABORATOR_STATIONS_3D),
+    ];
+    expect(allIds).toHaveLength(10);
+
+    const getStationsForPhase = (phase: 'intake' | 'dispatch' | 'working' | 'release' | 'break') => {
+      const stageMap: Record<'intake' | 'dispatch' | 'working' | 'release', WorkflowStageId> = {
+        intake: 'intake_translate',
+        dispatch: 'dev_dispatch',
+        working: 'pr_review',
+        release: 'deploy_release',
+      };
+      return deconflictTargetStations(
+        allIds.map((id) => {
+          if (phase === 'break') {
+            return { id, station: computeBreakCharacterState(id, 0)!.station };
+          }
+          const stId = stageMap[phase];
+          const station =
+            PERMANENT_STATIONS_3D[id]?.[stId] ??
+            COLLABORATOR_STATIONS_3D[id]?.stages[stId] ??
+            COLLABORATOR_STATIONS_3D[id].ambient;
+          return { id, station };
+        }),
+      );
+    };
+
+    const initTargets = getStationsForPhase('intake');
+    const agents = allIds.map((id) => createNavAgentState(id, initTargets.get(id)!));
+
+    const phaseSequence: Array<'dispatch' | 'working' | 'release' | 'break' | 'intake'> = [
+      'dispatch',
+      'working',
+      'release',
+      'break',
+      'intake',
+    ];
+
+    for (const nextPhase of phaseSequence) {
+      const nextTargets = getStationsForPhase(nextPhase);
+      for (const ag of agents) {
+        const dst = nextTargets.get(ag.id)!;
+        ag.targetStation = dst;
+        ag.stuckCount = 0;
+        ag.progressTimer = 0;
+        ag.lastCheckX = ag.x;
+        ag.lastCheckZ = ag.z;
+        ag.sidestepTimer = 0;
+        ag.waypoints =
+          Math.hypot(ag.x - dst.x, ag.z - dst.z) > 0.15
+            ? computeCorridorPath({ x: ag.x, z: ag.z }, dst)
+            : [];
+      }
+
+      // Simulate up to 24 seconds at 30Hz (720 steps) — all 10 must converge cleanly
+      const speed = nextPhase === 'break' ? 1.38 : 1.85;
+      for (let step = 0; step < 720; step++) {
+        stepCharacterNavigation(agents, 1 / 30, speed);
+        if (agents.every((a) => a.waypoints.length === 0)) break;
+      }
+
+      for (const ag of agents) {
+        expect(
+          ag.waypoints.length,
+          `Phase "${nextPhase}": character "${ag.id}" deadlocked at (${ag.x.toFixed(2)}, ${ag.z.toFixed(2)}) targeting (${ag.targetStation.x.toFixed(2)}, ${ag.targetStation.z.toFixed(2)})`,
+        ).toBe(0);
+        const err = Math.hypot(ag.x - ag.targetStation.x, ag.z - ag.targetStation.z);
+        expect(err, `Phase "${nextPhase}": character "${ag.id}" missed target by ${err.toFixed(2)}m`).toBeLessThan(0.25);
+      }
+
+      // Check final pairwise safe separation across all 10 arrived characters
+      for (let i = 0; i < agents.length; i++) {
+        for (let j = i + 1; j < agents.length; j++) {
+          const d = Math.hypot(agents[i].x - agents[j].x, agents[i].z - agents[j].z);
+          expect(
+            d,
+            `Phase "${nextPhase}": "${agents[i].id}" and "${agents[j].id}" ended too close (${d.toFixed(2)}m)`,
+          ).toBeGreaterThanOrEqual(1.1);
+        }
+      }
+    }
+  });
+
+  it('constructs all 10 upgraded procedural 3D character rigs with rich multi-part silhouettes, grounded proportions, and clean disposal', () => {
+    const allRoles: HumanRoleKey[] = [
+      'clara',
+      'pm',
+      'dev-lead',
+      'qa-lead',
+      'a11y',
+      'perf',
+      'sec',
+      'dev-eng',
+      'qa-eng',
+      'ops',
+    ];
+
+    for (const role of allRoles) {
+      const rig = buildArticulatedHuman(`integrity-${role}`, 'permanent', role);
+      let meshCount = 0;
+      rig.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          meshCount += 1;
+        }
+      });
+
+      // Upgraded sculpted rigs (chest + waist + yoke + cuffs + sculpted footwear + multi-part hair/layers)
+      expect(meshCount, `Role "${role}" should have rich sculpted mesh detail`).toBeGreaterThanOrEqual(34);
+      expect(rig.head.children.length, `Role "${role}" head should include facial features + multi-part hair/headwear`).toBeGreaterThanOrEqual(10);
+      expect(rig.spine.children.length, `Role "${role}" spine should include tailored torso layers & limbs`).toBeGreaterThanOrEqual(8);
+      expect(rig.standingPelvisY).toBeGreaterThan(0.84);
+      expect(rig.standingPelvisY).toBeLessThan(1.0);
+      expect(rig.headWorldAnchor.position.y).toBeGreaterThanOrEqual(0.32 * 0.95);
+
       rig.dispose();
     }
   });
