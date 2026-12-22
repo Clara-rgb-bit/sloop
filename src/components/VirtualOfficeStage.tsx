@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Box,
   Check,
+  Compass,
   Diamond,
   FileCode2,
   GitPullRequest,
@@ -33,6 +34,18 @@ import type {
 } from '../types/workflow';
 import { HumanCharacter3D, type HumanPosture } from './HumanCharacter3D';
 import { OfficeDioramaSvg } from './OfficeDioramaSvg';
+import {
+  AMBIENT_STROLL_3D,
+  CLARA_PATROL_3D,
+  PERMANENT_STAGE_POSES_3D,
+  TEMP_COLLABORATOR_POSES_3D,
+} from './office3d/officeLayout';
+import {
+  isWebGLSupported,
+  ThreeOfficeCanvas,
+  type OfficeCharacter3DInput,
+  type ProjectedBadgePosition,
+} from './office3d/ThreeOfficeCanvas';
 
 interface VirtualOfficeStageProps {
   loops: LoopAgent[];
@@ -172,6 +185,8 @@ interface CharacterSpriteProps {
   isStageActive: boolean;
   isClaraCoordinator: boolean;
   isSyncPulsing: boolean;
+  isWebGLActive: boolean;
+  buttonRef?: (el: HTMLButtonElement | null) => void;
   positionOverride?: CharacterCoordinate;
   bubbleOverride?: string;
   claraMode?: 'patrolling' | 'responding';
@@ -189,6 +204,8 @@ function CharacterSprite({
   isStageActive,
   isClaraCoordinator,
   isSyncPulsing,
+  isWebGLActive,
+  buttonRef,
   positionOverride,
   bubbleOverride,
   claraMode,
@@ -231,6 +248,7 @@ function CharacterSprite({
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       data-testid={`office-character-${loop.id}`}
       data-x={pos.x}
@@ -250,10 +268,10 @@ function CharacterSprite({
         isClaraCoordinator ? (isWalking ? 'true' : 'false') : undefined
       }
       className={`office-sprite accent-${character.accent}${
-        isSelected ? ' is-selected' : ''
-      }${isStageActive ? ' is-stage-active' : ''}${
-        isGateRole ? ' is-gate-role' : ''
-      }${isWalking ? ' is-walking' : ''}${
+        isWebGLActive ? ' is-webgl-hud-badge' : ''
+      }${isSelected ? ' is-selected' : ''}${
+        isStageActive ? ' is-stage-active' : ''
+      }${isGateRole ? ' is-gate-role' : ''}${isWalking ? ' is-walking' : ''}${
         activePosture === 'seated' ? ' is-seated' : ''
       }${isClaraCoordinator ? ' is-clara-coordinator' : ''}${
         isClaraCoordinator && isSyncPulsing ? ' is-sync-pulsing' : ''
@@ -279,35 +297,45 @@ function CharacterSprite({
         <span className="sprite-speech-text">{bubbleText}</span>
       </span>
 
-      <span className="sprite-figure-wrap">
-        {isClaraCoordinator && (
-          <>
-            <span
-              className="clara-sync-pulse-ring"
-              data-testid="clara-sync-pulse-ring"
-              aria-hidden="true"
+      {!isWebGLActive ? (
+        <span className="sprite-figure-wrap">
+          {isClaraCoordinator && (
+            <>
+              <span
+                className="clara-sync-pulse-ring"
+                data-testid="clara-sync-pulse-ring"
+                aria-hidden="true"
+              />
+              <span
+                className="clara-sync-pulse-ring is-secondary"
+                aria-hidden="true"
+              />
+            </>
+          )}
+          <span className="sprite-floor-glow" aria-hidden="true" />
+          {isWalking && (
+            <span className="sprite-walk-trail" aria-hidden="true">
+              <span className="walk-step-dot" />
+              <span className="walk-step-dot" />
+              <span className="walk-step-dot" />
+            </span>
+          )}
+          <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
+            <HumanCharacter3D
+              role={character.roleKey}
+              posture={activePosture}
             />
-            <span
-              className="clara-sync-pulse-ring is-secondary"
-              aria-hidden="true"
-            />
-          </>
-        )}
-        <span className="sprite-floor-glow" aria-hidden="true" />
-        {isWalking && (
-          <span className="sprite-walk-trail" aria-hidden="true">
-            <span className="walk-step-dot" />
-            <span className="walk-step-dot" />
-            <span className="walk-step-dot" />
           </span>
-        )}
-        <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
-          <HumanCharacter3D
-            role={character.roleKey}
-            posture={activePosture}
-          />
         </span>
-      </span>
+      ) : (
+        isClaraCoordinator && (
+          <span
+            className="sr-only"
+            data-testid="clara-sync-pulse-ring"
+            aria-hidden="true"
+          />
+        )
+      )}
 
       <span className="sprite-nameplate">
         <img
@@ -330,6 +358,8 @@ interface TempCollaboratorSpriteProps {
   bubble: string;
   isSelected: boolean;
   isExiting: boolean;
+  isWebGLActive: boolean;
+  buttonRef?: (el: HTMLButtonElement | null) => void;
   onSelect: () => void;
 }
 
@@ -339,6 +369,8 @@ function TempCollaboratorSprite({
   bubble,
   isSelected,
   isExiting,
+  isWebGLActive,
+  buttonRef,
   onSelect,
 }: TempCollaboratorSpriteProps) {
   const motion = useCharacterMotion(
@@ -354,6 +386,7 @@ function TempCollaboratorSprite({
 
   return (
     <button
+      ref={buttonRef}
       type="button"
       data-testid={`temp-collaborator-${collab.id}`}
       data-x={pos.x}
@@ -363,10 +396,12 @@ function TempCollaboratorSprite({
       data-posture={activePosture}
       data-role-key={collab.roleKey}
       className={`office-sprite is-temp-collaborator accent-${collab.accent}${
-        isSelected ? ' is-selected' : ''
-      }${isExiting ? ' is-exiting' : ' is-stage-active'}${
-        motion.isWalking ? ' is-walking' : ''
-      }${activePosture === 'seated' ? ' is-seated' : ''}`}
+        isWebGLActive ? ' is-webgl-hud-badge' : ''
+      }${isSelected ? ' is-selected' : ''}${
+        isExiting ? ' is-exiting' : ' is-stage-active'
+      }${motion.isWalking ? ' is-walking' : ''}${
+        activePosture === 'seated' ? ' is-seated' : ''
+      }`}
       style={{
         left: `${pos.x}%`,
         top: `${pos.y}%`,
@@ -384,19 +419,21 @@ function TempCollaboratorSprite({
         <span className="sprite-speech-text">{bubble}</span>
       </span>
 
-      <span className="sprite-figure-wrap">
-        <span className="sprite-floor-glow" aria-hidden="true" />
-        {motion.isWalking && (
-          <span className="sprite-walk-trail" aria-hidden="true">
-            <span className="walk-step-dot" />
-            <span className="walk-step-dot" />
-            <span className="walk-step-dot" />
+      {!isWebGLActive && (
+        <span className="sprite-figure-wrap">
+          <span className="sprite-floor-glow" aria-hidden="true" />
+          {motion.isWalking && (
+            <span className="sprite-walk-trail" aria-hidden="true">
+              <span className="walk-step-dot" />
+              <span className="walk-step-dot" />
+              <span className="walk-step-dot" />
+            </span>
+          )}
+          <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
+            <HumanCharacter3D role={collab.roleKey} posture={activePosture} />
           </span>
-        )}
-        <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
-          <HumanCharacter3D role={collab.roleKey} posture={activePosture} />
         </span>
-      </span>
+      )}
 
       <span className="sprite-nameplate is-temp">
         <img
@@ -595,6 +632,139 @@ export function VirtualOfficeStage({
 
   const claraPatrolStatus = claraMotion.patrolStatus;
 
+  // WebGL 3D state, camera reset token, and 60fps DOM-ref badge projection
+  const [isWebGLActive, setIsWebGLActive] = useState<boolean>(() =>
+    isWebGLSupported(),
+  );
+  const [resetCameraToken, setResetCameraToken] = useState(0);
+  const badgeRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  const registerBadgeRef = useCallback(
+    (id: string) => (el: HTMLButtonElement | null) => {
+      if (el) {
+        badgeRefs.current.set(id, el);
+      } else {
+        badgeRefs.current.delete(id);
+      }
+    },
+    [],
+  );
+
+  const handleProjectBadges = useCallback(
+    (positions: Map<string, ProjectedBadgePosition>) => {
+      positions.forEach((p, id) => {
+        const el = badgeRefs.current.get(id);
+        if (!el) return;
+        el.style.left = `${p.xPct.toFixed(2)}%`;
+        el.style.top = `${p.yPct.toFixed(2)}%`;
+        el.style.opacity = p.visible ? '1' : '0';
+      });
+    },
+    [],
+  );
+
+  const handleSelect3DCharacter = useCallback(
+    (id: string, kind: 'loop' | 'temp' | 'ambient') => {
+      if (kind === 'loop') {
+        onSelectLoop(id);
+      } else if (kind === 'temp') {
+        onSelectCollaborator(id);
+      } else {
+        const resident = TEMPORARY_COLLABORATORS.find(
+          (item) => `ambient-${item.id}` === id,
+        );
+        if (resident) {
+          onSelectLoop(resident.dispatchedByLoopId);
+        }
+      }
+    },
+    [onSelectLoop, onSelectCollaborator],
+  );
+
+  // Build unified 3D character targets for all 10 articulated human roles
+  const characters3D = useMemo<OfficeCharacter3DInput[]>(() => {
+    const list: OfficeCharacter3DInput[] = [];
+
+    for (const loopId of PERMANENT_ORDER) {
+      const character = PERMANENT_OFFICE_CHARACTERS[loopId];
+      if (!character) continue;
+      const isClara = loopId === CLARA_LOOP_ID;
+
+      let targetPose =
+        PERMANENT_STAGE_POSES_3D[loopId]?.[workflow.stage] ?? {
+          position: { x: 0, y: 0, z: 0 },
+          yaw: 0,
+        };
+
+      if (isClara) {
+        if (
+          claraMotion.targetLoopId &&
+          (claraMotion.mode === 'patrolling' || summonedDepartmentId || isIssueAlert)
+        ) {
+          targetPose =
+            CLARA_PATROL_3D[claraMotion.targetLoopId] ?? targetPose;
+        }
+      } else if (isAmbientIdlePatrol && AMBIENT_STROLL_3D[loopId]) {
+        const strolls = AMBIENT_STROLL_3D[loopId]!;
+        const offset = character.roleKey === 'qa-lead' ? 1 : 0;
+        targetPose = strolls[(strollTick + offset) % strolls.length];
+      }
+
+      list.push({
+        id: loopId,
+        role: character.roleKey,
+        kind: 'loop',
+        targetPose,
+        defaultPosture: character.defaultPosture,
+        isSelected: selectedLoopId === loopId,
+        isSyncPulsing: isClara && claraSyncPulse,
+      });
+    }
+
+    for (const collab of activeTempCollaborators) {
+      const poseSpec = TEMP_COLLABORATOR_POSES_3D[collab.id];
+      if (!poseSpec) continue;
+      const isExiting = stageDef.collaboratorPresence === 'exiting';
+      list.push({
+        id: collab.id,
+        role: collab.roleKey,
+        kind: 'temp',
+        targetPose: isExiting ? poseSpec.entrance : poseSpec.station,
+        defaultPosture: collab.defaultPosture,
+        isSelected: selectedCollaboratorId === collab.id,
+      });
+    }
+
+    for (const resident of ambientResidents) {
+      const poseSpec = TEMP_COLLABORATOR_POSES_3D[resident.id];
+      if (!poseSpec) continue;
+      list.push({
+        id: `ambient-${resident.id}`,
+        role: resident.roleKey,
+        kind: 'ambient',
+        targetPose: poseSpec.station,
+        defaultPosture: resident.defaultPosture,
+        isSelected: false,
+      });
+    }
+
+    return list;
+  }, [
+    workflow.stage,
+    claraMotion.targetLoopId,
+    claraMotion.mode,
+    summonedDepartmentId,
+    isIssueAlert,
+    isAmbientIdlePatrol,
+    strollTick,
+    selectedLoopId,
+    claraSyncPulse,
+    activeTempCollaborators,
+    stageDef.collaboratorPresence,
+    selectedCollaboratorId,
+    ambientResidents,
+  ]);
+
   return (
     <div className="virtual-office-wrapper">
       {/* Live Workflow Broadcast Bar + Clara Sync/Patrol Indicator + Subtle Replay Toggle */}
@@ -662,16 +832,54 @@ export function VirtualOfficeStage({
         </div>
       </div>
 
-      {/* Unified 2.5D Isometric Tech-Studio Diorama Stage (Zero Card-in-Card) */}
+      {/* Unified 3D WebGL Studio Stage (with graceful non-WebGL fallback) */}
       <div
-        className={`virtual-office-stage stage-${workflow.stage}`}
+        className={`virtual-office-stage stage-${workflow.stage}${
+          isWebGLActive ? ' is-webgl-mode' : ' is-fallback-mode'
+        }`}
         data-testid="virtual-office-stage"
         data-stage={workflow.stage}
+        data-render-mode={isWebGLActive ? 'webgl3d' : 'fallback2d'}
         role="region"
-        aria-label="需求全流程驱动的一体式 2.5D 虚拟办公室主舞台"
+        aria-label="需求全流程驱动的一体式 3D 虚拟办公室主舞台"
       >
-        {/* Layer 1: High-Craft 2.5D Isometric Architectural Diorama */}
-        <OfficeDioramaSvg stage={workflow.stage} />
+        {/* Layer 1: True Three.js / WebGL 3D Studio Scene OR graceful non-WebGL SVG fallback */}
+        {isWebGLActive ? (
+          <ThreeOfficeCanvas
+            characters={characters3D}
+            stage={workflow.stage}
+            claraTetherTargetId={
+              claraMotion.showTether ? claraMotion.targetLoopId : null
+            }
+            resetCameraToken={resetCameraToken}
+            onSelectCharacter={handleSelect3DCharacter}
+            onProjectBadges={handleProjectBadges}
+            onWebGLStatusChange={setIsWebGLActive}
+          />
+        ) : (
+          <OfficeDioramaSvg stage={workflow.stage} />
+        )}
+
+        {/* Camera Controls & Reset View HUD */}
+        <div className="office-camera-hud" data-testid="office-camera-hud">
+          <span className="office-webgl-pill mono-value">
+            <Compass size={11} aria-hidden="true" />
+            <span>{isWebGLActive ? 'Three.js 3D 实景' : '2.5D 兼容视图'}</span>
+          </span>
+          {isWebGLActive && (
+            <span className="office-camera-hint">拖拽旋转 · 滚轮缩放</span>
+          )}
+          <button
+            type="button"
+            data-testid="office-reset-camera-btn"
+            className="office-reset-camera-btn"
+            onClick={() => setResetCameraToken((prev) => prev + 1)}
+            title="重置 3D 镜头至默认等距工作室视角"
+          >
+            <RotateCcw size={11} aria-hidden="true" />
+            <span>复位视角</span>
+          </button>
+        </div>
 
         {/* Subtle Architectural HUD Badges */}
         <span
@@ -876,6 +1084,8 @@ export function VirtualOfficeStage({
                 isStageActive={isStageActive}
                 isClaraCoordinator={isClara}
                 isSyncPulsing={claraSyncPulse}
+                isWebGLActive={isWebGLActive}
+                buttonRef={registerBadgeRef(loop.id)}
                 positionOverride={
                   isClara ? claraMotion.position : ambientPosOverride
                 }
@@ -908,6 +1118,8 @@ export function VirtualOfficeStage({
                 bubble={bubble}
                 isSelected={isSelected}
                 isExiting={isExiting}
+                isWebGLActive={isWebGLActive}
+                buttonRef={registerBadgeRef(collab.id)}
                 onSelect={() => onSelectCollaborator(collab.id)}
               />
             );
@@ -920,12 +1132,13 @@ export function VirtualOfficeStage({
             return (
               <button
                 key={`ambient-${resident.id}`}
+                ref={registerBadgeRef(`ambient-${resident.id}`)}
                 type="button"
                 data-testid={`ambient-resident-${resident.roleKey}`}
                 data-posture={resident.defaultPosture}
                 className={`office-sprite is-ambient-resident accent-${resident.accent}${
-                  resident.defaultPosture === 'seated' ? ' is-seated' : ''
-                }`}
+                  isWebGLActive ? ' is-webgl-hud-badge' : ''
+                }${resident.defaultPosture === 'seated' ? ' is-seated' : ''}`}
                 style={{
                   left: `${pos.x}%`,
                   top: `${pos.y}%`,
@@ -934,19 +1147,21 @@ export function VirtualOfficeStage({
                 aria-label={`${resident.name}，在岗值守（${resident.stationLabel}），点击查看所属主管详情`}
                 onClick={() => onSelectLoop(resident.dispatchedByLoopId)}
               >
-                <span className="sprite-figure-wrap">
-                  <span className="sprite-floor-glow" aria-hidden="true" />
-                  <span
-                    className={`sprite-facing-wrap is-facing-${
-                      resident.roleKey === 'qa-eng' ? 'left' : 'right'
-                    }`}
-                  >
-                    <HumanCharacter3D
-                      role={resident.roleKey}
-                      posture={resident.defaultPosture}
-                    />
+                {!isWebGLActive && (
+                  <span className="sprite-figure-wrap">
+                    <span className="sprite-floor-glow" aria-hidden="true" />
+                    <span
+                      className={`sprite-facing-wrap is-facing-${
+                        resident.roleKey === 'qa-eng' ? 'left' : 'right'
+                      }`}
+                    >
+                      <HumanCharacter3D
+                        role={resident.roleKey}
+                        posture={resident.defaultPosture}
+                      />
+                    </span>
                   </span>
-                </span>
+                )}
                 <span className="sprite-nameplate is-ambient">
                   <span className="sprite-name">{resident.name}</span>
                 </span>
