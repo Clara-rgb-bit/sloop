@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, Users } from 'lucide-react';
 import { AUTONOMY_META, ROLE_GROUPS } from '../data/seedData';
 import type { HealthScore, LoopAgent } from '../types/stitch';
 import { getHealthMeta } from '../utils/metrics';
+import { handleSpotlightMouseMove } from '../utils/spotlight';
 
 interface LoopDirectoryProps {
   loops: LoopAgent[];
@@ -14,7 +15,6 @@ interface LoopDirectoryProps {
 
 function HealthScale({ score }: { score: HealthScore }) {
   const { label, tone } = getHealthMeta(score);
-  // Map -3..+3 to 1..7 segments
   const filledCount = score + 4;
   const fillClass =
     score >= 1
@@ -40,7 +40,7 @@ function HealthScale({ score }: { score: HealthScore }) {
           />
         ))}
       </span>
-      <span className={`badge badge-${tone}`}>
+      <span className={`badge badge-${tone} tabular-nums`}>
         {formatted} {label}
       </span>
     </div>
@@ -60,7 +60,7 @@ export function LoopDirectory({
       <div className="section-header">
         <div className="section-title-group">
           <h2 id="loop-directory-heading" className="section-title">
-            <Users size={18} aria-hidden="true" />
+            <Users size={17} aria-hidden="true" />
             Loop 角色架构与健康度
           </h2>
           <p className="section-desc">
@@ -76,12 +76,12 @@ export function LoopDirectory({
         >
           {isExpanded ? (
             <>
-              <ChevronUp size={15} aria-hidden="true" />
+              <ChevronUp size={14} aria-hidden="true" />
               收起架构视图
             </>
           ) : (
             <>
-              <ChevronDown size={15} aria-hidden="true" />
+              <ChevronDown size={14} aria-hidden="true" />
               展开架构视图
             </>
           )}
@@ -102,7 +102,7 @@ export function LoopDirectory({
                   <h3 className="loop-group-title">
                     {group.label}
                     <span className="loop-group-en">{group.englishLabel}</span>
-                    <span className="badge badge-neutral">
+                    <span className="badge badge-neutral tabular-nums">
                       {groupLoops.length} 个 Loop
                     </span>
                   </h3>
@@ -119,16 +119,17 @@ export function LoopDirectory({
                       <button
                         key={loop.id}
                         type="button"
-                        className={`loop-card ${isSelected ? 'is-selected' : ''}`}
+                        className={`loop-card spotlight-card ${isSelected ? 'is-selected' : ''}`}
                         aria-pressed={isSelected}
+                        onMouseMove={handleSpotlightMouseMove}
                         onClick={() => onSelectLoop(loop.id)}
                       >
                         <div className="loop-card-top">
                           <div>
                             <div className="loop-name">{loop.name}</div>
-                            <span className="loop-id">{loop.id}</span>
+                            <span className="loop-id mono">{loop.id}</span>
                           </div>
-                          <span className="badge badge-purple">
+                          <span className="badge badge-cyan tabular-nums">
                             {taskCount} 项任务
                           </span>
                         </div>
@@ -137,7 +138,7 @@ export function LoopDirectory({
 
                         <div className="loop-meta-row">
                           <span
-                            className="autonomy-code"
+                            className="autonomy-code mono"
                             title={`${autonomy.shortLabel}：${autonomy.description}`}
                           >
                             {loop.autonomyLevel}
@@ -154,7 +155,7 @@ export function LoopDirectory({
                               <span className="loop-metric-label">
                                 {metric.label}
                               </span>
-                              <span className="loop-metric-val">
+                              <span className="loop-metric-val tabular-nums">
                                 {metric.value}
                               </span>
                             </div>

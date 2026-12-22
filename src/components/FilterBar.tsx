@@ -1,6 +1,11 @@
-import { Search, X } from 'lucide-react';
+import { SlidersHorizontal, X } from 'lucide-react';
 import { PRIORITY_OPTIONS, ROLE_GROUPS } from '../data/seedData';
-import type { LoopAgent, Priority, RoleGroup, TaskFilters } from '../types/stitch';
+import type {
+  LoopAgent,
+  Priority,
+  RoleGroup,
+  TaskFilters,
+} from '../types/stitch';
 
 interface FilterBarProps {
   filters: TaskFilters;
@@ -28,22 +33,10 @@ export function FilterBar({
   return (
     <div className="filter-bar" role="region" aria-label="看板筛选与搜索">
       <div className="filter-controls">
-        <div className="search-box">
-          <Search size={15} className="search-icon" aria-hidden="true" />
-          <label htmlFor="kanban-search" className="sr-only">
-            搜索任务标题、Loop、分支或 PR 编号
-          </label>
-          <input
-            id="kanban-search"
-            type="search"
-            className="input search-input"
-            placeholder="搜索标题、Loop、分支或 PR..."
-            value={filters.search}
-            onChange={(e) =>
-              onChangeFilters({ ...filters, search: e.target.value })
-            }
-          />
-        </div>
+        <span className="filter-bar-tag" aria-hidden="true">
+          <SlidersHorizontal size={13} />
+          筛选
+        </span>
 
         <div>
           <label htmlFor="role-group-filter" className="sr-only">
@@ -120,7 +113,7 @@ export function FilterBar({
       </div>
 
       <div className="filter-summary">
-        <span>
+        <span className="tabular-nums">
           显示 <strong>{filteredCount}</strong> / {totalCount} 项任务
         </span>
         {hasActiveFilter && (

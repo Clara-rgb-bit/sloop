@@ -1,6 +1,7 @@
 import { GitBranch, GitPullRequest } from 'lucide-react';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import { getPipelineOverallCiStatus } from '../utils/metrics';
+import { handleSpotlightMouseMove } from '../utils/spotlight';
 
 interface PipelineOverviewProps {
   tasks: KanbanTask[];
@@ -34,7 +35,7 @@ export function PipelineOverview({
       <div className="section-header">
         <div className="section-title-group">
           <h2 id="pipeline-overview-heading" className="section-title">
-            <GitPullRequest size={18} aria-hidden="true" />
+            <GitPullRequest size={17} aria-hidden="true" />
             编码任务与 PR 交付流水线
           </h2>
           <p className="section-desc">
@@ -56,12 +57,13 @@ export function PipelineOverview({
             <button
               key={task.id}
               type="button"
-              className="pipeline-card"
+              className="pipeline-card spotlight-card"
+              onMouseMove={handleSpotlightMouseMove}
               onClick={() => onSelectTask(task)}
               aria-label={`查看 ${pipeline.codingTaskId} ${task.title} 的 PR 与 CI 详情`}
             >
               <div className="pipeline-card-head">
-                <span className="pipeline-id">
+                <span className="pipeline-id mono">
                   {pipeline.codingTaskId}
                   {pipeline.prNumber ? ` · PR #${pipeline.prNumber}` : ''}
                 </span>
@@ -71,7 +73,10 @@ export function PipelineOverview({
                       {PR_STATUS_TEXT[pipeline.prStatus] ?? pipeline.prStatus}
                     </span>
                   )}
-                  <span className={`badge badge-${overallCi}`}>
+                  <span className={`badge badge-${overallCi} tabular-nums`}>
+                    {overallCi === 'running' && (
+                      <span className="ci-pulse-dot" aria-hidden="true" />
+                    )}
                     {CI_TEXT[overallCi]} ({passedCount}/{pipeline.checks.length})
                   </span>
                 </div>
@@ -79,10 +84,10 @@ export function PipelineOverview({
 
               <p className="pipeline-title">{task.title}</p>
 
-              <div className="pipeline-branch">
+              <div className="pipeline-branch mono">
                 <GitBranch
                   size={12}
-                  style={{ verticalAlign: 'middle', marginRight: 4 }}
+                  style={{ verticalAlign: 'middle', marginRight: 5 }}
                   aria-hidden="true"
                 />
                 {pipeline.branch}

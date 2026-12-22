@@ -23,6 +23,7 @@ export function CreateTaskModal({
   onCreate,
 }: CreateTaskModalProps) {
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -35,6 +36,10 @@ export function CreateTaskModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
     titleInputRef.current?.focus();
 
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -43,7 +48,10 @@ export function CreateTaskModal({
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus();
+    };
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
@@ -69,12 +77,12 @@ export function CreateTaskModal({
       title: trimmedTitle,
       description:
         description.trim() ||
-        '由 Stitch Loop 看板新建的演示研发任务，用于验证端到端流转与本地持久化。',
+        '由 Stitch Loop 看板新建的研发任务，用于验证端到端流转与本地持久化。',
       stage,
       priority,
       altitude,
       loopId,
-      insightSummary: '来自工作区实时巡检与手动录入的演示洞察。',
+      insightSummary: '来自工作区实时巡检与手动录入的洞察。',
       solutionProposal:
         stage !== 'discovery'
           ? '已完成初步技术方案拆解并纳入当前迭代冲刺。'
@@ -141,13 +149,13 @@ export function CreateTaskModal({
       >
         <div className="panel-header">
           <h2 id="create-task-modal-title" className="panel-title">
-            新增演示任务
+            新建研发任务
           </h2>
           <button
             type="button"
             className="icon-btn"
             onClick={onClose}
-            aria-label="关闭新增任务弹窗"
+            aria-label="关闭新建任务弹窗"
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -270,7 +278,7 @@ export function CreateTaskModal({
                     checked={attachPipeline}
                     onChange={(e) => setAttachPipeline(e.target.checked)}
                   />
-                  <span>立即关联演示编码任务、分支与 PR 流水线</span>
+                  <span>立即关联编码任务、分支与 PR 流水线</span>
                 </label>
               </div>
             </div>
@@ -284,7 +292,7 @@ export function CreateTaskModal({
             >
               取消
             </button>
-            <button type="submit" className="btn btn-primary">
+            <button type="submit" className="btn btn-cta-primary">
               创建任务
             </button>
           </div>

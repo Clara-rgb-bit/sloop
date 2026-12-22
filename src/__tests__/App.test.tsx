@@ -2,33 +2,30 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
-import { STORAGE_KEY } from '../utils/storage';
+import { LEGACY_STORAGE_KEY_V1, STORAGE_KEY } from '../utils/storage';
 
-describe('Stitch Loop 可视化研发看板 (App)', () => {
+describe('Stitch Loop 可视化研发看板 (Obsidian Command Deck)', () => {
   beforeEach(() => {
     window.localStorage.clear();
   });
 
-  it('renders KPI overview, all 10 configured Stitch Loops, and 5 Kanban columns', () => {
+  it('renders KPI overview, all 7 streamlined Stitch Loops, and 5 Kanban columns', () => {
     render(<App />);
 
     expect(
       screen.getByRole('heading', { name: '可视化 Stitch Loop 看板' }),
     ).toBeInTheDocument();
 
-    // KPI cards
-    expect(screen.getByTestId('kpi-active-loops')).toHaveTextContent('10');
+    // KPI cards reflect 7/7 active loops
+    expect(screen.getByTestId('kpi-active-loops')).toHaveTextContent('7/7');
     expect(screen.getByTestId('kpi-in-progress')).toHaveTextContent('9');
 
-    // All 10 Loop IDs rendered in the directory
+    // All 7 real Loop IDs rendered in the directory
     const expectedLoopIds = [
       'nOMWV1Hacco',
       'yEfP99g5IZw',
       'bJ12_be9kYk',
       'KLtMgzvhtP8',
-      't5srfNtaqY8',
-      'vsSHTRnZ9p8',
-      'SwgMsOzqiuw',
       'Up1trh_F8Hw',
       '6q03Q_Kh-H4',
       'Z5RnqIOqgY4',
@@ -37,12 +34,56 @@ describe('Stitch Loop 可视化研发看板 (App)', () => {
       expect(screen.getByText(id)).toBeInTheDocument();
     }
 
+    // Removed 3 execution-layer Loop IDs must not appear
+    const removedLoopIds = ['t5srfNtaqY8', 'vsSHTRnZ9p8', 'SwgMsOzqiuw'];
+    for (const removedId of removedLoopIds) {
+      expect(screen.queryByText(removedId)).not.toBeInTheDocument();
+    }
+
     // 5 Kanban columns
     expect(screen.getByTestId('kanban-column-discovery')).toBeInTheDocument();
     expect(screen.getByTestId('kanban-column-solutions')).toBeInTheDocument();
     expect(screen.getByTestId('kanban-column-coding')).toBeInTheDocument();
     expect(screen.getByTestId('kanban-column-review_qa')).toBeInTheDocument();
     expect(screen.getByTestId('kanban-column-done')).toBeInTheDocument();
+  });
+
+  it('collapses and expands the Commander Hero overview strip', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const toggleBtn = screen.getByRole('button', { name: /收起概览带/i });
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByTestId('overview-compact-bar')).not.toBeInTheDocument();
+
+    await user.click(toggleBtn);
+
+    const expandBtn = screen.getByRole('button', { name: /展开概览带/i });
+    expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByTestId('overview-compact-bar')).toBeInTheDocument();
+    expect(screen.getByTestId('kpi-active-loops')).toHaveTextContent('7/7');
+
+    await user.click(expandBtn);
+    expect(screen.queryByTestId('overview-compact-bar')).not.toBeInTheDocument();
+  });
+
+  it('focuses command search via Cmd+K / Ctrl+K and / shortcuts', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const searchInput = screen.getByLabelText(
+      '搜索任务标题、Loop、分支或 PR 编号',
+    );
+    expect(searchInput).not.toHaveFocus();
+
+    await user.keyboard('/');
+    expect(searchInput).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(searchInput).not.toHaveFocus();
+
+    await user.keyboard('{Control>}k{/Control}');
+    expect(searchInput).toHaveFocus();
   });
 
   it('filters tasks by clicking a Loop card, priority pill, role group, and keyword search', async () => {
@@ -78,7 +119,7 @@ describe('Stitch Loop 可视化研发看板 (App)', () => {
       within(board).queryByText('梳理看板筛选漏斗与关键留存埋点规范'),
     ).not.toBeInTheDocument();
 
-    // Keyword search
+    // Keyword search in Command Navbar
     const searchInput = screen.getByLabelText(
       '搜索任务标题、Loop、分支或 PR 编号',
     );
@@ -91,9 +132,21 @@ describe('Stitch Loop 可视化研发看板 (App)', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('moves a task between columns, persists to localStorage, and resets demo data', async () => {
+  it('moves a task between columns, persists to localStorage v2, ignores stale v1 cache, and resets demo data', async () => {
+    // Seed a stale v1 10-Loop entry to confirm v2 cleanly ignores it
+    window.localStorage.setItem(
+      LEGACY_STORAGE_KEY_V1,
+      JSON.stringify([{ id: 'STALE-1', loopId: 't5srfNtaqY8' }]),
+    );
+
     const user = userEvent.setup();
     const { unmount } = render(<App />);
+
+    // Stale v1 key is cleaned up and fresh 7-Loop seed data is loaded
+    expect(window.localStorage.getItem(LEGACY_STORAGE_KEY_V1)).toBeNull();
+    expect(screen.getByTestId('task-card-SL-105')).toHaveTextContent('研发主管');
+    expect(screen.getByTestId('task-card-SL-106')).toHaveTextContent('测试主管');
+    expect(screen.getByTestId('task-card-SL-107')).toHaveTextContent('研发主管');
 
     const discoveryCol = screen.getByTestId('kanban-column-discovery');
     const solutionsCol = screen.getByTestId('kanban-column-solutions');
@@ -110,7 +163,9 @@ describe('Stitch Loop 可视化研发看板 (App)', () => {
     expect(
       within(solutionsCol).getByTestId('task-card-SL-102'),
     ).toBeInTheDocument();
-    expect(window.localStorage.getItem(STORAGE_KEY)).toContain('"stage":"solutions"');
+    expect(window.localStorage.getItem(STORAGE_KEY)).toContain(
+      '"stage":"solutions"',
+    );
 
     // Remount to confirm persistence
     unmount();
@@ -130,12 +185,12 @@ describe('Stitch Loop 可视化研发看板 (App)', () => {
     ).toBeInTheDocument();
   });
 
-  it('creates a new demo task via modal and renders it in the selected column', async () => {
+  it('creates a new task via modal and renders it in the selected column', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /新增演示任务/i }));
-    const dialog = screen.getByRole('dialog', { name: '新增演示任务' });
+    await user.click(screen.getByRole('button', { name: /新建研发任务/i }));
+    const dialog = screen.getByRole('dialog', { name: '新建研发任务' });
 
     // Validation when title is empty
     await user.click(within(dialog).getByRole('button', { name: '创建任务' }));
@@ -159,7 +214,7 @@ describe('Stitch Loop 可视化研发看板 (App)', () => {
     await user.click(within(dialog).getByRole('button', { name: '创建任务' }));
 
     expect(
-      screen.queryByRole('dialog', { name: '新增演示任务' }),
+      screen.queryByRole('dialog', { name: '新建研发任务' }),
     ).not.toBeInTheDocument();
 
     const codingCol = screen.getByTestId('kanban-column-coding');

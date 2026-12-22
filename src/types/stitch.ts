@@ -1,4 +1,4 @@
-export type RoleGroup = 'coordinator' | 'management' | 'execution' | 'specialized';
+export type RoleGroup = 'coordinator' | 'management' | 'specialized';
 
 export type AutonomyLevel =
   | 'CREATE_SUGGESTIONS'

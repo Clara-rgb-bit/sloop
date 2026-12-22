@@ -4,25 +4,23 @@
 
 ## 项目背景与 Loop 角色模型
 
-应用内置贴合工作区真实配置的 10 个 Stitch Loop 角色与演示任务数据（自动持久化至 `localStorage`，支持一键重置）：
+应用采用 **Obsidian Command Deck（黑曜石指挥中心）** 深色商业级视觉体系，内置贴合工作区真实配置的 **7 个 Stitch Loop** 角色与演示任务数据（自动持久化至 `localStorage` v2，支持一键重置）：
 
 | 职级分组 | Loop 名称 | Loop ID | 自主级别 |
 | --- | --- | --- | --- |
 | **统筹（Coordinator）** | Clara | `nOMWV1Hacco` | `SUBMIT_ASSETS` |
-| **管理层（Management）** | 产品经理 | `yEfP99g5IZw` | `CREATE_SUGGESTIONS` |
-| **管理层（Management）** | 研发主管 | `bJ12_be9kYk` | `CREATE_ASSETS` |
-| **管理层（Management）** | 测试主管 | `KLtMgzvhtP8` | `CREATE_SUGGESTIONS` |
-| **执行层（Execution）** | 研发工程师 | `t5srfNtaqY8` | `SUBMIT_ASSETS` |
-| **执行层（Execution）** | 测试工程师 | `vsSHTRnZ9p8` | `CREATE_ASSETS` |
-| **执行层（Execution）** | 运维工程师 | `SwgMsOzqiuw` | `SUBMIT_ASSETS` |
+| **管理与统筹层（Management）** | 产品经理 | `yEfP99g5IZw` | `CREATE_SUGGESTIONS` |
+| **管理与统筹层（Management）** | 研发主管 | `bJ12_be9kYk` | `CREATE_ASSETS` |
+| **管理与统筹层（Management）** | 测试主管 | `KLtMgzvhtP8` | `CREATE_SUGGESTIONS` |
 | **专项 Loop（Specialized）** | Ensure Web Accessibility | `Up1trh_F8Hw` | `CREATE_ASSETS` |
 | **专项 Loop（Specialized）** | Optimize System Performance | `6q03Q_Kh-H4` | `CREATE_ASSETS` |
 | **专项 Loop（Specialized）** | Harden Application Security | `Z5RnqIOqgY4` | `CREATE_SUGGESTIONS` |
 
 ## 功能亮点
 
-- **顶部全局概览指标区**：实时汇总活跃 Loop 数、进行中/已完成任务数、编码任务与 PR/CI 状态、团队平均健康度评分与自主级别分布。
-- **Loop 角色架构与健康度视图**：按「统筹 / 管理层 / 执行层 / 专项 Loop」分组展示各 Loop 名称、ID、职责摘要、自主级别、健康度刻度（`-3` 至 `+3` 及状态标签）和关键业务指标；支持点击卡片一键筛选对应 Loop 的看板任务，并支持展开/收起架构视图。
+- **悬浮胶囊命令导航栏（Command Navbar）**：顶部悬浮玻璃态命令栏，展示仓库 `main` 与 GitHub Pages 在线状态徽章，集成支持 `⌘K` / `/` 快捷键聚焦的全局搜索框与主 CTA 按钮（`+ 新建研发任务`）。
+- **可收起的指挥官 Hero 概览带**：实时汇总活跃 Loop 数（`7/7`）、进行中/已完成任务数、编码任务与 PR/CI 脉冲状态、团队平均健康度评分与自主级别分布；支持一键收起为紧凑遥测条，最大化 5 列看板视野。
+- **Loop 角色架构与健康度视图**：按「统筹 / 管理与统筹层 / 专项 Loop」分组展示 7 个 Loop 的名称、ID、职责摘要、自主级别、健康度刻度（`-3` 至 `+3` 及状态标签）和关键业务指标；支持点击卡片一键筛选对应 Loop 的看板任务，并支持展开/收起架构视图。
 - **5 列交互式研发流转看板（Kanban Board）**：
   - 完整呈现 `问题发现 / Discovery`、`方案评估 / Solutions`、`编码执行 / Coding`、`PR 评审与测试 / Review & QA`、`已完成 / Done` 五大研发阶段。
   - 支持鼠标拖拽流转与键盘友好的「上一阶段 / 下一阶段」箭头按钮流转。

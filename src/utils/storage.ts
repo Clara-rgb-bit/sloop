@@ -1,7 +1,8 @@
 import type { KanbanTask } from '../types/stitch';
-import { SEED_TASKS } from '../data/seedData';
+import { SEED_LOOPS, SEED_TASKS } from '../data/seedData';
 
-export const STORAGE_KEY = 'sloop_dashboard_tasks_v1';
+export const LEGACY_STORAGE_KEY_V1 = 'sloop_dashboard_tasks_v1';
+export const STORAGE_KEY = 'sloop_dashboard_tasks_v2';
 
 const VALID_STAGES = new Set([
   'discovery',
@@ -13,6 +14,13 @@ const VALID_STAGES = new Set([
 
 const VALID_PRIORITIES = new Set(['P0', 'P1', 'P2', 'P3']);
 const VALID_ALTITUDES = new Set(['HIGH', 'MEDIUM', 'LOW']);
+const VALID_LOOP_IDS = new Set(SEED_LOOPS.map((loop) => loop.id));
+
+const LEGACY_LOOP_MIGRATION_MAP: Record<string, string> = {
+  t5srfNtaqY8: 'bJ12_be9kYk', // 原研发工程师 -> 研发主管
+  vsSHTRnZ9p8: 'KLtMgzvhtP8', // 原测试工程师 -> 测试主管
+  SwgMsOzqiuw: 'bJ12_be9kYk', // 原运维工程师 -> 研发主管
+};
 
 function isValidTask(item: unknown): item is KanbanTask {
   if (!item || typeof item !== 'object') return false;
@@ -33,13 +41,29 @@ function isValidTask(item: unknown): item is KanbanTask {
   );
 }
 
+function normalizeTaskLoopId(task: KanbanTask): KanbanTask {
+  if (VALID_LOOP_IDS.has(task.loopId)) {
+    return task;
+  }
+  const migratedLoopId =
+    LEGACY_LOOP_MIGRATION_MAP[task.loopId] ?? SEED_LOOPS[0].id;
+  return {
+    ...task,
+    loopId: migratedLoopId,
+  };
+}
+
 export function loadTasksFromStorage(): KanbanTask[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return SEED_TASKS;
+    if (!raw) {
+      // Clean up legacy 10-Loop v1 key so stale caches never linger
+      window.localStorage.removeItem(LEGACY_STORAGE_KEY_V1);
+      return SEED_TASKS;
+    }
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed) || parsed.length === 0) return SEED_TASKS;
-    const valid = parsed.filter(isValidTask);
+    const valid = parsed.filter(isValidTask).map(normalizeTaskLoopId);
     return valid.length > 0 ? valid : SEED_TASKS;
   } catch {
     return SEED_TASKS;
@@ -57,6 +81,7 @@ export function saveTasksToStorage(tasks: KanbanTask[]): void {
 export function clearTasksStorage(): void {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY_V1);
   } catch {
     // Ignore storage errors gracefully
   }

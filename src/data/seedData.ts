@@ -17,19 +17,13 @@ export const ROLE_GROUPS: {
     id: 'coordinator',
     label: '统筹',
     englishLabel: 'Coordinator',
-    description: '全局目标拆解、跨 Loop 优先级对齐与交付闭环编排',
+    description: '日常事务跟进、信息整理、跨 Loop 进度提醒与协调支持',
   },
   {
     id: 'management',
-    label: '管理层',
+    label: '管理与统筹层',
     englishLabel: 'Management',
-    description: '产品路线规划、架构治理、研发节奏与质量门禁决策',
-  },
-  {
-    id: 'execution',
-    label: '执行层',
-    englishLabel: 'Execution',
-    description: '核心功能实现、自动化测试覆盖与线上发布运维保障',
+    description: '需求规划、架构设计与研发运维交付、质量门禁与测试闭环',
   },
   {
     id: 'specialized',
@@ -49,31 +43,31 @@ export const KANBAN_STAGES: {
     id: 'discovery',
     label: '问题发现',
     englishLabel: 'Discovery',
-    accent: '#6366f1',
+    accent: '#A1A1AA',
   },
   {
     id: 'solutions',
     label: '方案评估',
     englishLabel: 'Solutions',
-    accent: '#8b5cf6',
+    accent: '#38BDF8',
   },
   {
     id: 'coding',
     label: '编码执行',
     englishLabel: 'Coding',
-    accent: '#0284c7',
+    accent: '#06B6D4',
   },
   {
     id: 'review_qa',
     label: 'PR 评审与测试',
     englishLabel: 'Review & QA',
-    accent: '#d97706',
+    accent: '#F59E0B',
   },
   {
     id: 'done',
     label: '已完成',
     englishLabel: 'Done',
-    accent: '#059669',
+    accent: '#10B981',
   },
 ];
 
@@ -105,7 +99,7 @@ export const SEED_LOOPS: LoopAgent[] = [
     id: 'nOMWV1Hacco',
     name: 'Clara',
     roleGroup: 'coordinator',
-    responsibility: '统筹跨角色 Loop 目标优先级、阻塞协调与迭代交付节奏',
+    responsibility: '个人贴身秘书，负责日常事务跟进、信息整理、进度提醒与协调支持',
     autonomyLevel: 'SUBMIT_ASSETS',
     healthScore: 3,
     active: true,
@@ -118,7 +112,7 @@ export const SEED_LOOPS: LoopAgent[] = [
     id: 'yEfP99g5IZw',
     name: '产品经理',
     roleGroup: 'management',
-    responsibility: '挖掘用户反馈与核心指标，定义高价值需求与验收口径',
+    responsibility: '负责需求梳理、功能规划、用户故事拆解、原型协同与优先级排序',
     autonomyLevel: 'CREATE_SUGGESTIONS',
     healthScore: 2,
     active: true,
@@ -131,65 +125,28 @@ export const SEED_LOOPS: LoopAgent[] = [
     id: 'bJ12_be9kYk',
     name: '研发主管',
     roleGroup: 'management',
-    responsibility: '把控技术架构演进、代码评审标准与研发吞吐稳定性',
+    responsibility:
+      '已合并研发与运维职责，负责技术架构设计、功能开发与接口实现、Bug 修复、PR 评审及 CI/CD 部署运维',
     autonomyLevel: 'CREATE_ASSETS',
     healthScore: 2,
     active: true,
     metrics: [
       { label: 'PR 首审耗时', value: '32m', trend: 'down' },
-      { label: '架构债收敛', value: '+18%', trend: 'up' },
+      { label: 'CI 一次通过率', value: '93%', trend: 'up' },
     ],
   },
   {
     id: 'KLtMgzvhtP8',
     name: '测试主管',
     roleGroup: 'management',
-    responsibility: '制定质量门禁策略、回归矩阵与发布前风险评估',
+    responsibility:
+      '已合并测试执行职责，负责测试策略与质量门禁、单元/功能/回归/自动化测试用例编写与执行、缺陷闭环及发布验收',
     autonomyLevel: 'CREATE_SUGGESTIONS',
     healthScore: 1,
     active: true,
     metrics: [
+      { label: '核心覆盖率', value: '89.2%', trend: 'up' },
       { label: '逃逸缺陷率', value: '0.4%', trend: 'down' },
-      { label: '门禁拦截数', value: '11', trend: 'up' },
-    ],
-  },
-  {
-    id: 't5srfNtaqY8',
-    name: '研发工程师',
-    roleGroup: 'execution',
-    responsibility: '将已评审方案转化为高质量代码、单元测试与可审查 PR',
-    autonomyLevel: 'SUBMIT_ASSETS',
-    healthScore: 2,
-    active: true,
-    metrics: [
-      { label: '周均合入 PR', value: '14', trend: 'up' },
-      { label: 'CI 一次通过率', value: '91%', trend: 'up' },
-    ],
-  },
-  {
-    id: 'vsSHTRnZ9p8',
-    name: '测试工程师',
-    roleGroup: 'execution',
-    responsibility: '补充端到端与组件自动化测试，验证边界场景与回归稳定性',
-    autonomyLevel: 'CREATE_ASSETS',
-    healthScore: 1,
-    active: true,
-    metrics: [
-      { label: '核心覆盖率', value: '88.5%', trend: 'up' },
-      { label: '不稳定用例', value: '2', trend: 'down' },
-    ],
-  },
-  {
-    id: 'SwgMsOzqiuw',
-    name: '运维工程师',
-    roleGroup: 'execution',
-    responsibility: '维护 CI/CD 流水线、容器镜像、可观测性告警与回滚演练',
-    autonomyLevel: 'SUBMIT_ASSETS',
-    healthScore: 2,
-    active: true,
-    metrics: [
-      { label: '构建平均耗时', value: '2m 14s', trend: 'down' },
-      { label: '服务可用性', value: '99.96%', trend: 'neutral' },
     ],
   },
   {
@@ -298,7 +255,7 @@ export const SEED_TASKS: KanbanTask[] = [
     stage: 'coding',
     priority: 'P0',
     altitude: 'LOW',
-    loopId: 't5srfNtaqY8',
+    loopId: 'bJ12_be9kYk',
     insightSummary:
       '纯鼠标拖拽无法覆盖键盘用户与触屏场景，需要同时提供语义化阶段切换控制与状态播报。',
     solutionProposal:
@@ -328,7 +285,7 @@ export const SEED_TASKS: KanbanTask[] = [
     stage: 'review_qa',
     priority: 'P1',
     altitude: 'LOW',
-    loopId: 'vsSHTRnZ9p8',
+    loopId: 'KLtMgzvhtP8',
     insightSummary:
       '核心看板交互模块需要稳定的组件级回归测试作为 CI 必过门禁。',
     solutionProposal:
@@ -358,7 +315,7 @@ export const SEED_TASKS: KanbanTask[] = [
     stage: 'done',
     priority: 'P1',
     altitude: 'LOW',
-    loopId: 'SwgMsOzqiuw',
+    loopId: 'bJ12_be9kYk',
     insightSummary:
       '新初始化仓库缺少自动化验证流水线，需要在首个 PR 即建立质量门禁。',
     solutionProposal:
@@ -390,9 +347,9 @@ export const SEED_TASKS: KanbanTask[] = [
     altitude: 'MEDIUM',
     loopId: 'Up1trh_F8Hw',
     insightSummary:
-      'Web Accessibility 专项巡检发现部分浅色状态徽章对比度仅为 3.2:1，且弹窗关闭后焦点丢失。',
+      'Web Accessibility 专项巡检发现部分状态徽章对比度不足，且弹窗关闭后焦点丢失。',
     solutionProposal:
-      '加深语义色板文字色值至 700/800 阶，添加 role="dialog"、aria-modal 与 aria-live 播报区域。',
+      '采用符合 WCAG 2.2 AA 的黑曜石深色高对比度语义色板，完善 role="dialog"、aria-modal 与焦点恢复。',
     updatedAt: '25 分钟前',
     pipeline: {
       codingTaskId: 'CT-4820',

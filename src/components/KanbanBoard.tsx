@@ -73,7 +73,7 @@ export function KanbanBoard({
                 </div>
               </div>
               <span
-                className="column-count"
+                className="column-count tabular-nums"
                 aria-label={`${stage.label}阶段共 ${columnTasks.length} 项任务`}
               >
                 {columnTasks.length}

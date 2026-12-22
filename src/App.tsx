@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Kanban } from 'lucide-react';
 import { CreateTaskModal } from './components/CreateTaskModal';
 import { FilterBar } from './components/FilterBar';
@@ -31,12 +31,54 @@ export function App() {
   const [filters, setFilters] = useState<TaskFilters>(INITIAL_FILTERS);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [isOverviewExpanded, setIsOverviewExpanded] = useState(true);
   const [isLoopDirectoryExpanded, setIsLoopDirectoryExpanded] = useState(true);
   const [announcement, setAnnouncement] = useState('');
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     saveTasksToStorage(tasks);
   }, [tasks]);
+
+  // Global keyboard shortcuts: Cmd+K / Ctrl+K / '/' to focus command search
+  useEffect(() => {
+    const handleGlobalKeyDown = (event: KeyboardEvent) => {
+      if (isCreateModalOpen || selectedTaskId !== null) return;
+
+      const isCmdOrCtrlK =
+        (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k';
+
+      if (isCmdOrCtrlK) {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (
+        event.key === '/' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        const active = document.activeElement;
+        const isTypingTarget =
+          active instanceof HTMLInputElement ||
+          active instanceof HTMLTextAreaElement ||
+          active instanceof HTMLSelectElement ||
+          (active instanceof HTMLElement && active.isContentEditable);
+
+        if (!isTypingTarget) {
+          event.preventDefault();
+          searchInputRef.current?.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [isCreateModalOpen, selectedTaskId]);
 
   const loopMap = useMemo(
     () => new Map(SEED_LOOPS.map((loop) => [loop.id, loop])),
@@ -113,7 +155,7 @@ export function App() {
   };
 
   return (
-    <>
+    <div className="app-shell">
       <a href="#main-content" className="skip-link">
         跳转到主内容区
       </a>
@@ -123,13 +165,22 @@ export function App() {
       </div>
 
       <Header
+        search={filters.search}
+        onSearchChange={(value) =>
+          setFilters((prev) => ({ ...prev, search: value }))
+        }
+        searchInputRef={searchInputRef}
         onOpenCreateModal={() => setIsCreateModalOpen(true)}
         onResetDemoData={handleResetDemoData}
         totalTasks={tasks.length}
       />
 
       <main id="main-content" className="app-main">
-        <OverviewMetrics metrics={overviewMetrics} />
+        <OverviewMetrics
+          metrics={overviewMetrics}
+          isExpanded={isOverviewExpanded}
+          onToggleExpand={() => setIsOverviewExpanded((prev) => !prev)}
+        />
 
         <LoopDirectory
           loops={SEED_LOOPS}
@@ -140,11 +191,14 @@ export function App() {
           onSelectLoop={handleSelectLoopFromDirectory}
         />
 
-        <section aria-labelledby="kanban-section-heading">
+        <section
+          className="kanban-section"
+          aria-labelledby="kanban-section-heading"
+        >
           <div className="section-header">
             <div className="section-title-group">
               <h2 id="kanban-section-heading" className="section-title">
-                <Kanban size={18} aria-hidden="true" />
+                <Kanban size={17} aria-hidden="true" />
                 交互式研发流转看板
               </h2>
               <p className="section-desc">
@@ -153,7 +207,7 @@ export function App() {
             </div>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="kanban-workspace">
             <FilterBar
               filters={filters}
               loops={SEED_LOOPS}
@@ -185,11 +239,10 @@ export function App() {
       <footer className="app-footer">
         <div className="footer-inner">
           <span>
-            Stitch Loop Visual Dashboard · 演示数据已持久化至 localStorage
+            Stitch Loop Visual Dashboard · Obsidian Command Deck · 数据持久化至
+            localStorage (v2)
           </span>
-          <span>
-            遵循 WCAG 2.2 AA 语义化结构与键盘无障碍操作规范
-          </span>
+          <span>遵循 WCAG 2.2 AA 语义化结构与键盘无障碍操作规范</span>
         </div>
       </footer>
 
@@ -206,7 +259,7 @@ export function App() {
         onClose={() => setIsCreateModalOpen(false)}
         onCreate={handleCreateTask}
       />
-    </>
+    </div>
   );
 }
 

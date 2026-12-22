@@ -6,7 +6,6 @@ import {
   Clock,
   Eye,
   GitPullRequest,
-  Loader2,
   XCircle,
 } from 'lucide-react';
 import { KANBAN_STAGES } from '../data/seedData';
@@ -18,6 +17,7 @@ import type {
   PRStatus,
 } from '../types/stitch';
 import { getPipelineOverallCiStatus } from '../utils/metrics';
+import { handleSpotlightMouseMove } from '../utils/spotlight';
 
 interface TaskCardProps {
   task: KanbanTask;
@@ -48,7 +48,7 @@ function CiStatusIcon({ status }: { status: CICheckStatus }) {
     case 'failed':
       return <XCircle size={12} aria-hidden="true" />;
     case 'running':
-      return <Loader2 size={12} aria-hidden="true" />;
+      return <span className="ci-pulse-dot" aria-hidden="true" />;
     default:
       return <Clock size={12} aria-hidden="true" />;
   }
@@ -74,8 +74,9 @@ export function TaskCard({
 
   return (
     <article
-      className="task-card"
+      className="task-card spotlight-card"
       draggable
+      onMouseMove={handleSpotlightMouseMove}
       onDragStart={(e) => {
         e.dataTransfer.setData('text/plain', task.id);
         e.dataTransfer.effectAllowed = 'move';
@@ -88,9 +89,9 @@ export function TaskCard({
           <span className={`badge priority-${task.priority}`}>
             {task.priority}
           </span>
-          <span className="badge altitude-badge">{task.altitude}</span>
+          <span className="badge altitude-badge mono">{task.altitude}</span>
         </div>
-        <span className="task-id">{task.id}</span>
+        <span className="task-id mono">{task.id}</span>
       </div>
 
       <button
@@ -106,12 +107,12 @@ export function TaskCard({
           <Bot size={13} aria-hidden="true" />
           {loop ? loop.name : task.loopId}
         </span>
-        <span>{task.updatedAt}</span>
+        <span className="task-updated tabular-nums">{task.updatedAt}</span>
       </div>
 
       {task.pipeline && (
         <div className="task-pipeline-box">
-          <span className="task-pr-label">
+          <span className="task-pr-label mono">
             <GitPullRequest size={13} aria-hidden="true" />
             {task.pipeline.prNumber
               ? `PR #${task.pipeline.prNumber}`
