@@ -1,0 +1,268 @@
+import {
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  GitMerge,
+  GitPullRequest,
+  Loader2,
+  ShieldCheck,
+  Terminal,
+  XCircle,
+} from 'lucide-react';
+import type { KanbanTask, LoopAgent } from '../types/stitch';
+import { getPipelineOverallCiStatus } from '../utils/metrics';
+import { BentoCard } from './BentoCard';
+
+interface LivePrStreamCardProps {
+  prTasks: KanbanTask[];
+  activePrTask: KanbanTask | null;
+  loopMap: Map<string, LoopAgent>;
+  highlighted?: boolean;
+  onSelectPrTask: (taskId: string) => void;
+  onMergePr: (taskId: string) => void;
+  onInspectTask: (task: KanbanTask) => void;
+}
+
+export function LivePrStreamCard({
+  prTasks,
+  activePrTask,
+  loopMap,
+  highlighted = false,
+  onSelectPrTask,
+  onMergePr,
+  onInspectTask,
+}: LivePrStreamCardProps) {
+  const pipeline = activePrTask?.pipeline;
+  const ownerLoop = activePrTask ? loopMap.get(activePrTask.loopId) : undefined;
+  const ciStatus = pipeline
+    ? getPipelineOverallCiStatus(pipeline.checks)
+    : 'pending';
+  const isMerged = pipeline?.prStatus === 'merged';
+
+  const diffPreview = pipeline?.diffPreview ?? {
+    filePath: `src/tasks/${activePrTask?.id.toLowerCase() ?? 'pipeline'}.ts`,
+    additions: 12,
+    deletions: 3,
+    lines: [
+      {
+        type: 'context' as const,
+        lineNumber: 1,
+        content: `// ${pipeline?.branch ?? 'stitch/feature-branch'}`,
+      },
+      {
+        type: 'remove' as const,
+        lineNumber: 2,
+        content: 'const legacyMode = true;',
+      },
+      {
+        type: 'add' as const,
+        lineNumber: 2,
+        content: 'const autonomousPipeline = createVerifiedLoop();',
+      },
+      {
+        type: 'add' as const,
+        lineNumber: 3,
+        content: 'export const status = await autonomousPipeline.verify();',
+      },
+    ],
+  };
+
+  return (
+    <BentoCard
+      id="pr-stream"
+      className="bento-cell-pr"
+      highlighted={highlighted}
+      ariaLabelledBy="pr-stream-heading"
+    >
+      <div className="bento-header">
+        <div>
+          <div className="bento-eyebrow">
+            <Terminal size={13} className="text-violet" aria-hidden="true" />
+            <span className="mono-value text-violet">
+              {pipeline?.prNumber ? `PR #${pipeline.prNumber}` : 'LIVE PR STREAM'}
+            </span>
+          </div>
+          <h2 id="pr-stream-heading" className="bento-title">
+            实时 PR 代码流
+          </h2>
+        </div>
+
+        {pipeline && (
+          <span
+            className={`ci-status-badge ci-${ciStatus}`}
+            data-testid="pr-ci-badge"
+          >
+            {ciStatus === 'passed' && (
+              <>
+                <CheckCircle2 size={13} aria-hidden="true" />
+                <span>CI 全部通过</span>
+              </>
+            )}
+            {ciStatus === 'running' && (
+              <>
+                <Loader2 size={13} className="spin-icon" aria-hidden="true" />
+                <span>CI 执行中</span>
+              </>
+            )}
+            {ciStatus === 'failed' && (
+              <>
+                <XCircle size={13} aria-hidden="true" />
+                <span>CI 待修复</span>
+              </>
+            )}
+            {ciStatus === 'pending' && (
+              <>
+                <Clock size={13} aria-hidden="true" />
+                <span>等待检查</span>
+              </>
+            )}
+          </span>
+        )}
+      </div>
+
+      {/* PR Task Switcher */}
+      {prTasks.length > 0 && (
+        <div
+          className="pr-switcher-row"
+          role="tablist"
+          aria-label="切换活跃 PR 代码流"
+        >
+          {prTasks.map((task) => {
+            const isSelected = task.id === activePrTask?.id;
+            const merged = task.pipeline?.prStatus === 'merged';
+            return (
+              <button
+                key={task.id}
+                type="button"
+                role="tab"
+                aria-selected={isSelected}
+                className={`pr-tab-pill${isSelected ? ' is-active' : ''}${merged ? ' is-merged' : ''}`}
+                onClick={() => onSelectPrTask(task.id)}
+              >
+                <GitPullRequest size={12} aria-hidden="true" />
+                <span className="mono-value">
+                  #{task.pipeline?.prNumber ?? task.id}
+                </span>
+                <span className="pr-tab-id">{task.id}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {activePrTask && pipeline ? (
+        <>
+          <div className="pr-meta-strip">
+            <span className="pr-meta-title" title={pipeline.prTitle}>
+              {pipeline.prTitle ?? activePrTask.title}
+            </span>
+            <code className="pr-branch-tag">{pipeline.branch}</code>
+          </div>
+
+          {/* Terminal Diff Preview */}
+          <div
+            className="terminal-diff-box"
+            role="region"
+            aria-label={`代码差异预览 ${diffPreview.filePath}`}
+          >
+            <div className="terminal-diff-header">
+              <div className="terminal-dots" aria-hidden="true">
+                <span className="tdot red" />
+                <span className="tdot amber" />
+                <span className="tdot emerald" />
+              </div>
+              <span className="terminal-filepath mono-value">
+                {diffPreview.filePath}
+              </span>
+              <span className="terminal-stats mono-value">
+                <span className="stat-add">+{diffPreview.additions}</span>
+                {' / '}
+                <span className="stat-del">-{diffPreview.deletions}</span>
+              </span>
+            </div>
+
+            <div className="terminal-diff-body mono-value">
+              {diffPreview.lines.map((line, idx) => {
+                const prefix =
+                  line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' ';
+                return (
+                  <div
+                    key={`${line.type}-${line.lineNumber}-${idx}`}
+                    className={`diff-line diff-${line.type}`}
+                  >
+                    <span className="diff-prefix" aria-hidden="true">
+                      {prefix}
+                    </span>
+                    <span className="diff-lineno">{line.lineNumber}</span>
+                    <span className="diff-sep" aria-hidden="true">
+                      |
+                    </span>
+                    <span className="diff-code">{line.content}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Checks Mini Bar */}
+          <div className="pr-checks-strip">
+            {pipeline.checks.map((check) => (
+              <span
+                key={check.name}
+                className={`check-pill check-${check.status}`}
+              >
+                <span className="check-pill-dot" aria-hidden="true" />
+                <span className="mono-value">{check.name}</span>
+              </span>
+            ))}
+          </div>
+
+          {/* Action Footer */}
+          <div className="pr-action-footer">
+            <div className="pr-author-meta">
+              <ShieldCheck size={15} className="text-cyan" aria-hidden="true" />
+              <span>
+                由 <strong>{ownerLoop?.name ?? activePrTask.loopId}</strong> 自动生成
+              </span>
+            </div>
+
+            <div className="pr-action-buttons">
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => onInspectTask(activePrTask)}
+              >
+                <ExternalLink size={13} aria-hidden="true" />
+                <span>查看 PR 详情</span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="pr-merge-btn"
+                className={`merge-action-btn${isMerged ? ' is-merged' : ''}`}
+                disabled={isMerged}
+                onClick={() => onMergePr(activePrTask.id)}
+              >
+                {isMerged ? (
+                  <>
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                    <span>已合入 main</span>
+                  </>
+                ) : (
+                  <>
+                    <GitMerge size={14} aria-hidden="true" />
+                    <span>审查并合并</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <div className="empty-bento-state">
+          当前筛选条件下暂无关联 PR 代码流。点击「+ 新建研发任务」并勾选 PR 流水线即可预览。
+        </div>
+      )}
+    </BentoCard>
+  );
+}

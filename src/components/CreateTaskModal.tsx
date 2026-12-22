@@ -8,6 +8,7 @@ import type {
   LoopAgent,
   Priority,
 } from '../types/stitch';
+import { getStageProgress } from '../utils/metrics';
 
 interface CreateTaskModalProps {
   isOpen: boolean;
@@ -29,8 +30,8 @@ export function CreateTaskModal({
   const [loopId, setLoopId] = useState(loops[0]?.id ?? 'nOMWV1Hacco');
   const [priority, setPriority] = useState<Priority>('P1');
   const [altitude, setAltitude] = useState<Altitude>('MEDIUM');
-  const [stage, setStage] = useState<KanbanStage>('discovery');
-  const [attachPipeline, setAttachPipeline] = useState(false);
+  const [stage, setStage] = useState<KanbanStage>('coding');
+  const [attachPipeline, setAttachPipeline] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -57,37 +58,40 @@ export function CreateTaskModal({
       return;
     }
 
-    const randomCode = Math.floor(200 + Math.random() * 790);
+    const randomCode = Math.floor(420 + Math.random() * 570);
     const shouldIncludePipeline =
       attachPipeline ||
       stage === 'coding' ||
       stage === 'review_qa' ||
       stage === 'done';
 
+    const prNumber = 1290 + (randomCode % 90);
+
     const newTask: KanbanTask = {
       id: `SL-${randomCode}`,
       title: trimmedTitle,
       description:
         description.trim() ||
-        '由 Stitch Loop 看板新建的演示研发任务，用于验证端到端流转与本地持久化。',
+        '由 Stitch Loop 暗黑 Bento 展示台新建的研发任务，已自动同步至冲刺流与 localStorage。',
       stage,
       priority,
       altitude,
       loopId,
-      insightSummary: '来自工作区实时巡检与手动录入的演示洞察。',
+      insightSummary: '来自工作区实时编排与手动录入的研发任务洞察。',
       solutionProposal:
         stage !== 'discovery'
-          ? '已完成初步技术方案拆解并纳入当前迭代冲刺。'
+          ? '已完成初步方案拆解并纳入当前 7-Loop 冲刺闭环。'
           : undefined,
+      progress: getStageProgress(stage),
       updatedAt: '刚刚',
       pipeline: shouldIncludePipeline
         ? {
-            codingTaskId: `CT-${4850 + (randomCode % 100)}`,
+            codingTaskId: `CT-${5120 + (randomCode % 80)}`,
             codingStatus: stage === 'done' ? 'completed' : 'running',
-            branch: `stitch/demo-task-${randomCode}`,
-            prNumber: 15 + (randomCode % 50),
+            branch: `stitch/bento-task-${randomCode}`,
+            prNumber,
             prTitle: `feat: ${trimmedTitle}`,
-            prUrl: `https://github.com/Clara-rgb-bit/sloop/pull/${15 + (randomCode % 50)}`,
+            prUrl: `https://github.com/Clara-rgb-bit/sloop/pull/${prNumber}`,
             prStatus:
               stage === 'done'
                 ? 'merged'
@@ -100,14 +104,46 @@ export function CreateTaskModal({
               {
                 name: 'unit-tests',
                 status: stage === 'coding' ? 'running' : 'passed',
-                duration: '16s',
+                duration: '15s',
               },
               {
                 name: 'vite-build',
                 status: stage === 'coding' ? 'pending' : 'passed',
-                duration: stage === 'coding' ? '-' : '14s',
+                duration: stage === 'coding' ? '-' : '13s',
               },
             ],
+            diffPreview: {
+              filePath: `src/loops/task-${randomCode}.ts`,
+              additions: 14,
+              deletions: 2,
+              lines: [
+                {
+                  type: 'context',
+                  lineNumber: 12,
+                  content: `export async function runTask${randomCode}() {`,
+                },
+                {
+                  type: 'remove',
+                  lineNumber: 13,
+                  content: '  return { status: "pending" };',
+                },
+                {
+                  type: 'add',
+                  lineNumber: 13,
+                  content: `  const result = await orchestrator.dispatch('${loopId}');`,
+                },
+                {
+                  type: 'add',
+                  lineNumber: 14,
+                  content: '  return { status: "verified", result };',
+                },
+                {
+                  type: 'context',
+                  lineNumber: 15,
+                  content: '}',
+                },
+              ],
+            },
           }
         : undefined,
     };
@@ -117,8 +153,8 @@ export function CreateTaskModal({
     setDescription('');
     setPriority('P1');
     setAltitude('MEDIUM');
-    setStage('discovery');
-    setAttachPipeline(false);
+    setStage('coding');
+    setAttachPipeline(true);
     setError('');
     onClose();
   };
@@ -140,14 +176,20 @@ export function CreateTaskModal({
         aria-labelledby="create-task-modal-title"
       >
         <div className="panel-header">
-          <h2 id="create-task-modal-title" className="panel-title">
-            新增演示任务
-          </h2>
+          <div>
+            <div className="bento-eyebrow" style={{ marginBottom: 4 }}>
+              <span className="eyebrow-dot cyan" aria-hidden="true" />
+              <span>NEW ORCHESTRATION TASK</span>
+            </div>
+            <h2 id="create-task-modal-title" className="panel-title">
+              新建研发任务
+            </h2>
+          </div>
           <button
             type="button"
-            className="icon-btn"
+            className="icon-close-btn"
             onClick={onClose}
-            aria-label="关闭新增任务弹窗"
+            aria-label="关闭新建研发任务弹窗"
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -164,8 +206,8 @@ export function CreateTaskModal({
                   ref={titleInputRef}
                   id="new-task-title"
                   type="text"
-                  className="input"
-                  placeholder="例如：为移动端看板增加快捷键提示面板"
+                  className="dark-input"
+                  placeholder="例如：为暗黑 Bento 展示台补充快捷键引导"
                   value={title}
                   onChange={(e) => {
                     setTitle(e.target.value);
@@ -185,7 +227,7 @@ export function CreateTaskModal({
                 </label>
                 <textarea
                   id="new-task-desc"
-                  className="textarea"
+                  className="dark-textarea"
                   rows={3}
                   placeholder="补充业务背景、目标或验收标准..."
                   value={description}
@@ -195,11 +237,11 @@ export function CreateTaskModal({
 
               <div className="form-field">
                 <label htmlFor="new-task-loop" className="form-label">
-                  所属 Loop
+                  归属 Loop (7)
                 </label>
                 <select
                   id="new-task-loop"
-                  className="select"
+                  className="dark-select"
                   value={loopId}
                   onChange={(e) => setLoopId(e.target.value)}
                 >
@@ -217,7 +259,7 @@ export function CreateTaskModal({
                 </label>
                 <select
                   id="new-task-stage"
-                  className="select"
+                  className="dark-select"
                   value={stage}
                   onChange={(e) => setStage(e.target.value as KanbanStage)}
                 >
@@ -235,7 +277,7 @@ export function CreateTaskModal({
                 </label>
                 <select
                   id="new-task-priority"
-                  className="select"
+                  className="dark-select"
                   value={priority}
                   onChange={(e) => setPriority(e.target.value as Priority)}
                 >
@@ -253,7 +295,7 @@ export function CreateTaskModal({
                 </label>
                 <select
                   id="new-task-altitude"
-                  className="select"
+                  className="dark-select"
                   value={altitude}
                   onChange={(e) => setAltitude(e.target.value as Altitude)}
                 >
@@ -270,7 +312,7 @@ export function CreateTaskModal({
                     checked={attachPipeline}
                     onChange={(e) => setAttachPipeline(e.target.checked)}
                   />
-                  <span>立即关联演示编码任务、分支与 PR 流水线</span>
+                  <span>立即关联编码任务、Git 分支与实时 PR 代码流预览</span>
                 </label>
               </div>
             </div>
@@ -279,12 +321,12 @@ export function CreateTaskModal({
           <div className="panel-footer">
             <button
               type="button"
-              className="btn btn-secondary"
+              className="secondary-btn"
               onClick={onClose}
             >
               取消
             </button>
-            <button type="submit" className="btn btn-primary">
+            <button type="submit" className="glow-cta-btn">
               创建任务
             </button>
           </div>

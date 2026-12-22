@@ -5,6 +5,7 @@ import {
   Clock,
   ExternalLink,
   GitBranch,
+  GitMerge,
   GitPullRequest,
   Loader2,
   Terminal,
@@ -25,6 +26,7 @@ interface TaskDetailDrawerProps {
   loop?: LoopAgent;
   onClose: () => void;
   onMoveStage: (taskId: string, nextStage: KanbanStage) => void;
+  onMergePr: (taskId: string) => void;
 }
 
 const CODING_STATUS_LABEL: Record<string, string> = {
@@ -44,13 +46,13 @@ const PR_STATUS_LABEL: Record<string, string> = {
 function CheckIcon({ status }: { status: CICheckStatus }) {
   switch (status) {
     case 'passed':
-      return <CheckCircle2 size={15} color="#047857" aria-hidden="true" />;
+      return <CheckCircle2 size={15} color="#10B981" aria-hidden="true" />;
     case 'failed':
-      return <XCircle size={15} color="#b91c1c" aria-hidden="true" />;
+      return <XCircle size={15} color="#EF4444" aria-hidden="true" />;
     case 'running':
-      return <Loader2 size={15} color="#0369a1" aria-hidden="true" />;
+      return <Loader2 size={15} color="#06B6D4" aria-hidden="true" />;
     default:
-      return <Clock size={15} color="#475569" aria-hidden="true" />;
+      return <Clock size={15} color="#A1A1AA" aria-hidden="true" />;
   }
 }
 
@@ -59,6 +61,7 @@ export function TaskDetailDrawer({
   loop,
   onClose,
   onMoveStage,
+  onMergePr,
 }: TaskDetailDrawerProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -78,6 +81,8 @@ export function TaskDetailDrawer({
   if (!task) return null;
 
   const hasSafePrUrl = isSafeHttpUrl(task.pipeline?.prUrl);
+  const canMerge =
+    Boolean(task.pipeline?.prNumber) && task.pipeline?.prStatus !== 'merged';
 
   return (
     <div
@@ -97,12 +102,12 @@ export function TaskDetailDrawer({
       >
         <div className="panel-header">
           <div>
-            <div className="task-badges" style={{ marginBottom: 8 }}>
-              <span className="task-id">{task.id}</span>
-              <span className={`badge priority-${task.priority}`}>
+            <div className="drawer-badges-row">
+              <span className="task-id-mono mono-value">{task.id}</span>
+              <span className={`priority-tag priority-${task.priority}`}>
                 {task.priority}
               </span>
-              <span className="badge altitude-badge">{task.altitude}</span>
+              <span className="altitude-pill mono-value">{task.altitude}</span>
             </div>
             <h2 id="drawer-task-title" className="panel-title">
               {task.title}
@@ -111,7 +116,7 @@ export function TaskDetailDrawer({
           <button
             ref={closeButtonRef}
             type="button"
-            className="icon-btn"
+            className="icon-close-btn"
             onClick={onClose}
             aria-label="关闭任务详情"
           >
@@ -126,7 +131,7 @@ export function TaskDetailDrawer({
             </label>
             <select
               id="drawer-stage-select"
-              className="select"
+              className="dark-select"
               value={task.stage}
               onChange={(e) =>
                 onMoveStage(task.id, e.target.value as KanbanStage)
@@ -143,36 +148,27 @@ export function TaskDetailDrawer({
           <div className="detail-section">
             <h3 className="detail-label">所属 Loop 与自主级别</h3>
             <div className="detail-box">
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  flexWrap: 'wrap',
-                  marginBottom: 6,
-                }}
-              >
-                <strong style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Bot size={15} aria-hidden="true" />
+              <div className="detail-box-header">
+                <strong className="detail-loop-name">
+                  <Bot size={15} className="text-cyan" aria-hidden="true" />
                   {loop ? `${loop.name} (${loop.id})` : task.loopId}
                 </strong>
                 {loop && (
-                  <span className="autonomy-code">
+                  <span className="autonomy-pill mono-value">
                     {loop.autonomyLevel} ·{' '}
                     {AUTONOMY_META[loop.autonomyLevel].shortLabel}
                   </span>
                 )}
               </div>
-              {loop && <div>{loop.responsibility}</div>}
+              {loop && <p className="detail-muted-text">{loop.responsibility}</p>}
             </div>
           </div>
 
           <div className="detail-section">
             <h3 className="detail-label">任务说明与洞察背景</h3>
             <div className="detail-box">
-              <p style={{ margin: '0 0 8px' }}>{task.description}</p>
-              <p style={{ margin: 0, color: '#0f172a' }}>
+              <p className="detail-paragraph">{task.description}</p>
+              <p className="detail-insight-line">
                 <strong>Loop 洞察摘要：</strong>
                 {task.insightSummary}
               </p>
@@ -182,54 +178,54 @@ export function TaskDetailDrawer({
           {task.solutionProposal && (
             <div className="detail-section">
               <h3 className="detail-label">技术方案评估</h3>
-              <div className="detail-box">{task.solutionProposal}</div>
+              <div className="detail-box">
+                <p className="detail-paragraph">{task.solutionProposal}</p>
+              </div>
             </div>
           )}
 
           <div className="detail-section">
             <h3 className="detail-label">编码任务与 PR 流水线状态</h3>
             {task.pipeline ? (
-              <div className="detail-box" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700 }}>
-                    <Terminal size={14} aria-hidden="true" />
+              <div className="detail-box detail-pipeline-box">
+                <div className="detail-box-header">
+                  <span className="detail-loop-name mono-value">
+                    <Terminal size={14} className="text-violet" aria-hidden="true" />
                     编码任务 {task.pipeline.codingTaskId}
                   </span>
-                  <span className={`badge badge-${task.pipeline.codingStatus === 'completed' ? 'passed' : task.pipeline.codingStatus === 'failed' ? 'failed' : 'running'}`}>
+                  <span
+                    className={`ci-status-badge ci-${
+                      task.pipeline.codingStatus === 'completed'
+                        ? 'passed'
+                        : task.pipeline.codingStatus === 'failed'
+                          ? 'failed'
+                          : 'running'
+                    }`}
+                  >
                     {CODING_STATUS_LABEL[task.pipeline.codingStatus]}
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontFamily: 'ui-monospace, monospace', fontSize: '0.78rem' }}>
+                <div className="detail-branch-row mono-value">
                   <GitBranch size={14} aria-hidden="true" />
                   <span>{task.pipeline.branch}</span>
                 </div>
 
                 {task.pipeline.prNumber && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      flexWrap: 'wrap',
-                      paddingTop: 8,
-                      borderTop: '1px dashed #cbd5e1',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <GitPullRequest size={14} aria-hidden="true" />
-                      <strong>PR #{task.pipeline.prNumber}</strong>
+                  <div className="detail-pr-row">
+                    <div className="detail-pr-left">
+                      <GitPullRequest
+                        size={14}
+                        className="text-cyan"
+                        aria-hidden="true"
+                      />
+                      <strong className="mono-value">
+                        PR #{task.pipeline.prNumber}
+                      </strong>
                       {task.pipeline.prStatus && (
-                        <span className={`badge badge-${task.pipeline.prStatus}`}>
+                        <span
+                          className={`pr-state-badge pr-${task.pipeline.prStatus}`}
+                        >
                           {PR_STATUS_LABEL[task.pipeline.prStatus]}
                         </span>
                       )}
@@ -239,10 +235,9 @@ export function TaskDetailDrawer({
                         href={task.pipeline.prUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="btn btn-secondary btn-sm"
-                        style={{ textDecoration: 'none' }}
+                        className="secondary-btn"
                       >
-                        查看 PR
+                        <span>GitHub PR</span>
                         <ExternalLink size={12} aria-hidden="true" />
                       </a>
                     )}
@@ -250,27 +245,29 @@ export function TaskDetailDrawer({
                 )}
 
                 {task.pipeline.prTitle && (
-                  <div style={{ fontSize: '0.82rem', color: '#334155' }}>
+                  <div className="detail-muted-text">
                     {task.pipeline.prTitle}
                   </div>
                 )}
 
-                <div style={{ marginTop: 4 }}>
-                  <div className="detail-label" style={{ marginBottom: 6 }}>
+                <div>
+                  <div className="detail-label" style={{ marginBottom: 8 }}>
                     CI 检查项 ({task.pipeline.checks.length})
                   </div>
                   <ul className="ci-list">
                     {task.pipeline.checks.map((check) => (
                       <li key={check.name} className="ci-item">
-                        <span className="ci-item-name">
+                        <span className="ci-item-name mono-value">
                           <CheckIcon status={check.status} />
                           {check.name}
                         </span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: '0.74rem', color: '#475569' }}>
+                        <span className="ci-item-right">
+                          <span className="ci-duration mono-value">
                             {check.duration}
                           </span>
-                          <span className={`badge badge-${check.status}`}>
+                          <span
+                            className={`ci-mini-badge ci-${check.status} mono-value`}
+                          >
                             {check.status}
                           </span>
                         </span>
@@ -280,7 +277,7 @@ export function TaskDetailDrawer({
                 </div>
               </div>
             ) : (
-              <div className="detail-box">
+              <div className="detail-box detail-muted-text">
                 当前任务尚未触发自动编码流水线。流转至「编码执行」阶段后可自动创建分支与 PR 检查项。
               </div>
             )}
@@ -288,7 +285,17 @@ export function TaskDetailDrawer({
         </div>
 
         <div className="panel-footer">
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
+          {canMerge && (
+            <button
+              type="button"
+              className="merge-action-btn"
+              onClick={() => onMergePr(task.id)}
+            >
+              <GitMerge size={14} aria-hidden="true" />
+              <span>审查并合并 PR</span>
+            </button>
+          )}
+          <button type="button" className="secondary-btn" onClick={onClose}>
             关闭
           </button>
         </div>

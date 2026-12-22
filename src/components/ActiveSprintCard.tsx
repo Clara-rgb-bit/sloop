@@ -1,0 +1,293 @@
+import {
+  ChevronRight,
+  GitPullRequest,
+  RotateCcw,
+  Terminal,
+  X,
+} from 'lucide-react';
+import { KANBAN_STAGES, PRIORITY_OPTIONS } from '../data/seedData';
+import type {
+  KanbanStage,
+  KanbanTask,
+  LoopAgent,
+  Priority,
+  TaskFilters,
+} from '../types/stitch';
+import { getStageProgress } from '../utils/metrics';
+import { BentoCard } from './BentoCard';
+
+interface ActiveSprintCardProps {
+  tasks: KanbanTask[];
+  totalCount: number;
+  sprintProgress: number;
+  filters: TaskFilters;
+  loopMap: Map<string, LoopAgent>;
+  activePrTaskId: string | null;
+  highlighted?: boolean;
+  onChangeFilters: (next: TaskFilters) => void;
+  onResetFilters: () => void;
+  onResetDemoData: () => void;
+  onSelectTask: (task: KanbanTask) => void;
+  onPreviewPr: (taskId: string) => void;
+}
+
+export function ActiveSprintCard({
+  tasks,
+  totalCount,
+  sprintProgress,
+  filters,
+  loopMap,
+  activePrTaskId,
+  highlighted = false,
+  onChangeFilters,
+  onResetFilters,
+  onResetDemoData,
+  onSelectTask,
+  onPreviewPr,
+}: ActiveSprintCardProps) {
+  const activeLoop =
+    filters.loopId !== 'ALL' ? loopMap.get(filters.loopId) : undefined;
+  const hasActiveFilter =
+    filters.loopId !== 'ALL' ||
+    filters.stage !== 'ALL' ||
+    filters.priority !== 'ALL' ||
+    filters.search.trim().length > 0;
+
+  return (
+    <BentoCard
+      id="active-sprint"
+      className="bento-cell-sprint"
+      highlighted={highlighted}
+      ariaLabelledBy="sprint-card-heading"
+    >
+      <div className="bento-header">
+        <div>
+          <div className="bento-eyebrow">
+            <span className="eyebrow-dot violet" aria-hidden="true" />
+            <span>ACTIVE SPRINT · 实时任务流</span>
+          </div>
+          <h2 id="sprint-card-heading" className="bento-title">
+            当前活跃冲刺 / 研发任务流
+          </h2>
+        </div>
+
+        <div className="sprint-progress-badge">
+          <span
+            className="sprint-progress-pct mono-value"
+            data-testid="sprint-progress-pct"
+          >
+            {sprintProgress}%
+          </span>
+          <span className="sprint-progress-label">综合推进</span>
+        </div>
+      </div>
+
+      {/* Sprint Overall Progress Bar */}
+      <div className="sprint-bar-track" aria-hidden="true">
+        <div
+          className="sprint-bar-fill"
+          style={{ width: `${sprintProgress}%` }}
+        />
+      </div>
+
+      {/* Compact Filters Row */}
+      <div className="sprint-toolbar">
+        <div
+          className="stage-filter-pills"
+          role="group"
+          aria-label="按阶段筛选任务"
+        >
+          <button
+            type="button"
+            className={`filter-pill${filters.stage === 'ALL' ? ' is-active' : ''}`}
+            aria-pressed={filters.stage === 'ALL'}
+            onClick={() => onChangeFilters({ ...filters, stage: 'ALL' })}
+          >
+            全部 ({totalCount})
+          </button>
+          {KANBAN_STAGES.map((stage) => {
+            const active = filters.stage === stage.id;
+            return (
+              <button
+                key={stage.id}
+                type="button"
+                className={`filter-pill${active ? ' is-active' : ''}`}
+                aria-pressed={active}
+                onClick={() =>
+                  onChangeFilters({
+                    ...filters,
+                    stage: active ? 'ALL' : (stage.id as KanbanStage),
+                  })
+                }
+              >
+                {stage.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="sprint-toolbar-right">
+          <div
+            className="priority-mini-group"
+            role="group"
+            aria-label="按优先级筛选"
+          >
+            {PRIORITY_OPTIONS.map((p) => {
+              const active = filters.priority === p;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  className={`priority-mini-btn priority-${p}${active ? ' is-active' : ''}`}
+                  aria-pressed={active}
+                  onClick={() =>
+                    onChangeFilters({
+                      ...filters,
+                      priority: active ? 'ALL' : (p as Priority),
+                    })
+                  }
+                >
+                  {p}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="ghost-icon-text-btn"
+            onClick={onResetDemoData}
+            title="重置为初始 7-Loop 演示数据"
+          >
+            <RotateCcw size={12} aria-hidden="true" />
+            <span>重置数据</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Active Loop / Filter Chip */}
+      {hasActiveFilter && (
+        <div className="active-filter-banner">
+          <span className="active-filter-text">
+            当前显示 <strong className="mono-value">{tasks.length}</strong> /{' '}
+            <span className="mono-value">{totalCount}</span> 项任务
+            {activeLoop && (
+              <>
+                {' · '}已联动 Loop：<strong>{activeLoop.name}</strong> (
+                <code className="mono-value">{activeLoop.id}</code>)
+              </>
+            )}
+            {filters.search.trim() && (
+              <>
+                {' · '}关键词：「<strong>{filters.search.trim()}</strong>」
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            className="clear-filter-btn"
+            onClick={onResetFilters}
+          >
+            <X size={12} aria-hidden="true" />
+            <span>清除筛选</span>
+          </button>
+        </div>
+      )}
+
+      {/* Task Stream List */}
+      <div
+        className="sprint-task-list"
+        role="list"
+        aria-label="冲刺研发任务列表"
+      >
+        {tasks.length === 0 ? (
+          <div className="empty-bento-state">
+            当前筛选条件下暂无匹配任务，请尝试切换阶段或清除筛选条件。
+          </div>
+        ) : (
+          tasks.map((task) => {
+            const loop = loopMap.get(task.loopId);
+            const stageMeta = KANBAN_STAGES.find((s) => s.id === task.stage);
+            const progress = getStageProgress(task.stage, task.progress);
+            const isPreviewedPr = task.id === activePrTaskId;
+
+            return (
+              <div
+                key={task.id}
+                role="listitem"
+                data-testid={`sprint-task-${task.id}`}
+                className={`sprint-task-row${isPreviewedPr ? ' is-pr-active' : ''}`}
+              >
+                <button
+                  type="button"
+                  className="sprint-task-main-btn"
+                  onClick={() => onSelectTask(task)}
+                  aria-label={`查看任务 ${task.id} ${task.title} 详情`}
+                >
+                  <div className="sprint-task-top">
+                    <div className="sprint-task-badges">
+                      <span className="task-id-mono mono-value">{task.id}</span>
+                      <span className={`priority-tag priority-${task.priority}`}>
+                        {task.priority}
+                      </span>
+                      <span className={`stage-tag stage-${task.stage}`}>
+                        {stageMeta?.label ?? task.stage}
+                      </span>
+                      {loop && (
+                        <span className={`loop-chip accent-${loop.accentColor}`}>
+                          {loop.shortName}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="sprint-task-right-meta">
+                      <span className="task-progress-pct mono-value">
+                        {progress}%
+                      </span>
+                      <ChevronRight
+                        size={14}
+                        className="row-chevron"
+                        aria-hidden="true"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="sprint-task-title">{task.title}</div>
+
+                  <div className="sprint-task-bottom">
+                    <div className="mini-progress-track" aria-hidden="true">
+                      <div
+                        className={`mini-progress-fill stage-${task.stage}`}
+                        style={{ width: `${progress}%` }}
+                      />
+                    </div>
+                    <span className="task-updated-time">{task.updatedAt}</span>
+                  </div>
+                </button>
+
+                {task.pipeline?.prNumber && (
+                  <button
+                    type="button"
+                    className={`pr-preview-chip${isPreviewedPr ? ' is-active' : ''}`}
+                    onClick={() => onPreviewPr(task.id)}
+                    aria-label={`在 PR 代码流中预览 ${task.id} 的 PR #${task.pipeline.prNumber}`}
+                    title="切换到右侧 PR 代码流预览"
+                  >
+                    {isPreviewedPr ? (
+                      <Terminal size={12} aria-hidden="true" />
+                    ) : (
+                      <GitPullRequest size={12} aria-hidden="true" />
+                    )}
+                    <span className="mono-value">
+                      #{task.pipeline.prNumber}
+                    </span>
+                  </button>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </BentoCard>
+  );
+}
