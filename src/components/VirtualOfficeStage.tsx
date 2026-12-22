@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowUpRight,
@@ -63,12 +63,15 @@ import {
   type ActiveSpeechBubble,
 } from '../three/handoffDialogue';
 import { isWebGLAvailable } from '../three/webglSupport';
+import { CharacterAvatarBadge } from './CharacterAvatarBadge';
 import { HumanCharacter3D, type HumanPosture } from './HumanCharacter3D';
-import {
-  Office3DCanvas,
-  type Office3DCharacterInput,
-} from './Office3DCanvas';
+import type { Office3DCharacterInput } from './Office3DCanvas';
+import { Office3DSkeleton } from './Office3DSkeleton';
 import { OfficeDioramaSvg } from './OfficeDioramaSvg';
+
+const LazyOffice3DCanvas = lazy(() =>
+  import('./Office3DCanvas').then((mod) => ({ default: mod.Office3DCanvas })),
+);
 
 interface VirtualOfficeStageProps {
   loops: LoopAgent[];
@@ -350,12 +353,11 @@ function CharacterSprite({
       </span>
 
       <span className="sprite-nameplate">
-        <img
-          src={character.avatarSrc}
-          alt={`${loop.name} 2.5D 办公室成员`}
+        <CharacterAvatarBadge
+          roleKey={character.roleKey}
+          accent={character.accent}
+          label={`${loop.name} 2.5D 办公室成员`}
           className="sprite-nameplate-avatar"
-          loading="eager"
-          decoding="async"
         />
         <span className="sprite-name">{character.displayName}</span>
         <span className="sprite-task-count mono-value">{taskCount}</span>
@@ -439,12 +441,11 @@ function TempCollaboratorSprite({
       </span>
 
       <span className="sprite-nameplate is-temp">
-        <img
-          src={collab.avatarSrc}
-          alt={`${collab.name} 2.5D 临时协作者`}
+        <CharacterAvatarBadge
+          roleKey={collab.roleKey}
+          accent={collab.accent}
+          label={`${collab.name} 2.5D 临时协作者`}
           className="sprite-nameplate-avatar"
-          loading="eager"
-          decoding="async"
         />
         <span className="sprite-name">{collab.name}</span>
       </span>
@@ -944,10 +945,10 @@ export function VirtualOfficeStage({
     if (collab) {
       return {
         id: collab.id,
+        roleKey: collab.roleKey,
         name: collab.name,
         roleTitle: collab.roleTitle,
         stationLabel: collab.stationLabel,
-        avatarSrc: collab.avatarSrc,
         accent: collab.accent,
         bubble: collab.stageBubbles[workflow.stage] ?? collab.statusBubble,
         description: `临时支援子任务：${collab.subtaskTitle}（派发自 ${collab.dispatchedByName}）`,
@@ -963,10 +964,10 @@ export function VirtualOfficeStage({
     const isClara = loop.id === CLARA_LOOP_ID;
     return {
       id: loop.id,
+      roleKey: character.roleKey,
       name: loop.name,
       roleTitle: character.roleTitle,
       stationLabel: character.stationLabel,
-      avatarSrc: character.avatarSrc,
       accent: character.accent,
       bubble: isClara ? claraMotion.bubble : character.stageBubbles[workflow.stage],
       description: loop.responsibility,
@@ -999,6 +1000,13 @@ export function VirtualOfficeStage({
           </span>
           <span className="office-req-chip mono-value">
             {workflow.requirementId}
+          </span>
+          <span
+            className="office-dept-chip"
+            data-testid="workflow-active-department"
+            title={`当前负责部门：${workflow.activeDepartment} · 最近同步：${workflow.lastSyncedAt}`}
+          >
+            {isBreakMode ? '全员茶歇待机' : workflow.activeDepartment}
           </span>
           <span
             className="office-broadcast-text"
@@ -1100,26 +1108,28 @@ export function VirtualOfficeStage({
       >
         {webglReady ? (
           <>
-            <Office3DCanvas
-              characters={characters3D}
-              isEntranceActive={showEntranceGlow && !isBreakMode}
-              isHoloActive={isHoloActive && !isBreakMode}
-              isBreakMode={isBreakMode}
-              lifecyclePhase={lifecyclePhase}
-              focusedCharacterId={focusedCharacterId}
-              hasRightDrawerOpen={Boolean(focusedDetail)}
-              reducedMotion={prefersReducedMotion}
-              onSelectCharacter={(id, kind, dispatchedByLoopId) => {
-                if (kind === 'permanent') {
-                  onSelectLoop(id);
-                } else if (kind === 'temp') {
-                  onSelectCollaborator(id);
-                } else if (dispatchedByLoopId) {
-                  onSelectLoop(dispatchedByLoopId);
-                }
-              }}
-              onResetFocus={onClearSelection}
-            />
+            <Suspense fallback={<Office3DSkeleton />}>
+              <LazyOffice3DCanvas
+                characters={characters3D}
+                isEntranceActive={showEntranceGlow && !isBreakMode}
+                isHoloActive={isHoloActive && !isBreakMode}
+                isBreakMode={isBreakMode}
+                lifecyclePhase={lifecyclePhase}
+                focusedCharacterId={focusedCharacterId}
+                hasRightDrawerOpen={Boolean(focusedDetail)}
+                reducedMotion={prefersReducedMotion}
+                onSelectCharacter={(id, kind, dispatchedByLoopId) => {
+                  if (kind === 'permanent') {
+                    onSelectLoop(id);
+                  } else if (kind === 'temp') {
+                    onSelectCollaborator(id);
+                  } else if (dispatchedByLoopId) {
+                    onSelectLoop(dispatchedByLoopId);
+                  }
+                }}
+                onResetFocus={onClearSelection}
+              />
+            </Suspense>
 
             {/* 3A: Frosted-glass Right-Hand Character Detail Drawer on Focus */}
             {focusedDetail && (
@@ -1130,9 +1140,10 @@ export function VirtualOfficeStage({
               >
                 <div className="office-drawer-header">
                   <div className="office-drawer-identity">
-                    <img
-                      src={focusedDetail.avatarSrc}
-                      alt={`${focusedDetail.name} 头像`}
+                    <CharacterAvatarBadge
+                      roleKey={focusedDetail.roleKey}
+                      accent={focusedDetail.accent}
+                      label={`${focusedDetail.name} 角色徽章`}
                       className="office-drawer-avatar"
                     />
                     <div className="office-drawer-titles">

@@ -4780,6 +4780,122 @@ textarea:focus-visible {
   border-radius: inherit;
 }
 
+.office-dept-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  font-size: 0.68rem;
+  font-weight: 500;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Lazy-loaded Three.js 3D Office Obsidian Skeleton */
+.office-3d-skeleton {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(
+    ellipse at 50% 42%,
+    rgba(15, 31, 49, 0.92) 0%,
+    rgba(8, 13, 22, 0.98) 72%
+  );
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.office-3d-skeleton-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(56, 189, 248, 0.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(56, 189, 248, 0.06) 1px, transparent 1px);
+  background-size: 36px 36px;
+  mask-image: radial-gradient(circle at center, black 30%, transparent 80%);
+  -webkit-mask-image: radial-gradient(circle at center, black 30%, transparent 80%);
+}
+
+.office-3d-skeleton-glow {
+  position: absolute;
+  width: 320px;
+  height: 180px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    rgba(56, 189, 248, 0.16) 0%,
+    rgba(139, 92, 246, 0.08) 50%,
+    transparent 72%
+  );
+  filter: blur(22px);
+  animation: skeleton-breathe 2.2s ease-in-out infinite;
+}
+
+.office-3d-skeleton-content {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 22px;
+  border-radius: 14px;
+  background: rgba(10, 16, 28, 0.72);
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.office-3d-skeleton-orb {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  border: 2px solid rgba(56, 189, 248, 0.22);
+  border-top-color: #38bdf8;
+  animation: skeleton-spin 0.95s linear infinite;
+}
+
+.office-3d-skeleton-title {
+  font-size: 0.74rem;
+  letter-spacing: 0.12em;
+  color: #7dd3fc;
+}
+
+.office-3d-skeleton-sub {
+  font-size: 0.76rem;
+  color: #94a3b8;
+}
+
+@keyframes skeleton-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes skeleton-breathe {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .office-3d-skeleton-orb,
+  .office-3d-skeleton-glow {
+    animation: none;
+  }
+}
+
 .office-3d-mount {
   position: absolute;
   inset: 0;

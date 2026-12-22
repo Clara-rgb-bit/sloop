@@ -420,6 +420,7 @@ export function App() {
             drivenTask={drivenTask}
             githubPulls={githubSnapshot.pulls}
             workflowRuns={githubSnapshot.workflowRuns}
+            latestCommit={githubSnapshot.latestCommit}
             githubSource={githubSource}
             selectedLoopId={filters.loopId}
             taskCountByLoop={taskCountByLoop}

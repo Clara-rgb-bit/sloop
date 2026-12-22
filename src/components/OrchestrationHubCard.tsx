@@ -9,6 +9,7 @@ import { AUTONOMY_META, ROLE_GROUPS } from '../data/seedData';
 import { useWorkflowEngine } from '../hooks/useWorkflowEngine';
 import { selectFeaturedWorkflowRuns } from '../services/github';
 import type {
+  GitHubCommitSummary,
   GitHubDataSource,
   GitHubPullRequest,
   GitHubWorkflowRun,
@@ -17,6 +18,7 @@ import type { KanbanTask, LoopAgent } from '../types/stitch';
 import { isWebGLAvailable } from '../three/webglSupport';
 import { getHealthMeta } from '../utils/metrics';
 import { BentoCard } from './BentoCard';
+import { CharacterAvatarBadge } from './CharacterAvatarBadge';
 import { VirtualOfficeStage } from './VirtualOfficeStage';
 
 interface OrchestrationHubCardProps {
@@ -26,6 +28,7 @@ interface OrchestrationHubCardProps {
   drivenTask?: KanbanTask | null;
   githubPulls?: GitHubPullRequest[];
   workflowRuns?: GitHubWorkflowRun[];
+  latestCommit?: GitHubCommitSummary | null;
   githubSource?: GitHubDataSource;
   selectedLoopId: string | 'ALL';
   taskCountByLoop: Map<string, number>;
@@ -44,6 +47,7 @@ export function OrchestrationHubCard({
   drivenTask = null,
   githubPulls = [],
   workflowRuns = [],
+  latestCommit = null,
   githubSource = 'demo',
   selectedLoopId,
   taskCountByLoop,
@@ -70,6 +74,7 @@ export function OrchestrationHubCard({
     githubSource,
     githubPulls,
     workflowRuns,
+    latestCommit,
     drivenTask,
   });
 
@@ -301,9 +306,10 @@ export function OrchestrationHubCard({
         >
           <div className="loop-inspector-top">
             <div className="loop-inspector-identity">
-              <img
-                src={inspectedCollaborator.avatarSrc}
-                alt={`${inspectedCollaborator.name} 头像`}
+              <CharacterAvatarBadge
+                roleKey={inspectedCollaborator.roleKey}
+                accent={inspectedCollaborator.accent}
+                label={`${inspectedCollaborator.name} 角色徽章`}
                 className="inspector-avatar-thumb"
               />
               <Zap size={14} className="text-amber" aria-hidden="true" />
@@ -348,9 +354,10 @@ export function OrchestrationHubCard({
             <div className="loop-inspector-top">
               <div className="loop-inspector-identity">
                 {inspectedCharacter && (
-                  <img
-                    src={inspectedCharacter.avatarSrc}
-                    alt={`${inspectedLoop.name} 头像`}
+                  <CharacterAvatarBadge
+                    roleKey={inspectedCharacter.roleKey}
+                    accent={inspectedCharacter.accent}
+                    label={`${inspectedLoop.name} 角色徽章`}
                     className="inspector-avatar-thumb"
                   />
                 )}

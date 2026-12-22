@@ -7,6 +7,15 @@ export type WorkflowStageId =
   | 'gate_audit'
   | 'deploy_release';
 
+export type WorkflowLifecyclePhase =
+  | 'intake'
+  | 'dispatch'
+  | 'working'
+  | 'release'
+  | 'idle';
+
+export type WorkflowCiStatus = 'passing' | 'running' | 'failing' | 'idle';
+
 export type WorkflowDriveMode =
   | 'live_github'
   | 'workflow_state'
@@ -22,6 +31,20 @@ export interface CharacterCoordinate {
   y: number;
 }
 
+export interface WorkflowOwnerSummary {
+  loopId: string;
+  name: string;
+  department: string;
+  roleTitle: string;
+}
+
+export interface WorkflowCommitSummary {
+  shortSha: string;
+  message: string;
+  author: string;
+  date: string;
+}
+
 export interface WorkflowStateSnapshot {
   requirementId: string;
   requirementTitle: string;
@@ -31,11 +54,27 @@ export interface WorkflowStateSnapshot {
   updatedAt: string;
   prNumber: number | null;
   runId: number | null;
+  lifecyclePhase?: WorkflowLifecyclePhase;
+  stageLabel?: string;
+  activeDepartment?: string;
+  activeOwners?: WorkflowOwnerSummary[];
+  activeTaskSummary?: string;
+  lastSyncedAt?: string;
+  ciStatus?: WorkflowCiStatus;
+  source?: 'live_github' | 'edge_asset' | 'default_fallback';
+  recentCommit?: WorkflowCommitSummary | null;
 }
 
 export interface ResolvedWorkflowState extends WorkflowStateSnapshot {
   mode: WorkflowDriveMode;
   stageIndex: number;
+  lifecyclePhase: WorkflowLifecyclePhase;
+  stageLabel: string;
+  activeDepartment: string;
+  activeOwners: WorkflowOwnerSummary[];
+  activeTaskSummary: string;
+  lastSyncedAt: string;
+  ciStatus: WorkflowCiStatus;
 }
 
 export interface WorkflowStageDefinition {
