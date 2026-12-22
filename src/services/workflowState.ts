@@ -260,7 +260,54 @@ function parseWorkflowSnapshot(raw: unknown): WorkflowStateSnapshot | null {
       obj.recentCommit && typeof obj.recentCommit === 'object'
         ? (obj.recentCommit as WorkflowStateSnapshot['recentCommit'])
         : null,
+    signalMeta: parseSignalMeta(obj.signalMeta),
   };
+}
+
+function parseSignalMeta(raw: unknown): WorkflowStateSnapshot['signalMeta'] {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.issueNumber !== 'number' ||
+    typeof obj.ttlMinutes !== 'number' ||
+    typeof obj.expiresAt !== 'string'
+  ) {
+    return null;
+  }
+  return {
+    issueNumber: obj.issueNumber,
+    ...(typeof obj.task === 'string' && obj.task.trim()
+      ? { task: obj.task.trim() }
+      : {}),
+    ...(typeof obj.summary === 'string' && obj.summary.trim()
+      ? { summary: obj.summary.trim() }
+      : {}),
+    ...(typeof obj.requestedBy === 'string' && obj.requestedBy.trim()
+      ? { requestedBy: obj.requestedBy.trim() }
+      : {}),
+    ttlMinutes: obj.ttlMinutes,
+    expiresAt: obj.expiresAt,
+  };
+}
+
+function isFreshLivePrePrSignal(snapshot: WorkflowStateSnapshot): boolean {
+  if (snapshot.source !== 'live_github' || snapshot.prNumber !== null) {
+    return false;
+  }
+  if (
+    snapshot.stage !== 'intake_translate' &&
+    snapshot.stage !== 'pm_analysis' &&
+    snapshot.stage !== 'dev_dispatch'
+  ) {
+    return false;
+  }
+  if (snapshot.signalMeta?.expiresAt) {
+    const expiresMs = Date.parse(snapshot.signalMeta.expiresAt);
+    if (!Number.isNaN(expiresMs) && Date.now() > expiresMs) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export async function fetchWorkflowState(
@@ -463,6 +510,45 @@ export function deriveLiveWorkflowState({
       const isInProgress =
         latestMainRun.conclusion === 'in_progress' ||
         latestMainRun.conclusion === 'queued';
+      const settledIntoIdle =
+        !isInProgress && !isRecentRun(latestMainRun.updatedAt, 15 * 60 * 1000);
+      const signalTs = Date.parse(fallbackState.updatedAt);
+      const mergedTs = latestMergedPr
+        ? Date.parse(latestMergedPr.updatedAt)
+        : Number.NaN;
+
+      // Respect a fresh pre-PR live signal from /api/workflow when no PR or CI run is active
+      if (
+        !isInProgress &&
+        isFreshLivePrePrSignal(fallbackState) &&
+        (settledIntoIdle ||
+          Number.isNaN(mergedTs) ||
+          (!Number.isNaN(signalTs) && signalTs > mergedTs))
+      ) {
+        const signalMeta = getStageMetadata(fallbackState.stage);
+        const signalOwners =
+          fallbackState.activeOwners && fallbackState.activeOwners.length > 0
+            ? fallbackState.activeOwners
+            : resolveWorkflowOwners(fallbackState.activeRoles);
+        return {
+          ...fallbackState,
+          stageIndex: getStageIndex(fallbackState.stage),
+          lifecyclePhase:
+            fallbackState.lifecyclePhase ?? signalMeta.lifecyclePhase,
+          stageLabel: fallbackState.stageLabel ?? signalMeta.label,
+          activeDepartment:
+            fallbackState.activeDepartment ?? signalMeta.department,
+          activeOwners: signalOwners,
+          activeTaskSummary:
+            fallbackState.activeTaskSummary ??
+            `${fallbackState.requirementId} · ${fallbackState.requirementTitle}`,
+          lastSyncedAt: fallbackState.lastSyncedAt ?? syncedAt,
+          ciStatus: fallbackState.ciStatus ?? 'idle',
+          recentCommit,
+          mode: 'live_github',
+        };
+      }
+
       const activeRoles = ['bJ12_be9kYk', 'nOMWV1Hacco'];
       const meta = getStageMetadata('deploy_release');
       return {

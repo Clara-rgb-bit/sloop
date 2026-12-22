@@ -53,6 +53,7 @@ npm run build      # 生产构建（默认 base: / 兼容 Cloudflare Pages）
 ### 边缘缓存代理与路由说明
 
 - **边缘代理（`functions/api/github.ts`）**：处理 `GET /api/github`，在 Cloudflare 边缘节点并行拉取仓库信息、Pull Requests、GitHub Actions 运行记录与最新提交，并通过 Cloudflare Cache API（`caches.default`）与 `Cache-Control: public, max-age=60, s-maxage=120` 在多访客间共享缓存。
+- **实时工作流与 Pre-PR 信号（`functions/api/workflow.ts`）**：处理 `GET /api/workflow` 及可选鉴权写入 `POST /api/workflow`（别名 `POST /api/workflow/signal`），支持在 PR 尚未开启前通过带 `workflow-signal` 标签的 GitHub Issue 实时驱动 `intake_translate` / `pm_analysis` / `dev_dispatch` 阶段，详见 [`docs/workflow-signal.md`](docs/workflow-signal.md)。
 - **路由与 SPA 兼容（`public/_routes.json`）**：仅将 `/api/*` 路由至 Pages Functions，静态资源与 Cloudflare Pages 内置 SPA 回退不会拦截 `/api/*`。
 - **无缝降级**：在 Cloudflare Pages 或自定义域名访问时，前端优先请求同源 `/api/github`；若在本地 `vite dev` 或 `/api/github` 不可用时，会自动无缝回退至直连 GitHub REST API 与本地演示数据。
 

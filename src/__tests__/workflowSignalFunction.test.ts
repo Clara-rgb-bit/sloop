@@ -1,0 +1,798 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  extractSignalFromMarkdown,
+  normalizeSignalTtlMinutes,
+  onRequestGet,
+  onRequestPost,
+  sanitizeGitHubHandle,
+  sanitizeShortText,
+  timingSafeEqualString,
+  WORKFLOW_GITHUB_COMMITS_URL,
+  WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
+  WORKFLOW_GITHUB_PULLS_URL,
+  WORKFLOW_GITHUB_RUNS_URL,
+  WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
+  type WorkflowEnv,
+  type WorkflowPagesContext,
+} from '../../functions/api/workflow';
+import { onRequestPost as signalRouteOnRequestPost } from '../../functions/api/workflow/signal';
+import {
+  DEFAULT_WORKFLOW_STATE,
+  deriveLiveWorkflowState,
+} from '../services/workflowState';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function createGetContext(
+  env: WorkflowEnv = {},
+  url = 'https://sloop-4tt.pages.dev/api/workflow',
+): {
+  context: WorkflowPagesContext;
+  waitUntilMock: ReturnType<typeof vi.fn>;
+} {
+  const waitUntilMock = vi.fn();
+  return {
+    context: {
+      request: new Request(url, { method: 'GET' }),
+      env,
+      waitUntil: waitUntilMock,
+    },
+    waitUntilMock,
+  };
+}
+
+function createPostContext(
+  body: unknown,
+  options: {
+    env?: WorkflowEnv;
+    authHeader?: string;
+    url?: string;
+    rawBody?: string;
+  } = {},
+): {
+  context: WorkflowPagesContext;
+  waitUntilMock: ReturnType<typeof vi.fn>;
+} {
+  const waitUntilMock = vi.fn();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (options.authHeader !== undefined) {
+    headers.Authorization = options.authHeader;
+  }
+  return {
+    context: {
+      request: new Request(
+        options.url ?? 'https://sloop-4tt.pages.dev/api/workflow',
+        {
+          method: 'POST',
+          headers,
+          body: options.rawBody ?? JSON.stringify(body),
+        },
+      ),
+      env: options.env ?? {},
+      waitUntil: waitUntilMock,
+    },
+    waitUntilMock,
+  };
+}
+
+describe('Pre-PR Workflow Signal Helpers', () => {
+  it('extracts structured JSON signal blocks from fenced markdown and raw JSON', () => {
+    const fenced = extractSignalFromMarkdown(`
+      Starting intake for new request:
+      \`\`\`json
+      {
+        "stage": "intake_translate",
+        "task": "Add live pre-PR signal",
+        "summary": "Clara translating user request",
+        "requestedBy": "@Clara-rgb-bit",
+        "ttlMinutes": 45
+      }
+      \`\`\`
+    `);
+    expect(fenced).toMatchObject({
+      stage: 'intake_translate',
+      task: 'Add live pre-PR signal',
+      summary: 'Clara translating user request',
+      requestedBy: 'Clara-rgb-bit',
+      ttlMinutes: 45,
+    });
+
+    const raw = extractSignalFromMarkdown(
+      JSON.stringify({
+        stage: 'pm_analysis',
+        summary: 'Decomposing user stories',
+      }),
+    );
+    expect(raw).toMatchObject({
+      stage: 'pm_analysis',
+      summary: 'Decomposing user stories',
+    });
+
+    expect(extractSignalFromMarkdown('not json at all')).toBeNull();
+    expect(extractSignalFromMarkdown('```json\n{broken\n```')).toBeNull();
+  });
+
+  it('sanitizes text, rejects email/PII in requestedBy, caps TTL, and compares secrets in constant time', () => {
+    expect(sanitizeShortText('  hello\n\t<script>world</script>  ', 50)).toBe(
+      'hello scriptworld/script',
+    );
+    expect(sanitizeShortText('a'.repeat(200), 20)?.length).toBeLessThanOrEqual(
+      20,
+    );
+
+    expect(sanitizeGitHubHandle('@Clara-rgb-bit')).toBe('Clara-rgb-bit');
+    expect(sanitizeGitHubHandle('clara@example.com')).toBeUndefined();
+    expect(sanitizeGitHubHandle('Clara Smith')).toBeUndefined();
+    expect(sanitizeGitHubHandle('-bad-handle')).toBeUndefined();
+
+    expect(normalizeSignalTtlMinutes(undefined)).toBe(30);
+    expect(normalizeSignalTtlMinutes(-10)).toBe(30);
+    expect(normalizeSignalTtlMinutes(500)).toBe(120);
+    expect(normalizeSignalTtlMinutes(15)).toBe(15);
+
+    expect(timingSafeEqualString('super-secret', 'super-secret')).toBe(true);
+    expect(timingSafeEqualString('super-secret', 'super-secrex')).toBe(false);
+    expect(timingSafeEqualString('short', 'longer-secret')).toBe(false);
+  });
+});
+
+describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('returns fresh pre-PR signal from workflow-signal issue body when no open PR or running CI exists', async () => {
+    const nowIso = new Date().toISOString();
+    const oldMergedIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+
+    vi.stubGlobal('caches', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 110,
+                title: 'feat: previous release',
+                state: 'closed',
+                merged_at: oldMergedIso,
+                updated_at: oldMergedIso,
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9001,
+                  name: 'Deploy to Cloudflare Pages',
+                  status: 'completed',
+                  conclusion: 'success',
+                  head_branch: 'main',
+                  updated_at: oldMergedIso,
+                },
+              ],
+            }),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 404,
+                title: '[workflow-signal] Pre-PR intake',
+                state: 'open',
+                comments: 0,
+                updated_at: nowIso,
+                labels: [{ name: 'workflow-signal' }],
+                body: `\`\`\`json\n${JSON.stringify({
+                  stage: 'intake_translate',
+                  task: 'Add pre-PR workflow signal',
+                  summary: 'Clara translating user request into spec',
+                  requestedBy: '@Clara-rgb-bit',
+                  updatedAt: nowIso,
+                  ttlMinutes: 45,
+                })}\n\`\`\``,
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const { context } = createGetContext({ GITHUB_TOKEN: 'ghp_test_token' });
+    const res = await onRequestGet(context);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as Record<string, unknown>;
+    expect(data.stage).toBe('intake_translate');
+    expect(data.lifecyclePhase).toBe('intake');
+    expect(data.requirementId).toBe('ISSUE #404');
+    expect(data.requirementTitle).toBe('Add pre-PR workflow signal');
+    expect(data.activeTaskSummary).toBe(
+      'Clara translating user request into spec',
+    );
+    expect(data.broadcast).toContain('@Clara-rgb-bit');
+    expect(data.source).toBe('live_github');
+    expect(data.prNumber).toBeNull();
+    expect(data.signalMeta).toMatchObject({
+      issueNumber: 404,
+      requestedBy: 'Clara-rgb-bit',
+      ttlMinutes: 45,
+    });
+  });
+
+  it('prefers latest comment signal over issue body and falls back to [workflow-signal] title prefix', async () => {
+    const bodyIso = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const commentIso = new Date(Date.now() - 1 * 60 * 1000).toISOString();
+
+    vi.stubGlobal('caches', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 501,
+                title: '[workflow-signal] Active sprint signal',
+                state: 'open',
+                comments: 2,
+                updated_at: commentIso,
+                labels: [],
+                body: JSON.stringify({
+                  stage: 'intake_translate',
+                  summary: 'Old body stage',
+                  updatedAt: bodyIso,
+                }),
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/501/comments')) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 1,
+                created_at: commentIso,
+                updated_at: commentIso,
+                body: '```json\n{"stage":"pm_analysis","task":"Design signal contract","summary":"PM breaking down acceptance criteria"}\n```',
+              },
+              {
+                id: 2,
+                created_at: commentIso,
+                updated_at: commentIso,
+                body: 'Human note without JSON block',
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const { context } = createGetContext();
+    const res = await onRequestGet(context);
+    const data = (await res.json()) as Record<string, unknown>;
+    expect(data.stage).toBe('pm_analysis');
+    expect(data.requirementId).toBe('ISSUE #501');
+    expect(data.requirementTitle).toBe('Design signal contract');
+    expect(data.activeTaskSummary).toBe('PM breaking down acceptance criteria');
+  });
+
+  it('enforces precedence: open PR and running CI override fresh pre-PR signals', async () => {
+    const nowIso = new Date().toISOString();
+
+    vi.stubGlobal('caches', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 700,
+                title: 'feat: open PR takes precedence',
+                state: 'open',
+                draft: false,
+                merged_at: null,
+                updated_at: nowIso,
+                head: { ref: 'feat/pr-priority' },
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 502,
+                title: '[workflow-signal] Should be overridden by open PR',
+                state: 'open',
+                comments: 0,
+                updated_at: nowIso,
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'intake_translate',
+                  summary: 'Pre-PR signal',
+                  updatedAt: nowIso,
+                }),
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const { context } = createGetContext();
+    const res = await onRequestGet(context);
+    const data = (await res.json()) as Record<string, unknown>;
+    expect(data.stage).toBe('pr_review');
+    expect(data.prNumber).toBe(700);
+  });
+
+  it('enforces precedence against recent deploy_release based on merged_at timestamp', async () => {
+    const mergedAtIso = new Date(Date.now() - 4 * 60 * 1000).toISOString();
+    const newerSignalIso = new Date(Date.now() - 1 * 60 * 1000).toISOString();
+    const olderSignalIso = new Date(Date.now() - 8 * 60 * 1000).toISOString();
+
+    const makeFetchMock = (signalUpdatedAt: string) =>
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 710,
+                title: 'feat: recently merged PR',
+                state: 'closed',
+                merged_at: mergedAtIso,
+                updated_at: mergedAtIso,
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9100,
+                  name: 'Deploy to Cloudflare Pages',
+                  status: 'completed',
+                  conclusion: 'success',
+                  head_branch: 'main',
+                  updated_at: mergedAtIso,
+                },
+              ],
+            }),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 503,
+                title: '[workflow-signal] Next task',
+                state: 'open',
+                comments: 0,
+                updated_at: signalUpdatedAt,
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'dev_dispatch',
+                  summary: 'Dispatching next task',
+                  updatedAt: signalUpdatedAt,
+                  ttlMinutes: 30,
+                }),
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      });
+
+    vi.stubGlobal('caches', undefined);
+
+    // 1. Signal newer than merged_at -> pre-PR signal wins
+    vi.stubGlobal('fetch', makeFetchMock(newerSignalIso));
+    const newerRes = await onRequestGet(createGetContext().context);
+    const newerData = (await newerRes.json()) as Record<string, unknown>;
+    expect(newerData.stage).toBe('dev_dispatch');
+    expect(newerData.requirementId).toBe('ISSUE #503');
+
+    // 2. Signal older than merged_at while deploy_release is still in release window -> deploy_release wins
+    vi.stubGlobal('fetch', makeFetchMock(olderSignalIso));
+    const olderRes = await onRequestGet(createGetContext().context);
+    const olderData = (await olderRes.json()) as Record<string, unknown>;
+    expect(olderData.stage).toBe('deploy_release');
+    expect(olderData.lifecyclePhase).toBe('release');
+    expect(olderData.prNumber).toBe(710);
+  });
+
+  it('expires stale pre-PR signals past ttlMinutes and ignores non-allowlisted stages or API failures', async () => {
+    const expiredIso = new Date(Date.now() - 45 * 60 * 1000).toISOString();
+    const oldMainRunIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+    vi.stubGlobal('caches', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9200,
+                  name: 'Deploy to Cloudflare Pages',
+                  status: 'completed',
+                  conclusion: 'success',
+                  head_branch: 'main',
+                  updated_at: oldMainRunIso,
+                },
+              ],
+            }),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 504,
+                title: '[workflow-signal] Stale signal',
+                state: 'open',
+                comments: 0,
+                updated_at: expiredIso,
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'intake_translate',
+                  summary: 'Expired task',
+                  updatedAt: expiredIso,
+                  ttlMinutes: 30,
+                }),
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const expiredRes = await onRequestGet(createGetContext().context);
+    const expiredData = (await expiredRes.json()) as Record<string, unknown>;
+    expect(expiredData.stage).toBe('deploy_release');
+    expect(expiredData.lifecyclePhase).toBe('idle');
+
+    // Non-allowlisted stage ('pr_review') & Issues API 500 error both gracefully fall back
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9201,
+                  name: 'Deploy to Cloudflare Pages',
+                  status: 'completed',
+                  conclusion: 'success',
+                  head_branch: 'main',
+                  updated_at: oldMainRunIso,
+                },
+              ],
+            }),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse({ message: 'Internal Error' }, 500));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const errorRes = await onRequestGet(createGetContext().context);
+    expect(errorRes.status).toBe(200);
+    const errorData = (await errorRes.json()) as Record<string, unknown>;
+    expect(errorData.stage).toBe('deploy_release');
+  });
+});
+
+describe('Cloudflare Pages Function: POST /api/workflow & /api/workflow/signal', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('returns 503 when WORKFLOW_SIGNAL_SECRET or GITHUB_TOKEN is unconfigured', async () => {
+    const { context } = createPostContext(
+      { stage: 'intake_translate' },
+      { env: { GITHUB_TOKEN: 'ghp_only' }, authHeader: 'Bearer anything' },
+    );
+    const res = await onRequestPost(context);
+    expect(res.status).toBe(503);
+    expect(res.headers.get('Cache-Control')).toBe('no-store');
+  });
+
+  it('returns 401 when Bearer token is missing or invalid', async () => {
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'top-secret-signal-key',
+      GITHUB_TOKEN: 'ghp_secret_token',
+    };
+    const missingAuth = await onRequestPost(
+      createPostContext({ stage: 'intake_translate' }, { env }).context,
+    );
+    expect(missingAuth.status).toBe(401);
+
+    const wrongAuth = await signalRouteOnRequestPost(
+      createPostContext(
+        { stage: 'intake_translate' },
+        { env, authHeader: 'Bearer wrong-token' },
+      ).context,
+    );
+    expect(wrongAuth.status).toBe(401);
+  });
+
+  it('returns 400 on malformed JSON, invalid stage, or PII email in requestedBy', async () => {
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'top-secret-signal-key',
+      GITHUB_TOKEN: 'ghp_secret_token',
+    };
+    const authHeader = 'Bearer top-secret-signal-key';
+
+    const badJson = await onRequestPost(
+      createPostContext(null, { env, authHeader, rawBody: '{invalid' }).context,
+    );
+    expect(badJson.status).toBe(400);
+
+    const badStage = await onRequestPost(
+      createPostContext({ stage: 'pr_review' }, { env, authHeader }).context,
+    );
+    expect(badStage.status).toBe(400);
+
+    const piiHandle = await onRequestPost(
+      createPostContext(
+        { stage: 'pm_analysis', requestedBy: 'clara@example.com' },
+        { env, authHeader },
+      ).context,
+    );
+    expect(piiHandle.status).toBe(400);
+  });
+
+  it('creates, updates, and closes the workflow-signal GitHub issue and invalidates edge cache', async () => {
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'top-secret-signal-key',
+      GITHUB_TOKEN: 'ghp_secret_token',
+    };
+    const authHeader = 'Bearer top-secret-signal-key';
+    const deleteMock = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal('caches', {
+      default: { match: vi.fn(), put: vi.fn(), delete: deleteMock },
+    });
+
+    // 1. Create new issue when none exists
+    const createFetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      if (url.endsWith('/issues') && init?.method === 'POST') {
+        return Promise.resolve(jsonResponse({ number: 801 }, 201));
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal('fetch', createFetchMock);
+
+    const { context: createCtx, waitUntilMock } = createPostContext(
+      {
+        stage: 'intake_translate',
+        task: 'Live pre-PR status',
+        summary: 'Clara intake in progress',
+        requestedBy: '@Clara-rgb-bit',
+        ttlMinutes: 999,
+      },
+      { env, authHeader },
+    );
+    const createRes = await onRequestPost(createCtx);
+    expect(createRes.status).toBe(201);
+    const createText = await createRes.text();
+    expect(createText).not.toContain('top-secret-signal-key');
+    expect(createText).not.toContain('ghp_secret_token');
+    const createJson = JSON.parse(createText) as Record<string, unknown>;
+    expect(createJson.action).toBe('created');
+    expect(createJson.issueNumber).toBe(801);
+    expect((createJson.signal as Record<string, unknown>).ttlMinutes).toBe(120);
+    expect(waitUntilMock).toHaveBeenCalledTimes(1);
+    expect(deleteMock).toHaveBeenCalledTimes(1);
+
+    // 2. Close existing issue when stage === 'idle'
+    const closeFetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              number: 801,
+              state: 'open',
+              title: '[workflow-signal] Live pre-PR status',
+              labels: [{ name: 'workflow-signal' }],
+            },
+          ]),
+        );
+      }
+      if (url.endsWith('/issues/801') && init?.method === 'PATCH') {
+        return Promise.resolve(jsonResponse({ number: 801, state: 'closed' }));
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal('fetch', closeFetchMock);
+
+    const closeRes = await signalRouteOnRequestPost(
+      createPostContext({ stage: 'idle' }, { env, authHeader }).context,
+    );
+    expect(closeRes.status).toBe(200);
+    const closeJson = (await closeRes.json()) as Record<string, unknown>;
+    expect(closeJson.action).toBe('closed');
+    expect(closeJson.issueNumber).toBe(801);
+  });
+});
+
+describe('Frontend deriveLiveWorkflowState pre-PR signal integration', () => {
+  it('honors a fresh live pre-PR signal from /api/workflow over settled deploy_release/idle, while yielding to open PRs', () => {
+    const oldMainRunIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    const nowIso = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+    const prePrFallback = {
+      ...DEFAULT_WORKFLOW_STATE,
+      requirementId: 'ISSUE #404',
+      requirementTitle: 'Add pre-PR workflow signal',
+      stage: 'pm_analysis' as const,
+      lifecyclePhase: 'intake' as const,
+      stageLabel: '需求分析拆解',
+      activeDepartment: '产品规划部',
+      activeRoles: ['nOMWV1Hacco', 'yEfP99g5IZw', 'bJ12_be9kYk'],
+      activeTaskSummary: 'PM decomposing tasks',
+      broadcast: '产品经理正在拆解需求（@Clara-rgb-bit） · PM decomposing tasks',
+      updatedAt: nowIso,
+      prNumber: null,
+      runId: null,
+      ciStatus: 'idle' as const,
+      source: 'live_github' as const,
+      signalMeta: {
+        issueNumber: 404,
+        task: 'Add pre-PR workflow signal',
+        summary: 'PM decomposing tasks',
+        requestedBy: 'Clara-rgb-bit',
+        ttlMinutes: 30,
+        expiresAt,
+      },
+    };
+
+    const resolved = deriveLiveWorkflowState({
+      githubSource: 'live',
+      pulls: [],
+      workflowRuns: [
+        {
+          id: 950,
+          name: 'Deploy to Cloudflare Pages',
+          status: 'completed',
+          conclusion: 'success',
+          branch: 'main',
+          updatedAt: oldMainRunIso,
+          url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/950',
+        },
+      ],
+      fallbackState: prePrFallback,
+    });
+
+    expect(resolved.stage).toBe('pm_analysis');
+    expect(resolved.mode).toBe('live_github');
+    expect(resolved.requirementId).toBe('ISSUE #404');
+    expect(resolved.signalMeta?.requestedBy).toBe('Clara-rgb-bit');
+
+    // Open PR still takes precedence over pre-PR signal
+    const withOpenPr = deriveLiveWorkflowState({
+      githubSource: 'live',
+      pulls: [
+        {
+          number: 99,
+          title: 'feat: opened PR',
+          state: 'OPEN',
+          isDraft: false,
+          branch: 'feat/open',
+          author: 'Clara-rgb-bit',
+          updatedAt: nowIso,
+          url: 'https://github.com/Clara-rgb-bit/sloop/pull/99',
+        },
+      ],
+      workflowRuns: [],
+      fallbackState: prePrFallback,
+    });
+    expect(withOpenPr.stage).toBe('pr_review');
+    expect(withOpenPr.prNumber).toBe(99);
+  });
+
+  it('ignores expired signalMeta in fallbackState when deriving live workflow state', () => {
+    const oldMainRunIso = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const expiredAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+
+    const resolved = deriveLiveWorkflowState({
+      githubSource: 'live',
+      pulls: [],
+      workflowRuns: [
+        {
+          id: 951,
+          name: 'Deploy to Cloudflare Pages',
+          status: 'completed',
+          conclusion: 'success',
+          branch: 'main',
+          updatedAt: oldMainRunIso,
+          url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/951',
+        },
+      ],
+      fallbackState: {
+        ...DEFAULT_WORKFLOW_STATE,
+        stage: 'intake_translate',
+        prNumber: null,
+        source: 'live_github',
+        updatedAt: new Date(Date.now() - 40 * 60 * 1000).toISOString(),
+        signalMeta: {
+          issueNumber: 405,
+          ttlMinutes: 30,
+          expiresAt: expiredAt,
+        },
+      },
+    });
+
+    expect(resolved.stage).toBe('deploy_release');
+  });
+});
