@@ -18,12 +18,12 @@ All 3D models, animations, and decoders bundled under `public/models/` and `publ
 | --- | --- | --- | --- |
 | `office-anims.glb` | Universal Animation Library (10 trimmed core office clips) | https://github.com/J-Ponzo/gltf-universal-animation-library | CC0 1.0 Universal (Quaternius / J-Ponzo) |
 
-## Flagship VRM Characters (`public/models/characters/`)
+## Flagship Mixamo PBR Characters (`public/models/characters/`)
 
 | File | Base Asset | Source | License |
 | --- | --- | --- | --- |
-| `clara.vrm` | VRoid Studio Official Sample `AvatarSample_A` (custom-styled blazer/skirt/heels & WebP/Draco optimized) | https://github.com/madjin/vrm-samples/blob/master/vroid/stable/AvatarSample_A.vrm | VRoid Sample Model Conditions of Use (pixiv Inc., free to alter & redistribute: https://vroid.pixiv.help/hc/en-us/articles/4402394424089) |
-| `dev-lead.vrm` | VRoid Studio Official Sample `AvatarSample_C` (custom-styled tech-lead jacket/trousers & WebP/Draco optimized) | https://github.com/madjin/vrm-samples/blob/master/vroid/stable/AvatarSample_C.vrm | VRoid Sample Model Conditions of Use (pixiv Inc., free to alter & redistribute: https://vroid.pixiv.help/hc/en-us/articles/4402394424089) |
+| `clara.glb` | Custom Clara character (`Clara_rigged.fbx` Mixamo humanoid rig + 1K PBR albedo/normal/roughness/metallic textures, Draco + WebP optimized, 1.68 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
+| `dev-lead.glb` | Custom Dev Lead character (`Male_rigged.fbx` Mixamo humanoid rig + 1K PBR albedo/normal/roughness/metallic textures, Draco + WebP optimized, 1.78 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
 
 ## Draco Decoder (`public/draco/`)
 

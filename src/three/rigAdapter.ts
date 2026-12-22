@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
 import {
   buildArticulatedHuman,
@@ -9,8 +8,8 @@ import {
 import type { CharacterPoseType } from './officeLayout';
 import {
   disposeObject3DResources,
+  loadCharacterGlb,
   loadSharedOfficeAnimations,
-  loadVrmAvatar,
   type SharedAnimationLibrary,
 } from './glbAssetLoader';
 
@@ -21,9 +20,9 @@ export interface RigPoseUpdateOptions {
 }
 
 /**
- * Unified abstraction for both procedural articulated rigs and skinned VRM/GLB rigs.
+ * Unified abstraction for both procedural articulated rigs and skinned Mixamo GLB rigs.
  * Allows Office3DCanvas to render procedural rigs at frame 0 and hot-swap flagship
- * characters to VRM/GLB asynchronously with zero regression.
+ * characters to custom Mixamo GLBs asynchronously with zero regression.
  */
 export interface CharacterRigAdapter {
   readonly root: THREE.Group;
@@ -45,9 +44,9 @@ export interface CharacterRigAdapter {
 
 export type CharacterGender = 'female' | 'male';
 
-export interface FlagshipVrmConfig {
+export interface FlagshipCharacterConfig {
   role: HumanRoleKey;
-  vrmPath: string;
+  modelPath: string;
   gender: CharacterGender;
   /** Target world height in meters to preserve distinct male/female proportions */
   targetHeightM: number;
@@ -55,20 +54,20 @@ export interface FlagshipVrmConfig {
 }
 
 /**
- * Pilot flagship skinned VRM characters (Clara female benchmark + Dev Lead male benchmark).
- * Remaining 8 roles stay on ProceduralRigAdapter to demonstrate seamless mixed-rig coexistence.
+ * Flagship skinned Mixamo PBR GLB characters (Clara 1.68 m + Dev Lead 1.78 m).
+ * Remaining 8 roles stay on ProceduralRigAdapter for seamless mixed-rig coexistence.
  */
-export const FLAGSHIP_VRM_CONFIGS: Partial<Record<HumanRoleKey, FlagshipVrmConfig>> = {
+export const FLAGSHIP_CHARACTER_CONFIGS: Partial<Record<HumanRoleKey, FlagshipCharacterConfig>> = {
   clara: {
     role: 'clara',
-    vrmPath: 'models/characters/clara.vrm',
+    modelPath: 'models/characters/clara.glb',
     gender: 'female',
-    targetHeightM: 1.66,
+    targetHeightM: 1.68,
     accentColor: 0x22d3ee,
   },
   'dev-lead': {
     role: 'dev-lead',
-    vrmPath: 'models/characters/dev-lead.vrm',
+    modelPath: 'models/characters/dev-lead.glb',
     gender: 'male',
     targetHeightM: 1.78,
     accentColor: 0x38bdf8,
@@ -125,94 +124,238 @@ export function selectOfficeAnimClip(
 }
 
 /**
- * Quaternius UAL (Blender Rigify DEF-*) bone name -> VRM 1.0 / 0.x normalized Humanoid bone name.
+ * Quaternius UAL (Blender Rigify `DEF-*`) bone name -> Mixamo (`mixamorig*`) bone name.
  * Keys are stored in both raw Rigify format and Three.js PropertyBinding-sanitized format
  * (dots stripped by GLTFLoader, e.g. `DEF-upper_arm.L` -> `DEF-upper_armL`).
  */
-export const UAL_TO_VRM_BONE_MAP: Record<string, VRMHumanBoneName> = {
-  'DEF-hips': 'hips',
-  'DEF-spine': 'spine',
-  'DEF-spine.001': 'spine',
-  'DEF-spine001': 'spine',
-  'DEF-spine.002': 'chest',
-  'DEF-spine002': 'chest',
-  'DEF-spine.003': 'upperChest',
-  'DEF-spine003': 'upperChest',
-  'DEF-neck': 'neck',
-  'DEF-head': 'head',
-  'DEF-shoulder.L': 'leftShoulder',
-  'DEF-shoulderL': 'leftShoulder',
-  'DEF-upper_arm.L': 'leftUpperArm',
-  'DEF-upper_armL': 'leftUpperArm',
-  'DEF-forearm.L': 'leftLowerArm',
-  'DEF-forearmL': 'leftLowerArm',
-  'DEF-hand.L': 'leftHand',
-  'DEF-handL': 'leftHand',
-  'DEF-shoulder.R': 'rightShoulder',
-  'DEF-shoulderR': 'rightShoulder',
-  'DEF-upper_arm.R': 'rightUpperArm',
-  'DEF-upper_armR': 'rightUpperArm',
-  'DEF-forearm.R': 'rightLowerArm',
-  'DEF-forearmR': 'rightLowerArm',
-  'DEF-hand.R': 'rightHand',
-  'DEF-handR': 'rightHand',
-  'DEF-thigh.L': 'leftUpperLeg',
-  'DEF-thighL': 'leftUpperLeg',
-  'DEF-shin.L': 'leftLowerLeg',
-  'DEF-shinL': 'leftLowerLeg',
-  'DEF-foot.L': 'leftFoot',
-  'DEF-footL': 'leftFoot',
-  'DEF-toe.L': 'leftToes',
-  'DEF-toeL': 'leftToes',
-  'DEF-thigh.R': 'rightUpperLeg',
-  'DEF-thighR': 'rightUpperLeg',
-  'DEF-shin.R': 'rightLowerLeg',
-  'DEF-shinR': 'rightLowerLeg',
-  'DEF-foot.R': 'rightFoot',
-  'DEF-footR': 'rightFoot',
-  'DEF-toe.R': 'rightToes',
-  'DEF-toeR': 'rightToes',
+export const UAL_TO_MIXAMO_BONE_MAP: Record<string, string> = {
+  'DEF-hips': 'mixamorigHips',
+  'DEF-spine': 'mixamorigSpine',
+  'DEF-spine.001': 'mixamorigSpine',
+  'DEF-spine001': 'mixamorigSpine',
+  'DEF-spine.002': 'mixamorigSpine1',
+  'DEF-spine002': 'mixamorigSpine1',
+  'DEF-spine.003': 'mixamorigSpine2',
+  'DEF-spine003': 'mixamorigSpine2',
+  'DEF-neck': 'mixamorigNeck',
+  'DEF-head': 'mixamorigHead',
+  'DEF-shoulder.L': 'mixamorigLeftShoulder',
+  'DEF-shoulderL': 'mixamorigLeftShoulder',
+  'DEF-upper_arm.L': 'mixamorigLeftArm',
+  'DEF-upper_armL': 'mixamorigLeftArm',
+  'DEF-forearm.L': 'mixamorigLeftForeArm',
+  'DEF-forearmL': 'mixamorigLeftForeArm',
+  'DEF-hand.L': 'mixamorigLeftHand',
+  'DEF-handL': 'mixamorigLeftHand',
+  'DEF-shoulder.R': 'mixamorigRightShoulder',
+  'DEF-shoulderR': 'mixamorigRightShoulder',
+  'DEF-upper_arm.R': 'mixamorigRightArm',
+  'DEF-upper_armR': 'mixamorigRightArm',
+  'DEF-forearm.R': 'mixamorigRightForeArm',
+  'DEF-forearmR': 'mixamorigRightForeArm',
+  'DEF-hand.R': 'mixamorigRightHand',
+  'DEF-handR': 'mixamorigRightHand',
+  'DEF-thigh.L': 'mixamorigLeftUpLeg',
+  'DEF-thighL': 'mixamorigLeftUpLeg',
+  'DEF-shin.L': 'mixamorigLeftLeg',
+  'DEF-shinL': 'mixamorigLeftLeg',
+  'DEF-foot.L': 'mixamorigLeftFoot',
+  'DEF-footL': 'mixamorigLeftFoot',
+  'DEF-toe.L': 'mixamorigLeftToeBase',
+  'DEF-toeL': 'mixamorigLeftToeBase',
+  'DEF-thigh.R': 'mixamorigRightUpLeg',
+  'DEF-thighR': 'mixamorigRightUpLeg',
+  'DEF-shin.R': 'mixamorigRightLeg',
+  'DEF-shinR': 'mixamorigRightLeg',
+  'DEF-foot.R': 'mixamorigRightFoot',
+  'DEF-footR': 'mixamorigRightFoot',
+  'DEF-toe.R': 'mixamorigRightToeBase',
+  'DEF-toeR': 'mixamorigRightToeBase',
 };
 
 function sanitizeBoneKey(name: string): string {
   return THREE.PropertyBinding.sanitizeNodeName(name);
 }
 
+function buildBoneLookup(root: THREE.Object3D): Map<string, THREE.Object3D> {
+  const map = new Map<string, THREE.Object3D>();
+  root.traverse((obj) => {
+    if (!obj.name) return;
+    map.set(obj.name, obj);
+    map.set(sanitizeBoneKey(obj.name), obj);
+    // Support colon-prefixed Mixamo exports (`mixamorig:Hips` -> `mixamorigHips`)
+    if (obj.name.includes(':')) {
+      map.set(obj.name.replace(/:/g, ''), obj);
+    }
+  });
+  return map;
+}
+
+const ARM_ALIGNMENT_PAIRS: ReadonlyArray<{
+  dstBone: string;
+  dstChild: string;
+  srcBone: string;
+  srcChild: string;
+}> = [
+  {
+    dstBone: 'mixamorigLeftArm',
+    dstChild: 'mixamorigLeftForeArm',
+    srcBone: 'DEF-upper_arm.L',
+    srcChild: 'DEF-forearm.L',
+  },
+  {
+    dstBone: 'mixamorigLeftForeArm',
+    dstChild: 'mixamorigLeftHand',
+    srcBone: 'DEF-forearm.L',
+    srcChild: 'DEF-hand.L',
+  },
+  {
+    dstBone: 'mixamorigRightArm',
+    dstChild: 'mixamorigRightForeArm',
+    srcBone: 'DEF-upper_arm.R',
+    srcChild: 'DEF-forearm.R',
+  },
+  {
+    dstBone: 'mixamorigRightForeArm',
+    dstChild: 'mixamorigRightHand',
+    srcBone: 'DEF-forearm.R',
+    srcChild: 'DEF-hand.R',
+  },
+];
+
+const FOREARM_PRONATION_RAD = 1.15;
+const LOCAL_Y_AXIS = new THREE.Vector3(0, 1, 0);
+const LOCAL_X_AXIS = new THREE.Vector3(1, 0, 0);
+const FINGER_CURL_PATTERN = /^mixamorig:?((Left|Right)Hand(Index|Middle|Ring|Pinky)[123])$/;
+
 /**
- * Rotation-only retargeting of a Quaternius UAL `AnimationClip` onto a VRM avatar's
- * normalized humanoid skeleton. Strips all non-root bone translations so male and female
- * meshes preserve their exact native height, shoulder width, waist, and limb proportions.
+ * Softly curls Mixamo finger phalanges around local X so hands look relaxed instead of splayed.
  */
-export function retargetUalClipToVrm(
+export function applyRelaxedFingerCurl(targetRoot: THREE.Object3D, curlRad = 0.25): number {
+  const curlQuat = new THREE.Quaternion().setFromAxisAngle(LOCAL_X_AXIS, curlRad);
+  let curledCount = 0;
+  targetRoot.traverse((obj) => {
+    if (obj.name && FINGER_CURL_PATTERN.test(obj.name)) {
+      obj.quaternion.multiply(curlQuat).normalize();
+      curledCount++;
+    }
+  });
+  return curledCount;
+}
+
+/**
+ * Rotation-only retargeting of a Quaternius UAL (`DEF-*` T-pose) `AnimationClip` onto a
+ * Mixamo (`mixamorig*` A-pose) skinned skeleton.
+ *
+ * Temporarily aligns `mixamorigLeft/RightArm` & `ForeArm` directions to match UAL T-pose
+ * vectors and pronates forearms (`-1.15 rad` Left, `+1.15 rad` Right around local Y) before
+ * evaluating `Qt(t) = inv(Rpt) * Rps * Qs(t) * inv(Rs) * Rt`, then restores bind rotations.
+ * Scales `mixamorigHips` vertical Y delta by `(dstHipsY / srcHipsY) / dstHipsParentWorldScale.y`
+ * and zeroes X/Z drift.
+ */
+export function retargetUalClipToMixamo(
   sourceClip: THREE.AnimationClip,
   sourceScene: THREE.Object3D,
-  vrm: VRM,
+  targetRoot: THREE.Object3D,
 ): THREE.AnimationClip {
   sourceScene.updateMatrixWorld(true);
+  targetRoot.updateMatrixWorld(true);
 
-  // Build lookup by both raw name and Three.js sanitized name (dots stripped by GLTFLoader)
-  const srcNodeByName = new Map<string, THREE.Object3D>();
-  sourceScene.traverse((obj) => {
-    if (!obj.name) return;
-    srcNodeByName.set(obj.name, obj);
-    srcNodeByName.set(sanitizeBoneKey(obj.name), obj);
-  });
+  const srcNodeByName = buildBoneLookup(sourceScene);
+  const dstNodeByName = buildBoneLookup(targetRoot);
 
+  // Save bind rotations on Mixamo arm/forearm bones before temporary A-pose -> T-pose alignment
+  const savedQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+  const saveBoneQuat = (bone: THREE.Object3D) => {
+    if (!savedQuats.has(bone)) {
+      savedQuats.set(bone, bone.quaternion.clone());
+    }
+  };
+
+  const srcPosA = new THREE.Vector3();
+  const srcPosB = new THREE.Vector3();
+  const dstPosA = new THREE.Vector3();
+  const dstPosB = new THREE.Vector3();
+  const srcDir = new THREE.Vector3();
+  const dstDir = new THREE.Vector3();
+  const deltaWorld = new THREE.Quaternion();
+  const dstWorldQuat = new THREE.Quaternion();
+  const dstParentWorldQuatInv = new THREE.Quaternion();
+
+  // 1. Temporarily align Mixamo A-pose arms/forearms to UAL T-pose bone vectors
+  for (const pair of ARM_ALIGNMENT_PAIRS) {
+    const dstBone = dstNodeByName.get(pair.dstBone);
+    const dstChild = dstNodeByName.get(pair.dstChild);
+    const srcBone =
+      srcNodeByName.get(pair.srcBone) ?? srcNodeByName.get(sanitizeBoneKey(pair.srcBone));
+    const srcChild =
+      srcNodeByName.get(pair.srcChild) ?? srcNodeByName.get(sanitizeBoneKey(pair.srcChild));
+    if (!dstBone || !dstChild || !dstBone.parent || !srcBone || !srcChild) continue;
+
+    saveBoneQuat(dstBone);
+
+    srcBone.getWorldPosition(srcPosA);
+    srcChild.getWorldPosition(srcPosB);
+    srcDir.subVectors(srcPosB, srcPosA);
+
+    dstBone.getWorldPosition(dstPosA);
+    dstChild.getWorldPosition(dstPosB);
+    dstDir.subVectors(dstPosB, dstPosA);
+
+    if (srcDir.lengthSq() > 1e-8 && dstDir.lengthSq() > 1e-8) {
+      srcDir.normalize();
+      dstDir.normalize();
+      deltaWorld.setFromUnitVectors(dstDir, srcDir);
+      dstBone.getWorldQuaternion(dstWorldQuat);
+      dstBone.parent.getWorldQuaternion(dstParentWorldQuatInv).invert();
+      dstBone.quaternion
+        .copy(dstParentWorldQuatInv)
+        .multiply(deltaWorld)
+        .multiply(dstWorldQuat)
+        .normalize();
+      targetRoot.updateMatrixWorld(true);
+    }
+  }
+
+  // 2. Pronate forearms so palms face downward matching UAL T-pose
+  const leftForeArm = dstNodeByName.get('mixamorigLeftForeArm');
+  if (leftForeArm) {
+    saveBoneQuat(leftForeArm);
+    leftForeArm.quaternion
+      .multiply(new THREE.Quaternion().setFromAxisAngle(LOCAL_Y_AXIS, -FOREARM_PRONATION_RAD))
+      .normalize();
+  }
+  const rightForeArm = dstNodeByName.get('mixamorigRightForeArm');
+  if (rightForeArm) {
+    saveBoneQuat(rightForeArm);
+    rightForeArm.quaternion
+      .multiply(new THREE.Quaternion().setFromAxisAngle(LOCAL_Y_AXIS, FOREARM_PRONATION_RAD))
+      .normalize();
+  }
+  targetRoot.updateMatrixWorld(true);
+
+  // 3. Compute retargeted tracks in aligned T-pose reference frame
   const tracks: THREE.KeyframeTrack[] = [];
-  const restRotationInverse = new THREE.Quaternion();
-  const parentRestWorldRotation = new THREE.Quaternion();
-  const q = new THREE.Quaternion();
+  const rps = new THREE.Quaternion();
+  const rsInv = new THREE.Quaternion();
+  const rt = new THREE.Quaternion();
+  const rptInv = new THREE.Quaternion();
+  const qs = new THREE.Quaternion();
+  const qt = new THREE.Quaternion();
 
-  const isVrm0 = vrm.meta?.metaVersion === '0';
+  const srcHipsNode = srcNodeByName.get('DEF-hips') ?? null;
+  const dstHipsNode = dstNodeByName.get('mixamorigHips') ?? null;
+  const srcHipsY = srcHipsNode ? srcHipsNode.getWorldPosition(new THREE.Vector3()).y : 0.92;
+  const dstHipsY = dstHipsNode ? dstHipsNode.getWorldPosition(new THREE.Vector3()).y : 0.92;
+  const dstHipsParentWorldScale = dstHipsNode?.parent
+    ? dstHipsNode.parent.getWorldScale(new THREE.Vector3())
+    : new THREE.Vector3(1, 1, 1);
+  const hipsScaleY =
+    srcHipsY > 0.1 && dstHipsParentWorldScale.y > 1e-4
+      ? dstHipsY / srcHipsY / dstHipsParentWorldScale.y
+      : 1;
 
-  // Compute hips height ratio for subtle vertical root bob / sitting height
-  const ualHipsNode = srcNodeByName.get('DEF-hips') ?? null;
-  const vrmHipsNode = vrm.humanoid.getNormalizedBoneNode('hips');
-  const ualHipsY = ualHipsNode ? ualHipsNode.getWorldPosition(new THREE.Vector3()).y : 0.92;
-  const vrmHipsY = vrmHipsNode ? vrmHipsNode.getWorldPosition(new THREE.Vector3()).y : 0.92;
-  const hipsHeightScale = ualHipsY > 0.1 ? vrmHipsY / ualHipsY : 1;
-
-  const seenBones = new Set<string>();
+  const seenTracks = new Set<string>();
 
   for (const track of sourceClip.tracks) {
     const dotIdx = track.name.lastIndexOf('.');
@@ -221,74 +364,94 @@ export function retargetUalClipToVrm(
     const propertyName = track.name.slice(dotIdx + 1);
     const sanitizedName = sanitizeBoneKey(rawBoneName);
 
-    const vrmBoneName =
-      UAL_TO_VRM_BONE_MAP[rawBoneName] ?? UAL_TO_VRM_BONE_MAP[sanitizedName];
-    if (!vrmBoneName) continue;
+    const mixamoBoneName =
+      UAL_TO_MIXAMO_BONE_MAP[rawBoneName] ?? UAL_TO_MIXAMO_BONE_MAP[sanitizedName];
+    if (!mixamoBoneName) continue;
 
-    const vrmNode = vrm.humanoid.getNormalizedBoneNode(vrmBoneName);
-    if (!vrmNode) continue;
+    const dstNode = dstNodeByName.get(mixamoBoneName);
+    if (!dstNode || !dstNode.parent) continue;
 
     const srcNode = srcNodeByName.get(rawBoneName) ?? srcNodeByName.get(sanitizedName);
     if (!srcNode || !srcNode.parent) continue;
 
     if (propertyName === 'quaternion' && track instanceof THREE.QuaternionKeyframeTrack) {
-      const dedupKey = `${vrmBoneName}.quaternion`;
-      if (seenBones.has(dedupKey)) continue;
-      seenBones.add(dedupKey);
+      const dedupKey = `${dstNode.name}.quaternion`;
+      if (seenTracks.has(dedupKey)) continue;
+      seenTracks.add(dedupKey);
 
-      srcNode.getWorldQuaternion(restRotationInverse).invert();
-      srcNode.parent.getWorldQuaternion(parentRestWorldRotation);
+      srcNode.parent.getWorldQuaternion(rps);
+      srcNode.getWorldQuaternion(rsInv).invert();
+      dstNode.getWorldQuaternion(rt);
+      dstNode.parent.getWorldQuaternion(rptInv).invert();
 
       const values = new Float32Array(track.values.length);
       for (let i = 0; i < track.values.length; i += 4) {
-        q.set(
+        qs.set(
           track.values[i],
           track.values[i + 1],
           track.values[i + 2],
           track.values[i + 3],
         );
-        q.premultiply(parentRestWorldRotation).multiply(restRotationInverse);
+        // Qt(t) = inv(Rpt) * Rps * Qs(t) * inv(Rs) * Rt
+        qt.copy(rptInv)
+          .multiply(rps)
+          .multiply(qs)
+          .multiply(rsInv)
+          .multiply(rt);
 
-        if (isVrm0) {
-          // VRM 0.x rotated 180° around Y: flip X and Z rotation components
-          values[i] = -q.x;
-          values[i + 1] = q.y;
-          values[i + 2] = -q.z;
-          values[i + 3] = q.w;
+        if (
+          Number.isFinite(qt.x) &&
+          Number.isFinite(qt.y) &&
+          Number.isFinite(qt.z) &&
+          Number.isFinite(qt.w) &&
+          qt.lengthSq() > 1e-12
+        ) {
+          qt.normalize();
         } else {
-          values[i] = q.x;
-          values[i + 1] = q.y;
-          values[i + 2] = q.z;
-          values[i + 3] = q.w;
+          qt.identity();
         }
+
+        values[i] = qt.x;
+        values[i + 1] = qt.y;
+        values[i + 2] = qt.z;
+        values[i + 3] = qt.w;
       }
 
       tracks.push(
         new THREE.QuaternionKeyframeTrack(
-          `${vrmNode.name}.quaternion`,
+          `${dstNode.name}.quaternion`,
           track.times,
           values,
         ),
       );
     } else if (
       propertyName === 'position' &&
-      vrmBoneName === 'hips' &&
+      mixamoBoneName === 'mixamorigHips' &&
       track instanceof THREE.VectorKeyframeTrack
     ) {
-      // Only preserve vertical (Y) hips offset for natural sit/stand/walk bob; zero X/Z drift
-      const baseUalY = ualHipsNode ? ualHipsNode.position.y : 0.92;
+      const dedupKey = `${dstNode.name}.position`;
+      if (seenTracks.has(dedupKey)) continue;
+      seenTracks.add(dedupKey);
+
+      const baseUalY = srcHipsNode ? srcHipsNode.position.y : 0.92;
       const values = new Float32Array(track.values.length);
       for (let i = 0; i < track.values.length; i += 3) {
-        const deltaY = (track.values[i + 1] - baseUalY) * hipsHeightScale;
-        values[i] = vrmNode.position.x;
-        values[i + 1] = vrmNode.position.y + deltaY;
-        values[i + 2] = vrmNode.position.z;
+        const deltaY = (track.values[i + 1] - baseUalY) * hipsScaleY;
+        values[i] = dstNode.position.x;
+        values[i + 1] = dstNode.position.y + (Number.isFinite(deltaY) ? deltaY : 0);
+        values[i + 2] = dstNode.position.z;
       }
       tracks.push(
-        new THREE.VectorKeyframeTrack(`${vrmNode.name}.position`, track.times, values),
+        new THREE.VectorKeyframeTrack(`${dstNode.name}.position`, track.times, values),
       );
     }
   }
+
+  // 4. Restore original Mixamo bind rotations on arm/forearm bones
+  for (const [bone, origQuat] of savedQuats) {
+    bone.quaternion.copy(origQuat);
+  }
+  targetRoot.updateMatrixWorld(true);
 
   return new THREE.AnimationClip(sourceClip.name, sourceClip.duration, tracks);
 }
@@ -352,12 +515,18 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
 }
 
 // ============================================================================
-// GlbSkinnedRigAdapter (VRM 1.0 / 0.x + Shared CC0 Animations + SpringBone)
+// GlbSkinnedRigAdapter (Mixamo PBR GLB + Shared CC0 Animations)
 // ============================================================================
 
 const CROSSFADE_SEC = 0.25;
-const REF_WALK_SPEED_FEMALE = 1.45;
-const REF_WALK_SPEED_MALE = 1.55;
+/**
+ * Calibrated to `office-anims.glb` (`Walk_Loop` / `Walk_Formal_Loop`: duration = 1.333s,
+ * fullStride = 1.323m -> natural ground speed 0.993 m/s) to eliminate foot-sliding.
+ */
+export const REF_WALK_SPEED_FEMALE = 0.96;
+export const REF_WALK_SPEED_MALE = 1.02;
+export const WALK_TIMESCALE_MIN = 0.55;
+export const WALK_TIMESCALE_MAX = 1.85;
 
 export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   readonly root: THREE.Group;
@@ -365,7 +534,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   readonly isGlbRig = true;
   readonly role: HumanRoleKey;
 
-  private readonly vrm: VRM;
+  private readonly modelScene: THREE.Group;
   private readonly gender: CharacterGender;
   private readonly mixer: THREE.AnimationMixer;
   private readonly actions = new Map<OfficeAnimClipName, THREE.AnimationAction>();
@@ -377,52 +546,56 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   private readonly extraGeometries: THREE.BufferGeometry[] = [];
   private readonly extraMaterials: THREE.Material[] = [];
 
-  private blinkTimer = 1.8;
-  private blinkDuration = 0;
   private disposed = false;
 
   constructor(
     characterId: string,
     kind: 'permanent' | 'temp' | 'ambient',
-    config: FlagshipVrmConfig,
-    vrm: VRM,
+    config: FlagshipCharacterConfig,
+    modelScene: THREE.Group,
     animLib: SharedAnimationLibrary,
   ) {
     this.role = config.role;
     this.gender = config.gender;
-    this.vrm = vrm;
+    this.modelScene = modelScene;
 
     this.root = new THREE.Group();
-    this.root.name = `vrm-character-${characterId}`;
-    this.root.userData = { characterId, kind, role: config.role, rigType: 'vrm' };
+    this.root.name = `glb-character-${characterId}`;
+    this.root.userData = { characterId, kind, role: config.role, rigType: 'glb-mixamo' };
 
     // Normalize avatar height to targetHeightM and ground feet cleanly at y = 0
-    vrm.scene.position.set(0, 0, 0);
-    vrm.scene.scale.setScalar(1);
-    vrm.scene.updateMatrixWorld(true);
-    const rawBox = new THREE.Box3().setFromObject(vrm.scene);
+    modelScene.position.set(0, 0, 0);
+    modelScene.scale.setScalar(1);
+    modelScene.updateMatrixWorld(true);
+    const rawBox = new THREE.Box3().setFromObject(modelScene);
     const rawHeight = rawBox.max.y - rawBox.min.y;
     const heightScale = rawHeight > 0.2 ? config.targetHeightM / rawHeight : 1;
-    vrm.scene.scale.setScalar(heightScale);
-    vrm.scene.updateMatrixWorld(true);
-    const scaledBox = new THREE.Box3().setFromObject(vrm.scene);
-    vrm.scene.position.y = -scaledBox.min.y;
+    modelScene.scale.setScalar(heightScale);
+    modelScene.updateMatrixWorld(true);
+    const scaledBox = new THREE.Box3().setFromObject(modelScene);
+    modelScene.position.y = -scaledBox.min.y;
+    modelScene.updateMatrixWorld(true);
 
     // Stamp characterId & kind on all child meshes so Office3DCanvas raycasting works seamlessly
-    vrm.scene.traverse((obj) => {
+    modelScene.traverse((obj) => {
       obj.userData.characterId = characterId;
       obj.userData.kind = kind;
     });
 
-    this.root.add(vrm.scene);
+    this.root.add(modelScene);
 
-    // Attach headWorldAnchor to VRM head humanoid bone so 60fps speech bubbles & nameplates track cleanly
+    // Softly curl finger joints so hands look natural and relaxed instead of splayed
+    applyRelaxedFingerCurl(modelScene, 0.25);
+
+    // Attach headWorldAnchor cleanly above mixamorigHead so 60fps nameplates & bubbles track smoothly
     this.headWorldAnchor = new THREE.Object3D();
     this.headWorldAnchor.name = 'head-world-anchor';
-    const headBone =
-      vrm.humanoid.getNormalizedBoneNode('head') ?? vrm.humanoid.getRawBoneNode('head');
+    const boneLookup = buildBoneLookup(modelScene);
+    const headBone = boneLookup.get('mixamorigHead') ?? null;
     if (headBone) {
-      this.headWorldAnchor.position.set(0, 0.34, 0);
+      const headWorldScale = headBone.getWorldScale(new THREE.Vector3());
+      const localOffsetY = 0.34 / Math.max(0.01, headWorldScale.y);
+      this.headWorldAnchor.position.set(0, localOffsetY, 0);
       headBone.add(this.headWorldAnchor);
     } else {
       this.headWorldAnchor.position.set(0, config.targetHeightM + 0.14, 0);
@@ -466,23 +639,22 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       this.syncPulseRing = null;
     }
 
-    // Build AnimationMixer & retarget all 10 shared office clips onto VRM normalized bones
-    this.mixer = new THREE.AnimationMixer(vrm.scene);
+    // Build AnimationMixer & retarget all 10 shared office clips onto Mixamo bones
+    this.mixer = new THREE.AnimationMixer(modelScene);
     for (const clip of animLib.clips) {
       const clipName = clip.name as OfficeAnimClipName;
-      const retargeted = retargetUalClipToVrm(clip, animLib.scene, vrm);
+      const retargeted = retargetUalClipToMixamo(clip, animLib.scene, modelScene);
       const action = this.mixer.clipAction(retargeted);
       action.setLoop(THREE.LoopRepeat, Infinity);
       this.actions.set(clipName, action);
     }
 
-    // Start immediately in Idle_Loop so frame 0 after hot-swap is never T-posed
+    // Start immediately in Idle_Loop so frame 0 after hot-swap is never A/T-posed
     const idleAction = this.actions.get('Idle_Loop');
     if (idleAction) {
       idleAction.reset().play();
       this.activeClipName = 'Idle_Loop';
       this.mixer.update(0.016);
-      this.vrm.update(0.016);
     }
   }
 
@@ -492,6 +664,11 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
 
   getActiveClipName(): OfficeAnimClipName | null {
     return this.activeClipName;
+  }
+
+  getActiveTimeScale(): number {
+    if (!this.activeClipName) return 1;
+    return this.actions.get(this.activeClipName)?.timeScale ?? 1;
   }
 
   updatePose(
@@ -536,7 +713,10 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       ) {
         const refSpeed =
           this.gender === 'female' ? REF_WALK_SPEED_FEMALE : REF_WALK_SPEED_MALE;
-        const velocityScale = Math.max(0.55, Math.min(1.75, speedMps / refSpeed));
+        const velocityScale = Math.max(
+          WALK_TIMESCALE_MIN,
+          Math.min(WALK_TIMESCALE_MAX, speedMps / refSpeed),
+        );
         activeAction.timeScale = velocityScale;
       } else {
         activeAction.timeScale = 1.0;
@@ -548,42 +728,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       this.mixer.update(clampedDt);
     }
 
-    // 4. Natural periodic eye blink & warm subtle smile via VRM ExpressionManager
-    const expr = this.vrm.expressionManager;
-    if (expr) {
-      if (opts?.reducedMotion) {
-        expr.setValue('blink', 0);
-      } else {
-        this.blinkTimer -= clampedDt;
-        if (this.blinkTimer <= 0) {
-          this.blinkDuration = 0.16;
-          this.blinkTimer = 2.8 + ((Math.sin(elapsedSec * 1.7 + (this.gender === 'female' ? 0 : 2.1)) + 1) * 1.6);
-        }
-        if (this.blinkDuration > 0) {
-          this.blinkDuration = Math.max(0, this.blinkDuration - clampedDt);
-          const blinkWave = Math.sin((this.blinkDuration / 0.16) * Math.PI);
-          expr.setValue('blink', blinkWave);
-        } else {
-          expr.setValue('blink', 0);
-        }
-      }
-
-      // Gentle welcoming smile for Clara / happy expressions during celebrate or chat
-      const smileTarget =
-        pose === 'celebrate'
-          ? 0.55
-          : pose === 'chat_talk' || pose === 'present_discuss'
-            ? 0.25
-            : this.role === 'clara'
-              ? 0.16
-              : 0.06;
-      expr.setValue('happy', smileTarget);
-    }
-
-    // 5. Update VRM (applies normalized humanoid pose -> raw bones + SpringBone hair physics + expressions)
-    this.vrm.update(opts?.reducedMotion ? 0 : clampedDt);
-
-    // 6. Selection & Clara Sync Pulse floor rings
+    // 4. Selection & Clara Sync Pulse floor rings
     this.selectionRing.visible = isSelected;
     if (isSelected) {
       const pulse = opts?.reducedMotion ? 1.02 : 1 + Math.sin(elapsedSec * 4.5) * 0.08;
@@ -605,30 +750,30 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     if (this.disposed) return;
     this.disposed = true;
     this.mixer.stopAllAction();
-    this.mixer.uncacheRoot(this.vrm.scene);
+    this.mixer.uncacheRoot(this.modelScene);
     this.extraGeometries.forEach((g) => g.dispose());
     this.extraMaterials.forEach((m) => m.dispose());
-    disposeObject3DResources(this.vrm.scene);
+    disposeObject3DResources(this.modelScene);
   }
 }
 
 /**
- * Asynchronously loads a flagship VRM character rig (Clara or Dev Lead) paired with the
+ * Asynchronously loads a flagship Mixamo GLB character rig (Clara or Dev Lead) paired with the
  * shared CC0 humanoid animation library. Throws on load failure so callers can seamlessly
  * keep the ProceduralRigAdapter fallback active.
  */
-export async function loadFlagshipVrmRigAdapter(
+export async function loadFlagshipCharacterRigAdapter(
   characterId: string,
   kind: 'permanent' | 'temp' | 'ambient',
   role: HumanRoleKey,
 ): Promise<GlbSkinnedRigAdapter | null> {
-  const config = FLAGSHIP_VRM_CONFIGS[role];
+  const config = FLAGSHIP_CHARACTER_CONFIGS[role];
   if (!config) return null;
 
-  const [vrm, animLib] = await Promise.all([
-    loadVrmAvatar(config.vrmPath),
+  const [modelScene, animLib] = await Promise.all([
+    loadCharacterGlb(config.modelPath),
     loadSharedOfficeAnimations(),
   ]);
 
-  return new GlbSkinnedRigAdapter(characterId, kind, config, vrm, animLib);
+  return new GlbSkinnedRigAdapter(characterId, kind, config, modelScene, animLib);
 }

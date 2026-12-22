@@ -6,8 +6,8 @@ import { Camera, RotateCcw } from 'lucide-react';
 import type { HumanRoleKey } from './HumanCharacter3D';
 import { expDamp } from '../three/humanCharacterBuilder';
 import {
-  FLAGSHIP_VRM_CONFIGS,
-  loadFlagshipVrmRigAdapter,
+  FLAGSHIP_CHARACTER_CONFIGS,
+  loadFlagshipCharacterRigAdapter,
   ProceduralRigAdapter,
   type CharacterRigAdapter,
 } from '../three/rigAdapter';
@@ -295,8 +295,8 @@ export function layoutProjectedOverlays(
   return result;
 }
 
-const WALK_SPEED = 1.85; // meters/sec
-const BREAK_WALK_SPEED = 1.38; // leisurely stroll speed in break mode
+const WALK_SPEED = 1.48; // meters/sec (calibrated to office-anims.glb stride speed to avoid foot-sliding)
+const BREAK_WALK_SPEED = 1.12; // leisurely stroll speed in break mode
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
 /**
@@ -736,26 +736,26 @@ export function Office3DCanvas({
             input: item,
           });
 
-          // Asynchronously hot-swap flagship pilot characters (Clara & Dev Lead) to VRM skinned rigs
-          if (FLAGSHIP_VRM_CONFIGS[item.roleKey] && !vrmUpgradeRequested.has(item.id)) {
+          // Asynchronously hot-swap flagship pilot characters (Clara & Dev Lead) to custom Mixamo GLB rigs
+          if (FLAGSHIP_CHARACTER_CONFIGS[item.roleKey] && !vrmUpgradeRequested.has(item.id)) {
             vrmUpgradeRequested.add(item.id);
             const charId = item.id;
             const charKind = item.kind;
             const roleKey = item.roleKey;
-            void loadFlagshipVrmRigAdapter(charId, charKind, roleKey)
-              .then((vrmRig) => {
-                if (!vrmRig) return;
+            void loadFlagshipCharacterRigAdapter(charId, charKind, roleKey)
+              .then((glbRig) => {
+                if (!glbRig) return;
                 const liveSim = simMap.get(charId);
                 if (isEffectDisposed || !liveSim) {
-                  vrmRig.dispose();
+                  glbRig.dispose();
                   return;
                 }
                 const oldRig = liveSim.rig;
-                vrmRig.root.position.copy(oldRig.root.position);
-                vrmRig.root.quaternion.copy(oldRig.root.quaternion);
+                glbRig.root.position.copy(oldRig.root.position);
+                glbRig.root.quaternion.copy(oldRig.root.quaternion);
                 scene.remove(oldRig.root);
-                scene.add(vrmRig.root);
-                liveSim.rig = vrmRig;
+                scene.add(glbRig.root);
+                liveSim.rig = glbRig;
                 oldRig.dispose();
                 setLoadedGlbRigs((prev) =>
                   prev.includes(roleKey) ? prev : [...prev, roleKey],
