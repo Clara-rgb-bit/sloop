@@ -26,7 +26,6 @@ import {
 } from '../three/lifecycleChoreography';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { createOfficeScreenTextures } from '../three/screenTextures';
-import type { WorkflowStageId } from '../types/workflow';
 
 export interface Office3DCharacterInput {
   id: string;
@@ -50,12 +49,6 @@ export interface Office3DCharacterInput {
 
 export interface Office3DCanvasProps {
   characters: Office3DCharacterInput[];
-  stage: WorkflowStageId;
-  stageLabel: string;
-  requirementId: string;
-  prNumber: number;
-  ciLabel: string;
-  ciTone: 'emerald' | 'cyan' | 'amber' | 'red';
   isEntranceActive: boolean;
   isHoloActive: boolean;
   isBreakMode?: boolean;
@@ -307,12 +300,6 @@ const UP_AXIS = new THREE.Vector3(0, 1, 0);
 
 export function Office3DCanvas({
   characters,
-  stage,
-  stageLabel,
-  requirementId,
-  prNumber,
-  ciLabel,
-  ciTone,
   isEntranceActive,
   isHoloActive,
   isBreakMode = false,
@@ -364,12 +351,6 @@ export function Office3DCanvas({
   // Latest props ref so the 60fps animation loop always reads fresh React state without recreating WebGL context
   const propsRef = useRef({
     characters,
-    stage,
-    stageLabel,
-    requirementId,
-    prNumber,
-    ciLabel,
-    ciTone,
     isEntranceActive,
     isHoloActive,
     isBreakMode,
@@ -387,12 +368,6 @@ export function Office3DCanvas({
 
   propsRef.current = {
     characters,
-    stage,
-    stageLabel,
-    requirementId,
-    prNumber,
-    ciLabel,
-    ciTone,
     isEntranceActive,
     isHoloActive,
     isBreakMode,
@@ -594,20 +569,9 @@ export function Office3DCanvas({
     serverCyanLight.position.set(9.0, 2.45, -4.4);
     scene.add(serverCyanLight);
 
-    // 5. Dynamic CanvasTexture Screens + 8-Zone 3D Office Diorama
+    // 5. Static One-Time-Baked Preset Screen Textures + 8-Zone 3D Office Diorama
     const initP = propsRef.current;
-    const screenTextures = createOfficeScreenTextures({
-      stage: initP.stage,
-      stageLabel: initP.stageLabel,
-      requirementId: initP.requirementId,
-      prNumber: initP.prNumber,
-      ciLabel: initP.ciLabel,
-      ciTone: initP.ciTone,
-      tick: 0,
-      isBreakMode: initP.isBreakMode,
-      isReleaseBeat: initP.lifecyclePhase === 'release',
-      reducedMotion: initP.reducedMotion,
-    });
+    const screenTextures = createOfficeScreenTextures();
     const officeScene = buildOfficeScene(screenTextures);
     scene.add(officeScene.root);
 
@@ -774,15 +738,12 @@ export function Office3DCanvas({
     let rafId = 0;
     let lastTime = performance.now();
     let elapsedSec = 0;
-    let lastScreenWaveUpdate = 0;
-    let screenTick = 0;
     const projVec = new THREE.Vector3();
     const targetQuat = new THREE.Quaternion();
     const arcFromVec = new THREE.Vector3();
     const arcToVec = new THREE.Vector3();
     const tetherFromVec = new THREE.Vector3();
     const tetherToVec = new THREE.Vector3();
-    let lastScreenDataSig = '';
 
     const animate = (now: number) => {
       rafId = window.requestAnimationFrame(animate);
@@ -982,31 +943,6 @@ export function Office3DCanvas({
         curProps.isEntranceActive,
         curProps.isHoloActive,
       );
-
-      // Dirty-checked + low-frequency throttled CanvasTexture redraws (never every frame!)
-      const isReleaseBeat = curProps.lifecyclePhase === 'release';
-      const nextScreenDataSig = `${curProps.stage}|${curProps.stageLabel}|${curProps.requirementId}|${curProps.prNumber}|${curProps.ciLabel}|${curProps.ciTone}|${curProps.isBreakMode ? '1' : '0'}|${isReleaseBeat ? '1' : '0'}`;
-      const screenDataDirty = nextScreenDataSig !== lastScreenDataSig;
-      const waveReady = !curProps.reducedMotion && now - lastScreenWaveUpdate > 1250;
-      if (screenDataDirty || waveReady) {
-        lastScreenDataSig = nextScreenDataSig;
-        if (waveReady) {
-          lastScreenWaveUpdate = now;
-          screenTick += 1;
-        }
-        screenTextures.updateDynamic({
-          stage: curProps.stage,
-          stageLabel: curProps.stageLabel,
-          requirementId: curProps.requirementId,
-          prNumber: curProps.prNumber,
-          ciLabel: curProps.ciLabel,
-          ciTone: curProps.ciTone,
-          tick: screenTick,
-          isBreakMode: curProps.isBreakMode,
-          isReleaseBeat,
-          reducedMotion: curProps.reducedMotion,
-        });
-      }
 
       renderer.render(scene, camera);
 
