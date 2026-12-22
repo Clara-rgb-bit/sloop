@@ -399,7 +399,7 @@ export function buildArticulatedHuman(
   root.name = `human-${characterId}`;
   root.userData = { characterId, kind, role };
 
-  // Soft contact shadow disc grounded at y = 0.006
+  // Soft contact shadow disc grounded cleanly above floor (0.00) and rugs (0.014)
   const shadowDisc = new THREE.Mesh(
     trackGeo(new THREE.CircleGeometry(0.32, 20)),
     trackMat(
@@ -408,11 +408,15 @@ export function buildArticulatedHuman(
         transparent: true,
         opacity: 0.34,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
       }),
     ),
   );
   shadowDisc.rotation.x = -Math.PI / 2;
-  shadowDisc.position.y = 0.006;
+  shadowDisc.position.y = 0.02;
+  shadowDisc.renderOrder = 1;
   root.add(shadowDisc);
 
   // Selection ring on floor
@@ -425,11 +429,15 @@ export function buildArticulatedHuman(
         opacity: 0.85,
         side: THREE.DoubleSide,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
       }),
     ),
   );
   selectionRing.rotation.x = -Math.PI / 2;
-  selectionRing.position.y = 0.012;
+  selectionRing.position.y = 0.026;
+  selectionRing.renderOrder = 2;
   selectionRing.visible = false;
   root.add(selectionRing);
 
@@ -445,11 +453,15 @@ export function buildArticulatedHuman(
           opacity: 0.55,
           side: THREE.DoubleSide,
           depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -3,
+          polygonOffsetUnits: -3,
         }),
       ),
     );
     syncPulseRing.rotation.x = -Math.PI / 2;
-    syncPulseRing.position.y = 0.014;
+    syncPulseRing.position.y = 0.03;
+    syncPulseRing.renderOrder = 3;
     root.add(syncPulseRing);
   }
 

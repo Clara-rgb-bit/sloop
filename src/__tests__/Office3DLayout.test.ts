@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
 import {
   layoutProjectedOverlays,
+  OFFICE_RENDER_STABILITY,
   type ProjectedOverlayItem,
 } from '../components/Office3DCanvas';
 import {
@@ -836,5 +837,69 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
 
       rig.dispose();
     }
+  });
+
+  it('enforces anti-flicker rendering invariants: tightened camera near/far, shadow frustum/bias, non-transmission glass, non-coplanar floor/plinth, and depthWrite-disabled transparent overlays', () => {
+    // 1. Camera depth precision & shadow map stability constants
+    expect(OFFICE_RENDER_STABILITY.cameraNear).toBeGreaterThanOrEqual(0.4);
+    expect(OFFICE_RENDER_STABILITY.cameraFar).toBeLessThanOrEqual(150);
+    expect(OFFICE_RENDER_STABILITY.cameraFar / OFFICE_RENDER_STABILITY.cameraNear).toBeLessThanOrEqual(300);
+    expect(OFFICE_RENDER_STABILITY.shadowBias).toBeLessThan(0);
+    expect(OFFICE_RENDER_STABILITY.shadowNormalBias).toBeGreaterThan(0);
+    expect(OFFICE_RENDER_STABILITY.pointLightCount).toBeLessThanOrEqual(4);
+
+    // 2. Scene geometry & material anti-flicker invariants
+    const screenTextures = createOfficeScreenTextures();
+    const built = buildOfficeScene(screenTextures);
+
+    let floorTopY: number | null = null;
+    let plinthTopY: number | null = null;
+    const transparentMeshes: THREE.Mesh[] = [];
+    const transmissionMaterials: THREE.MeshPhysicalMaterial[] = [];
+
+    built.root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mat = obj.material;
+      if (mat instanceof THREE.MeshPhysicalMaterial && mat.transmission > 0) {
+        transmissionMaterials.push(mat);
+      }
+      if (!Array.isArray(mat) && mat.transparent) {
+        transparentMeshes.push(obj);
+      }
+      if (obj.geometry instanceof THREE.BoxGeometry) {
+        const params = obj.geometry.parameters;
+        if (Math.abs(params.width - 22) < 0.01 && Math.abs(params.depth - 13) < 0.01) {
+          floorTopY = obj.position.y + params.height / 2;
+        }
+        if (Math.abs(params.width - 22.6) < 0.01 && Math.abs(params.depth - 13.6) < 0.01) {
+          plinthTopY = obj.position.y + params.height / 2;
+        }
+      }
+    });
+
+    // Zero unstable transmission render passes on glass panels
+    expect(transmissionMaterials.length).toBe(0);
+
+    // Every transparent overlay/glass mesh must disable depthWrite to prevent orbit sorting flicker
+    expect(transparentMeshes.length).toBeGreaterThan(0);
+    for (const mesh of transparentMeshes) {
+      expect((mesh.material as THREE.Material).depthWrite).toBe(false);
+    }
+
+    // Floor and plinth top faces must be cleanly separated (>= 0.03 units) so they never Z-fight
+    expect(floorTopY).not.toBeNull();
+    expect(plinthTopY).not.toBeNull();
+    expect(Math.abs(floorTopY! - plinthTopY!)).toBeGreaterThanOrEqual(0.03);
+
+    // Character floor rings & contact shadow must sit cleanly above floor rugs (>= 0.018) with depthWrite: false
+    const claraRig = buildArticulatedHuman('flicker-check-clara', 'permanent', 'clara');
+    expect(claraRig.selectionRing.position.y).toBeGreaterThanOrEqual(0.02);
+    expect((claraRig.selectionRing.material as THREE.Material).depthWrite).toBe(false);
+    expect(claraRig.syncPulseRing?.position.y).toBeGreaterThanOrEqual(0.024);
+    expect((claraRig.syncPulseRing?.material as THREE.Material).depthWrite).toBe(false);
+
+    claraRig.dispose();
+    built.dispose();
+    screenTextures.dispose();
   });
 });
