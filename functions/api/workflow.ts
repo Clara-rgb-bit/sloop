@@ -1,5 +1,6 @@
 export interface WorkflowEnv {
   GITHUB_TOKEN?: string;
+  WORKFLOW_SIGNAL_SECRET?: string;
   ASSETS?: {
     fetch(request: Request | string): Promise<Response>;
   };
@@ -24,6 +25,13 @@ export type EdgeWorkflowStageId =
   | 'gate_audit'
   | 'deploy_release';
 
+export type PrePrWorkflowStageId =
+  | 'intake_translate'
+  | 'pm_analysis'
+  | 'dev_dispatch';
+
+export type WorkflowSignalWriteStageId = PrePrWorkflowStageId | 'idle';
+
 export type EdgeLifecyclePhase =
   | 'intake'
   | 'dispatch'
@@ -47,6 +55,15 @@ export interface EdgeWorkflowCommit {
   date: string;
 }
 
+export interface EdgeWorkflowSignalMeta {
+  issueNumber: number;
+  task?: string;
+  summary?: string;
+  requestedBy?: string;
+  ttlMinutes: number;
+  expiresAt: string;
+}
+
 export interface EdgeWorkflowStatePayload {
   requirementId: string;
   requirementTitle: string;
@@ -65,6 +82,7 @@ export interface EdgeWorkflowStatePayload {
   ciStatus: EdgeCiStatus;
   source: 'live_github' | 'edge_asset' | 'default_fallback';
   recentCommit: EdgeWorkflowCommit | null;
+  signalMeta?: EdgeWorkflowSignalMeta | null;
 }
 
 export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
@@ -72,6 +90,22 @@ const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
 export const WORKFLOW_GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=10`;
 export const WORKFLOW_GITHUB_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
 export const WORKFLOW_GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=5`;
+export const WORKFLOW_SIGNAL_LABEL = 'workflow-signal';
+export const WORKFLOW_SIGNAL_TITLE_PREFIX = '[workflow-signal]';
+export const WORKFLOW_GITHUB_SIGNAL_ISSUES_URL = `${GITHUB_API_BASE}/issues?state=open&labels=${WORKFLOW_SIGNAL_LABEL}&sort=updated&direction=desc&per_page=5`;
+export const WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL = `${GITHUB_API_BASE}/issues?state=open&sort=updated&direction=desc&per_page=10`;
+
+const DEFAULT_SIGNAL_TTL_MINUTES = 30;
+const MAX_SIGNAL_TTL_MINUTES = 120;
+const MAX_SUMMARY_LENGTH = 140;
+const MAX_TASK_LENGTH = 120;
+const PRE_PR_STAGE_ALLOWLIST: ReadonlySet<string> = new Set<PrePrWorkflowStageId>([
+  'intake_translate',
+  'pm_analysis',
+  'dev_dispatch',
+]);
+const GITHUB_HANDLE_PATTERN =
+  /^@?[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
 
 const USER_AGENT =
   'sloop-workflow-edge/1.0 (+https://github.com/Clara-rgb-bit/sloop)';
@@ -224,6 +258,51 @@ interface RawGitHubCommit {
   author?: { login?: unknown };
 }
 
+interface RawGitHubIssueLabel {
+  name?: unknown;
+}
+
+interface RawGitHubIssue {
+  number?: unknown;
+  title?: unknown;
+  body?: unknown;
+  state?: unknown;
+  updated_at?: unknown;
+  created_at?: unknown;
+  comments?: unknown;
+  labels?: unknown;
+  pull_request?: unknown;
+}
+
+interface RawGitHubIssueComment {
+  id?: unknown;
+  body?: unknown;
+  created_at?: unknown;
+  updated_at?: unknown;
+}
+
+export interface ParsedWorkflowSignal {
+  issueNumber: number;
+  issueTitle: string;
+  stage: PrePrWorkflowStageId;
+  summary?: string;
+  task?: string;
+  requestedBy?: string;
+  updatedAt: string;
+  updatedAtMs: number;
+  ttlMinutes: number;
+  expiresAt: string;
+}
+
+interface ExtractedRawSignal {
+  stage: string;
+  summary?: string;
+  task?: string;
+  requestedBy?: string;
+  updatedAt?: string;
+  ttlMinutes?: number;
+}
+
 function getDefaultEdgeCache(): Cache | null {
   const cacheStorage = (globalThis as { caches?: CloudflareCacheStorage })
     .caches;
@@ -251,22 +330,373 @@ function buildGitHubHeaders(token?: string): Record<string, string> {
   return headers;
 }
 
+function createAbortSignal(timeoutMs = 8000): AbortSignal | undefined {
+  return typeof AbortSignal !== 'undefined' &&
+    typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(timeoutMs)
+    : undefined;
+}
+
 async function fetchJsonSafe<T>(
   url: string,
   headers: Record<string, string>,
 ): Promise<T | null> {
   try {
-    const signal =
-      typeof AbortSignal !== 'undefined' &&
-      typeof AbortSignal.timeout === 'function'
-        ? AbortSignal.timeout(8000)
-        : undefined;
+    const signal = createAbortSignal(8000);
     const res = await fetch(url, signal ? { headers, signal } : { headers });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
     return null;
   }
+}
+
+export function sanitizeShortText(
+  value: unknown,
+  maxLength: number,
+): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  let stripped = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      stripped += ' ';
+    } else if (code !== 0x3c && code !== 0x3e) {
+      stripped += value[i];
+    }
+  }
+  const cleaned = stripped.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return undefined;
+  return cleaned.length > maxLength
+    ? `${cleaned.slice(0, maxLength - 1).trimEnd()}…`
+    : cleaned;
+}
+
+export function sanitizeGitHubHandle(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || !GITHUB_HANDLE_PATTERN.test(trimmed)) {
+    return undefined;
+  }
+  return trimmed.startsWith('@') ? trimmed.slice(1) : trimmed;
+}
+
+export function normalizeSignalTtlMinutes(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return DEFAULT_SIGNAL_TTL_MINUTES;
+  }
+  return Math.min(MAX_SIGNAL_TTL_MINUTES, Math.max(1, Math.round(value)));
+}
+
+function parseIsoTimestamp(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const ms = Date.parse(trimmed);
+  if (Number.isNaN(ms)) return undefined;
+  return new Date(ms).toISOString();
+}
+
+function tryParseSignalObject(rawJson: string): ExtractedRawSignal | null {
+  try {
+    const parsed: unknown = JSON.parse(rawJson);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return null;
+    }
+    const obj = parsed as Record<string, unknown>;
+    if (typeof obj.stage !== 'string') {
+      return null;
+    }
+    const stage = obj.stage.trim();
+    if (!stage) return null;
+
+    return {
+      stage,
+      summary: sanitizeShortText(obj.summary, MAX_SUMMARY_LENGTH),
+      task: sanitizeShortText(obj.task, MAX_TASK_LENGTH),
+      requestedBy: sanitizeGitHubHandle(obj.requestedBy),
+      updatedAt: parseIsoTimestamp(obj.updatedAt),
+      ttlMinutes:
+        typeof obj.ttlMinutes === 'number' &&
+        Number.isFinite(obj.ttlMinutes) &&
+        obj.ttlMinutes > 0
+          ? normalizeSignalTtlMinutes(obj.ttlMinutes)
+          : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function extractSignalFromMarkdown(
+  content: unknown,
+): ExtractedRawSignal | null {
+  if (typeof content !== 'string') return null;
+  const trimmed = content.trim();
+  if (!trimmed) return null;
+
+  // 1. Prefer fenced code blocks (```json ... ```, ```workflow-signal ... ```, or ``` ... ```)
+  const fenceRegex = /```(?:json|workflow-signal)?\s*([\s\S]*?)```/gi;
+  let match: RegExpExecArray | null;
+  let lastValid: ExtractedRawSignal | null = null;
+  while ((match = fenceRegex.exec(trimmed)) !== null) {
+    const candidate = match[1]?.trim();
+    if (!candidate) continue;
+    const parsed = tryParseSignalObject(candidate);
+    if (parsed) {
+      lastValid = parsed;
+    }
+  }
+  if (lastValid) {
+    return lastValid;
+  }
+
+  // 2. Fallback: raw JSON object body
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    return tryParseSignalObject(trimmed);
+  }
+
+  return null;
+}
+
+function hasSignalLabel(issue: RawGitHubIssue): boolean {
+  if (!Array.isArray(issue.labels)) return false;
+  return issue.labels.some((label) => {
+    if (typeof label === 'string') {
+      return label.toLowerCase() === WORKFLOW_SIGNAL_LABEL;
+    }
+    if (label && typeof label === 'object') {
+      const name = (label as RawGitHubIssueLabel).name;
+      return (
+        typeof name === 'string' &&
+        name.toLowerCase() === WORKFLOW_SIGNAL_LABEL
+      );
+    }
+    return false;
+  });
+}
+
+function hasSignalTitlePrefix(issue: RawGitHubIssue): boolean {
+  if (typeof issue.title !== 'string') return false;
+  return issue.title
+    .trim()
+    .toLowerCase()
+    .startsWith(WORKFLOW_SIGNAL_TITLE_PREFIX);
+}
+
+function selectSignalIssue(
+  issues: RawGitHubIssue[] | null,
+  requireTitlePrefix = false,
+): RawGitHubIssue | null {
+  if (!Array.isArray(issues)) return null;
+  for (const issue of issues) {
+    if (
+      typeof issue.number !== 'number' ||
+      issue.state !== 'open' ||
+      issue.pull_request !== undefined
+    ) {
+      continue;
+    }
+    if (requireTitlePrefix) {
+      if (hasSignalLabel(issue) || hasSignalTitlePrefix(issue)) {
+        return issue;
+      }
+    } else {
+      return issue;
+    }
+  }
+  return null;
+}
+
+function cleanIssueTitle(title: unknown): string {
+  if (typeof title !== 'string') return '';
+  const stripped = title
+    .replace(/^\[workflow-signal\]\s*/i, '')
+    .trim();
+  return sanitizeShortText(stripped, MAX_TASK_LENGTH) ?? '';
+}
+
+function resolveSignalFromIssueAndComments(
+  issue: RawGitHubIssue,
+  comments: RawGitHubIssueComment[] | null,
+): ParsedWorkflowSignal | null {
+  if (typeof issue.number !== 'number') return null;
+
+  const bodySignal = extractSignalFromMarkdown(issue.body);
+  const issueFallbackIso =
+    parseIsoTimestamp(issue.updated_at) ?? parseIsoTimestamp(issue.created_at);
+
+  let latestCommentSignal: {
+    signal: ExtractedRawSignal;
+    effectiveIso: string;
+    effectiveMs: number;
+  } | null = null;
+
+  if (Array.isArray(comments) && comments.length > 0) {
+    for (let i = comments.length - 1; i >= 0; i -= 1) {
+      const comment = comments[i];
+      const extracted = extractSignalFromMarkdown(comment?.body);
+      if (!extracted) continue;
+      const effectiveIso =
+        extracted.updatedAt ??
+        parseIsoTimestamp(comment.updated_at) ??
+        parseIsoTimestamp(comment.created_at) ??
+        issueFallbackIso;
+      if (!effectiveIso) continue;
+      latestCommentSignal = {
+        signal: extracted,
+        effectiveIso,
+        effectiveMs: Date.parse(effectiveIso),
+      };
+      break;
+    }
+  }
+
+  let chosenSignal: ExtractedRawSignal | null = bodySignal;
+  let chosenUpdatedAt: string | undefined =
+    bodySignal?.updatedAt ?? issueFallbackIso;
+
+  if (latestCommentSignal) {
+    const bodyExplicitMs = bodySignal?.updatedAt
+      ? Date.parse(bodySignal.updatedAt)
+      : Number.NaN;
+    if (
+      Number.isNaN(bodyExplicitMs) ||
+      latestCommentSignal.effectiveMs >= bodyExplicitMs
+    ) {
+      chosenSignal = latestCommentSignal.signal;
+      chosenUpdatedAt = latestCommentSignal.effectiveIso;
+    }
+  }
+
+  if (!chosenSignal || !chosenUpdatedAt) {
+    return null;
+  }
+
+  // Strictly allowlist pre-PR stages; 'idle' or unknown stages cleanly fall back
+  if (!PRE_PR_STAGE_ALLOWLIST.has(chosenSignal.stage)) {
+    return null;
+  }
+
+  const updatedAtMs = Date.parse(chosenUpdatedAt);
+  if (Number.isNaN(updatedAtMs)) {
+    return null;
+  }
+
+  const ttlMinutes = normalizeSignalTtlMinutes(chosenSignal.ttlMinutes);
+  const expiresAt = new Date(updatedAtMs + ttlMinutes * 60_000).toISOString();
+
+  return {
+    issueNumber: issue.number,
+    issueTitle: cleanIssueTitle(issue.title),
+    stage: chosenSignal.stage as PrePrWorkflowStageId,
+    summary: chosenSignal.summary,
+    task: chosenSignal.task,
+    requestedBy: chosenSignal.requestedBy,
+    updatedAt: chosenUpdatedAt,
+    updatedAtMs,
+    ttlMinutes,
+    expiresAt,
+  };
+}
+
+async function fetchLatestPrePrSignal(
+  headers: Record<string, string>,
+): Promise<ParsedWorkflowSignal | null> {
+  const labeledIssues = await fetchJsonSafe<RawGitHubIssue[]>(
+    WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
+    headers,
+  );
+
+  let matchedIssue = selectSignalIssue(labeledIssues, false);
+
+  // Only query open issues fallback if the labeled endpoint succeeded with an empty list
+  if (!matchedIssue && Array.isArray(labeledIssues) && labeledIssues.length === 0) {
+    const fallbackIssues = await fetchJsonSafe<RawGitHubIssue[]>(
+      WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
+      headers,
+    );
+    matchedIssue = selectSignalIssue(fallbackIssues, true);
+  }
+
+  if (!matchedIssue || typeof matchedIssue.number !== 'number') {
+    return null;
+  }
+
+  let comments: RawGitHubIssueComment[] | null = null;
+  const commentCount =
+    typeof matchedIssue.comments === 'number' ? matchedIssue.comments : 0;
+  if (commentCount > 0) {
+    const page = Math.max(1, Math.ceil(commentCount / 30));
+    const commentsUrl = `${GITHUB_API_BASE}/issues/${matchedIssue.number}/comments?per_page=30&page=${page}`;
+    comments = await fetchJsonSafe<RawGitHubIssueComment[]>(
+      commentsUrl,
+      headers,
+    );
+  }
+
+  return resolveSignalFromIssueAndComments(matchedIssue, comments);
+}
+
+function buildPrePrSignalPayload(
+  signal: ParsedWorkflowSignal,
+  recentCommit: EdgeWorkflowCommit | null,
+  syncedAtIso: string,
+): EdgeWorkflowStatePayload {
+  const meta = STAGE_METADATA[signal.stage];
+  const rolesByStage: Record<PrePrWorkflowStageId, string[]> = {
+    intake_translate: ['nOMWV1Hacco', 'yEfP99g5IZw'],
+    pm_analysis: ['nOMWV1Hacco', 'yEfP99g5IZw', 'bJ12_be9kYk'],
+    dev_dispatch: ['bJ12_be9kYk', 'KLtMgzvhtP8', 'nOMWV1Hacco'],
+  };
+  const activeRoles = rolesByStage[signal.stage];
+  const requirementTitle =
+    signal.task || signal.summary || signal.issueTitle || meta.label;
+  const activeTaskSummary =
+    signal.summary || signal.task || signal.issueTitle || meta.label;
+  const requesterSegment = signal.requestedBy ? `（@${signal.requestedBy}）` : '';
+
+  const broadcastByStage: Record<PrePrWorkflowStageId, string> = {
+    intake_translate: `Clara 已接单转译${requesterSegment} · ${activeTaskSummary}`,
+    pm_analysis: `产品经理正在拆解需求${requesterSegment} · ${activeTaskSummary}`,
+    dev_dispatch: `研发主管正在派发与协同开发${requesterSegment} · ${activeTaskSummary}`,
+  };
+
+  return {
+    requirementId: `ISSUE #${signal.issueNumber}`,
+    requirementTitle,
+    stage: signal.stage,
+    lifecyclePhase: meta.lifecyclePhase,
+    stageLabel: meta.label,
+    activeDepartment: meta.defaultDepartment,
+    activeRoles,
+    activeOwners: resolveOwners(activeRoles),
+    activeTaskSummary,
+    broadcast: broadcastByStage[signal.stage],
+    updatedAt: signal.updatedAt,
+    lastSyncedAt: syncedAtIso,
+    prNumber: null,
+    runId: null,
+    ciStatus: 'idle',
+    source: 'live_github',
+    recentCommit,
+    signalMeta: {
+      issueNumber: signal.issueNumber,
+      task: signal.task,
+      summary: signal.summary,
+      requestedBy: signal.requestedBy,
+      ttlMinutes: signal.ttlMinutes,
+      expiresAt: signal.expiresAt,
+    },
+  };
+}
+
+function isSignalFresh(
+  signal: ParsedWorkflowSignal | null,
+  nowMs: number,
+): signal is ParsedWorkflowSignal {
+  if (!signal) return false;
+  return nowMs - signal.updatedAtMs <= signal.ttlMinutes * 60_000;
 }
 
 function isDeployWorkflowName(name: string): boolean {
@@ -314,6 +744,8 @@ function deriveEdgeWorkflowFromGitHub(
   runs: RawGitHubRun[],
   recentCommit: EdgeWorkflowCommit | null,
   syncedAtIso: string,
+  prePrSignal: ParsedWorkflowSignal | null = null,
+  nowMs: number = Date.now(),
 ): EdgeWorkflowStatePayload | null {
   const openPull = pulls.find(
     (pr) =>
@@ -444,12 +876,49 @@ function deriveEdgeWorkflowFromGitHub(
     };
   }
 
+  // Any in-progress/queued CI run on a non-main branch also takes precedence over pre-PR signals
+  if (
+    runningRun &&
+    typeof runningRun.id === 'number' &&
+    runningRun.head_branch !== 'main'
+  ) {
+    const runName = typeof runningRun.name === 'string' ? runningRun.name : 'CI';
+    const roles = ['KLtMgzvhtP8', 'bJ12_be9kYk'];
+    return {
+      requirementId: `RUN #${runningRun.id}`,
+      requirementTitle: runName,
+      stage: 'qa_ci',
+      lifecyclePhase: 'working',
+      stageLabel: STAGE_METADATA.qa_ci.label,
+      activeDepartment: '质量保障部',
+      activeRoles: roles,
+      activeOwners: resolveOwners(roles),
+      activeTaskSummary: `RUN #${runningRun.id} · ${runName} 运行中`,
+      broadcast: `Clara 已同步实时 CI (${runName}) 运行中 · 测试主管与测试工程师正在验证流水线`,
+      updatedAt:
+        typeof runningRun.updated_at === 'string'
+          ? runningRun.updated_at
+          : syncedAtIso,
+      lastSyncedAt: syncedAtIso,
+      prNumber: null,
+      runId: runningRun.id,
+      ciStatus: 'running',
+      source: 'live_github',
+      recentCommit,
+    };
+  }
+
   const latestMainRun = runs.find(
     (run) => typeof run.id === 'number' && run.head_branch === 'main',
   );
   const latestMergedPr = pulls.find(
     (pr) => typeof pr.number === 'number' && Boolean(pr.merged_at),
   );
+  const latestMergedAtMs =
+    typeof latestMergedPr?.merged_at === 'string'
+      ? Date.parse(latestMergedPr.merged_at)
+      : Number.NaN;
+  const freshPrePrSignal = isSignalFresh(prePrSignal, nowMs) ? prePrSignal : null;
 
   if (latestMainRun && typeof latestMainRun.id === 'number') {
     const runName =
@@ -462,8 +931,26 @@ function deriveEdgeWorkflowFromGitHub(
       latestMainRun.status === 'in_progress' || latestMainRun.status === 'queued';
     const isSuccess = latestMainRun.conclusion === 'success';
 
-    if (isRunning || (isSuccess && (isDeployWorkflowName(runName) || isRecentIso(updatedAt, 72 * 60 * 60 * 1000)))) {
+    if (
+      isRunning ||
+      (isSuccess &&
+        (isDeployWorkflowName(runName) ||
+          isRecentIso(updatedAt, 72 * 60 * 60 * 1000)))
+    ) {
       const settledIntoIdle = !isRunning && !isRecentIso(updatedAt, 15 * 60 * 1000);
+
+      // When not actively running CI, a fresh pre-PR signal takes precedence over idle,
+      // and over deploy_release if the signal timestamp is newer than the latest merged PR's merged_at.
+      if (
+        !isRunning &&
+        freshPrePrSignal &&
+        (settledIntoIdle ||
+          Number.isNaN(latestMergedAtMs) ||
+          freshPrePrSignal.updatedAtMs > latestMergedAtMs)
+      ) {
+        return buildPrePrSignalPayload(freshPrePrSignal, recentCommit, syncedAtIso);
+      }
+
       const roles = ['bJ12_be9kYk', 'nOMWV1Hacco'];
       const prNum =
         typeof latestMergedPr?.number === 'number' ? latestMergedPr.number : null;
@@ -498,6 +985,10 @@ function deriveEdgeWorkflowFromGitHub(
         recentCommit,
       };
     }
+  }
+
+  if (freshPrePrSignal) {
+    return buildPrePrSignalPayload(freshPrePrSignal, recentCommit, syncedAtIso);
   }
 
   return null;
@@ -585,26 +1076,34 @@ export async function onRequestGet(
     }
   }
 
-  const syncedAtIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const syncedAtIso = new Date(nowMs).toISOString();
   const headers = buildGitHubHeaders(context.env?.GITHUB_TOKEN);
 
   // Attempt lightweight live GitHub sync first; falls back cleanly when offline or rate-limited
-  const [rawPulls, rawActions, rawCommits] = await Promise.all([
+  const [rawPulls, rawActions, rawCommits, prePrSignal] = await Promise.all([
     fetchJsonSafe<RawGitHubPull[]>(WORKFLOW_GITHUB_PULLS_URL, headers),
     fetchJsonSafe<{ workflow_runs?: RawGitHubRun[] }>(
       WORKFLOW_GITHUB_RUNS_URL,
       headers,
     ),
     fetchJsonSafe<RawGitHubCommit[]>(WORKFLOW_GITHUB_COMMITS_URL, headers),
+    fetchLatestPrePrSignal(headers),
   ]);
 
   const recentCommit = parseLatestCommit(rawCommits);
-  if (Array.isArray(rawPulls) || Array.isArray(rawActions?.workflow_runs)) {
+  if (
+    Array.isArray(rawPulls) ||
+    Array.isArray(rawActions?.workflow_runs) ||
+    prePrSignal !== null
+  ) {
     const livePayload = deriveEdgeWorkflowFromGitHub(
       Array.isArray(rawPulls) ? rawPulls : [],
       Array.isArray(rawActions?.workflow_runs) ? rawActions.workflow_runs : [],
       recentCommit,
       syncedAtIso,
+      prePrSignal,
+      nowMs,
     );
     if (livePayload) {
       const response = new Response(JSON.stringify(livePayload), {
@@ -662,4 +1161,370 @@ export async function onRequestGet(
       'Cache-Control': FALLBACK_CACHE_CONTROL,
     },
   });
+}
+
+function noStoreJson(body: unknown, status: number): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
+export function timingSafeEqualString(a: string, b: string): boolean {
+  const encoder = new TextEncoder();
+  const aBytes = encoder.encode(a);
+  const bBytes = encoder.encode(b);
+  const maxLen = Math.max(aBytes.length, bBytes.length);
+  let diff = aBytes.length ^ bBytes.length;
+  for (let i = 0; i < maxLen; i += 1) {
+    diff |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+function extractBearerToken(headerValue: string | null): string | null {
+  if (!headerValue) return null;
+  const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
+  const token = match?.[1]?.trim();
+  return token ? token : null;
+}
+
+interface ValidatedWritePayload {
+  stage: WorkflowSignalWriteStageId;
+  summary?: string;
+  task?: string;
+  requestedBy?: string;
+  ttlMinutes: number;
+}
+
+function validateWritePayload(
+  raw: unknown,
+): { ok: true; value: ValidatedWritePayload } | { ok: false; error: string } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Request body must be a JSON object.' };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.stage !== 'string' ||
+    (obj.stage !== 'idle' && !PRE_PR_STAGE_ALLOWLIST.has(obj.stage))
+  ) {
+    return {
+      ok: false,
+      error:
+        "Invalid 'stage'. Expected one of: intake_translate, pm_analysis, dev_dispatch, idle.",
+    };
+  }
+
+  let summary: string | undefined;
+  if (obj.summary !== undefined && obj.summary !== null) {
+    if (typeof obj.summary !== 'string') {
+      return { ok: false, error: "'summary' must be a string." };
+    }
+    summary = sanitizeShortText(obj.summary, MAX_SUMMARY_LENGTH);
+  }
+
+  let task: string | undefined;
+  if (obj.task !== undefined && obj.task !== null) {
+    if (typeof obj.task !== 'string') {
+      return { ok: false, error: "'task' must be a string." };
+    }
+    task = sanitizeShortText(obj.task, MAX_TASK_LENGTH);
+  }
+
+  let requestedBy: string | undefined;
+  if (obj.requestedBy !== undefined && obj.requestedBy !== null) {
+    if (typeof obj.requestedBy !== 'string') {
+      return { ok: false, error: "'requestedBy' must be a GitHub handle string." };
+    }
+    const sanitizedHandle = sanitizeGitHubHandle(obj.requestedBy);
+    if (!sanitizedHandle) {
+      return {
+        ok: false,
+        error:
+          "Invalid 'requestedBy'. Must be a valid GitHub handle (no emails or PII).",
+      };
+    }
+    requestedBy = sanitizedHandle;
+  }
+
+  let ttlMinutes = DEFAULT_SIGNAL_TTL_MINUTES;
+  if (obj.ttlMinutes !== undefined && obj.ttlMinutes !== null) {
+    if (
+      typeof obj.ttlMinutes !== 'number' ||
+      !Number.isFinite(obj.ttlMinutes) ||
+      obj.ttlMinutes <= 0
+    ) {
+      return {
+        ok: false,
+        error: "'ttlMinutes' must be a positive finite number.",
+      };
+    }
+    ttlMinutes = normalizeSignalTtlMinutes(obj.ttlMinutes);
+  }
+
+  return {
+    ok: true,
+    value: {
+      stage: obj.stage as WorkflowSignalWriteStageId,
+      summary,
+      task,
+      requestedBy,
+      ttlMinutes,
+    },
+  };
+}
+
+function buildSignalIssueBody(signalJson: Record<string, unknown>): string {
+  return [
+    'Automated pre-PR live workflow signal for `Clara-rgb-bit/sloop`.',
+    '',
+    '```json',
+    JSON.stringify(signalJson, null, 2),
+    '```',
+  ].join('\n');
+}
+
+async function findOpenSignalIssue(
+  headers: Record<string, string>,
+): Promise<RawGitHubIssue | null> {
+  const labeled = await fetchJsonSafe<RawGitHubIssue[]>(
+    WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
+    headers,
+  );
+  const matched = selectSignalIssue(labeled, false);
+  if (matched) return matched;
+  if (Array.isArray(labeled) && labeled.length === 0) {
+    const fallback = await fetchJsonSafe<RawGitHubIssue[]>(
+      WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
+      headers,
+    );
+    return selectSignalIssue(fallback, true);
+  }
+  return null;
+}
+
+export async function onRequestPost(
+  context: WorkflowPagesContext<WorkflowEnv>,
+): Promise<Response> {
+  const secret = context.env?.WORKFLOW_SIGNAL_SECRET?.trim();
+  const githubToken = context.env?.GITHUB_TOKEN?.trim();
+
+  if (!secret || !githubToken) {
+    return noStoreJson(
+      {
+        error: 'service_unavailable',
+        message:
+          'Workflow signal write endpoint is not configured (WORKFLOW_SIGNAL_SECRET and GITHUB_TOKEN are required).',
+      },
+      503,
+    );
+  }
+
+  const bearer = extractBearerToken(
+    context.request.headers.get('Authorization'),
+  );
+  if (!bearer || !timingSafeEqualString(bearer, secret)) {
+    return noStoreJson(
+      {
+        error: 'unauthorized',
+        message: 'Missing or invalid Bearer token.',
+      },
+      401,
+    );
+  }
+
+  let rawBody: unknown;
+  try {
+    rawBody = await context.request.json();
+  } catch {
+    return noStoreJson(
+      {
+        error: 'invalid_json',
+        message: 'Request body must be valid JSON.',
+      },
+      400,
+    );
+  }
+
+  const validation = validateWritePayload(rawBody);
+  if (!validation.ok) {
+    return noStoreJson(
+      {
+        error: 'invalid_payload',
+        message: validation.error,
+      },
+      400,
+    );
+  }
+
+  const payload = validation.value;
+  const nowIso = new Date().toISOString();
+  const ghHeaders = {
+    ...buildGitHubHeaders(githubToken),
+    'Content-Type': 'application/json',
+  };
+
+  const existingIssue = await findOpenSignalIssue(ghHeaders);
+  const cache = getDefaultEdgeCache();
+  const cacheKey = buildCanonicalCacheKey(context.request.url);
+  const invalidateCache = () => {
+    if (!cache || typeof cache.delete !== 'function') return;
+    try {
+      context.waitUntil(cache.delete(cacheKey));
+    } catch {
+      // Ignore cache invalidation errors
+    }
+  };
+
+  if (payload.stage === 'idle') {
+    if (!existingIssue || typeof existingIssue.number !== 'number') {
+      invalidateCache();
+      return noStoreJson(
+        {
+          ok: true,
+          action: 'noop',
+          stage: 'idle',
+          issueNumber: null,
+        },
+        200,
+      );
+    }
+
+    try {
+      const signal = createAbortSignal(8000);
+      const patchRes = await fetch(
+        `${GITHUB_API_BASE}/issues/${existingIssue.number}`,
+        {
+          method: 'PATCH',
+          headers: ghHeaders,
+          body: JSON.stringify({
+            state: 'closed',
+            body: buildSignalIssueBody({
+              stage: 'idle',
+              updatedAt: nowIso,
+            }),
+          }),
+          ...(signal ? { signal } : {}),
+        },
+      );
+      if (!patchRes.ok) {
+        return noStoreJson(
+          {
+            error: 'upstream_error',
+            message: 'Failed to close workflow-signal GitHub issue.',
+          },
+          502,
+        );
+      }
+      invalidateCache();
+      return noStoreJson(
+        {
+          ok: true,
+          action: 'closed',
+          stage: 'idle',
+          issueNumber: existingIssue.number,
+        },
+        200,
+      );
+    } catch {
+      return noStoreJson(
+        {
+          error: 'upstream_error',
+          message: 'Network error closing workflow-signal GitHub issue.',
+        },
+        502,
+      );
+    }
+  }
+
+  const signalRecord: Record<string, unknown> = {
+    stage: payload.stage,
+    ...(payload.summary ? { summary: payload.summary } : {}),
+    ...(payload.task ? { task: payload.task } : {}),
+    ...(payload.requestedBy ? { requestedBy: payload.requestedBy } : {}),
+    updatedAt: nowIso,
+    ttlMinutes: payload.ttlMinutes,
+  };
+  const issueTitle = `${WORKFLOW_SIGNAL_TITLE_PREFIX} ${payload.task || payload.summary || STAGE_METADATA[payload.stage].label}`;
+  const issueBody = buildSignalIssueBody(signalRecord);
+
+  try {
+    const signal = createAbortSignal(8000);
+    if (existingIssue && typeof existingIssue.number === 'number') {
+      const patchRes = await fetch(
+        `${GITHUB_API_BASE}/issues/${existingIssue.number}`,
+        {
+          method: 'PATCH',
+          headers: ghHeaders,
+          body: JSON.stringify({
+            title: issueTitle,
+            body: issueBody,
+            state: 'open',
+          }),
+          ...(signal ? { signal } : {}),
+        },
+      );
+      if (!patchRes.ok) {
+        return noStoreJson(
+          {
+            error: 'upstream_error',
+            message: 'Failed to update workflow-signal GitHub issue.',
+          },
+          502,
+        );
+      }
+      invalidateCache();
+      return noStoreJson(
+        {
+          ok: true,
+          action: 'updated',
+          issueNumber: existingIssue.number,
+          signal: signalRecord,
+        },
+        200,
+      );
+    }
+
+    const createRes = await fetch(`${GITHUB_API_BASE}/issues`, {
+      method: 'POST',
+      headers: ghHeaders,
+      body: JSON.stringify({
+        title: issueTitle,
+        body: issueBody,
+        labels: [WORKFLOW_SIGNAL_LABEL],
+      }),
+      ...(signal ? { signal } : {}),
+    });
+    if (!createRes.ok) {
+      return noStoreJson(
+        {
+          error: 'upstream_error',
+          message: 'Failed to create workflow-signal GitHub issue.',
+        },
+        502,
+      );
+    }
+    const created = (await createRes.json()) as RawGitHubIssue;
+    invalidateCache();
+    return noStoreJson(
+      {
+        ok: true,
+        action: 'created',
+        issueNumber: typeof created.number === 'number' ? created.number : null,
+        signal: signalRecord,
+      },
+      201,
+    );
+  } catch {
+    return noStoreJson(
+      {
+        error: 'upstream_error',
+        message: 'Network error upserting workflow-signal GitHub issue.',
+      },
+      502,
+    );
+  }
 }

@@ -1277,8 +1277,15 @@ export function VirtualOfficeStage({
             <Radio size={11} aria-hidden="true" />
             <span>{getDriveModeLabel(workflow.mode)}</span>
           </span>
-          <span className="office-req-chip mono-value">
+          <span
+            className="office-req-chip mono-value"
+            data-testid="workflow-requirement-chip"
+            title={workflow.activeTaskSummary}
+          >
             {workflow.requirementId}
+            {workflow.signalMeta?.requestedBy
+              ? ` · @${workflow.signalMeta.requestedBy}`
+              : ''}
           </span>
           <span
             className="office-dept-chip"

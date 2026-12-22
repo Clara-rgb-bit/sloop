@@ -45,6 +45,15 @@ export interface WorkflowCommitSummary {
   date: string;
 }
 
+export interface WorkflowSignalMeta {
+  issueNumber: number;
+  task?: string;
+  summary?: string;
+  requestedBy?: string;
+  ttlMinutes: number;
+  expiresAt: string;
+}
+
 export interface WorkflowStateSnapshot {
   requirementId: string;
   requirementTitle: string;
@@ -63,6 +72,7 @@ export interface WorkflowStateSnapshot {
   ciStatus?: WorkflowCiStatus;
   source?: 'live_github' | 'edge_asset' | 'default_fallback';
   recentCommit?: WorkflowCommitSummary | null;
+  signalMeta?: WorkflowSignalMeta | null;
 }
 
 export interface ResolvedWorkflowState extends WorkflowStateSnapshot {
