@@ -175,20 +175,20 @@ function resolveOwners(roleIds: readonly string[]): EdgeWorkflowOwner[] {
 }
 
 export const DEFAULT_EDGE_WORKFLOW_STATE: EdgeWorkflowStatePayload = {
-  requirementId: 'SL-408',
-  requirementTitle: '异步调度引擎重构与优先级队列背压控制',
+  requirementId: 'SL-500',
+  requirementTitle: '3D 虚拟办公室全流程协同与专项门禁巡检',
   stage: 'pr_review',
   lifecyclePhase: 'working',
   stageLabel: '提交 PR 与代码审查',
   activeDepartment: '研发工程部 · 质量保障部',
   activeRoles: ['bJ12_be9kYk', 'KLtMgzvhtP8'],
   activeOwners: resolveOwners(['bJ12_be9kYk', 'KLtMgzvhtP8']),
-  activeTaskSummary: 'PR #1284 · 异步调度引擎重构与优先级队列背压控制',
+  activeTaskSummary: '3D 办公室实时协同 · 研发与质量保障代码审查中',
   broadcast:
-    '研发主管已提交 PR #1284，全息 PR 立方体正沿能量弧移交测试主管审查',
-  updatedAt: '2026-12-21T22:50:00Z',
-  lastSyncedAt: '2026-12-21T22:50:00Z',
-  prNumber: 1284,
+    '研发主管与测试主管正在 3D 办公室同步 PR 代码审查与五阶段生命周期门禁状态',
+  updatedAt: '2026-12-22T06:00:00Z',
+  lastSyncedAt: '2026-12-22T06:00:00Z',
+  prNumber: null,
   runId: null,
   ciStatus: 'passing',
   source: 'default_fallback',
@@ -256,7 +256,12 @@ async function fetchJsonSafe<T>(
   headers: Record<string, string>,
 ): Promise<T | null> {
   try {
-    const res = await fetch(url, { headers });
+    const signal =
+      typeof AbortSignal !== 'undefined' &&
+      typeof AbortSignal.timeout === 'function'
+        ? AbortSignal.timeout(8000)
+        : undefined;
+    const res = await fetch(url, signal ? { headers, signal } : { headers });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {

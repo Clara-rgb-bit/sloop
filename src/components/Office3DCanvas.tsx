@@ -30,6 +30,7 @@ import {
   type LifecyclePhaseId,
 } from '../three/lifecycleChoreography';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
+import { computeTimeOfDayMood } from '../three/officeMood';
 import { createOfficeScreenTextures } from '../three/screenTextures';
 
 export interface Office3DCharacterInput {
@@ -61,6 +62,7 @@ export interface Office3DCanvasProps {
   isBreakMode?: boolean;
   lifecyclePhase?: LifecyclePhaseId;
   focusedCharacterId?: string | null;
+  cameraResetNonce?: number;
   hasRightDrawerOpen?: boolean;
   reducedMotion?: boolean;
   onSelectCharacter: (id: string, kind: 'permanent' | 'temp' | 'ambient', dispatchedByLoopId?: string) => void;
@@ -322,12 +324,20 @@ export function Office3DCanvas({
   isBreakMode = false,
   lifecyclePhase = 'working',
   focusedCharacterId = null,
+  cameraResetNonce = 0,
   hasRightDrawerOpen = false,
   reducedMotion = false,
   onSelectCharacter,
   onResetFocus,
 }: Office3DCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const canvasSizeRef = useRef<{ width: number; height: number }>({
+    width: 960,
+    height: 540,
+  });
+  const syncCharactersRef = useRef<
+    ((list: Office3DCharacterInput[], currentPhase: LifecyclePhaseId) => void) | null
+  >(null);
   const [activePreset, setActivePreset] = useState<CameraPreset['id'] | 'character'>('overview');
   const [hoveredCharId, setHoveredCharId] = useState<string | null>(null);
 
@@ -412,11 +422,8 @@ export function Office3DCanvas({
 
   const handleSelectPreset = useCallback((preset: CameraPreset) => {
     setActivePreset(preset.id);
-    const container = mountRef.current;
-    const aspect =
-      container && container.clientHeight > 0
-        ? container.clientWidth / container.clientHeight
-        : 16 / 9;
+    const { width, height } = canvasSizeRef.current;
+    const aspect = height > 0 ? width / height : 16 / 9;
     const { pos, target } = getResponsivePresetCamera(preset, aspect);
     cameraGoalRef.current.pos.copy(pos);
     cameraGoalRef.current.target.copy(target);
@@ -428,16 +435,27 @@ export function Office3DCanvas({
     onResetFocus?.();
   }, [handleSelectPreset, onResetFocus]);
 
+  // Trigger camera reset when keyboard shortcut 'R' increments cameraResetNonce
+  const prevResetNonceRef = useRef(cameraResetNonce);
+  useEffect(() => {
+    if (cameraResetNonce !== prevResetNonceRef.current) {
+      prevResetNonceRef.current = cameraResetNonce;
+      handleSelectPreset(CAMERA_PRESETS[0]);
+    }
+  }, [cameraResetNonce, handleSelectPreset]);
+
+  // Sync character stations & lifecycle transitions only when props change (not every 60fps frame)
+  useEffect(() => {
+    syncCharactersRef.current?.(characters, lifecyclePhase);
+  }, [characters, lifecyclePhase]);
+
   // 3A: Smooth camera fly-to focus whenever focusedCharacterId changes (from 3D click OR side panel/HUD)
   useEffect(() => {
     const prevId = prevFocusedIdRef.current;
     prevFocusedIdRef.current = focusedCharacterId;
 
-    const container = mountRef.current;
-    const aspect =
-      container && container.clientHeight > 0
-        ? container.clientWidth / container.clientHeight
-        : 16 / 9;
+    const { width, height } = canvasSizeRef.current;
+    const aspect = height > 0 ? width / height : 16 / 9;
 
     if (focusedCharacterId) {
       const liveSim = simMapRef.current.get(focusedCharacterId);
@@ -469,6 +487,7 @@ export function Office3DCanvas({
 
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 320);
+    canvasSizeRef.current = { width, height };
 
     // 1. Renderer
     const renderer = new THREE.WebGLRenderer({
@@ -485,10 +504,11 @@ export function Office3DCanvas({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(renderer.domElement);
 
-    // 2. Scene & PMREM Environment IBL (2A: Deep Cyber-Obsidian Night Studio Contrast)
+    // 2. Scene & PMREM Environment IBL + Subtle Local Time-of-Day Ambient Mood
+    const initialMood = computeTimeOfDayMood(new Date().getHours());
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x04060c);
-    scene.fog = new THREE.FogExp2(0x04060c, 0.011);
+    scene.background = new THREE.Color(initialMood.backgroundHex);
+    scene.fog = new THREE.FogExp2(initialMood.fogHex, 0.011);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
@@ -528,11 +548,18 @@ export function Office3DCanvas({
     };
     controls.addEventListener('start', cancelFlight);
 
-    // 4. Studio Lighting (Deep Obsidian Contrast + Balanced 2700K Warm Amber vs Cool Cyan, rock-steady during orbit)
-    const hemiLight = new THREE.HemisphereLight(0x88c9e8, 0x0b101a, 0.32);
+    // 4. Studio Lighting (Deep Obsidian Contrast + Subtle Time-of-Day Tint, rock-steady during orbit)
+    const hemiLight = new THREE.HemisphereLight(
+      initialMood.hemiSkyHex,
+      initialMood.hemiGroundHex,
+      initialMood.hemiIntensity,
+    );
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.9);
+    const keyLight = new THREE.DirectionalLight(
+      initialMood.keyColorHex,
+      initialMood.keyIntensity,
+    );
     keyLight.position.set(11.5, 16.5, 9.5);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.set(
@@ -549,26 +576,69 @@ export function Office3DCanvas({
     keyLight.shadow.normalBias = OFFICE_RENDER_STABILITY.shadowNormalBias;
     scene.add(keyLight);
 
-    const rimFill = new THREE.DirectionalLight(0x38bdf8, 0.68);
+    const rimFill = new THREE.DirectionalLight(
+      initialMood.rimColorHex,
+      initialMood.rimIntensity,
+    );
     rimFill.position.set(-11, 7.5, -8);
     scene.add(rimFill);
 
     // 4 balanced non-shadow-casting accent PointLights (smooth falloff, zero specular strobing)
-    const loungeDaisWarmLight = new THREE.PointLight(0xffa84c, 2.6, 13.0, 1.6);
+    const loungeDaisWarmLight = new THREE.PointLight(
+      0xffa84c,
+      2.6 * initialMood.warmLampScale,
+      13.0,
+      1.6,
+    );
     loungeDaisWarmLight.position.set(-7.6, 3.0, -2.0);
     scene.add(loungeDaisWarmLight);
 
-    const meetingWarmLight = new THREE.PointLight(0xffbe6b, 2.4, 11.0, 1.6);
+    const meetingWarmLight = new THREE.PointLight(
+      0xffbe6b,
+      2.4 * initialMood.warmLampScale,
+      11.0,
+      1.6,
+    );
     meetingWarmLight.position.set(1.5, 2.55, -3.0);
     scene.add(meetingWarmLight);
 
-    const centerCyanLight = new THREE.PointLight(0x22d3ee, 1.8, 11.0, 1.6);
+    const centerCyanLight = new THREE.PointLight(
+      0x22d3ee,
+      1.8 * initialMood.cyanLampScale,
+      11.0,
+      1.6,
+    );
     centerCyanLight.position.set(2.4, 2.2, -0.6);
     scene.add(centerCyanLight);
 
-    const serverEntranceCyanLight = new THREE.PointLight(0x22d3ee, 2.2, 11.5, 1.6);
+    const serverEntranceCyanLight = new THREE.PointLight(
+      0x22d3ee,
+      2.2 * initialMood.cyanLampScale,
+      11.5,
+      1.6,
+    );
     serverEntranceCyanLight.position.set(9.2, 2.5, -1.6);
     scene.add(serverEntranceCyanLight);
+
+    const applyTimeOfDayMood = () => {
+      const mood = computeTimeOfDayMood(new Date().getHours());
+      (scene.background as THREE.Color).setHex(mood.backgroundHex);
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.setHex(mood.fogHex);
+      }
+      hemiLight.color.setHex(mood.hemiSkyHex);
+      hemiLight.groundColor.setHex(mood.hemiGroundHex);
+      hemiLight.intensity = mood.hemiIntensity;
+      keyLight.color.setHex(mood.keyColorHex);
+      keyLight.intensity = mood.keyIntensity;
+      rimFill.color.setHex(mood.rimColorHex);
+      rimFill.intensity = mood.rimIntensity;
+      loungeDaisWarmLight.intensity = 2.6 * mood.warmLampScale;
+      meetingWarmLight.intensity = 2.4 * mood.warmLampScale;
+      centerCyanLight.intensity = 1.8 * mood.cyanLampScale;
+      serverEntranceCyanLight.intensity = 2.2 * mood.cyanLampScale;
+    };
+    const moodIntervalId = window.setInterval(applyTimeOfDayMood, 60_000);
 
     // 5. Static One-Time-Baked Preset Screen Textures + 8-Zone 3D Office Diorama
     const initP = propsRef.current;
@@ -670,6 +740,7 @@ export function Office3DCanvas({
         }
       }
     };
+    syncCharactersRef.current = syncCharacters;
     syncCharacters(propsRef.current.characters, propsRef.current.lifecyclePhase);
 
     // 7. Raycasting for Click-to-Inspect & Hover
@@ -731,11 +802,12 @@ export function Office3DCanvas({
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
 
-    // 8. Responsive ResizeObserver
+    // 8. Responsive ResizeObserver (caches dimensions to avoid per-frame layout reflows)
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const w = Math.max(Math.floor(entry.contentRect.width), 280);
         const h = Math.max(Math.floor(entry.contentRect.height), 280);
+        canvasSizeRef.current = { width: w, height: h };
         const nextAspect = w / h;
         camera.aspect = nextAspect;
         camera.fov = getResponsiveFov(nextAspect);
@@ -745,21 +817,27 @@ export function Office3DCanvas({
     });
     resizeObserver.observe(container);
 
-    // 9. Animation Loop (Decoupled from React setState: zero per-frame React re-renders)
+    // 9. Animation Loop (Decoupled from React setState; pauses when tab hidden or canvas off-screen)
     let rafId = 0;
+    let isDisposed = false;
+    let isTabVisible = typeof document === 'undefined' ? true : !document.hidden;
+    let isInViewport = true;
     let lastTime = performance.now();
     let elapsedSec = 0;
     const projVec = new THREE.Vector3();
     const targetQuat = new THREE.Quaternion();
 
     const animate = (now: number) => {
+      if (isDisposed || !isTabVisible || !isInViewport) {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(animate);
       const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.08);
       lastTime = now;
       elapsedSec += dt;
 
       const curProps = propsRef.current;
-      syncCharacters(curProps.characters, curProps.lifecyclePhase);
 
       // Smooth camera preset flight (or immediate snap when prefers-reduced-motion is active)
       if (cameraGoalRef.current.active) {
@@ -851,9 +929,8 @@ export function Office3DCanvas({
 
       renderer.render(scene, camera);
 
-      // Direct GPU-composited DOM transform update at full 60fps — ZERO React setState calls!
-      const w = renderer.domElement.clientWidth;
-      const h = renderer.domElement.clientHeight;
+      // Direct GPU-composited DOM transform update at full 60fps — ZERO React setState & ZERO layout reflows!
+      const { width: w, height: h } = canvasSizeRef.current;
       if (w > 0 && h > 0) {
         const rawProjected: ProjectedOverlayItem[] = [];
         for (const sim of allSims) {
@@ -924,10 +1001,50 @@ export function Office3DCanvas({
       }
     };
 
-    rafId = window.requestAnimationFrame(animate);
+    const updateRafPlayback = () => {
+      if (isDisposed) return;
+      const shouldRun = isTabVisible && isInViewport;
+      if (shouldRun && rafId === 0) {
+        lastTime = performance.now();
+        rafId = window.requestAnimationFrame(animate);
+      } else if (!shouldRun && rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      isTabVisible = !document.hidden;
+      updateRafPlayback();
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[entries.length - 1];
+          if (entry) {
+            isInViewport = entry.isIntersecting;
+            updateRafPlayback();
+          }
+        },
+        { threshold: 0.01 },
+      );
+      intersectionObserver.observe(container);
+    }
+
+    updateRafPlayback();
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      isDisposed = true;
+      syncCharactersRef.current = null;
+      window.clearInterval(moodIntervalId);
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      intersectionObserver?.disconnect();
       resizeObserver.disconnect();
       controls.removeEventListener('start', cancelFlight);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
@@ -991,9 +1108,14 @@ export function Office3DCanvas({
             }${
               isBreakMode && item.showBubble ? ' is-break-bubble' : ''
             }`}
+            aria-pressed={item.isSelected}
             aria-label={`${item.displayName}${item.bubble ? `，${item.bubble}` : ''}，点击聚焦并查看详情`}
             onMouseEnter={() => setHoveredCharId(item.id)}
             onMouseLeave={() =>
+              setHoveredCharId((prev) => (prev === item.id ? null : prev))
+            }
+            onFocus={() => setHoveredCharId(item.id)}
+            onBlur={() =>
               setHoveredCharId((prev) => (prev === item.id ? null : prev))
             }
             onClick={() =>

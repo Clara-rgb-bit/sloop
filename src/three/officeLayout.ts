@@ -174,6 +174,12 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
 
   // Zone 8: Entrance Security Checkpoint Desk
   { id: 'security-desk', zone: 'security', minX: 8.35, maxX: 9.75, minZ: 3.45, maxZ: 4.25 },
+
+  // Office Life Easter Egg Props (cleanly tucked along perimeter walls with zero corridor obstruction)
+  { id: 'office-water-cooler', zone: 'pantry', minX: 10.25, maxX: 10.85, minZ: -0.85, maxZ: -0.25 },
+  { id: 'office-snack-shelf', zone: 'pantry', minX: -3.05, maxX: -2.05, minZ: -6.25, maxZ: -5.55 },
+  { id: 'office-plant-east-nook', zone: 'pantry', minX: 10.25, maxX: 10.85, minZ: -2.55, maxZ: -1.95 },
+  { id: 'office-plant-sw-corner', zone: 'lounge', minX: -10.65, maxX: -10.05, minZ: 5.45, maxZ: 6.05 },
 ];
 
 /**

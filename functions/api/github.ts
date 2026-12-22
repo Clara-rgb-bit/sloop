@@ -16,12 +16,13 @@ export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
 export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
 export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=10`;
 export const GITHUB_ACTIONS_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
-export const GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=5`;
+export const GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=1`;
 
 const USER_AGENT =
   'sloop-cloudflare-pages-proxy/1.0 (+https://github.com/Clara-rgb-bit/sloop)';
 const FULL_CACHE_CONTROL = 'public, max-age=60, s-maxage=120';
 const PARTIAL_CACHE_CONTROL = 'public, max-age=15, s-maxage=30';
+const UPSTREAM_TIMEOUT_MS = 8000;
 
 interface UpstreamFetchOutcome<T> {
   ok: boolean;
@@ -30,12 +31,20 @@ interface UpstreamFetchOutcome<T> {
   rateLimited?: boolean;
 }
 
+function createTimeoutSignal(ms: number): AbortSignal | undefined {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(ms);
+  }
+  return undefined;
+}
+
 async function fetchGitHubResource<T>(
   url: string,
   headers: Record<string, string>,
 ): Promise<UpstreamFetchOutcome<T>> {
   try {
-    const response = await fetch(url, { headers });
+    const signal = createTimeoutSignal(UPSTREAM_TIMEOUT_MS);
+    const response = await fetch(url, signal ? { headers, signal } : { headers });
     if (response.status === 403 || response.status === 429) {
       return {
         ok: false,
@@ -61,6 +70,81 @@ async function fetchGitHubResource<T>(
       status: 502,
     };
   }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function trimRepoPayload(raw: unknown): Record<string, unknown> {
+  if (!isRecord(raw)) return {};
+  return {
+    full_name: raw.full_name,
+    default_branch: raw.default_branch,
+    stargazers_count: raw.stargazers_count,
+    open_issues_count: raw.open_issues_count,
+    pushed_at: raw.pushed_at,
+    html_url: raw.html_url,
+  };
+}
+
+function trimPullPayload(raw: unknown): Record<string, unknown> | null {
+  if (!isRecord(raw)) return null;
+  const head = isRecord(raw.head) ? { ref: raw.head.ref } : undefined;
+  const user = isRecord(raw.user) ? { login: raw.user.login } : undefined;
+  return {
+    number: raw.number,
+    title: raw.title,
+    state: raw.state,
+    merged_at: raw.merged_at,
+    draft: raw.draft,
+    html_url: raw.html_url,
+    updated_at: raw.updated_at,
+    ...(head ? { head } : {}),
+    ...(user ? { user } : {}),
+  };
+}
+
+function trimWorkflowRunPayload(raw: unknown): Record<string, unknown> | null {
+  if (!isRecord(raw)) return null;
+  return {
+    id: raw.id,
+    name: raw.name,
+    status: raw.status,
+    conclusion: raw.conclusion,
+    head_branch: raw.head_branch,
+    updated_at: raw.updated_at,
+    html_url: raw.html_url,
+  };
+}
+
+function trimCommitPayload(raw: unknown): Record<string, unknown> | null {
+  if (!isRecord(raw)) return null;
+  const rawCommit = isRecord(raw.commit) ? raw.commit : undefined;
+  const rawCommitAuthor =
+    rawCommit && isRecord(rawCommit.author) ? rawCommit.author : undefined;
+  const rawAuthor = isRecord(raw.author) ? raw.author : undefined;
+
+  return {
+    sha: raw.sha,
+    html_url: raw.html_url,
+    ...(rawCommit
+      ? {
+          commit: {
+            message: rawCommit.message,
+            ...(rawCommitAuthor
+              ? {
+                  author: {
+                    name: rawCommitAuthor.name,
+                    date: rawCommitAuthor.date,
+                  },
+                }
+              : {}),
+          },
+        }
+      : {}),
+    ...(rawAuthor ? { author: { login: rawAuthor.login } } : {}),
+  };
 }
 
 function getDefaultEdgeCache(): Cache | null {
@@ -160,19 +244,35 @@ export async function onRequestGet(
     .map((item) => item.key);
   const partial = failedEndpoints.length > 0;
 
-  const payload = {
-    repo: repoOutcome.ok && repoOutcome.data ? repoOutcome.data : {},
-    pulls: pullsOutcome.ok && Array.isArray(pullsOutcome.data)
+  const trimmedRepo =
+    repoOutcome.ok && repoOutcome.data ? trimRepoPayload(repoOutcome.data) : {};
+  const trimmedPulls =
+    pullsOutcome.ok && Array.isArray(pullsOutcome.data)
       ? pullsOutcome.data
-      : [],
-    actions:
-      actionsOutcome.ok && actionsOutcome.data
-        ? actionsOutcome.data
-        : { workflow_runs: [] },
-    commits:
-      commitsOutcome.ok && Array.isArray(commitsOutcome.data)
-        ? commitsOutcome.data
-        : [],
+          .map(trimPullPayload)
+          .filter((item): item is Record<string, unknown> => item !== null)
+      : [];
+  const trimmedWorkflowRuns =
+    actionsOutcome.ok &&
+    actionsOutcome.data &&
+    Array.isArray(actionsOutcome.data.workflow_runs)
+      ? actionsOutcome.data.workflow_runs
+          .map(trimWorkflowRunPayload)
+          .filter((item): item is Record<string, unknown> => item !== null)
+      : [];
+  const trimmedCommits =
+    commitsOutcome.ok && Array.isArray(commitsOutcome.data)
+      ? commitsOutcome.data
+          .slice(0, 1)
+          .map(trimCommitPayload)
+          .filter((item): item is Record<string, unknown> => item !== null)
+      : [];
+
+  const payload = {
+    repo: trimmedRepo,
+    pulls: trimmedPulls,
+    actions: { workflow_runs: trimmedWorkflowRuns },
+    commits: trimmedCommits,
     fetchedAt: Date.now(),
     authenticated: Boolean(token),
     partial,

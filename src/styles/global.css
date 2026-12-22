@@ -15,7 +15,7 @@
 
   --text-primary: #fafafa;
   --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
+  --text-muted: #9ca3af;
 
   --accent-cyan: #06b6d4;
   --accent-cyan-bright: #4cd7f6;
@@ -1151,7 +1151,7 @@ textarea:focus-visible {
 }
 
 .diff-lineno {
-  color: #71717a;
+  color: var(--text-muted);
   text-align: right;
   padding-right: 4px;
 }
@@ -1957,6 +1957,12 @@ textarea:focus-visible {
   gap: 12px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--border-subtle);
+  transition: box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.command-search-row:focus-within {
+  border-bottom-color: rgba(76, 215, 246, 0.55);
+  box-shadow: inset 0 -1px 0 rgba(76, 215, 246, 0.45);
 }
 
 .command-search-input {
@@ -1965,6 +1971,10 @@ textarea:focus-visible {
   border: none;
   font-size: 0.92rem;
   color: var(--text-primary);
+  outline: none;
+}
+
+.command-search-input:focus-visible {
   outline: none;
 }
 
@@ -4716,7 +4726,17 @@ textarea:focus-visible {
     flex-direction: column;
     align-items: stretch;
     max-width: 100%;
-    overflow: hidden;
+    overflow: visible;
+  }
+
+  .office-live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    flex-shrink: 1;
+    gap: 6px;
   }
 
   .office-live-status {
@@ -5443,6 +5463,100 @@ textarea:focus-visible {
   .office-3d-detail-drawer {
     animation: none;
   }
+}
+
+/* ==========================================================================
+   Phase 2: Sound Toggle, Keyboard Shortcuts Popover & WCAG AA Focus Rings
+   ========================================================================== */
+.office-icon-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.office-shortcuts-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.office-shortcuts-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 30;
+  width: 232px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(11, 17, 32, 0.96);
+  border: 1px solid rgba(76, 215, 246, 0.34);
+  box-shadow: 0 14px 32px rgba(2, 6, 23, 0.72);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: #f1f5f9;
+}
+
+.office-shortcuts-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 0.74rem;
+  color: #e2e8f0;
+}
+
+.office-shortcuts-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(30, 41, 59, 0.65);
+  color: #e2e8f0;
+}
+
+.office-shortcuts-close:hover {
+  background: rgba(56, 189, 248, 0.2);
+  color: #ffffff;
+}
+
+.office-shortcuts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.7rem;
+  color: #cbd5e1;
+}
+
+.office-shortcuts-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.office-3d-tag:focus-visible {
+  outline: 2px solid var(--accent-cyan-bright);
+  outline-offset: 3px;
+  border-radius: 999px;
+}
+
+.office-camera-btn:focus-visible,
+.office-mode-btn:focus-visible,
+.office-subtle-btn:focus-visible,
+.office-drawer-close:focus-visible,
+.office-drawer-primary-btn:focus-visible,
+.office-drawer-reset-btn:focus-visible,
+.lifecycle-phase-btn:focus-visible,
+.workflow-step-btn:focus-visible,
+.command-item-btn:focus-visible {
+  outline: 2px solid var(--accent-cyan-bright);
+  outline-offset: 2px;
 }
 
 
