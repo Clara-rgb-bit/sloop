@@ -8,23 +8,14 @@ function getProcessEnv(): Record<string, string | undefined> {
   );
 }
 
-function resolveBasePath(command: 'build' | 'serve'): string {
+function resolveBasePath(): string {
   const env = getProcessEnv();
   const explicitBase = env.VITE_BASE_PATH?.trim();
-  if (explicitBase) {
-    return explicitBase;
-  }
-
-  const cfPages = env.CF_PAGES?.trim().toLowerCase();
-  if (cfPages && cfPages !== '0' && cfPages !== 'false') {
-    return '/';
-  }
-
-  return command === 'build' ? '/sloop/' : '/';
+  return explicitBase || '/';
 }
 
-export default defineConfig(({ command }) => ({
-  base: resolveBasePath(command),
+export default defineConfig({
+  base: resolveBasePath(),
   plugins: [react()],
   build: {
     chunkSizeWarningLimit: 650,
@@ -42,4 +33,4 @@ export default defineConfig(({ command }) => ({
     setupFiles: ['./src/test/setup.ts'],
     css: true,
   },
-}));
+});

@@ -592,25 +592,25 @@ export const SEED_TASKS: KanbanTask[] = [
   },
   {
     id: 'SL-415',
-    title: '配置 GitHub Pages /sloop/ 生产构建与 CI 自动化发布流水线',
+    title: '配置 Cloudflare Pages 生产构建与 CI 自动化发布流水线',
     description:
-      '由研发主管统筹 CI/CD 流水线，确保 PR 阶段执行 typecheck / lint / test / build，并在合入 main 后自动发布至 GitHub Pages。',
+      '由研发主管统筹 CI/CD 流水线，确保 PR 阶段执行 typecheck / lint / test / build，并在合入 main 后自动发布至 Cloudflare Pages。',
     stage: 'done',
     priority: 'P1',
     altitude: 'LOW',
     loopId: 'bJ12_be9kYk',
     insightSummary:
-      '合并原运维职责后，由研发主管统一保障构建产物 base 路径 /sloop/ 兼容性与发布稳定性。',
+      '合并原运维职责后，由研发主管统一保障构建产物根路径 / 兼容性与 Cloudflare Pages 发布稳定性。',
     solutionProposal:
-      '保持 vite.config.ts 生产构建 base 为 /sloop/，并固化 GitHub Actions Node 22 缓存流水线。',
+      '保持 vite.config.ts 生产构建 base 为 /，并固化 GitHub Actions Node 22 缓存流水线与 Cloudflare Pages 自动部署。',
     progress: 100,
     updatedAt: '3 小时前',
     pipeline: {
       codingTaskId: 'CT-5092',
       codingStatus: 'completed',
-      branch: 'stitch/ci-pages-base-sloop-415',
+      branch: 'stitch/ci-cloudflare-pages-base-415',
       prNumber: 1278,
-      prTitle: 'ci: verify /sloop/ production base path and GitHub Pages deploy',
+      prTitle: 'ci: verify root production base path and Cloudflare Pages deploy',
       prUrl: 'https://github.com/Clara-rgb-bit/sloop/pull/1278',
       prStatus: 'merged',
       checks: [

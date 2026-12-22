@@ -80,7 +80,7 @@ function mockGitHubApiSuccess() {
             },
             {
               id: 1002,
-              name: 'Deploy to GitHub Pages',
+              name: 'Auto Merge',
               status: 'completed',
               conclusion: 'success',
               head_branch: 'main',
@@ -171,7 +171,7 @@ describe('GitHub REST API service (fetch, cache & graceful fallback)', () => {
 
     expect(result.data.workflowRuns).toHaveLength(2);
     expect(result.data.workflowRuns[0].name).toBe('CI');
-    expect(result.data.workflowRuns[1].name).toBe('Deploy to GitHub Pages');
+    expect(result.data.workflowRuns[1].name).toBe('Auto Merge');
   });
 
   it('serves cached data within TTL without extra network calls and bypasses cache on forceRefresh', async () => {
@@ -259,7 +259,7 @@ describe('GitHub REST API service (fetch, cache & graceful fallback)', () => {
     expect(result.data).toEqual(DEMO_GITHUB_SNAPSHOT);
   });
 
-  it('prioritizes CI and Deploy to GitHub Pages in featured workflow runs', () => {
+  it('prioritizes CI and Auto Merge in featured workflow runs', () => {
     const picked = selectFeaturedWorkflowRuns([
       {
         id: 1,
@@ -272,7 +272,7 @@ describe('GitHub REST API service (fetch, cache & graceful fallback)', () => {
       },
       {
         id: 2,
-        name: 'Deploy to GitHub Pages',
+        name: 'Auto Merge',
         status: 'completed',
         conclusion: 'success',
         branch: 'main',
@@ -290,11 +290,7 @@ describe('GitHub REST API service (fetch, cache & graceful fallback)', () => {
       },
     ]);
 
-    expect(picked.map((r) => r.name)).toEqual([
-      'CI',
-      'Deploy to GitHub Pages',
-      'CodeQL',
-    ]);
+    expect(picked.map((r) => r.name)).toEqual(['CI', 'Auto Merge', 'CodeQL']);
   });
 
   it('formats relative time concisely in Chinese', () => {
@@ -363,19 +359,17 @@ describe('GitHub REST API service (fetch, cache & graceful fallback)', () => {
       };
     }
 
-    it('enables proxy on Cloudflare Pages / custom hosts and disables it on github.io and localhost', () => {
-      expect(shouldUseGitHubProxy('sloop.pages.dev')).toBe(true);
-      expect(shouldUseGitHubProxy('preview.sloop.pages.dev')).toBe(true);
+    it('enables proxy on Cloudflare Pages / custom hosts and disables it on localhost', () => {
+      expect(shouldUseGitHubProxy('sloop-4tt.pages.dev')).toBe(true);
+      expect(shouldUseGitHubProxy('preview.sloop-4tt.pages.dev')).toBe(true);
       expect(shouldUseGitHubProxy('sloop.example.com')).toBe(true);
-      expect(shouldUseGitHubProxy('clara-rgb-bit.github.io')).toBe(false);
-      expect(shouldUseGitHubProxy('github.io')).toBe(false);
       expect(shouldUseGitHubProxy('localhost')).toBe(false);
       expect(shouldUseGitHubProxy('127.0.0.1')).toBe(false);
       expect(shouldUseGitHubProxy('')).toBe(false);
     });
 
-    it('uses same-origin /api/github proxy first on a non-github.io origin and caches the snapshot', async () => {
-      vi.stubGlobal('location', new URL('https://sloop.pages.dev/'));
+    it('uses same-origin /api/github proxy first on Cloudflare Pages origin and caches the snapshot', async () => {
+      vi.stubGlobal('location', new URL('https://sloop-4tt.pages.dev/'));
       const fetchMock = vi.fn((input: RequestInfo | URL) => {
         if (String(input) === GITHUB_PROXY_URL) {
           return Promise.resolve(createJsonResponse(createProxyPayload()));
@@ -408,11 +402,8 @@ describe('GitHub REST API service (fetch, cache & graceful fallback)', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it('skips /api/github on github.io hosts and calls direct GitHub REST API', async () => {
-      vi.stubGlobal(
-        'location',
-        new URL('https://clara-rgb-bit.github.io/sloop/'),
-      );
+    it('skips /api/github on localhost and calls direct GitHub REST API', async () => {
+      vi.stubGlobal('location', new URL('http://localhost:5173/'));
       const fetchMock = mockGitHubApiSuccess();
 
       const result = await fetchGitHubLiveSnapshot();
@@ -424,7 +415,7 @@ describe('GitHub REST API service (fetch, cache & graceful fallback)', () => {
     });
 
     it('seamlessly falls back to direct GitHub REST API when /api/github returns 404', async () => {
-      vi.stubGlobal('location', new URL('https://sloop.pages.dev/'));
+      vi.stubGlobal('location', new URL('https://sloop-4tt.pages.dev/'));
       const directMock = mockGitHubApiSuccess();
       const combinedMock = vi.fn((input: RequestInfo | URL) => {
         if (String(input) === GITHUB_PROXY_URL) {

@@ -287,14 +287,14 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(prReviewState.stage).toBe('pr_review');
     expect(prReviewState.prNumber).toBe(43);
 
-    // 3. No open PR, latest main run is Deploy to GitHub Pages -> deploy_release
+    // 3. No open PR, latest main run is Deploy to Cloudflare Pages -> deploy_release
     const deployState = deriveLiveWorkflowState({
       githubSource: 'live',
       pulls: [],
       workflowRuns: [
         {
           id: 205,
-          name: 'Deploy to GitHub Pages',
+          name: 'Deploy to Cloudflare Pages',
           status: 'completed',
           conclusion: 'success',
           branch: 'main',

@@ -624,7 +624,7 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     dispatchedByLoopId: 'bJ12_be9kYk',
     dispatchedByName: '研发主管',
     taskId: 'SL-415',
-    subtaskTitle: '校验 /sloop/ 静态资源打包与 GitHub Pages 发布',
+    subtaskTitle: '校验静态资源打包与 Cloudflare Pages 发布',
     statusBubble: 'CI/CD 流水线部署',
     stationLabel: '最右服务器机房机柜区',
     entrancePosition: { x: 91, y: 64 },
@@ -635,7 +635,7 @@ export const TEMPORARY_COLLABORATORS: TemporaryCollaborator[] = [
     },
     stageBubbles: {
       dev_dispatch: '已入场 · 巡检服务器集群',
-      deploy_release: 'Pages 部署完成 · 即将离场',
+      deploy_release: 'Cloudflare Pages 部署完成 · 即将离场',
     },
   },
 ];

@@ -54,9 +54,6 @@ function shouldTryEdgeWorkflowApi(): boolean {
   if (!host || host === 'localhost' || host === '127.0.0.1') {
     return false;
   }
-  if (host.endsWith('.github.io')) {
-    return false;
-  }
   return true;
 }
 
@@ -124,7 +121,7 @@ export async function fetchWorkflowState(
 function isDeployPagesWorkflow(name: string): boolean {
   const normalized = name.toLowerCase();
   return (
-    normalized.includes('deploy to github pages') ||
+    normalized.includes('cloudflare pages') ||
     (normalized.includes('deploy') && normalized.includes('pages'))
   );
 }
