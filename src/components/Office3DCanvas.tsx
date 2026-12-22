@@ -4,12 +4,13 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Camera, RotateCcw } from 'lucide-react';
 import type { HumanRoleKey } from './HumanCharacter3D';
+import { expDamp } from '../three/humanCharacterBuilder';
 import {
-  buildArticulatedHuman,
-  expDamp,
-  updateArticulatedHumanPose,
-  type ArticulatedHumanRig,
-} from '../three/humanCharacterBuilder';
+  FLAGSHIP_VRM_CONFIGS,
+  loadFlagshipVrmRigAdapter,
+  ProceduralRigAdapter,
+  type CharacterRigAdapter,
+} from '../three/rigAdapter';
 import {
   CAMERA_PRESETS,
   computeCharacterFocusCamera,
@@ -70,7 +71,7 @@ export interface Office3DCanvasProps {
 }
 
 interface CharacterSimState {
-  rig: ArticulatedHumanRig;
+  rig: CharacterRigAdapter;
   nav: NavAgentState;
   facingQuat: THREE.Quaternion;
   /** Queued target station waiting for staggered human reaction delay (错峰接力) */
@@ -340,6 +341,8 @@ export function Office3DCanvas({
   >(null);
   const [activePreset, setActivePreset] = useState<CameraPreset['id'] | 'character'>('overview');
   const [hoveredCharId, setHoveredCharId] = useState<string | null>(null);
+  const [loadedGlbRigs, setLoadedGlbRigs] = useState<string[]>([]);
+  const [glbFurnitureLoaded, setGlbFurnitureLoaded] = useState(false);
 
   // Direct DOM refs for 2D projected HUD tags so 60fps position updates bypass React re-renders completely
   const tagDomRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -646,9 +649,23 @@ export function Office3DCanvas({
     const officeScene = buildOfficeScene(screenTextures);
     scene.add(officeScene.root);
 
-    // 6. Articulated 3D Character Registry (persistent rigs + staggered reaction queue)
+    // Progressively upgrade core furniture & desk props with Draco/WebP .glb models
+    let isEffectDisposed = false;
+    void officeScene
+      .upgradeFurnitureWithGlbs()
+      .then((upgraded) => {
+        if (!isEffectDisposed && upgraded) {
+          setGlbFurnitureLoaded(true);
+        }
+      })
+      .catch(() => {
+        // Keep instant procedural fallback active on load failure
+      });
+
+    // 6. Articulated 3D Character Registry (instant frame-0 ProceduralRigAdapter + async VRM hot-swap)
     const simMap = simMapRef.current;
     simMap.clear();
+    const vrmUpgradeRequested = new Set<string>();
     let lastSyncedPhase: LifecyclePhaseId = initP.lifecyclePhase;
 
     const commitStationTarget = (sim: CharacterSimState, nextStation: CharacterStation3D) => {
@@ -700,7 +717,11 @@ export function Office3DCanvas({
         const resolvedStation = safeStations.get(item.id) ?? item.station;
         const existing = simMap.get(item.id);
         if (!existing) {
-          const rig = buildArticulatedHuman(item.id, item.kind, item.roleKey);
+          const rig: CharacterRigAdapter = new ProceduralRigAdapter(
+            item.id,
+            item.kind,
+            item.roleKey,
+          );
           const initQuat = new THREE.Quaternion().setFromAxisAngle(UP_AXIS, resolvedStation.facingY);
           rig.root.position.set(resolvedStation.x, 0, resolvedStation.z);
           rig.root.quaternion.copy(initQuat);
@@ -714,6 +735,36 @@ export function Office3DCanvas({
             standupDelayRemaining: 0,
             input: item,
           });
+
+          // Asynchronously hot-swap flagship pilot characters (Clara & Dev Lead) to VRM skinned rigs
+          if (FLAGSHIP_VRM_CONFIGS[item.roleKey] && !vrmUpgradeRequested.has(item.id)) {
+            vrmUpgradeRequested.add(item.id);
+            const charId = item.id;
+            const charKind = item.kind;
+            const roleKey = item.roleKey;
+            void loadFlagshipVrmRigAdapter(charId, charKind, roleKey)
+              .then((vrmRig) => {
+                if (!vrmRig) return;
+                const liveSim = simMap.get(charId);
+                if (isEffectDisposed || !liveSim) {
+                  vrmRig.dispose();
+                  return;
+                }
+                const oldRig = liveSim.rig;
+                vrmRig.root.position.copy(oldRig.root.position);
+                vrmRig.root.quaternion.copy(oldRig.root.quaternion);
+                scene.remove(oldRig.root);
+                scene.add(vrmRig.root);
+                liveSim.rig = vrmRig;
+                oldRig.dispose();
+                setLoadedGlbRigs((prev) =>
+                  prev.includes(roleKey) ? prev : [...prev, roleKey],
+                );
+              })
+              .catch(() => {
+                // Keep ProceduralRigAdapter active seamlessly on load failure
+              });
+          }
         } else {
           existing.input = item;
           const refStation = existing.pendingStation ?? existing.nav.targetStation;
@@ -904,8 +955,7 @@ export function Office3DCanvas({
         sim.rig.root.position.set(sim.nav.x, 0, sim.nav.z);
         sim.rig.root.quaternion.copy(sim.facingQuat);
 
-        updateArticulatedHumanPose(
-          sim.rig,
+        sim.rig.updatePose(
           pose,
           sim.nav.currentSpeed,
           curProps.reducedMotion ? 0 : elapsedSec,
@@ -1038,6 +1088,7 @@ export function Office3DCanvas({
 
     return () => {
       isDisposed = true;
+      isEffectDisposed = true;
       syncCharactersRef.current = null;
       window.clearInterval(moodIntervalId);
       if (rafId !== 0) {
@@ -1067,7 +1118,12 @@ export function Office3DCanvas({
   }, []);
 
   return (
-    <div className="office-3d-canvas-shell" data-testid="office-3d-canvas">
+    <div
+      className="office-3d-canvas-shell"
+      data-testid="office-3d-canvas"
+      data-glb-rigs={loadedGlbRigs.join(',')}
+      data-glb-furniture={glbFurnitureLoaded ? 'loaded' : 'procedural'}
+    >
       <div
         ref={mountRef}
         className="office-3d-mount"

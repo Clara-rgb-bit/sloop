@@ -23,6 +23,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           three: ['three'],
+          'three-vrm': ['@pixiv/three-vrm'],
         },
       },
     },
