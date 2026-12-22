@@ -205,4 +205,111 @@ describe('Cloudflare Pages Function: functions/api/github.ts', () => {
     expect(body.partial).toBe(true);
     expect(body.failedEndpoints).toEqual(['actions']);
   });
+
+  it('whitelist-trims GitHub payloads (dropping commit email PII & unused fields), uses per_page=1 for commits, and attaches AbortSignal timeout', async () => {
+    expect(GITHUB_COMMITS_URL).toContain('per_page=1');
+
+    const fetchMock = vi.fn((input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url === GITHUB_PULLS_URL) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              number: 88,
+              title: 'feat: trim payloads',
+              state: 'open',
+              merged_at: null,
+              draft: false,
+              html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/88',
+              updated_at: '2026-12-22T06:00:00Z',
+              head: { ref: 'feat/trim', sha: 'deadbeef', repo: { secret: true } },
+              user: { login: 'Clara-rgb-bit', email: 'private@example.com' },
+              body: 'huge unused markdown body',
+            },
+          ]),
+        );
+      }
+      if (url === GITHUB_ACTIONS_RUNS_URL) {
+        return Promise.resolve(
+          jsonResponse({
+            total_count: 99,
+            workflow_runs: [
+              {
+                id: 4001,
+                name: 'CI',
+                status: 'completed',
+                conclusion: 'success',
+                head_branch: 'main',
+                updated_at: '2026-12-22T06:00:00Z',
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/4001',
+                actor: { login: 'Clara-rgb-bit', email: 'actor-pii@example.com' },
+                head_commit: { author: { email: 'commit-pii@example.com' } },
+              },
+            ],
+          }),
+        );
+      }
+      if (url === GITHUB_API_BASE) {
+        return Promise.resolve(
+          jsonResponse({
+            full_name: 'Clara-rgb-bit/sloop',
+            default_branch: 'main',
+            stargazers_count: 15,
+            open_issues_count: 1,
+            pushed_at: '2026-12-22T06:00:00Z',
+            html_url: 'https://github.com/Clara-rgb-bit/sloop',
+            permissions: { admin: true },
+          }),
+        );
+      }
+      if (url === GITHUB_COMMITS_URL) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              sha: '1234567890abcdef',
+              html_url: 'https://github.com/Clara-rgb-bit/sloop/commit/1234567890abcdef',
+              commit: {
+                message: 'feat: trim proxy response',
+                author: {
+                  name: 'Clara',
+                  email: 'clara-private@example.com',
+                  date: '2026-12-22T06:00:00Z',
+                },
+                committer: { email: 'committer-private@example.com' },
+              },
+              author: { login: 'Clara-rgb-bit', avatar_url: 'https://example.com/a.png' },
+            },
+          ]),
+        );
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('caches', undefined);
+
+    const { context } = createContext();
+    const response = await onRequestGet(context);
+    expect(response.status).toBe(200);
+
+    // Every upstream fetch receives an AbortSignal timeout
+    for (const [, init] of fetchMock.mock.calls) {
+      expect(init?.signal).toBeDefined();
+    }
+
+    const rawText = await response.text();
+    expect(rawText).not.toContain('clara-private@example.com');
+    expect(rawText).not.toContain('committer-private@example.com');
+    expect(rawText).not.toContain('actor-pii@example.com');
+    expect(rawText).not.toContain('commit-pii@example.com');
+    expect(rawText).not.toContain('huge unused markdown body');
+
+    const body = JSON.parse(rawText) as {
+      pulls: Array<Record<string, unknown>>;
+      commits: Array<{ sha: string; commit: { author: Record<string, unknown> } }>;
+    };
+    expect(body.pulls[0]).not.toHaveProperty('body');
+    expect(body.commits).toHaveLength(1);
+    expect(body.commits[0].commit.author).not.toHaveProperty('email');
+    expect(body.commits[0].commit.author.name).toBe('Clara');
+  });
 });

@@ -47,6 +47,8 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
           '「这波 PR 合得太丝滑了」',
           '「下班去吃火锅吗」',
           '「大家辛苦啦，先喘口气」',
+          '「下午茶拼单奶茶有人上车吗？」',
+          '「零食架新补了海苔和冻干草莓～」',
         ],
       },
       {
@@ -58,6 +60,8 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
           '「喝杯美式续命」',
           '「今晚终于不用盯 CI 了」',
           '「走起！火锅我来订位」',
+          '「我要三分糖去冰乌龙奶茶」',
+          '「零冲突 Squash Merge 真解压」',
         ],
       },
       {
@@ -69,6 +73,8 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
           '「总算把那个样式调顺了」',
           '「60fps 丝滑得像抹了油」',
           '「算我一个，微辣锅底！」',
+          '「刚换的新静音轴敲起来好舒服」',
+          '「饮水机接杯温水顺便溜达下」',
         ],
       },
     ],
@@ -87,6 +93,8 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
           '「下个迭代咱先把体验做透」',
           '「白板草图明天再补，先歇会」',
           '「这版 3D 办公室终于有活人感了」',
+          '「快捷键 1-9 切视角太顺手了」',
+          '「零食架的曲奇味道居然很顶」',
         ],
       },
       {
@@ -98,6 +106,8 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
           '「全绿通过，今晚安心睡大觉」',
           '「零穿模用例全部一把过」',
           '「喝杯美式续命，明天继续」',
+          '「无头浏览器实测 0 报错！」',
+          '「这波回归测试比预期快一半」',
         ],
       },
     ],
@@ -116,6 +126,8 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
           '「LCP 0.8s，帧率稳得一批」',
           '「渲染和 React 解耦太舒服了」',
           '「茶水间新豆子味道不错」',
+          '「首屏 JS 压到 100 KiB 左右了」',
+          '「切后台自动暂停 RAF，省电！」',
         ],
       },
       {
@@ -127,6 +139,8 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
           '「Pages 部署秒绿，收工！」',
           '「今晚终于不用盯 CI 了」',
           '「机房温度正常，摸会鱼」',
+          '「CSP 安全响应头也全配齐了」',
+          '「饮水机就在旁边，接水超方便」',
         ],
       },
       {
@@ -138,6 +152,8 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
           '「安全零告警，提前打卡下班」',
           '「门禁一切正常，聊会天」',
           '「下班去吃火锅吗」',
+          '「邮箱 PII 已经全部白名单脱敏」',
+          '「Auto-Merge 同仓校验也加固啦」',
         ],
       },
     ],
@@ -157,6 +173,8 @@ export const BREAK_STROLL_BUBBLES: string[] = [
   '「伸个懒腰，腰终于活过来了」',
   '「走廊溜达两步活动活动」',
   '「CI 全绿，摸鱼真香」',
+  '「去零食架顺一包坚果回来」',
+  '「新添的绿植看着眼睛好舒服」',
 ];
 
 /**
@@ -173,6 +191,8 @@ export const BREAK_DESK_CHILL_BUBBLES: string[] = [
   '「无障碍全绿，喝口茶摸会鱼」',
   '「总算把那个样式调顺了」',
   '「收尾完毕，准备下班～」',
+  '「键盘焦点环和对比度全达 AA ✓」',
+  '「按 M 还能开关轻柔提示音哦」',
 ];
 
 export interface BreakModeResolutionInput {

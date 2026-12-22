@@ -412,14 +412,18 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       activeDepartment: string;
       activeOwners: Array<{ loopId: string }>;
       activeTaskSummary: string;
+      broadcast: string;
+      prNumber: number | null;
       lastSyncedAt: string;
     };
     expect(data.stage).toBe('pr_review');
-    expect(data.requirementId).toBe('SL-408');
+    expect(data.requirementId).toBe('SL-500');
     expect(data.lifecyclePhase).toBe('working');
     expect(data.activeDepartment).toContain('研发工程部');
     expect(data.activeOwners.length).toBeGreaterThanOrEqual(2);
-    expect(data.activeTaskSummary).toContain('1284');
+    expect(data.activeTaskSummary).toContain('3D 办公室');
+    expect(data.broadcast).not.toContain('全息 PR 立方体');
+    expect(data.prNumber).toBeNull();
     expect(data.lastSyncedAt).toBeTruthy();
 
     // Live GitHub draft PR -> dev_dispatch / dispatch phase
@@ -771,5 +775,57 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('defaults sound toggle to muted, persists toggling, and supports keyboard shortcuts (1-9, [/], R, M, ?, Escape) while ignoring inputs/modals', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    // 1. Sound toggle defaults to muted (aria-pressed="false") and toggles cleanly
+    const soundBtn = screen.getByTestId('office-sound-toggle');
+    expect(soundBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(soundBtn).toHaveTextContent('静音');
+
+    await user.click(soundBtn);
+    expect(soundBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(soundBtn).toHaveTextContent('音效开');
+    expect(window.localStorage.getItem('sloop_office_sound_enabled_v1')).toBe('true');
+
+    // Keyboard shortcut 'M' toggles sound back to muted
+    await user.keyboard('m');
+    expect(soundBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(window.localStorage.getItem('sloop_office_sound_enabled_v1')).toBe('false');
+
+    // 2. Keyboard shortcut '?' toggles compact shortcut help popover & Escape closes it
+    const shortcutsBtn = screen.getByTestId('office-shortcuts-toggle');
+    expect(shortcutsBtn).toHaveAttribute('aria-expanded', 'false');
+    await user.keyboard('?');
+    expect(shortcutsBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('office-shortcuts-popover')).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByTestId('office-shortcuts-popover')).not.toBeInTheDocument();
+    expect(shortcutsBtn).toHaveAttribute('aria-expanded', 'false');
+
+    // 3. Number key '3' focuses Dev Lead (bJ12_be9kYk), ']' cycles to Test Lead (KLtMgzvhtP8), 'R' resets focus
+    await user.keyboard('3');
+    expect(screen.getByTestId('loop-inspector')).toHaveTextContent('研发主管');
+
+    await user.keyboard(']');
+    expect(screen.getByTestId('loop-inspector')).toHaveTextContent('测试主管');
+
+    await user.keyboard('r');
+    expect(screen.getByTestId('office-a11y-announcer')).toHaveTextContent('复位 3D 全景视角');
+
+    // 4. Shortcuts are ignored while CommandPalette modal is open (and focus returns on close)
+    const cmdTrigger = screen.getByRole('button', { name: '打开快速命令面板' });
+    cmdTrigger.focus();
+    await user.click(cmdTrigger);
+    expect(screen.getByRole('dialog', { name: '快速命令面板' })).toBeInTheDocument();
+    await user.keyboard('m');
+    // Sound should remain muted because modal is open & input is focused
+    expect(soundBtn).toHaveAttribute('aria-pressed', 'false');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: '快速命令面板' })).not.toBeInTheDocument();
   });
 });

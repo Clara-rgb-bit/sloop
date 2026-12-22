@@ -74,17 +74,28 @@ export function CommandPalette({
   onRefreshGitHub,
 }: CommandPaletteProps) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
 
   useEffect(() => {
     if (!isOpen) return;
+    if (document.activeElement instanceof HTMLElement) {
+      prevFocusRef.current = document.activeElement;
+    }
     setQuery('');
     setActiveIndex(0);
     const timer = window.setTimeout(() => {
       inputRef.current?.focus();
     }, 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      const prev = prevFocusRef.current;
+      prevFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        prev.focus();
+      }
+    };
   }, [isOpen]);
 
   const items = useMemo<PaletteItem[]>(() => {
@@ -277,6 +288,10 @@ export function CommandPalette({
 
   let runningIndex = -1;
 
+  const activeOptionId = items[activeIndex]
+    ? `command-option-${items[activeIndex].id}`
+    : undefined;
+
   return (
     <div
       className="overlay-backdrop is-centered"
@@ -298,6 +313,11 @@ export function CommandPalette({
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-autocomplete="list"
+            aria-controls="command-palette-listbox"
+            aria-activedescendant={activeOptionId}
             className="command-search-input"
             placeholder="搜索任务编号、PR、7 个 Loop 或输入快捷命令..."
             aria-label="搜索命令、任务或 Loop"
@@ -315,7 +335,12 @@ export function CommandPalette({
           </button>
         </div>
 
-        <div className="command-results-list" role="listbox" aria-label="命令结果">
+        <div
+          id="command-palette-listbox"
+          className="command-results-list"
+          role="listbox"
+          aria-label="命令结果"
+        >
           {items.length === 0 ? (
             <div className="command-empty-state">
               未找到匹配「{query}」的任务、Loop 或快捷命令
@@ -349,6 +374,7 @@ export function CommandPalette({
                     return (
                       <a
                         key={item.id}
+                        id={`command-option-${item.id}`}
                         href={item.href}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -379,6 +405,7 @@ export function CommandPalette({
                   return (
                     <button
                       key={item.id}
+                      id={`command-option-${item.id}`}
                       type="button"
                       role="option"
                       aria-selected={isActive}

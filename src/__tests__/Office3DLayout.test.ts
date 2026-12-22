@@ -52,6 +52,7 @@ import {
   stepCharacterNavigation,
 } from '../three/characterNavigation';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
+import { computeTimeOfDayMood } from '../three/officeMood';
 import { createOfficeScreenTextures } from '../three/screenTextures';
 import { isWebGLAvailable } from '../three/webglSupport';
 import type { WorkflowStageId } from '../types/workflow';
@@ -235,6 +236,24 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     expect('claraTetherMesh' in built).toBe(false);
     expect('updateHandoffArc' in built).toBe(false);
     expect('updateClaraTether' in built).toBe(false);
+
+    // Office life easter egg props (water cooler & snack shelf) present in scene & FURNITURE_AABBS
+    expect(built.root.getObjectByName('office-water-cooler')).toBeDefined();
+    expect(built.root.getObjectByName('office-snack-shelf')).toBeDefined();
+    expect(FURNITURE_AABBS.some((b) => b.id === 'office-water-cooler')).toBe(true);
+    expect(FURNITURE_AABBS.some((b) => b.id === 'office-snack-shelf')).toBe(true);
+    expect(FURNITURE_AABBS.some((b) => b.id === 'office-plant-east-nook')).toBe(true);
+    expect(FURNITURE_AABBS.some((b) => b.id === 'office-plant-sw-corner')).toBe(true);
+
+    // Time-of-day subtle ambient mood produces distinct stable lighting across daylight/evening/night
+    const dayMood = computeTimeOfDayMood(11);
+    const eveningMood = computeTimeOfDayMood(19);
+    const nightMood = computeTimeOfDayMood(23);
+    expect(dayMood.period).toBe('daylight');
+    expect(eveningMood.period).toBe('evening');
+    expect(nightMood.period).toBe('night');
+    expect(dayMood.keyColorHex).not.toBe(eveningMood.keyColorHex);
+    expect(eveningMood.warmLampScale).toBeGreaterThan(dayMood.warmLampScale);
 
     built.updateAmbient(1.5, true, true);
 

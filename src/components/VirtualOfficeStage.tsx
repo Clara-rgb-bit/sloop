@@ -9,6 +9,7 @@ import {
   Diamond,
   FileCode2,
   GitPullRequest,
+  Keyboard,
   Play,
   Radio,
   Rocket,
@@ -16,6 +17,8 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -63,15 +66,58 @@ import {
   type ActiveSpeechBubble,
 } from '../three/handoffDialogue';
 import { isWebGLAvailable } from '../three/webglSupport';
+import {
+  loadSoundPreference,
+  playBubblePop,
+  playReleaseCelebration,
+  playStageSwitch,
+  saveSoundPreference,
+} from '../utils/soundEffects';
 import { CharacterAvatarBadge } from './CharacterAvatarBadge';
-import { HumanCharacter3D, type HumanPosture } from './HumanCharacter3D';
+import type { HumanPosture } from './HumanCharacter3D';
+import {
+  getSyncOffice2DFallback,
+  LazyHumanCharacter3D,
+  LazyOfficeDioramaSvg,
+} from './Office2DFallbackLoader';
 import type { Office3DCharacterInput } from './Office3DCanvas';
 import { Office3DSkeleton } from './Office3DSkeleton';
-import { OfficeDioramaSvg } from './OfficeDioramaSvg';
 
 const LazyOffice3DCanvas = lazy(() =>
   import('./Office3DCanvas').then((mod) => ({ default: mod.Office3DCanvas })),
 );
+
+function OfficeDioramaFallback({ stage }: { stage: WorkflowStageId }) {
+  const syncFallback = getSyncOffice2DFallback();
+  if (syncFallback) {
+    const SyncDiorama = syncFallback.OfficeDioramaSvg;
+    return <SyncDiorama stage={stage} />;
+  }
+  return (
+    <Suspense fallback={<Office3DSkeleton />}>
+      <LazyOfficeDioramaSvg stage={stage} />
+    </Suspense>
+  );
+}
+
+function HumanCharacterFallback({
+  role,
+  posture,
+}: {
+  role: PermanentOfficeCharacter['roleKey'] | (typeof TEMPORARY_COLLABORATORS)[number]['roleKey'];
+  posture: HumanPosture;
+}) {
+  const syncFallback = getSyncOffice2DFallback();
+  if (syncFallback) {
+    const SyncHuman = syncFallback.HumanCharacter3D;
+    return <SyncHuman role={role} posture={posture} />;
+  }
+  return (
+    <Suspense fallback={null}>
+      <LazyHumanCharacter3D role={role} posture={posture} />
+    </Suspense>
+  );
+}
 
 interface VirtualOfficeStageProps {
   loops: LoopAgent[];
@@ -220,6 +266,7 @@ interface CharacterSpriteProps {
   claraMode?: 'patrolling' | 'responding';
   claraTargetLoopId?: string | null;
   isClaraWalkingOverride?: boolean;
+  renderSvgFigure?: boolean;
   taskCount: number;
   onSelect: () => void;
 }
@@ -237,6 +284,7 @@ function CharacterSprite({
   claraMode,
   claraTargetLoopId,
   isClaraWalkingOverride,
+  renderSvgFigure = true,
   taskCount,
   onSelect,
 }: CharacterSpriteProps) {
@@ -344,12 +392,14 @@ function CharacterSprite({
             <span className="walk-step-dot" />
           </span>
         )}
-        <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
-          <HumanCharacter3D
-            role={character.roleKey}
-            posture={activePosture}
-          />
-        </span>
+        {renderSvgFigure && (
+          <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
+            <HumanCharacterFallback
+              role={character.roleKey}
+              posture={activePosture}
+            />
+          </span>
+        )}
       </span>
 
       <span className="sprite-nameplate">
@@ -372,6 +422,7 @@ interface TempCollaboratorSpriteProps {
   bubble: string;
   isSelected: boolean;
   isExiting: boolean;
+  renderSvgFigure?: boolean;
   onSelect: () => void;
 }
 
@@ -381,6 +432,7 @@ function TempCollaboratorSprite({
   bubble,
   isSelected,
   isExiting,
+  renderSvgFigure = true,
   onSelect,
 }: TempCollaboratorSpriteProps) {
   const motion = useCharacterMotion(
@@ -435,9 +487,11 @@ function TempCollaboratorSprite({
             <span className="walk-step-dot" />
           </span>
         )}
-        <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
-          <HumanCharacter3D role={collab.roleKey} posture={activePosture} />
-        </span>
+        {renderSvgFigure && (
+          <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
+            <HumanCharacterFallback role={collab.roleKey} posture={activePosture} />
+          </span>
+        )}
       </span>
 
       <span className="sprite-nameplate is-temp">
@@ -511,6 +565,12 @@ export function VirtualOfficeStage({
     useState<OfficeModeOverride>('auto');
   const [releaseWrapupComplete, setReleaseWrapupComplete] = useState(false);
   const [isClaraWalking, setIsClaraWalking] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() =>
+    loadSoundPreference(),
+  );
+  const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
+  const [cameraResetNonce, setCameraResetNonce] = useState(0);
+  const [stageAnnouncement, setStageAnnouncement] = useState('');
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
       return false;
@@ -986,8 +1046,227 @@ export function VirtualOfficeStage({
     workflow.stage === 'pm_analysis' ||
     workflow.stage === 'deploy_release';
 
+  const handleToggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      saveSoundPreference(next);
+      setStageAnnouncement(next ? '已开启办公室轻柔提示音' : '已静音办公室提示音');
+      if (next) {
+        playBubblePop(true);
+      }
+      return next;
+    });
+  };
+
+  // Micro-sound triggers (only active when user explicitly unmutes)
+  const prevStageForSoundRef = useRef<WorkflowStageId>(workflow.stage);
+  useEffect(() => {
+    if (prevStageForSoundRef.current !== workflow.stage) {
+      prevStageForSoundRef.current = workflow.stage;
+      if (workflow.stage === 'deploy_release') {
+        playReleaseCelebration(soundEnabled);
+      } else {
+        playStageSwitch(soundEnabled);
+      }
+    }
+  }, [workflow.stage, soundEnabled]);
+
+  const prevReleaseBeatRef = useRef(isReleaseBeat);
+  useEffect(() => {
+    if (!prevReleaseBeatRef.current && isReleaseBeat) {
+      playReleaseCelebration(soundEnabled);
+    }
+    prevReleaseBeatRef.current = isReleaseBeat;
+  }, [isReleaseBeat, soundEnabled]);
+
+  const activeBubbleSignature = useMemo(
+    () =>
+      Object.values(activeBeatBubbles)
+        .map((b) => `${b.characterId}:${b.text}`)
+        .sort()
+        .join('|'),
+    [activeBeatBubbles],
+  );
+  const prevBubbleSigRef = useRef(activeBubbleSignature);
+  useEffect(() => {
+    if (
+      activeBubbleSignature &&
+      activeBubbleSignature !== prevBubbleSigRef.current
+    ) {
+      playBubblePop(soundEnabled);
+    }
+    prevBubbleSigRef.current = activeBubbleSignature;
+  }, [activeBubbleSignature, soundEnabled]);
+
+  // Restore focus to the trigger element when the 3D character detail drawer closes
+  const drawerPrevFocusRef = useRef<HTMLElement | null>(null);
+  const drawerCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const wasDrawerOpenRef = useRef(false);
+
+  useEffect(() => {
+    const isOpen = Boolean(focusedDetail && webglReady);
+    if (isOpen && !wasDrawerOpenRef.current) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement) {
+        drawerPrevFocusRef.current = active;
+      }
+    } else if (!isOpen && wasDrawerOpenRef.current) {
+      const prev = drawerPrevFocusRef.current;
+      drawerPrevFocusRef.current = null;
+      if (prev && prev.isConnected) {
+        prev.focus();
+      }
+    }
+    wasDrawerOpenRef.current = isOpen;
+  }, [focusedDetail, webglReady]);
+
+  // Global keyboard shortcuts for camera & character switching (ignored inside inputs/modals)
+  useEffect(() => {
+    const allCharacterSlots: Array<{ id: string; kind: 'permanent' | 'temp'; dispatchedByLoopId?: string }> = [
+      ...PERMANENT_ORDER.map((id) => ({ id, kind: 'permanent' as const })),
+      ...TEMPORARY_COLLABORATORS.map((c) => ({
+        id: c.id,
+        kind: 'temp' as const,
+        dispatchedByLoopId: c.dispatchedByLoopId,
+      })),
+    ];
+
+    const focusSlot = (slotIndex: number) => {
+      const slot = allCharacterSlots[slotIndex];
+      if (!slot) return;
+      if (slot.kind === 'permanent') {
+        onSelectLoop(slot.id);
+        const charInfo = PERMANENT_OFFICE_CHARACTERS[slot.id];
+        setStageAnnouncement(
+          `已选中角色：${charInfo ? `${charInfo.displayName}（${charInfo.roleTitle}）` : slot.id}`,
+        );
+      } else {
+        const isActiveTemp = stageDef.activeTempIds.includes(slot.id);
+        const tempInfo = TEMPORARY_COLLABORATORS.find((c) => c.id === slot.id);
+        if (isActiveTemp) {
+          onSelectCollaborator(slot.id);
+          setStageAnnouncement(
+            `已选中协作角色：${tempInfo ? `${tempInfo.name}（${tempInfo.roleTitle}）` : slot.id}`,
+          );
+        } else if (slot.dispatchedByLoopId) {
+          onSelectLoop(slot.dispatchedByLoopId);
+          const ownerInfo = PERMANENT_OFFICE_CHARACTERS[slot.dispatchedByLoopId];
+          setStageAnnouncement(
+            `已选中调度负责人：${ownerInfo ? `${ownerInfo.displayName}（${ownerInfo.roleTitle}）` : slot.dispatchedByLoopId}`,
+          );
+        }
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+      if (isEditable) return;
+
+      // Do not intercept while a modal dialog (CommandPalette / CreateTaskModal / TaskDetailDrawer) is open
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        return;
+      }
+
+      const key = event.key;
+
+      if (key === 'Escape') {
+        if (showShortcutsHelp) {
+          event.preventDefault();
+          setShowShortcutsHelp(false);
+          return;
+        }
+        if (focusedCharacterId && onClearSelection) {
+          event.preventDefault();
+          onClearSelection();
+          setStageAnnouncement('已关闭角色详情并复位全景视角');
+        }
+        return;
+      }
+
+      if (key === '?') {
+        event.preventDefault();
+        setShowShortcutsHelp((prev) => !prev);
+        return;
+      }
+
+      const lower = key.toLowerCase();
+      if (lower === 'm') {
+        event.preventDefault();
+        setSoundEnabled((prev) => {
+          const next = !prev;
+          saveSoundPreference(next);
+          setStageAnnouncement(next ? '已开启办公室轻柔提示音' : '已静音办公室提示音');
+          if (next) playBubblePop(true);
+          return next;
+        });
+        return;
+      }
+
+      if (lower === 'r') {
+        event.preventDefault();
+        setCameraResetNonce((n) => n + 1);
+        onClearSelection?.();
+        setStageAnnouncement('已复位 3D 全景视角');
+        return;
+      }
+
+      if (key === '[' || key === ']') {
+        event.preventDefault();
+        const currentIdx = focusedCharacterId
+          ? PERMANENT_ORDER.indexOf(focusedCharacterId)
+          : -1;
+        const delta = key === ']' ? 1 : -1;
+        const nextIdx =
+          currentIdx === -1
+            ? key === ']'
+              ? 0
+              : PERMANENT_ORDER.length - 1
+            : (currentIdx + delta + PERMANENT_ORDER.length) % PERMANENT_ORDER.length;
+        const nextId = PERMANENT_ORDER[nextIdx];
+        onSelectLoop(nextId);
+        const charInfo = PERMANENT_OFFICE_CHARACTERS[nextId];
+        setStageAnnouncement(
+          `已切换至角色：${charInfo ? `${charInfo.displayName}（${charInfo.roleTitle}）` : nextId}`,
+        );
+        return;
+      }
+
+      if (/^[0-9]$/.test(key)) {
+        event.preventDefault();
+        const digit = Number(key);
+        const slotIndex = digit === 0 ? 9 : digit - 1;
+        focusSlot(slotIndex);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    focusedCharacterId,
+    onClearSelection,
+    onSelectCollaborator,
+    onSelectLoop,
+    showShortcutsHelp,
+    stageDef.activeTempIds,
+  ]);
+
   return (
     <div className="virtual-office-wrapper">
+      <div
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        data-testid="office-a11y-announcer"
+      >
+        {stageAnnouncement}
+      </div>
       {/* Live Workflow Broadcast Bar + Clara Sync/Patrol Indicator + Subtle Replay Toggle */}
       <div className="office-live-bar">
         <div className="office-live-status" aria-live="polite">
@@ -1061,6 +1340,83 @@ export function VirtualOfficeStage({
           )}
           <button
             type="button"
+            data-testid="office-sound-toggle"
+            className={`office-subtle-btn office-icon-toggle${soundEnabled ? ' is-active' : ''}`}
+            aria-pressed={soundEnabled}
+            aria-label={soundEnabled ? '关闭办公室提示音 (快捷键 M)' : '开启办公室提示音 (快捷键 M)'}
+            title={soundEnabled ? '提示音已开启 · 按 M 静音' : '默认静音 · 按 M 开启轻柔提示音'}
+            onClick={handleToggleSound}
+          >
+            {soundEnabled ? (
+              <Volume2 size={11} aria-hidden="true" />
+            ) : (
+              <VolumeX size={11} aria-hidden="true" />
+            )}
+            <span>{soundEnabled ? '音效开' : '静音'}</span>
+          </button>
+
+          <div className="office-shortcuts-anchor">
+            <button
+              type="button"
+              data-testid="office-shortcuts-toggle"
+              className={`office-subtle-btn office-icon-toggle${showShortcutsHelp ? ' is-active' : ''}`}
+              aria-expanded={showShortcutsHelp}
+              aria-controls="office-shortcuts-popover"
+              aria-label="查看 3D 办公室键盘快捷键 (?)"
+              title="键盘快捷键说明 (?)"
+              onClick={() => setShowShortcutsHelp((prev) => !prev)}
+            >
+              <Keyboard size={11} aria-hidden="true" />
+              <span className="mono-value">?</span>
+            </button>
+
+            {showShortcutsHelp && (
+              <div
+                id="office-shortcuts-popover"
+                role="region"
+                aria-label="3D 办公室快捷键说明"
+                data-testid="office-shortcuts-popover"
+                className="office-shortcuts-popover"
+              >
+                <div className="office-shortcuts-header">
+                  <strong>快捷键指南</strong>
+                  <button
+                    type="button"
+                    className="office-shortcuts-close"
+                    onClick={() => setShowShortcutsHelp(false)}
+                    aria-label="关闭快捷键说明"
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                </div>
+                <ul className="office-shortcuts-list">
+                  <li>
+                    <kbd className="inline-kbd">1-9 / 0</kbd>
+                    <span>聚焦第 1–10 位角色</span>
+                  </li>
+                  <li>
+                    <kbd className="inline-kbd">[ / ]</kbd>
+                    <span>上一位 / 下一位成员</span>
+                  </li>
+                  <li>
+                    <kbd className="inline-kbd">R</kbd>
+                    <span>复位 3D 全景视角</span>
+                  </li>
+                  <li>
+                    <kbd className="inline-kbd">M</kbd>
+                    <span>开关轻柔提示音</span>
+                  </li>
+                  <li>
+                    <kbd className="inline-kbd">Esc</kbd>
+                    <span>关闭详情 / 取消聚焦</span>
+                  </li>
+                </ul>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
             data-testid="office-replay-toggle"
             className={`office-subtle-btn${isReplaying ? ' is-active' : ''}`}
             aria-pressed={isReplaying}
@@ -1116,6 +1472,7 @@ export function VirtualOfficeStage({
                 isBreakMode={isBreakMode}
                 lifecyclePhase={lifecyclePhase}
                 focusedCharacterId={focusedCharacterId}
+                cameraResetNonce={cameraResetNonce}
                 hasRightDrawerOpen={Boolean(focusedDetail)}
                 reducedMotion={prefersReducedMotion}
                 onSelectCharacter={(id, kind, dispatchedByLoopId) => {
@@ -1136,7 +1493,8 @@ export function VirtualOfficeStage({
               <aside
                 className={`office-3d-detail-drawer accent-${focusedDetail.accent}`}
                 data-testid="office-character-drawer"
-                aria-label={`${focusedDetail.name} 角色详情面板`}
+                role="region"
+                aria-labelledby="office-drawer-title"
               >
                 <div className="office-drawer-header">
                   <div className="office-drawer-identity">
@@ -1147,17 +1505,20 @@ export function VirtualOfficeStage({
                       className="office-drawer-avatar"
                     />
                     <div className="office-drawer-titles">
-                      <strong className="office-drawer-name">{focusedDetail.name}</strong>
+                      <strong id="office-drawer-title" className="office-drawer-name">
+                        {focusedDetail.name}
+                      </strong>
                       <span className="office-drawer-role">{focusedDetail.roleTitle}</span>
                     </div>
                   </div>
                   <button
+                    ref={drawerCloseBtnRef}
                     type="button"
                     className="office-drawer-close"
                     data-testid="office-drawer-close-btn"
                     onClick={onClearSelection}
-                    aria-label="关闭详情并复位全景视角"
-                    title="关闭并复位全景"
+                    aria-label="关闭详情并复位全景视角 (Esc)"
+                    title="关闭并复位全景 (Esc)"
                   >
                     <X size={14} aria-hidden="true" />
                   </button>
@@ -1204,8 +1565,8 @@ export function VirtualOfficeStage({
             )}
           </>
         ) : (
-          /* Graceful Non-WebGL Fallback (jsdom / Vitest / software environments) */
-          <OfficeDioramaSvg stage={workflow.stage} />
+          /* Graceful Non-WebGL Fallback (lazy-loaded only when !webglReady) */
+          <OfficeDioramaFallback stage={workflow.stage} />
         )}
 
         {/* Subtle Architectural HUD Badges */}
@@ -1430,6 +1791,7 @@ export function VirtualOfficeStage({
                   isClara ? claraMotion.targetLoopId : undefined
                 }
                 isClaraWalkingOverride={isClara ? isClaraWalking : undefined}
+                renderSvgFigure={!webglReady}
                 taskCount={taskCountByLoop.get(loop.id) ?? 0}
                 onSelect={() => onSelectLoop(loop.id)}
               />
@@ -1453,6 +1815,7 @@ export function VirtualOfficeStage({
                 bubble={bubble}
                 isSelected={isSelected}
                 isExiting={isExiting}
+                renderSvgFigure={!webglReady}
                 onSelect={() => onSelectCollaborator(collab.id)}
               />
             );
@@ -1479,19 +1842,21 @@ export function VirtualOfficeStage({
                 aria-label={`${resident.name}，在岗值守（${resident.stationLabel}），点击查看所属主管详情`}
                 onClick={() => onSelectLoop(resident.dispatchedByLoopId)}
               >
-                <span className="sprite-figure-wrap">
-                  <span className="sprite-floor-glow" aria-hidden="true" />
-                  <span
-                    className={`sprite-facing-wrap is-facing-${
-                      resident.roleKey === 'qa-eng' ? 'left' : 'right'
-                    }`}
-                  >
-                    <HumanCharacter3D
-                      role={resident.roleKey}
-                      posture={resident.defaultPosture}
-                    />
+                {!webglReady && (
+                  <span className="sprite-figure-wrap">
+                    <span className="sprite-floor-glow" aria-hidden="true" />
+                    <span
+                      className={`sprite-facing-wrap is-facing-${
+                        resident.roleKey === 'qa-eng' ? 'left' : 'right'
+                      }`}
+                    >
+                      <HumanCharacterFallback
+                        role={resident.roleKey}
+                        posture={resident.defaultPosture}
+                      />
+                    </span>
                   </span>
-                </span>
+                )}
                 <span className="sprite-nameplate is-ambient">
                   <span className="sprite-name">{resident.name}</span>
                 </span>

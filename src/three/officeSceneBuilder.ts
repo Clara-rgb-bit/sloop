@@ -1073,7 +1073,122 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   secDeskLed.position.set(9.05, 0.84, 3.48);
   root.add(secDeskLed);
 
+  // =========================================================================
+  // OFFICE LIFE PROPS (Perimeter Walls & Break Nooks — Zero Corridor Obstruction)
+  // =========================================================================
+  // 1. Water Cooler / 饮水机 tucked flush against east wall (X ∈ [10.25, 10.85], Z ∈ [-0.85, -0.25])
+  const coolerGroup = new THREE.Group();
+  coolerGroup.name = 'office-water-cooler';
+  coolerGroup.position.set(10.55, 0, -0.55);
+
+  const coolerBodyMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xdbeafe,
+      roughness: 0.42,
+      metalness: 0.14,
+    }),
+  );
+  const waterBottleMat = trackMat(
+    new THREE.MeshPhysicalMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.56,
+      roughness: 0.14,
+      metalness: 0.04,
+      depthWrite: false,
+    }),
+  );
+
+  const coolerBase = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.42, 0.94, 0.42)),
+    coolerBodyMat,
+  );
+  coolerBase.position.y = 0.47;
+  coolerBase.castShadow = true;
+  coolerBase.receiveShadow = true;
+  coolerGroup.add(coolerBase);
+
+  const coolerRecess = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.06, 0.24, 0.28)),
+    screenBezelMat,
+  );
+  coolerRecess.position.set(-0.2, 0.68, 0);
+  coolerGroup.add(coolerRecess);
+
+  const hotTap = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.05, 0.035, 0.035)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 })),
+  );
+  hotTap.position.set(-0.22, 0.76, -0.06);
+  coolerGroup.add(hotTap);
+
+  const coldTap = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.05, 0.035, 0.035)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.4 })),
+  );
+  coldTap.position.set(-0.22, 0.76, 0.06);
+  coolerGroup.add(coldTap);
+
+  const waterJug = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 0.42, 12)),
+    waterBottleMat,
+  );
+  waterJug.position.y = 1.16;
+  coolerGroup.add(waterJug);
+  root.add(coolerGroup);
+
+  // 2. Snack Shelf / 零食架 tucked cleanly against back wall (X ∈ [-3.05, -2.05], Z ∈ [-6.25, -5.55])
+  const snackGroup = new THREE.Group();
+  snackGroup.name = 'office-snack-shelf';
+  snackGroup.position.set(-2.55, 0, -5.9);
+
+  const snackFrameGeo = trackGeo(new THREE.BoxGeometry(0.05, 1.56, 0.05));
+  for (const [fx, fz] of [
+    [-0.44, -0.26],
+    [0.44, -0.26],
+    [-0.44, 0.26],
+    [0.44, 0.26],
+  ]) {
+    const post = new THREE.Mesh(snackFrameGeo, brushedMetalMat);
+    post.position.set(fx, 0.78, fz);
+    post.castShadow = true;
+    snackGroup.add(post);
+  }
+
+  const shelfBoardGeo = trackGeo(new THREE.BoxGeometry(0.92, 0.04, 0.56));
+  const snackColors = [0xf59e0b, 0x38bdf8, 0x34d399, 0xf472b6, 0xa78bfa];
+  const snackBoxGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.18, 0.14));
+  const snackJarGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.16, 10));
+  const snackMats = snackColors.map((hex) =>
+    trackMat(new THREE.MeshStandardMaterial({ color: hex, roughness: 0.58, metalness: 0.08 })),
+  );
+
+  for (const [tierIdx, sy] of [0.34, 0.82, 1.3].entries()) {
+    const board = new THREE.Mesh(shelfBoardGeo, woodWarmMat);
+    board.position.set(0, sy, 0);
+    board.castShadow = true;
+    board.receiveShadow = true;
+    snackGroup.add(board);
+
+    // Colorful snack boxes & tea/coffee jars per shelf tier
+    for (let itemIdx = 0; itemIdx < 3; itemIdx++) {
+      const mat = snackMats[(tierIdx * 2 + itemIdx) % snackMats.length];
+      const isJar = (tierIdx + itemIdx) % 2 === 1;
+      const item = new THREE.Mesh(isJar ? snackJarGeo : snackBoxGeo, mat);
+      item.position.set(-0.26 + itemIdx * 0.26, sy + 0.11, 0.02);
+      item.castShadow = true;
+      snackGroup.add(item);
+    }
+  }
+  root.add(snackGroup);
+
+  // 3. Extra Potted Greenery / 绿植 along perimeter wall nooks
+  addPottedPlant(10.55, -2.25, 0.92);
+  addPottedPlant(-10.35, 5.75, 1.05);
+
   const tempColor = new THREE.Color();
+  const LED_UPDATE_INTERVAL_SEC = 1 / 12; // Throttled to ~12 Hz to keep RAF loop lean
+  let lastLedUpdateSec = -1;
 
   return {
     root,
@@ -1082,13 +1197,20 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     entranceGlowMat,
     holoRingMesh,
     updateAmbient(elapsedSec: number, isEntranceActive: boolean, isHoloActive: boolean) {
-      // Gentle, flicker-free status breathing on server rack LEDs
-      for (let i = 0; i < totalLeds; i++) {
-        const blink = 0.72 + 0.28 * Math.sin(elapsedSec * 1.8 + i * 1.37);
-        tempColor.copy(serverLedColors[i]).multiplyScalar(blink);
-        serverLeds.setColorAt(i, tempColor);
+      // Gentle, flicker-free status breathing on server rack LEDs (throttled to ~12 Hz)
+      if (
+        lastLedUpdateSec < 0 ||
+        elapsedSec === 0 ||
+        Math.abs(elapsedSec - lastLedUpdateSec) >= LED_UPDATE_INTERVAL_SEC
+      ) {
+        lastLedUpdateSec = elapsedSec;
+        for (let i = 0; i < totalLeds; i++) {
+          const blink = 0.72 + 0.28 * Math.sin(elapsedSec * 1.8 + i * 1.37);
+          tempColor.copy(serverLedColors[i]).multiplyScalar(blink);
+          serverLeds.setColorAt(i, tempColor);
+        }
+        if (serverLeds.instanceColor) serverLeds.instanceColor.needsUpdate = true;
       }
-      if (serverLeds.instanceColor) serverLeds.instanceColor.needsUpdate = true;
 
       entranceGlowMat.emissiveIntensity = isEntranceActive
         ? 1.65 + Math.sin(elapsedSec * 2.0) * 0.2
