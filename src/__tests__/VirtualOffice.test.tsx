@@ -412,6 +412,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       activeDepartment: string;
       activeOwners: Array<{ loopId: string }>;
       activeTaskSummary: string;
+      broadcast: string;
       lastSyncedAt: string;
     };
     expect(data.stage).toBe('pr_review');
@@ -419,7 +420,10 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(data.lifecyclePhase).toBe('working');
     expect(data.activeDepartment).toContain('研发工程部');
     expect(data.activeOwners.length).toBeGreaterThanOrEqual(2);
-    expect(data.activeTaskSummary).toContain('1284');
+    expect(data.activeTaskSummary).toContain('SL-408');
+    expect(data.activeTaskSummary).not.toContain('1284');
+    expect(data.broadcast).toContain('3D 办公区');
+    expect(data.broadcast).not.toContain('全息 PR 立方体');
     expect(data.lastSyncedAt).toBeTruthy();
 
     // Live GitHub draft PR -> dev_dispatch / dispatch phase

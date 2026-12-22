@@ -64,13 +64,24 @@ import {
 } from '../three/handoffDialogue';
 import { isWebGLAvailable } from '../three/webglSupport';
 import { CharacterAvatarBadge } from './CharacterAvatarBadge';
-import { HumanCharacter3D, type HumanPosture } from './HumanCharacter3D';
+import type { HumanPosture } from './HumanCharacter3D';
 import type { Office3DCharacterInput } from './Office3DCanvas';
 import { Office3DSkeleton } from './Office3DSkeleton';
-import { OfficeDioramaSvg } from './OfficeDioramaSvg';
 
 const LazyOffice3DCanvas = lazy(() =>
   import('./Office3DCanvas').then((mod) => ({ default: mod.Office3DCanvas })),
+);
+
+const LazyOfficeDioramaSvg = lazy(() =>
+  import('./OfficeDioramaSvg').then((mod) => ({
+    default: mod.OfficeDioramaSvg,
+  })),
+);
+
+const LazyHumanCharacter3D = lazy(() =>
+  import('./HumanCharacter3D').then((mod) => ({
+    default: mod.HumanCharacter3D,
+  })),
 );
 
 interface VirtualOfficeStageProps {
@@ -220,6 +231,7 @@ interface CharacterSpriteProps {
   claraMode?: 'patrolling' | 'responding';
   claraTargetLoopId?: string | null;
   isClaraWalkingOverride?: boolean;
+  renderSvgFigure: boolean;
   taskCount: number;
   onSelect: () => void;
 }
@@ -237,6 +249,7 @@ function CharacterSprite({
   claraMode,
   claraTargetLoopId,
   isClaraWalkingOverride,
+  renderSvgFigure,
   taskCount,
   onSelect,
 }: CharacterSpriteProps) {
@@ -345,10 +358,14 @@ function CharacterSprite({
           </span>
         )}
         <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
-          <HumanCharacter3D
-            role={character.roleKey}
-            posture={activePosture}
-          />
+          {renderSvgFigure && (
+            <Suspense fallback={null}>
+              <LazyHumanCharacter3D
+                role={character.roleKey}
+                posture={activePosture}
+              />
+            </Suspense>
+          )}
         </span>
       </span>
 
@@ -372,6 +389,7 @@ interface TempCollaboratorSpriteProps {
   bubble: string;
   isSelected: boolean;
   isExiting: boolean;
+  renderSvgFigure: boolean;
   onSelect: () => void;
 }
 
@@ -381,6 +399,7 @@ function TempCollaboratorSprite({
   bubble,
   isSelected,
   isExiting,
+  renderSvgFigure,
   onSelect,
 }: TempCollaboratorSpriteProps) {
   const motion = useCharacterMotion(
@@ -436,7 +455,14 @@ function TempCollaboratorSprite({
           </span>
         )}
         <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
-          <HumanCharacter3D role={collab.roleKey} posture={activePosture} />
+          {renderSvgFigure && (
+            <Suspense fallback={null}>
+              <LazyHumanCharacter3D
+                role={collab.roleKey}
+                posture={activePosture}
+              />
+            </Suspense>
+          )}
         </span>
       </span>
 
@@ -1205,7 +1231,9 @@ export function VirtualOfficeStage({
           </>
         ) : (
           /* Graceful Non-WebGL Fallback (jsdom / Vitest / software environments) */
-          <OfficeDioramaSvg stage={workflow.stage} />
+          <Suspense fallback={<Office3DSkeleton />}>
+            <LazyOfficeDioramaSvg stage={workflow.stage} />
+          </Suspense>
         )}
 
         {/* Subtle Architectural HUD Badges */}
@@ -1430,6 +1458,7 @@ export function VirtualOfficeStage({
                   isClara ? claraMotion.targetLoopId : undefined
                 }
                 isClaraWalkingOverride={isClara ? isClaraWalking : undefined}
+                renderSvgFigure={!webglReady}
                 taskCount={taskCountByLoop.get(loop.id) ?? 0}
                 onSelect={() => onSelectLoop(loop.id)}
               />
@@ -1453,6 +1482,7 @@ export function VirtualOfficeStage({
                 bubble={bubble}
                 isSelected={isSelected}
                 isExiting={isExiting}
+                renderSvgFigure={!webglReady}
                 onSelect={() => onSelectCollaborator(collab.id)}
               />
             );
@@ -1486,10 +1516,14 @@ export function VirtualOfficeStage({
                       resident.roleKey === 'qa-eng' ? 'left' : 'right'
                     }`}
                   >
-                    <HumanCharacter3D
-                      role={resident.roleKey}
-                      posture={resident.defaultPosture}
-                    />
+                    {!webglReady && (
+                      <Suspense fallback={null}>
+                        <LazyHumanCharacter3D
+                          role={resident.roleKey}
+                          posture={resident.defaultPosture}
+                        />
+                      </Suspense>
+                    )}
                   </span>
                 </span>
                 <span className="sprite-nameplate is-ambient">

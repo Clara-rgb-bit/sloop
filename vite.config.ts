@@ -21,8 +21,14 @@ export default defineConfig({
     chunkSizeWarningLimit: 650,
     rollupOptions: {
       output: {
-        manualChunks: {
-          three: ['three'],
+        manualChunks(id) {
+          if (
+            id.includes('/node_modules/three/') ||
+            id.includes('\\node_modules\\three\\')
+          ) {
+            return 'three';
+          }
+          return undefined;
         },
       },
     },
