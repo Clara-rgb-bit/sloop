@@ -39,7 +39,7 @@ export function PerformanceRadarCard({
       <div className="sparkline-box" aria-hidden="true">
         <svg
           className="sparkline-svg"
-          viewBox="0 0 220 74"
+          viewBox="0 0 220 82"
           preserveAspectRatio="none"
         >
           <defs>
@@ -54,12 +54,17 @@ export function PerformanceRadarCard({
             </linearGradient>
           </defs>
 
+          {/* Subtle horizontal reference gridlines */}
+          <line x1="0" y1="20" x2="220" y2="20" stroke="rgba(148,163,184,0.12)" strokeDasharray="3 4" />
+          <line x1="0" y1="44" x2="220" y2="44" stroke="rgba(148,163,184,0.12)" strokeDasharray="3 4" />
+          <line x1="0" y1="68" x2="220" y2="68" stroke="rgba(148,163,184,0.12)" strokeDasharray="3 4" />
+
           <path
-            d="M4,60 C24,52 36,54 56,46 C76,38 92,42 114,30 C136,18 158,24 182,13 C196,8 206,10 216,6 L216,74 L4,74 Z"
+            d="M4,66 C24,58 36,60 56,52 C76,44 92,48 114,34 C136,20 158,26 182,15 C196,10 206,12 216,8 L216,82 L4,82 Z"
             fill="url(#spark-area)"
           />
           <path
-            d="M4,60 C24,52 36,54 56,46 C76,38 92,42 114,30 C136,18 158,24 182,13 C196,8 206,10 216,6"
+            d="M4,66 C24,58 36,60 56,52 C76,44 92,48 114,34 C136,20 158,26 182,15 C196,10 206,12 216,8"
             fill="none"
             stroke="url(#spark-stroke)"
             strokeWidth="2.4"
@@ -67,9 +72,66 @@ export function PerformanceRadarCard({
             strokeLinejoin="round"
             className="sparkline-glow-path"
           />
-          <circle cx="216" cy="6" r="4" fill="#A78BFA" />
-          <circle cx="216" cy="6" r="8" fill="#8B5CF6" fillOpacity="0.28" />
+          <circle cx="216" cy="8" r="4" fill="#A78BFA" />
+          <circle cx="216" cy="8" r="8" fill="#8B5CF6" fillOpacity="0.28" />
         </svg>
+      </div>
+
+      {/* Balanced Loop Efficiency Breakdown */}
+      <div className="radar-breakdown-list" aria-label="效能维度拆解">
+        <div className="radar-breakdown-row">
+          <div className="radar-breakdown-head">
+            <span>协同健康度</span>
+            <span className="mono-value text-emerald">
+              +{metrics.avgHealthScore} · {metrics.healthStatusLabel}
+            </span>
+          </div>
+          <div className="radar-bar-track">
+            <span
+              className="radar-bar-fill tone-emerald"
+              style={{
+                width: `${Math.min(100, Math.max(12, Math.round(((metrics.avgHealthScore + 3) / 6) * 100)))}%`,
+              }}
+            />
+          </div>
+        </div>
+        <div className="radar-breakdown-row">
+          <div className="radar-breakdown-head">
+            <span>CI 门禁一次通过</span>
+            <span className="mono-value text-cyan">
+              {metrics.totalCiPipelines > 0
+                ? Math.round((metrics.passingCiCount / metrics.totalCiPipelines) * 100)
+                : 100}
+              %
+            </span>
+          </div>
+          <div className="radar-bar-track">
+            <span
+              className="radar-bar-fill tone-cyan"
+              style={{
+                width: `${
+                  metrics.totalCiPipelines > 0
+                    ? Math.round((metrics.passingCiCount / metrics.totalCiPipelines) * 100)
+                    : 100
+                }%`,
+              }}
+            />
+          </div>
+        </div>
+        <div className="radar-breakdown-row">
+          <div className="radar-breakdown-head">
+            <span>冲刺综合效能</span>
+            <span className="mono-value text-violet">
+              {Math.min(100, Math.round(metrics.efficiencyIndex))}%
+            </span>
+          </div>
+          <div className="radar-bar-track">
+            <span
+              className="radar-bar-fill tone-violet"
+              style={{ width: `${Math.min(100, Math.max(0, metrics.efficiencyIndex))}%` }}
+            />
+          </div>
+        </div>
       </div>
 
       <div className="radar-footer">

@@ -26,6 +26,16 @@ function resolveBasePath(command: 'build' | 'serve'): string {
 export default defineConfig(({ command }) => ({
   base: resolveBasePath(command),
   plugins: [react()],
+  build: {
+    chunkSizeWarningLimit: 650,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          three: ['three'],
+        },
+      },
+    },
+  },
   test: {
     environment: 'jsdom',
     globals: true,

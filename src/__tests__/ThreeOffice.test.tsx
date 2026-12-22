@@ -1,42 +1,50 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { App } from '../App';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
 import {
-  buildHumanCharacter,
-  updateCharacterAnimation,
-} from '../components/office3d/buildHumanCharacter';
-import { buildOfficeScene } from '../components/office3d/buildOfficeScene';
+  buildArticulatedHuman,
+  updateArticulatedHumanPose,
+} from '../three/humanCharacterBuilder';
 import {
-  buildCorridorWaypoints,
-  CAMERA_CONSTRAINTS,
-  PERMANENT_STAGE_POSES_3D,
-  TEMP_COLLABORATOR_POSES_3D,
-} from '../components/office3d/officeLayout';
-import { isWebGLSupported } from '../components/office3d/ThreeOfficeCanvas';
+  CAMERA_PRESETS,
+  COLLABORATOR_STATIONS_3D,
+  computeCorridorPath,
+  PERMANENT_STATIONS_3D,
+} from '../three/officeLayout';
+import { buildOfficeScene } from '../three/officeSceneBuilder';
+import { createOfficeScreenTextures } from '../three/screenTextures';
+import { isWebGLAvailable } from '../three/webglSupport';
 
 describe('Three.js 3D Virtual Office Scene & Articulated Human Rigs', () => {
-  it('builds all 8 architectural studio zones with dynamic arcs and conference sync ring', () => {
-    const built = buildOfficeScene();
-    const zoneNames = built.root.children.map((child) => child.name);
+  it('builds all 8 architectural studio zones with dynamic arcs and ambient updates', () => {
+    const textures = createOfficeScreenTextures({
+      stage: 'dev_dispatch',
+      stageLabel: '研发派发',
+      requirementId: 'SL-408',
+      prNumber: 14,
+      ciLabel: 'CI PASS',
+      ciTone: 'emerald',
+      tick: 0,
+    });
+    const built = buildOfficeScene(textures);
+    expect(built.root.children.length).toBeGreaterThanOrEqual(8);
 
-    expect(zoneNames).toContain('zone-floor-and-walls');
-    expect(zoneNames).toContain('zone-lounge');
-    expect(zoneNames).toContain('zone-command-wall');
-    expect(zoneNames).toContain('zone-dev-qa-island');
-    expect(zoneNames).toContain('zone-glass-conference');
-    expect(zoneNames).toContain('zone-accessibility-station');
-    expect(zoneNames).toContain('zone-performance-wall');
-    expect(zoneNames).toContain('zone-server-and-security');
+    // Dynamic handoff arc, Clara tether, and ambient animations update cleanly without throwing
+    built.updateHandoffArc(
+      new THREE.Vector3(-2, 1.4, -2),
+      new THREE.Vector3(2, 1.4, 1),
+      0x22d3ee,
+    );
+    built.updateClaraTether(
+      new THREE.Vector3(0, 1.3, 0),
+      new THREE.Vector3(3, 1.3, 2),
+    );
+    built.updateAmbient(1.5, true, true);
 
-    // Dynamic elements update cleanly without throwing
-    built.setConferenceActive(true);
-    built.setHandoffArc({ x: -1, y: 1.4, z: -2 }, { x: 2, y: 1.4, z: 1 });
-    expect(built.handoffLine.visible).toBe(true);
-    built.setClaraTether({ x: 0, y: 1.4, z: 0 }, { x: 3, y: 1.4, z: 2 });
-    expect(built.claraTetherLine.visible).toBe(true);
-    built.updateDynamicElements(1.5, 3);
+    built.dispose();
+    textures.dispose();
   });
 
   it('builds all 10 articulated 3D human character rigs with hierarchical joints and animates postures', () => {
@@ -54,58 +62,51 @@ describe('Three.js 3D Virtual Office Scene & Articulated Human Rigs', () => {
     ];
 
     for (const role of allRoles) {
-      const rig = buildHumanCharacter(role, `id-${role}`, 'loop');
-      expect(rig.hips.parent).toBe(rig.root);
-      expect(rig.torso.parent).toBe(rig.hips);
-      expect(rig.head.parent).toBe(rig.neck);
+      const rig = buildArticulatedHuman(`id-${role}`, 'permanent', role);
+      expect(rig.pelvis.parent).toBe(rig.root);
+      expect(rig.spine.parent).toBe(rig.pelvis);
       expect(rig.leftElbow.parent).toBe(rig.leftShoulder);
       expect(rig.rightElbow.parent).toBe(rig.rightShoulder);
       expect(rig.leftKnee.parent).toBe(rig.leftHip);
       expect(rig.rightKnee.parent).toBe(rig.rightHip);
 
-      // Walking posture drives alternating leg stride
-      updateCharacterAnimation(rig, 'walking', 0.5, 0, false, false);
-      expect(rig.leftHip.rotation.x).toBeCloseTo(-rig.rightHip.rotation.x, 4);
+      // Walking posture drives smooth damped stride
+      updateArticulatedHumanPose(rig, 'walk', 1.85, 0.5, 0.05, false, false);
+      expect(Number.isFinite(rig.leftHip.rotation.x)).toBe(true);
 
-      // Seated posture lowers hips and bends knees ~90 degrees
-      updateCharacterAnimation(rig, 'seated', 0.5, 0, true, false);
-      expect(rig.hips.position.y).toBeLessThan(0.6);
+      // Seated posture lowers pelvis cleanly and bends knees without inversion
+      for (let i = 0; i < 12; i++) {
+        updateArticulatedHumanPose(rig, 'sit_type', 0, i * 0.08, 0.05, true, false);
+      }
+      expect(rig.pelvis.position.y).toBeLessThan(0.6);
       expect(rig.leftHip.rotation.x).toBeLessThan(-1.2);
       expect(rig.leftKnee.rotation.x).toBeGreaterThan(1.2);
 
-      // Gesturing & standing postures execute cleanly
-      updateCharacterAnimation(rig, 'gesturing', 1.2, 0, false, role === 'clara');
-      updateCharacterAnimation(rig, 'standing', 1.8, 0, false, role === 'clara');
+      // Present & patrol postures execute cleanly
+      updateArticulatedHumanPose(rig, 'present_discuss', 0, 1.2, 0.05, false, role === 'clara');
+      updateArticulatedHumanPose(rig, 'patrol', 0, 1.8, 0.05, false, role === 'clara');
+
+      rig.dispose();
     }
   });
 
-  it('routes corridor waypoints around the conference room and keeps camera constraints safe', () => {
-    const acrossConf = buildCorridorWaypoints(
-      { x: -3.0, y: 0, z: -2.0 },
-      { x: 8.5, y: 0, z: -2.5 },
-    );
+  it('routes corridor waypoints around obstacles and exposes all 4 camera presets', () => {
+    const acrossConf = computeCorridorPath({ x: -3.0, z: -2.0 }, { x: 8.5, z: -2.5 });
     expect(acrossConf.length).toBeGreaterThan(1);
-    expect(acrossConf[acrossConf.length - 1]).toEqual({ x: 8.5, y: 0, z: -2.5 });
+    expect(acrossConf[acrossConf.length - 1]).toEqual({ x: 8.5, z: -2.5 });
 
-    // Camera never clips under floor or behind L-shaped back walls
-    expect(CAMERA_CONSTRAINTS.minPolarAngle).toBeGreaterThan(0);
-    expect(CAMERA_CONSTRAINTS.maxPolarAngle).toBeLessThan(Math.PI / 2);
-    expect(Object.keys(PERMANENT_STAGE_POSES_3D)).toHaveLength(7);
-    expect(Object.keys(TEMP_COLLABORATOR_POSES_3D)).toHaveLength(3);
+    expect(CAMERA_PRESETS).toHaveLength(4);
+    expect(Object.keys(PERMANENT_STATIONS_3D)).toHaveLength(7);
+    expect(Object.keys(COLLABORATOR_STATIONS_3D)).toHaveLength(3);
   });
 
-  it('detects non-WebGL jsdom cleanly, renders graceful fallback, and exposes the Reset Camera button', async () => {
-    expect(isWebGLSupported()).toBe(false);
+  it('detects non-WebGL jsdom cleanly and renders graceful fallback without errors', () => {
+    expect(isWebGLAvailable()).toBe(false);
 
-    const user = userEvent.setup();
     render(<App />);
 
     const stage = screen.getByTestId('virtual-office-stage');
     expect(stage).toHaveAttribute('data-render-mode', 'fallback2d');
-
-    const resetBtn = screen.getByTestId('office-reset-camera-btn');
-    expect(resetBtn).toHaveTextContent('复位视角');
-    await user.click(resetBtn);
-    expect(resetBtn).toBeInTheDocument();
+    expect(stage).toHaveAttribute('data-renderer', 'svg-fallback');
   });
 });

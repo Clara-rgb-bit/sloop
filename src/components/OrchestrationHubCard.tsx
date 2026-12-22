@@ -14,6 +14,7 @@ import type {
   GitHubWorkflowRun,
 } from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
+import { isWebGLAvailable } from '../three/webglSupport';
 import { getHealthMeta } from '../utils/metrics';
 import { BentoCard } from './BentoCard';
 import { VirtualOfficeStage } from './VirtualOfficeStage';
@@ -222,13 +223,13 @@ export function OrchestrationHubCard({
         <div className="office-title-cluster">
           <div className="bento-eyebrow office-eyebrow-inline">
             <span className="eyebrow-dot cyan" aria-hidden="true" />
-            <span>LIVE 2.5D OFFICE</span>
+            <span>{isWebGLAvailable() ? 'LIVE 3D WEBGL OFFICE' : 'LIVE 2.5D OFFICE'}</span>
           </div>
           <h2 id="hub-card-heading" className="bento-title">
-            实时 2.5D 虚拟办公室
+            {isWebGLAvailable() ? '实时 3D 虚拟办公室' : '实时 2.5D 虚拟办公室'}
           </h2>
           <span className="office-member-pill mono-value">
-            一体式黑曜石空间 · {activeCount} 位常驻成员
+            {isWebGLAvailable() ? 'Three.js 8 区空间' : '一体式黑曜石空间'} · {activeCount} 位常驻成员
             {activeTempCount > 0 ? ` (+${activeTempCount} 临时支援)` : ''}
           </span>
         </div>
