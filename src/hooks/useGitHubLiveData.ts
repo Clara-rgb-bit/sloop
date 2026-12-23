@@ -11,7 +11,9 @@ import type {
   GitHubLiveSnapshot,
 } from '../types/github';
 
-export const GITHUB_POLL_INTERVAL_MS = 90_000; // Calm 90s visibility-aware cadence
+// State changes are driven by Clara pushing updates when Loops report to her.
+// Frontend stays passive: initial load + tab focus/visibility when stale + manual refresh + 3m passive fallback.
+export const GITHUB_POLL_INTERVAL_MS = 180_000;
 
 export interface UseGitHubLiveDataOptions {
   enableAutoPolling?: boolean;
@@ -93,15 +95,18 @@ export function useGitHubLiveData(
         }
 
         const nextSig = getGitHubSnapshotSignature(result.data);
+        const hasChanged = nextSig !== lastSignatureRef.current;
         setSource(result.source);
         setFallbackReason(result.reason);
         setErrorMessage(result.errorMessage);
-        if (nextSig !== lastSignatureRef.current || !silent) {
+        if (hasChanged || !silent) {
           lastSignatureRef.current = nextSig;
           setData(result.data);
         }
-        if (result.source === 'live') {
+        if (result.source === 'live' && (hasChanged || !silent)) {
           setLastSyncedAt(result.data.fetchedAt);
+        } else if (result.source === 'live') {
+          setLastSyncedAt((prev) => prev ?? result.data.fetchedAt);
         }
         if (!silent) {
           setLoading(false);
@@ -134,22 +139,15 @@ export function useGitHubLiveData(
     mountedRef.current = true;
     void load(false, false);
 
-    const shouldPoll = enableAutoPolling ?? shouldUseGitHubProxy();
-    if (!shouldPoll) {
+    const shouldEnablePassiveSync = enableAutoPolling ?? shouldUseGitHubProxy();
+    if (!shouldEnablePassiveSync) {
       return () => {
         mountedRef.current = false;
         abortRef.current?.abort();
       };
     }
 
-    const intervalId = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) {
-        return;
-      }
-      void load(true, true);
-    }, pollIntervalMs);
-
-    const handleVisibilityChange = () => {
+    const refreshIfStale = () => {
       if (
         typeof document !== 'undefined' &&
         !document.hidden &&
@@ -159,13 +157,22 @@ export function useGitHubLiveData(
       }
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+      void load(true, true);
+    }, pollIntervalMs);
+
+    document.addEventListener('visibilitychange', refreshIfStale);
+    window.addEventListener('focus', refreshIfStale);
 
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
       window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('visibilitychange', refreshIfStale);
+      window.removeEventListener('focus', refreshIfStale);
     };
   }, [load, enableAutoPolling, pollIntervalMs]);
 

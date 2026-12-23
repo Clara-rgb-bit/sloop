@@ -264,7 +264,7 @@ export function OrchestrationHubCard({
             data-testid="hub-sync-freshness"
           >
             {githubSource === 'live' && lastSyncedAt
-              ? `同步于 ${formatRelativeTime(new Date(lastSyncedAt).toISOString())}`
+              ? `Clara 同步 · ${formatRelativeTime(new Date(lastSyncedAt).toISOString())}`
               : '离线回退'}
           </span>
           <span className="cyan-status-pill" data-testid="hub-active-badge">
