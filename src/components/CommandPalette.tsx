@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { QUICK_LINKS, type QuickLinkIcon } from '../data/quickLinks';
+import { useOverlayFocus } from '../hooks/useOverlayFocus';
 import type { GitHubDataSource } from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import type { NavSectionId } from './TopNavbar';
@@ -76,29 +77,23 @@ export function CommandPalette({
   onResetDemoData,
   onRefreshGitHub,
 }: CommandPaletteProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
 
+  useOverlayFocus({
+    isOpen,
+    containerRef: panelRef,
+    initialFocusRef: inputRef,
+    mode: 'modal',
+    onClose,
+  });
+
   useEffect(() => {
     if (!isOpen) return;
-    if (document.activeElement instanceof HTMLElement) {
-      prevFocusRef.current = document.activeElement;
-    }
     setQuery('');
     setActiveIndex(0);
-    const timer = window.setTimeout(() => {
-      inputRef.current?.focus();
-    }, 0);
-    return () => {
-      window.clearTimeout(timer);
-      const prev = prevFocusRef.current;
-      prevFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        prev.focus();
-      }
-    };
   }, [isOpen]);
 
   const items = useMemo<PaletteItem[]>(() => {
@@ -264,10 +259,7 @@ export function CommandPalette({
     if (!isOpen) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      } else if (event.key === 'ArrowDown') {
+      if (event.key === 'ArrowDown') {
         event.preventDefault();
         setActiveIndex((prev) =>
           items.length > 0 ? (prev + 1) % items.length : 0,
@@ -285,7 +277,7 @@ export function CommandPalette({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, items, activeIndex, onClose]);
+  }, [isOpen, items, activeIndex]);
 
   if (!isOpen) return null;
 
@@ -313,10 +305,12 @@ export function CommandPalette({
       }}
     >
       <div
+        ref={panelRef}
         className="command-palette-panel"
         role="dialog"
         aria-modal="true"
         aria-label="快速命令面板"
+        tabIndex={-1}
       >
         <div className="command-search-row">
           <Search size={17} className="text-cyan" aria-hidden="true" />
@@ -338,11 +332,14 @@ export function CommandPalette({
             type="button"
             className="cmd-esc-btn"
             onClick={onClose}
-            aria-label="关闭快速命令面板"
+            aria-describedby="cmd-esc-btn-hint"
           >
             <span>ESC</span>
             <X size={13} aria-hidden="true" />
           </button>
+          <span id="cmd-esc-btn-hint" className="sr-only">
+            关闭快速命令面板
+          </span>
         </div>
 
         <div

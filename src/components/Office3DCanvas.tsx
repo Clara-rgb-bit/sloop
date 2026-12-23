@@ -4,6 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Camera, RotateCcw } from 'lucide-react';
 import type { HumanRoleKey } from './HumanCharacter3D';
+import { formatLabelInName } from '../utils/accessibleName';
 import { expDamp } from '../three/humanCharacterBuilder';
 import {
   FLAGSHIP_CHARACTER_CONFIGS,
@@ -1170,6 +1171,9 @@ export function Office3DCanvas({
       />
 
       {/* 1A: Minimal Floating Role Dots at Overview; Expand Nameplate + Speech Bubble on Hover / Speaking / Selection (GPU-composited via refs) */}
+      <span id="office-3d-tag-action-hint" className="sr-only">
+        点击聚焦角色并查看详情
+      </span>
       <div className="office-3d-overlay-layer">
         {overlayMeta.map((item) => (
           <button
@@ -1207,7 +1211,17 @@ export function Office3DCanvas({
               isBreakMode && item.showBubble ? ' is-break-bubble' : ''
             }`}
             aria-pressed={item.isSelected}
-            aria-label={`${item.displayName}${item.bubble ? `，${item.bubble}` : ''}，点击聚焦并查看详情`}
+            aria-label={
+              item.isExpanded
+                ? undefined
+                : formatLabelInName(
+                    item.displayName,
+                    item.bubble ? `${item.bubble}，点击聚焦并查看详情` : '点击聚焦并查看详情',
+                  )
+            }
+            aria-describedby={
+              item.isExpanded ? 'office-3d-tag-action-hint' : undefined
+            }
             onMouseEnter={() => setHoveredCharId(item.id)}
             onMouseLeave={() =>
               setHoveredCharId((prev) => (prev === item.id ? null : prev))

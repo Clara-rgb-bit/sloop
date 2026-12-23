@@ -1,10 +1,14 @@
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Github,
   Globe,
+  Keyboard,
+  Menu,
   Network,
   Palette,
   Search,
+  X,
 } from 'lucide-react';
 import { QUICK_LINKS, type QuickLinkIcon } from '../data/quickLinks';
 import type { GitHubDataSource } from '../types/github';
@@ -21,6 +25,8 @@ interface TopNavbarProps {
   activeSection: NavSectionId;
   githubSource?: GitHubDataSource;
   metrics?: OverviewMetricsData;
+  singleKeyShortcutsEnabled?: boolean;
+  onToggleSingleKeyShortcuts?: () => void;
   onNavigateSection: (sectionId: NavSectionId) => void;
   onOpenCommandPalette: () => void;
   onOpenCreateModal: () => void;
@@ -51,10 +57,47 @@ export function TopNavbar({
   activeSection,
   githubSource = 'demo',
   metrics,
+  singleKeyShortcutsEnabled = true,
+  onToggleSingleKeyShortcuts,
   onNavigateSection,
   onOpenCommandPalette,
   onOpenCreateModal,
 }: TopNavbarProps) {
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileNavToggleRef = useRef<HTMLButtonElement>(null);
+  const mobileNavPanelRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMobileNavOpen(false);
+        mobileNavToggleRef.current?.focus();
+      }
+    };
+
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (
+        mobileNavPanelRef.current?.contains(target) ||
+        mobileNavToggleRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setMobileNavOpen(false);
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [mobileNavOpen]);
+
   const ciPassRate = metrics?.ciPassRate ?? 0;
   const openPrCount = metrics?.openPrCount ?? 0;
   const mergedPrCount = metrics?.mergedPrCount ?? 0;
@@ -84,6 +127,23 @@ export function TopNavbar({
             <span className="brand-name">Stitch Loop</span>
           </a>
 
+          <button
+            ref={mobileNavToggleRef}
+            type="button"
+            className={`mobile-nav-toggle-btn${mobileNavOpen ? ' is-open' : ''}`}
+            data-testid="mobile-nav-toggle"
+            aria-expanded={mobileNavOpen}
+            aria-controls="mobile-nav-disclosure"
+            aria-label={mobileNavOpen ? '关闭导航菜单' : '打开导航菜单'}
+            onClick={() => setMobileNavOpen((prev) => !prev)}
+          >
+            {mobileNavOpen ? (
+              <X size={16} aria-hidden="true" />
+            ) : (
+              <Menu size={16} aria-hidden="true" />
+            )}
+          </button>
+
           <nav className="navbar-nav" aria-label="模块导航">
             {NAV_ITEMS.map((item) => {
               const isActive = activeSection === item.id;
@@ -106,16 +166,48 @@ export function TopNavbar({
           <button
             type="button"
             className="cmd-trigger-pill"
+            data-testid="cmd-trigger-pill"
             onClick={onOpenCommandPalette}
-            aria-label="打开快速命令面板"
+            aria-describedby="cmd-trigger-pill-hint"
           >
             <Search size={14} className="cmd-trigger-icon" aria-hidden="true" />
             <span>⌘K 快速命令</span>
-            <kbd className="cmd-kbd">/</kbd>
+            {singleKeyShortcutsEnabled && <kbd className="cmd-kbd">/</kbd>}
           </button>
+          <span id="cmd-trigger-pill-hint" className="sr-only">
+            {singleKeyShortcutsEnabled
+              ? '打开快速命令面板，支持 ⌘K 或 / 快捷键'
+              : '打开快速命令面板，支持 ⌘K 快捷键（单键快捷键已关闭）'}
+          </span>
         </div>
 
         <div className="navbar-right">
+          {onToggleSingleKeyShortcuts && (
+            <>
+              <button
+                type="button"
+                className={`office-subtle-btn navbar-shortcuts-toggle${singleKeyShortcutsEnabled ? ' is-active' : ''}`}
+                data-testid="navbar-shortcuts-toggle"
+                aria-pressed={singleKeyShortcutsEnabled}
+                aria-describedby="navbar-shortcuts-toggle-hint"
+                onClick={onToggleSingleKeyShortcuts}
+                title={
+                  singleKeyShortcutsEnabled
+                    ? '单键快捷键已开启（/、?、M、R、[、]、0-9），点击关闭'
+                    : '单键快捷键已关闭（⌘K 与 Esc 仍可用），点击开启'
+                }
+              >
+                <Keyboard size={13} aria-hidden="true" />
+                <span>{singleKeyShortcutsEnabled ? '单键开' : '单键关'}</span>
+              </button>
+              <span id="navbar-shortcuts-toggle-hint" className="sr-only">
+                {singleKeyShortcutsEnabled
+                  ? '关闭全局单键快捷键，⌘K 与 Esc 始终可用'
+                  : '开启全局单键快捷键'}
+              </span>
+            </>
+          )}
+
           <div
             className="navbar-quick-links"
             role="group"
@@ -161,6 +253,34 @@ export function TopNavbar({
           </button>
         </div>
       </div>
+
+      {mobileNavOpen && (
+        <nav
+          id="mobile-nav-disclosure"
+          ref={mobileNavPanelRef}
+          className="mobile-nav-disclosure"
+          data-testid="mobile-nav-panel"
+          aria-label="移动端模块导航"
+        >
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeSection === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`mobile-nav-item-btn${isActive ? ' is-active' : ''}`}
+                aria-current={isActive ? 'location' : undefined}
+                onClick={() => {
+                  onNavigateSection(item.id);
+                  setMobileNavOpen(false);
+                }}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+      )}
     </header>
   );
 }

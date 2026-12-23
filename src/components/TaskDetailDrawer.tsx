@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useRef } from 'react';
 import {
   Bot,
   CheckCircle2,
@@ -18,6 +18,7 @@ import {
   PERMANENT_OFFICE_CHARACTERS,
 } from '../data/officeCharacters';
 import { AUTONOMY_META, KANBAN_STAGES } from '../data/seedData';
+import { useOverlayFocus } from '../hooks/useOverlayFocus';
 import type {
   CICheckStatus,
   KanbanStage,
@@ -68,31 +69,16 @@ export function TaskDetailDrawer({
   onMoveStage,
   onMergePr,
 }: TaskDetailDrawerProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    if (!task) return;
-    if (document.activeElement instanceof HTMLElement) {
-      prevFocusRef.current = document.activeElement;
-    }
-    closeButtonRef.current?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      const prev = prevFocusRef.current;
-      prevFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        prev.focus();
-      }
-    };
-  }, [task, onClose]);
+  useOverlayFocus({
+    isOpen: Boolean(task),
+    containerRef: panelRef,
+    initialFocusRef: closeButtonRef,
+    mode: 'modal',
+    onClose,
+  });
 
   if (!task) return null;
 
@@ -110,11 +96,13 @@ export function TaskDetailDrawer({
         }
       }}
     >
-      <aside
+      <div
+        ref={panelRef}
         className="drawer-panel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="drawer-task-title"
+        tabIndex={-1}
       >
         <div className="panel-header">
           <div>
@@ -336,7 +324,7 @@ export function TaskDetailDrawer({
             关闭
           </button>
         </div>
-      </aside>
+      </div>
     </div>
   );
 }

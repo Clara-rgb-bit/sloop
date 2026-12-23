@@ -37,6 +37,8 @@ interface OrchestrationHubCardProps {
   taskCountByLoop: Map<string, number>;
   closureRate: string;
   highlighted?: boolean;
+  singleKeyShortcutsEnabled?: boolean;
+  onToggleSingleKeyShortcuts?: () => void;
   onSelectLoop: (loopId: string) => void;
   onClearLoopFilter: () => void;
   onOpenTaskDetail?: (task: KanbanTask) => void;
@@ -57,6 +59,8 @@ export function OrchestrationHubCard({
   taskCountByLoop,
   closureRate,
   highlighted = false,
+  singleKeyShortcutsEnabled = true,
+  onToggleSingleKeyShortcuts,
   onSelectLoop,
   onClearLoopFilter,
   onOpenTaskDetail,
@@ -291,6 +295,8 @@ export function OrchestrationHubCard({
         onToggleReplay={toggleReplay}
         onSelectStage={selectStageOverride}
         onClearStageOverride={clearManualOverride}
+        singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
+        onToggleSingleKeyShortcuts={onToggleSingleKeyShortcuts}
         onSelectLoop={handleSelectPermanentLoop}
         onSelectCollaborator={handleSelectCollaborator}
         onClearSelection={handleClearSelection}
