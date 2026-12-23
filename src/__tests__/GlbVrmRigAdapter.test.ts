@@ -15,6 +15,7 @@ import {
   REF_WALK_SPEED_ARTIST,
   REF_WALK_SPEED_FEMALE,
   REF_WALK_SPEED_MALE,
+  REF_WALK_SPEED_PERF,
   retargetUalClipToMixamo,
   selectOfficeAnimClip,
   UAL_TO_MIXAMO_BONE_MAP,
@@ -28,6 +29,7 @@ import {
   buildReceptionistCustomClips,
   RECEPTIONIST_REF_WALK_SPEED,
 } from '../three/receptionistAnimations';
+import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from '../three/perfAnimations';
 import {
   CORRIDOR_NODES,
   FURNITURE_AABBS,
@@ -800,16 +802,131 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     secAdapter.updatePose('stretch', 0, 2.5, 0.033, false, false, { isSeated: false });
     expect(secAdapter.getActiveClipName()).toBe('Interact');
     secAdapter.dispose();
+
+    // Performance Specialist (`perf`, 疯狂性能专家) custom persona-aligned Mixamo clips
+    const { scene: perfScene, hips: perfHips } = createMockMixamoCharacter();
+    const perfClips = buildPerfCustomClips(perfScene);
+
+    const expectedPerfClips = [
+      'Idle_Loop',
+      'Idle_Talking_Loop',
+      'Walk_Formal_Loop',
+      'Walk_Loop',
+      'Sitting_Idle_Loop',
+      'Sitting_Talking_Loop',
+      'Interact',
+      'Dance_Loop',
+    ] as const;
+
+    for (const clipName of expectedPerfClips) {
+      const clip = perfClips.get(clipName);
+      expect(clip, `missing custom Perf clip ${clipName}`).toBeDefined();
+      expect(clip!.duration).toBeGreaterThan(0.5);
+      expect(clip!.tracks.length).toBeGreaterThan(0);
+
+      for (const track of clip!.tracks) {
+        expect(track.name).toMatch(/^mixamorig/);
+        if (track instanceof THREE.QuaternionKeyframeTrack) {
+          for (let i = 0; i < track.values.length; i += 4) {
+            const x = track.values[i];
+            const y = track.values[i + 1];
+            const z = track.values[i + 2];
+            const w = track.values[i + 3];
+            expect(Number.isFinite(x)).toBe(true);
+            expect(Number.isFinite(y)).toBe(true);
+            expect(Number.isFinite(z)).toBe(true);
+            expect(Number.isFinite(w)).toBe(true);
+            expect(Math.hypot(x, y, z, w)).toBeCloseTo(1, 4);
+          }
+        } else if (track instanceof THREE.VectorKeyframeTrack) {
+          for (let i = 0; i < track.values.length; i++) {
+            expect(Number.isFinite(track.values[i])).toBe(true);
+          }
+        }
+      }
+    }
+
+    // Performance Specialist sitting clip lowers hips Y cleanly scaled by armature parent scale (1.42)
+    const perfSitClip = perfClips.get('Sitting_Idle_Loop')!;
+    const perfSitHipsPos = perfSitClip.tracks.find((t) => t.name === 'mixamorigHips.position')!;
+    expect(perfSitHipsPos).toBeDefined();
+    expect(perfSitHipsPos.values[1]).toBeLessThan(perfHips.position.y - 0.2);
+
+    // Performance Specialist GlbSkinnedRigAdapter initializes standalone without external animLib
+    const perfConfig = FLAGSHIP_CHARACTER_CONFIGS.perf!;
+    expect(perfConfig.modelPath).toBe('models/characters/perf.glb');
+    expect(perfConfig.targetHeightM).toBe(1.67);
+    expect(perfConfig.gender).toBe('female');
+    expect(REF_WALK_SPEED_PERF).toBe(PERF_REF_WALK_SPEED);
+    const perfAdapter = new GlbSkinnedRigAdapter('6q03Q_Kh-H4', 'permanent', perfConfig, perfScene);
+    expect(perfAdapter.getActiveClipName()).toBe('Idle_Loop');
+    perfAdapter.updatePose('walk', 1.48, 1.0, 0.033, false, false);
+    expect(perfAdapter.getActiveClipName()).toBe('Walk_Formal_Loop');
+    expect(perfAdapter.getActiveTimeScale()).toBeCloseTo(1.48 / PERF_REF_WALK_SPEED, 3);
+    perfAdapter.updatePose('sit_type', 0, 1.5, 0.033, false, false, { isSeated: true });
+    expect(perfAdapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    perfAdapter.updatePose('present_discuss', 0, 2.0, 0.033, false, false, { isSeated: false });
+    expect(perfAdapter.getActiveClipName()).toBe('Idle_Talking_Loop');
+    perfAdapter.updatePose('chat_talk', 0, 2.5, 0.033, false, false, { isSeated: true });
+    expect(perfAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+    perfAdapter.updatePose('stretch', 0, 3.0, 0.033, false, false, { isSeated: false });
+    expect(perfAdapter.getActiveClipName()).toBe('Interact');
+    perfAdapter.dispose();
   });
 
-  it('returns null for non-pilot roles so remaining 6 characters remain on ProceduralRigAdapter', async () => {
+  it('returns null for non-pilot roles so remaining 5 characters remain on ProceduralRigAdapter', async () => {
     const result = await loadFlagshipCharacterRigAdapter('yEfP99g5IZw', 'permanent', 'pm');
     expect(result).toBeNull();
     expect(Object.keys(FLAGSHIP_CHARACTER_CONFIGS).sort()).toEqual([
       'artist',
       'clara',
       'dev-lead',
+      'perf',
       'sec',
     ]);
+  });
+
+  it('keeps public/models/ total asset size within the 4.5 MB budget with perf.glb present', async () => {
+    interface MinimalDirent {
+      name: string;
+      isDirectory(): boolean;
+      isFile(): boolean;
+    }
+    interface MinimalFs {
+      existsSync(p: string): boolean;
+      readdirSync(p: string, opts: { withFileTypes: true }): MinimalDirent[];
+      statSync(p: string): { size: number };
+    }
+    interface MinimalPath {
+      join(...paths: string[]): string;
+      resolve(...paths: string[]): string;
+    }
+    const fsSpecifier = 'node:fs';
+    const pathSpecifier = 'node:path';
+    const [fs, path] = (await Promise.all([
+      import(/* @vite-ignore */ fsSpecifier),
+      import(/* @vite-ignore */ pathSpecifier),
+    ])) as [MinimalFs, MinimalPath];
+    const cwd = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.() ?? '.';
+
+    const modelsRoot = path.resolve(cwd, 'public', 'models');
+    const perfGlbPath = path.join(modelsRoot, 'characters', 'perf.glb');
+    expect(fs.existsSync(perfGlbPath)).toBe(true);
+
+    let totalBytes = 0;
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.isFile()) {
+          totalBytes += fs.statSync(full).size;
+        }
+      }
+    };
+    walk(modelsRoot);
+
+    const maxBudgetBytes = 4.5 * 1024 * 1024;
+    expect(totalBytes).toBeLessThanOrEqual(maxBudgetBytes);
   });
 });

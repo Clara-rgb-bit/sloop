@@ -133,6 +133,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       'a11y-chair',
       'clara-chair',
       'artist-chair',
+      'perf-chair',
       'reception-chair',
     ]);
 
