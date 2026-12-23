@@ -23,6 +23,7 @@ import {
   WALK_TIMESCALE_MIN,
 } from '../three/rigAdapter';
 import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from '../three/claraAnimations';
+import { buildDevLeadCustomClips, DEV_LEAD_REF_WALK_SPEED } from '../three/devLeadAnimations';
 import {
   CORRIDOR_NODES,
   FURNITURE_AABBS,
@@ -500,7 +501,8 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(FLAGSHIP_CHARACTER_CONFIGS['dev-lead']?.targetHeightM).toBe(1.78);
     expect(REF_WALK_SPEED_FEMALE).toBe(CLARA_REF_WALK_SPEED);
     expect(REF_WALK_SPEED_FEMALE).toBe(0.94);
-    expect(REF_WALK_SPEED_MALE).toBe(1.02);
+    expect(REF_WALK_SPEED_MALE).toBe(DEV_LEAD_REF_WALK_SPEED);
+    expect(REF_WALK_SPEED_MALE).toBe(1.05);
 
     const adapter = new GlbSkinnedRigAdapter('nOMWV1Hacco', 'permanent', claraCfg, scene, animLib);
     expect(adapter.isGlbRig).toBe(true);
@@ -540,11 +542,11 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(() => adapter.dispose()).not.toThrow();
   });
 
-  it('generates custom persona-aligned Mixamo clips for Clara with valid finite unit quaternions and keeps dev-lead on retargeted office-anims', () => {
+  it('generates custom persona-aligned Mixamo clips for Clara and Dev Lead with valid finite unit quaternions and standalone loading', () => {
     const { scene: claraScene, hips } = createMockMixamoCharacter();
     const clips = buildClaraCustomClips(claraScene);
 
-    const expectedClips = [
+    const expectedClaraClips = [
       'Idle_Loop',
       'Idle_Talking_Loop',
       'Walk_Formal_Loop',
@@ -554,9 +556,9 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
       'Dance_Loop',
     ] as const;
 
-    for (const clipName of expectedClips) {
+    for (const clipName of expectedClaraClips) {
       const clip = clips.get(clipName);
-      expect(clip, `missing custom clip ${clipName}`).toBeDefined();
+      expect(clip, `missing custom Clara clip ${clipName}`).toBeDefined();
       expect(clip!.duration).toBeGreaterThan(0.5);
       expect(clip!.tracks.length).toBeGreaterThan(0);
 
@@ -588,7 +590,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(sitHipsPos).toBeDefined();
     expect(sitHipsPos.values[1]).toBeLessThan(hips.position.y - 0.2);
 
-    // Clara GlbSkinnedRigAdapter initializes cleanly without external animLib
+    // Clara GlbSkinnedRigAdapter initializes cleanly without external animLib (regression check)
     const claraAdapter = new GlbSkinnedRigAdapter(
       'nOMWV1Hacco',
       'permanent',
@@ -596,24 +598,85 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
       claraScene,
     );
     expect(claraAdapter.getActiveClipName()).toBe('Idle_Loop');
+    claraAdapter.updatePose('walk', 1.48, 0.5, 0.033, false, false);
+    expect(claraAdapter.getActiveClipName()).toBe('Walk_Formal_Loop');
+    expect(claraAdapter.getActiveTimeScale()).toBeCloseTo(1.48 / CLARA_REF_WALK_SPEED, 3);
     claraAdapter.updatePose('sit_type', 0, 1.0, 0.033, false, false, { isSeated: true });
     expect(claraAdapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
     claraAdapter.dispose();
 
-    // Dev Lead still retargets shared office-anims.glb clips cleanly with zero regressions
-    const { scene: devScene } = createMockMixamoCharacter();
-    const animLib = createMockAnimLibrary();
+    // Dev Lead custom persona-aligned Mixamo clips
+    const { scene: devScene, hips: devHips } = createMockMixamoCharacter();
+    const devClips = buildDevLeadCustomClips(devScene);
+
+    const expectedDevClips = [
+      'Idle_Loop',
+      'Idle_Talking_Loop',
+      'Walk_Loop',
+      'Walk_Formal_Loop',
+      'Sitting_Idle_Loop',
+      'Sitting_Talking_Loop',
+      'Interact',
+      'Dance_Loop',
+    ] as const;
+
+    for (const clipName of expectedDevClips) {
+      const clip = devClips.get(clipName);
+      expect(clip, `missing custom Dev Lead clip ${clipName}`).toBeDefined();
+      expect(clip!.duration).toBeGreaterThan(0.5);
+      expect(clip!.tracks.length).toBeGreaterThan(0);
+
+      for (const track of clip!.tracks) {
+        expect(track.name).toMatch(/^mixamorig/);
+        if (track instanceof THREE.QuaternionKeyframeTrack) {
+          for (let i = 0; i < track.values.length; i += 4) {
+            const x = track.values[i];
+            const y = track.values[i + 1];
+            const z = track.values[i + 2];
+            const w = track.values[i + 3];
+            expect(Number.isFinite(x)).toBe(true);
+            expect(Number.isFinite(y)).toBe(true);
+            expect(Number.isFinite(z)).toBe(true);
+            expect(Number.isFinite(w)).toBe(true);
+            expect(Math.hypot(x, y, z, w)).toBeCloseTo(1, 4);
+          }
+        } else if (track instanceof THREE.VectorKeyframeTrack) {
+          for (let i = 0; i < track.values.length; i++) {
+            expect(Number.isFinite(track.values[i])).toBe(true);
+          }
+        }
+      }
+    }
+
+    // Dev Lead sitting clip lowers hips Y cleanly scaled by armature parent scale (1.42)
+    const devSitClip = devClips.get('Sitting_Idle_Loop')!;
+    const devSitHipsPos = devSitClip.tracks.find((t) => t.name === 'mixamorigHips.position')!;
+    expect(devSitHipsPos).toBeDefined();
+    expect(devSitHipsPos.values[1]).toBeLessThan(devHips.position.y - 0.2);
+
+    // Dev Lead GlbSkinnedRigAdapter initializes standalone without external animLib (no office-anims.glb dependency)
     const devAdapter = new GlbSkinnedRigAdapter(
       'bJ12_be9kYk',
       'permanent',
       FLAGSHIP_CHARACTER_CONFIGS['dev-lead']!,
       devScene,
-      animLib,
     );
     expect(devAdapter.getActiveClipName()).toBe('Idle_Loop');
     devAdapter.updatePose('walk', 1.48, 1.0, 0.033, false, false);
     expect(devAdapter.getActiveClipName()).toBe('Walk_Loop');
-    expect(devAdapter.getActiveTimeScale()).toBeCloseTo(1.48 / REF_WALK_SPEED_MALE, 3);
+    expect(devAdapter.getActiveTimeScale()).toBeCloseTo(1.48 / DEV_LEAD_REF_WALK_SPEED, 3);
+    devAdapter.updatePose('walk', 1.12, 1.2, 0.033, false, false);
+    expect(devAdapter.getActiveTimeScale()).toBeCloseTo(1.12 / DEV_LEAD_REF_WALK_SPEED, 3);
+    devAdapter.updatePose('present_discuss', 0, 1.5, 0.033, false, false, { isSeated: false });
+    expect(devAdapter.getActiveClipName()).toBe('Idle_Talking_Loop');
+    devAdapter.updatePose('sit_type', 0, 2.0, 0.033, false, false, { isSeated: true });
+    expect(devAdapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    devAdapter.updatePose('chat_talk', 0, 2.5, 0.033, false, false, { isSeated: true });
+    expect(devAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+    devAdapter.updatePose('stretch', 0, 3.0, 0.033, false, false, { isSeated: false });
+    expect(devAdapter.getActiveClipName()).toBe('Interact');
+    devAdapter.updatePose('celebrate', 0, 3.5, 0.033, false, false, { isSeated: false });
+    expect(devAdapter.getActiveClipName()).toBe('Dance_Loop');
     devAdapter.dispose();
   });
 
