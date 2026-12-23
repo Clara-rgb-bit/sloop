@@ -110,11 +110,11 @@ All status labels and progress percentages are computed **strictly deterministic
 | `clara` | `nOMWV1Hacco` | Clara | `nOMWV1Hacco` |
 | `pm` | `yEfP99g5IZw` | 产品经理 | `yEfP99g5IZw` |
 | `dev-lead` | `bJ12_be9kYk` | 研发主管 | `dev`, `dev_lead`, `bJ12_be9kYk` |
-| `qa-lead` | `KLtMgzvhtP8` | 测试主管 | `qa`, `qa_lead`, `KLtMgzvhtP8` |
-| `artist` | — | 美术设计 | `artist` |
+| `qa-lead` | `KLtMgzvhtP8` | 测试主管 | `qa`, `qa_lead`, `test_lead`, `KLtMgzvhtP8` |
+| `artist` | `5lVbOYZ1IK4` | 美工 | `artist`, `art`, `designer`, `5lVbOYZ1IK4` |
 | `a11y` | `Up1trh_F8Hw` | 无障碍体验官 | `accessibility`, `Up1trh_F8Hw` |
-| `perf` | `6q03Q_Kh-H4` | 性能专项 | `performance`, `6q03Q_Kh-H4` |
-| `security` | `Z5RnqIOqgY4` | 安全门禁 | `sec`, `Z5RnqIOqgY4` |
+| `perf` | `6q03Q_Kh-H4` | 疯狂性能专家 | `performance`, `6q03Q_Kh-H4` |
+| `security` | `Z5RnqIOqgY4` | 保安 | `sec`, `Z5RnqIOqgY4` |
 | `dev-eng` | — | 研发工程师 | `temp-dev-engineer` |
 | `qa-eng` | — | 测试工程师 | `temp-test-engineer` |
 | `ops` | — | 运维工程师 | `temp-ops-engineer` |

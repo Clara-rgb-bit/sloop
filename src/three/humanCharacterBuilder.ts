@@ -65,11 +65,21 @@ interface RoleAppearance {
   heightScale: number;
   build: 'slim' | 'standard' | 'athletic';
   fabricRoughness: number;
-  hairStyle: 'wavy_long' | 'short_neat' | 'bob' | 'curly' | 'ponytail' | 'reception_updo' | 'cap' | 'hardhat';
-  outfitLayer?: 'blazer' | 'hoodie' | 'vest' | 'blouse' | 'tactical' | 'sweater';
+  hairStyle:
+    | 'wavy_long'
+    | 'chic_artist_waves'
+    | 'short_neat'
+    | 'bob'
+    | 'curly'
+    | 'ponytail'
+    | 'reception_updo'
+    | 'cap'
+    | 'hardhat';
+  outfitLayer?: 'blazer' | 'cropped_jacket' | 'hoodie' | 'vest' | 'blouse' | 'tactical' | 'sweater';
   prop: 'tablet' | 'headset' | 'clipboard' | 'scarf' | 'badge' | 'magnifier' | 'none';
   hasGlasses?: boolean;
   isSkirt?: boolean;
+  isStylizedFeminine?: boolean;
 }
 
 const ROLE_APPEARANCES: Record<HumanRoleKey, RoleAppearance> = {
@@ -147,6 +157,27 @@ const ROLE_APPEARANCES: Record<HumanRoleKey, RoleAppearance> = {
     outfitLayer: 'vest',
     prop: 'clipboard',
     hasGlasses: true,
+  },
+  artist: {
+    skinColor: 0xf6d1b8, // Warm radiant porcelain complexion
+    hairColor: 0x7d452a, // Warm caramel-chestnut layered waves
+    topColor: 0xd9467a, // Chic dusty-rose / magenta-coral cropped studio jacket
+    sleeveColor: 0xd9467a,
+    underShirtColor: 0xfff5ec, // Soft cream ribbed knit top
+    cuffColor: 0xbe3466,
+    trimColor: 0xf9a8d4, // Rose-gold / soft blush trim
+    bottomColor: 0x261d34, // High-waisted plum-charcoal tailored skirt
+    shoeColor: 0x271e30, // Sleek dark plum ankle boots
+    midsoleColor: 0xf8fafc,
+    accentColor: 0xf472b6, // Creative rose-magenta studio accent
+    heightScale: 0.96,
+    build: 'slim',
+    fabricRoughness: 0.62,
+    hairStyle: 'chic_artist_waves',
+    outfitLayer: 'cropped_jacket',
+    prop: 'none',
+    isSkirt: true,
+    isStylizedFeminine: true,
   },
   a11y: {
     skinColor: 0xe6b594,
@@ -620,6 +651,51 @@ export function buildArticulatedHuman(
     );
     pocketWelt.position.set(0.098 * s * shoulderWScale, 0.32 * s, 0.134 * s);
     spine.add(pocketWelt);
+  } else if (cfg.outfitLayer === 'cropped_jacket' && underShirtMat) {
+    // Stylish tailored cropped studio jacket over cream ribbed knit top + delicate rose-gold pendant
+    const innerTop = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.145 * s * waistWScale, 0.35 * s, 0.022 * s)),
+      underShirtMat,
+    );
+    innerTop.position.set(0, 0.245 * s, 0.126 * s);
+    spine.add(innerTop);
+
+    // Cropped open-front jacket lapels framing the cream knit top
+    const lapelGeo = trackGeo(new THREE.BoxGeometry(0.068 * s, 0.29 * s, 0.024 * s));
+    for (const side of [-1, 1]) {
+      const lapel = new THREE.Mesh(lapelGeo, topMat);
+      lapel.position.set(side * 0.088 * s * shoulderWScale, 0.275 * s, 0.128 * s);
+      lapel.rotation.z = side * -0.09;
+      spine.add(lapel);
+    }
+
+    // Subtle rose-gold waist belt accent separating cropped jacket & high-waisted skirt
+    const roseGoldMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xf5b895, roughness: 0.26, metalness: 0.82 }),
+    );
+    const beltBuckle = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.044 * s, 0.024 * s, 0.016 * s)),
+      roseGoldMat,
+    );
+    beltBuckle.position.set(0, 0.042 * s, 0.126 * s);
+    spine.add(beltBuckle);
+
+    // Delicate necklace chain + pearl-rose pendant
+    const chain = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.064 * s, 0.0038 * s, 6, 16, Math.PI)),
+      roseGoldMat,
+    );
+    chain.rotation.x = Math.PI * 0.62;
+    chain.rotation.z = Math.PI;
+    chain.position.set(0, 0.432 * s, 0.072 * s);
+    spine.add(chain);
+
+    const pendant = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.01 * s, 8, 8)),
+      roseGoldMat,
+    );
+    pendant.position.set(0, 0.382 * s, 0.135 * s);
+    spine.add(pendant);
   } else if (cfg.outfitLayer === 'blouse') {
     // Crisp folded blouse collar flaps + subtle front button placket
     const flapGeo = trackGeo(new THREE.BoxGeometry(0.054 * s, 0.036 * s, 0.014 * s));
@@ -814,14 +890,41 @@ export function buildArticulatedHuman(
     trackGeo(new THREE.CapsuleGeometry(0.004 * s, 0.024 * s, 4, 8)),
     trackMat(
       new THREE.MeshStandardMaterial({
-        color: cfg.isSkirt ? 0xd27a72 : 0xb97b68,
-        roughness: cfg.isSkirt ? 0.48 : 0.65,
+        color: cfg.isStylizedFeminine ? 0xe06c7e : cfg.isSkirt ? 0xd27a72 : 0xb97b68,
+        roughness: cfg.isStylizedFeminine ? 0.38 : cfg.isSkirt ? 0.48 : 0.65,
       }),
     ),
   );
   mouth.rotation.z = Math.PI / 2;
   mouth.position.set(0, 0.056 * s, 0.097 * s);
   head.add(mouth);
+
+  // Delicate feminine accents for the female designer/artist (subtle cheek blush + pearl stud earrings)
+  if (cfg.isStylizedFeminine) {
+    const blushMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xf497a3,
+        roughness: 0.78,
+        transparent: true,
+        opacity: 0.34,
+      }),
+    );
+    const blushGeo = trackGeo(new THREE.SphereGeometry(0.017 * s, 8, 8));
+    const earringMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.2, metalness: 0.85 }),
+    );
+    const earringGeo = trackGeo(new THREE.SphereGeometry(0.0075 * s, 8, 8));
+    for (const side of [-1, 1]) {
+      const blush = new THREE.Mesh(blushGeo, blushMat);
+      blush.scale.set(1.15, 0.65, 0.35);
+      blush.position.set(side * 0.054 * s, 0.084 * s, 0.086 * s);
+      head.add(blush);
+
+      const earring = new THREE.Mesh(earringGeo, earringMat);
+      earring.position.set(side * 0.104 * s, 0.078 * s, 0.01 * s);
+      head.add(earring);
+    }
+  }
 
   // Glasses for Dev Lead / Test Lead / A11y / QA Eng (frames + bridge + snug temple arms to ears)
   if (cfg.hasGlasses) {
@@ -895,6 +998,72 @@ export function buildArticulatedHuman(
       lock.rotation.z = side * -0.14;
       head.add(lock);
     }
+  } else if (cfg.hairStyle === 'chic_artist_waves') {
+    // Tilt hairCap slightly backward so the hairline sits cleanly above the brows, keeping eyes & face 100% clear
+    hairCap.rotation.x = -0.52;
+    hairCap.position.set(0, 0.124 * s, -0.016 * s);
+
+    // Stylish soft layered waves with warm honey-caramel highlights, curtain bangs & rose-gold hairpin
+    const highlightHairMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xa6633d, roughness: 0.54, metalness: 0.08 }),
+    );
+    const clipMat = trackMat(
+      new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.24, metalness: 0.78 }),
+    );
+
+    const backUpper = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.106 * s, 0.128 * s, 0.21 * s, 16)),
+      hairMat,
+    );
+    backUpper.position.set(0, 0.01 * s, -0.044 * s);
+    backUpper.scale.set(1.08, 1, 0.7);
+    backUpper.castShadow = true;
+    head.add(backUpper);
+
+    const backWave = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.126 * s, 0.104 * s, 0.16 * s, 16)),
+      hairMat,
+    );
+    backWave.position.set(0, -0.125 * s, -0.052 * s);
+    backWave.scale.set(1.12, 1, 0.62);
+    head.add(backWave);
+
+    // Soft airy curtain bangs parting delicately above the brows to frame the temples
+    const curtainGeo = trackGeo(new THREE.CapsuleGeometry(0.02 * s, 0.068 * s, 6, 10));
+    for (const side of [-1, 1]) {
+      const bang = new THREE.Mesh(curtainGeo, side === 1 ? highlightHairMat : hairMat);
+      bang.position.set(side * 0.062 * s, 0.168 * s, 0.066 * s);
+      bang.rotation.z = side * -0.62;
+      bang.rotation.x = 0.16;
+      head.add(bang);
+    }
+
+    // Layered cheek-framing front waves with subtle warm caramel highlights
+    const waveLockGeo = trackGeo(new THREE.CapsuleGeometry(0.024 * s, 0.17 * s, 6, 10));
+    for (const side of [-1, 1]) {
+      const outerLock = new THREE.Mesh(waveLockGeo, hairMat);
+      outerLock.position.set(side * 0.102 * s, 0.02 * s, 0.022 * s);
+      outerLock.rotation.z = side * -0.1;
+      head.add(outerLock);
+
+      const innerHighlight = new THREE.Mesh(
+        trackGeo(new THREE.CapsuleGeometry(0.014 * s, 0.14 * s, 5, 8)),
+        highlightHairMat,
+      );
+      innerHighlight.position.set(side * 0.095 * s, 0.028 * s, 0.038 * s);
+      innerHighlight.rotation.z = side * -0.14;
+      head.add(innerHighlight);
+    }
+
+    // Chic rose-gold designer hair clip tucked on the left temple
+    const hairClip = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.032 * s, 0.01 * s, 0.009 * s)),
+      clipMat,
+    );
+    hairClip.position.set(-0.084 * s, 0.158 * s, 0.062 * s);
+    hairClip.rotation.y = -0.45;
+    hairClip.rotation.z = 0.25;
+    head.add(hairClip);
   } else if (cfg.hairStyle === 'short_neat') {
     // Sculpted curved multi-part side-swept quiff & tapered temple hair (zero boxy blocks)
     const crownVolume = new THREE.Mesh(

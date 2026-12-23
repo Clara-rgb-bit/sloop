@@ -1,3 +1,7 @@
+import {
+  PERMANENT_LOOP_IDS,
+  PERMANENT_LOOP_ROSTER,
+} from '../../shared/loopRoster';
 import type {
   AutonomyLevel,
   KanbanStage,
@@ -101,123 +105,20 @@ export const AUTONOMY_META: Record<
 
 export const PRIORITY_OPTIONS: Priority[] = ['P0', 'P1', 'P2', 'P3'];
 
-export const SEED_LOOPS: LoopAgent[] = [
-  {
-    id: 'nOMWV1Hacco',
-    name: 'Clara',
-    shortName: 'Clara',
-    roleGroup: 'coordinator',
-    responsibility:
-      '个人贴身秘书与全局统筹中枢：不仅负责阶段 1 需求接单与转译，还主动轮询巡检各工位（PR、CI、专项门禁、部署）进度，同步 GitHub 与工作流实时状态、驱动阶段与动画切换，并承接跨工位杂活统筹与阻塞跟进。',
-    autonomyLevel: 'SUBMIT_ASSETS',
-    healthScore: 3,
-    active: true,
-    accentColor: 'cyan',
-    metrics: [
-      { label: '跨 Loop 闭环率', value: '99.6%', trend: 'up' },
-      { label: '工位巡检同步', value: '实时', trend: 'up' },
-      { label: '阻塞平均消解', value: '1.2h', trend: 'down' },
-    ],
-  },
-  {
-    id: 'yEfP99g5IZw',
-    name: '产品经理',
-    shortName: '产品经理',
-    roleGroup: 'management',
-    responsibility:
-      '负责需求梳理、功能规划、用户故事拆解、原型协同与优先级排序。',
-    autonomyLevel: 'CREATE_SUGGESTIONS',
-    healthScore: 2,
-    active: true,
-    accentColor: 'violet',
-    metrics: [
-      { label: '需求采纳率', value: '89%', trend: 'up' },
-      { label: '洞察转化周期', value: '1.1d', trend: 'down' },
-    ],
-  },
-  {
-    id: 'bJ12_be9kYk',
-    name: '研发主管',
-    shortName: '研发主管',
-    roleGroup: 'management',
-    responsibility:
-      '已合并研发与运维职责，负责技术架构设计、功能开发与接口实现、Bug 修复、PR 评审及 CI/CD 部署运维。',
-    autonomyLevel: 'SUBMIT_ASSETS',
-    healthScore: 3,
-    active: true,
-    accentColor: 'cyan',
-    metrics: [
-      { label: '周均合入 PR', value: '18', trend: 'up' },
-      { label: 'CI 一次通过率', value: '96.4%', trend: 'up' },
-    ],
-  },
-  {
-    id: 'KLtMgzvhtP8',
-    name: '测试主管',
-    shortName: '测试主管',
-    roleGroup: 'management',
-    responsibility:
-      '已合并测试执行职责，负责测试策略与质量门禁、单元/功能/回归/自动化测试用例编写与执行、缺陷闭环及发布验收。',
-    autonomyLevel: 'CREATE_ASSETS',
-    healthScore: 2,
-    active: true,
-    accentColor: 'emerald',
-    metrics: [
-      { label: '核心测试覆盖率', value: '92.4%', trend: 'up' },
-      { label: '逃逸缺陷率', value: '0.2%', trend: 'down' },
-    ],
-  },
-  {
-    id: 'Up1trh_F8Hw',
-    name: 'Ensure Web Accessibility',
-    shortName: 'Web Accessibility',
-    roleGroup: 'specialized',
-    responsibility:
-      '持续巡检 WCAG 2.1/2.2 AA 合规性、键盘导航、焦点管理与语义化 ARIA 标签。',
-    autonomyLevel: 'CREATE_ASSETS',
-    healthScore: 2,
-    active: true,
-    accentColor: 'violet',
-    metrics: [
-      { label: 'WCAG AA 达标', value: '98.5%', trend: 'up' },
-      { label: '键盘阻断项', value: '0', trend: 'neutral' },
-    ],
-  },
-  {
-    id: '6q03Q_Kh-H4',
-    name: 'Optimize System Performance',
-    shortName: 'Performance',
-    roleGroup: 'specialized',
-    responsibility:
-      '监控 LCP/INP、并发调度延迟与前端包体体积，自动定位并修复性能瓶颈。',
-    autonomyLevel: 'CREATE_ASSETS',
-    healthScore: 1,
-    active: true,
-    accentColor: 'cyan',
-    metrics: [
-      { label: '调度 P95 延迟', value: '14.2ms', trend: 'down' },
-      { label: '首屏 JS 体积', value: '118KB', trend: 'down' },
-    ],
-  },
-  {
-    id: 'Z5RnqIOqgY4',
-    name: 'Harden Application Security',
-    shortName: '前台 · 安全门禁',
-    roleGroup: 'specialized',
-    responsibility:
-      '担任入口接待前台与安全门禁守护，扫描依赖漏洞、权限边界、CSP 策略与输入校验，保障零高危漏洞与零阻断告警。',
-    autonomyLevel: 'CREATE_SUGGESTIONS',
-    healthScore: 2,
-    active: true,
-    accentColor: 'amber',
-    metrics: [
-      { label: '高危 CVE 数', value: '0', trend: 'neutral' },
-      { label: '安全门禁通过', value: '100%', trend: 'up' },
-    ],
-  },
-];
+export const SEED_LOOPS: LoopAgent[] = PERMANENT_LOOP_ROSTER.map((entry) => ({
+  id: entry.loopId,
+  name: entry.name,
+  shortName: entry.shortName,
+  roleGroup: entry.roleGroup,
+  responsibility: entry.responsibility,
+  autonomyLevel: entry.autonomyLevel,
+  healthScore: entry.healthScore,
+  active: entry.active,
+  accentColor: entry.accentColor,
+  metrics: entry.metrics.map((metric) => ({ ...metric })),
+}));
 
-export const VALID_LOOP_IDS = new Set(SEED_LOOPS.map((loop) => loop.id));
+export const VALID_LOOP_IDS = new Set(PERMANENT_LOOP_IDS);
 
 export const SEED_TASKS: KanbanTask[] = [
   {

@@ -24,6 +24,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { PERMANENT_LOOP_IDS } from '../../shared/loopRoster';
 import { formatRelativeTime } from '../services/github';
 import {
   formatRoleOverheadBubble,
@@ -163,15 +164,7 @@ interface VirtualOfficeStageProps {
   onInspectPrHandoff?: () => void;
 }
 
-const PERMANENT_ORDER = [
-  'nOMWV1Hacco',
-  'yEfP99g5IZw',
-  'bJ12_be9kYk',
-  'KLtMgzvhtP8',
-  'Up1trh_F8Hw',
-  '6q03Q_Kh-H4',
-  'Z5RnqIOqgY4',
-];
+const PERMANENT_ORDER = [...PERMANENT_LOOP_IDS];
 
 const GATE_TERMINALS = [
   {

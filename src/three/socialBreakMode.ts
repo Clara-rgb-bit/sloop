@@ -110,7 +110,7 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
         z: -1.35,
         hasCoffeeCup: true,
         lines: [
-          '「顺便看一眼会议室电视上的 7-Loop 实时看板」',
+          '「顺便看一眼会议室电视上的 8-Loop 实时看板」',
           '「喝杯美式续命，今晚不用盯 CI 了」',
           '「走起！火锅我来订位」',
           '「零冲突 Squash Merge 真解压」',
@@ -200,6 +200,23 @@ export const BREAK_DESK_CHILL_BUBBLES: string[] = [
   '「收尾完毕，准备下班～」',
   '「键盘焦点环和对比度全达 AA ✓」',
   '「按 M 还能开关轻柔提示音哦」',
+];
+
+/**
+ * Casual creative desk coffee break station for Artist (美工妹子) during break mode.
+ */
+export const BREAK_ARTIST_CHILL_STATION: CharacterStation3D = {
+  x: 4.65,
+  z: 3.85,
+  facingY: -0.45,
+  pose: 'sip_coffee',
+};
+
+export const BREAK_ARTIST_CHILL_BUBBLES: string[] = [
+  '「新配色板定了，喝口拿铁休息下～」',
+  '「数位板手感真丝滑，下班去吃甜品！」',
+  '「今天的光影层次很满意 ✨」',
+  '「8 人小队全员上线，超有氛围～」',
 ];
 
 export interface BreakModeResolutionInput {
@@ -319,6 +336,17 @@ export function computeBreakCharacterState(
     };
   }
 
+  // 4. Casual creative studio coffee break (Artist)
+  if (charId === '5lVbOYZ1IK4') {
+    const bubbleIdx = breakTick % BREAK_ARTIST_CHILL_BUBBLES.length;
+    return {
+      station: BREAK_ARTIST_CHILL_STATION,
+      bubble: BREAK_ARTIST_CHILL_BUBBLES[bubbleIdx],
+      isSpeaking: breakTick % 4 === 3,
+      hasCoffeeCup: true,
+    };
+  }
+
   return null;
 }
 
@@ -358,6 +386,10 @@ export function getAllBreakModeAnchors(): Array<{
   anchors.push({
     id: 'Up1trh_F8Hw',
     station: BREAK_DESK_CHILL_STATION,
+  });
+  anchors.push({
+    id: '5lVbOYZ1IK4',
+    station: BREAK_ARTIST_CHILL_STATION,
   });
 
   return anchors;

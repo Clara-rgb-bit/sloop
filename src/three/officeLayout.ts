@@ -167,6 +167,10 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
   { id: 'clara-desk', zone: 'workstations', minX: 0.98, maxX: 2.72, minZ: 1.53, maxZ: 2.37 },
   { id: 'clara-chair', zone: 'workstations', minX: 1.55, maxX: 2.15, minZ: 0.9, maxZ: 1.46 },
 
+  // Zone 5C: Dedicated Artist Creative Studio Workstation (open front-right space facing +Z, >= 0.45m corridor clearance)
+  { id: 'artist-desk', zone: 'workstations', minX: 4.98, maxX: 6.72, minZ: 3.78, maxZ: 4.62 },
+  { id: 'artist-chair', zone: 'workstations', minX: 5.55, maxX: 6.15, minZ: 3.15, maxZ: 3.71 },
+
   // Zone 6: Mid-Right Performance Monitoring Wall & Credenza
   { id: 'perf-wall', zone: 'performance', minX: 4.9, maxX: 7.3, minZ: -2.15, maxZ: -1.75 },
   { id: 'perf-credenza', zone: 'performance', minX: 5.05, maxX: 7.15, minZ: -1.65, maxZ: -0.95 },
@@ -365,7 +369,7 @@ export function pointIntersectsFurniture(
 }
 
 /**
- * Exact 3D station coordinates for all 7 permanent Loop roles across all 7 workflow stages.
+ * Exact 3D station coordinates for all 8 permanent Loop roles across all 7 workflow stages.
  * Seated roles align precisely with their chairs facing their desks/monitors.
  */
 export const PERMANENT_STATIONS_3D: Record<
@@ -415,6 +419,16 @@ export const PERMANENT_STATIONS_3D: Record<
     gate_audit: { x: -4.8, z: 1.92, facingY: 0, pose: 'sit_type' },
     deploy_release: { x: -0.55, z: -3.75, facingY: 2.25, pose: 'celebrate' },
   },
+  // Artist (美工妹子) — Front-right Creative Studio Workstation (Seated at artist-chair facing +Z over pen tablet & dual monitors)
+  '5lVbOYZ1IK4': {
+    intake_translate: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
+    pm_analysis: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
+    dev_dispatch: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
+    pr_review: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
+    qa_ci: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
+    gate_audit: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
+    deploy_release: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
+  },
   // Web Accessibility — Front-center WCAG Workstation (Seated at chair-a11y facing desk -Z)
   Up1trh_F8Hw: {
     intake_translate: { x: 1.95, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
@@ -448,7 +462,7 @@ export const PERMANENT_STATIONS_3D: Record<
 };
 
 /**
- * Clara's 3D patrol loop waypoints matching the 6 departments in CLARA_PATROL_LOOP.
+ * Clara's 3D patrol loop waypoints matching all 7 non-Clara departments in CLARA_PATROL_LOOP.
  * Every stand-off target maintains >= 1.35m clearance from every other role's station.
  */
 export const CLARA_PATROL_3D: Record<string, CharacterStation3D> = {
@@ -456,6 +470,7 @@ export const CLARA_PATROL_3D: Record<string, CharacterStation3D> = {
   bJ12_be9kYk: { x: -1.45, z: 0.35, facingY: -1.55, pose: 'patrol' },
   KLtMgzvhtP8: { x: 0.25, z: 2.45, facingY: -1.8, pose: 'patrol' },
   Up1trh_F8Hw: { x: 3.85, z: 4.85, facingY: -1.55, pose: 'patrol' },
+  '5lVbOYZ1IK4': { x: 4.35, z: 3.15, facingY: 1.4, pose: 'patrol' },
   '6q03Q_Kh-H4': { x: 4.25, z: 0.85, facingY: 1.3, pose: 'patrol' },
   Z5RnqIOqgY4: { x: 7.45, z: 2.35, facingY: 1.55, pose: 'patrol' },
 };

@@ -100,9 +100,10 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     }
   });
 
-  it('routes Clara patrol paths across all 6 departments along clear corridors', () => {
+  it('routes Clara patrol paths across all 7 non-Clara departments along clear corridors', () => {
     const stations = Object.values(CLARA_PATROL_3D);
-    expect(stations.length).toBe(6);
+    expect(stations.length).toBe(7);
+    expect(CLARA_PATROL_3D['5lVbOYZ1IK4']).toBeDefined();
 
     for (let i = 0; i < stations.length; i++) {
       const from = stations[i];
@@ -126,6 +127,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       'chair-qa-eng',
       'a11y-chair',
       'clara-chair',
+      'artist-chair',
       'reception-chair',
     ]);
 
@@ -148,12 +150,13 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     }
   });
 
-  it('builds all 10 articulated 3D human rigs with strict physiological joint limits across all poses', () => {
+  it('builds all 11 articulated 3D human rigs with strict physiological joint limits across all poses', () => {
     const roles: HumanRoleKey[] = [
       'clara',
       'pm',
       'dev-lead',
       'qa-lead',
+      'artist',
       'a11y',
       'perf',
       'sec',
@@ -271,12 +274,12 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     textures.dispose();
   });
 
-  it('computes unobstructed 3A character focus camera framing for all 10 stations on desktop and mobile', () => {
+  it('computes unobstructed 3A character focus camera framing for all 11 stations on desktop and mobile', () => {
     const stations = [
       ...Object.values(PERMANENT_STATIONS_3D).map((s) => s.pr_review),
       ...Object.values(COLLABORATOR_STATIONS_3D).map((c) => c.ambient),
     ];
-    expect(stations.length).toBe(10);
+    expect(stations.length).toBe(11);
 
     for (const aspect of [1440 / 900, 390 / 844]) {
       for (const st of stations) {
@@ -399,9 +402,9 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
   });
 
   it('enforces zero furniture clipping, >= 1.25m inter-character spacing, face-to-face angles, and valid corridor paths for Social/Break Mode', () => {
-    const chairIds = new Set(['a11y-chair']);
+    const chairIds = new Set(['a11y-chair', 'artist-chair']);
     const anchors = getAllBreakModeAnchors();
-    expect(anchors.length).toBe(10);
+    expect(anchors.length).toBe(11);
 
     // 1. All 10 break anchors & stroll waypoints strictly outside furniture AABBs
     for (const anchor of anchors) {
@@ -748,12 +751,12 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     expect(Math.hypot(westbound.x - -5.8, westbound.z - 0.35)).toBeLessThan(0.15);
     expect(minPassingDist).toBeGreaterThan(0.75);
 
-    // 3. Full 10-character concurrent simulation across Intake -> Dispatch -> Working -> Release -> Break -> Intake
+    // 3. Full 11-character concurrent simulation across Intake -> Dispatch -> Working -> Release -> Break -> Intake
     const allIds = [
       ...Object.keys(PERMANENT_STATIONS_3D),
       ...Object.keys(COLLABORATOR_STATIONS_3D),
     ];
-    expect(allIds).toHaveLength(10);
+    expect(allIds).toHaveLength(11);
 
     const getStationsForPhase = (phase: 'intake' | 'dispatch' | 'working' | 'release' | 'break') => {
       const stageMap: Record<'intake' | 'dispatch' | 'working' | 'release', WorkflowStageId> = {
@@ -1078,14 +1081,22 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     const textures = createOfficeScreenTextures();
     const built = buildOfficeScene(textures);
 
-    // 1. Clara secretary desk & chair + reception counter & chair exist in scene and FURNITURE_AABBS
+    // 1. Clara secretary desk & chair + artist creative desk & chair + reception counter & chair exist in scene and FURNITURE_AABBS
     expect(built.root.getObjectByName('clara-secretary-desk')).toBeDefined();
+    expect(built.root.getObjectByName('artist-creative-desk')).toBeDefined();
     expect(built.root.getObjectByName('reception-counter')).toBeDefined();
-    for (const id of ['clara-desk', 'clara-chair', 'reception-chair', 'security-desk']) {
+    for (const id of [
+      'clara-desk',
+      'clara-chair',
+      'artist-desk',
+      'artist-chair',
+      'reception-chair',
+      'security-desk',
+    ]) {
       expect(FURNITURE_AABBS.some((b) => b.id === id), `Missing FURNITURE_AABB "${id}"`).toBe(true);
     }
 
-    // 2. Clara central hub desk & reception counter maintain >= 0.45m clearance from surrounding corridor nodes
+    // 2. Clara central hub, artist creative desk & reception counter maintain >= 0.45m clearance from surrounding corridor nodes
     const corridorCheckNodes = [
       'n_center_west',
       'n_center_hub',
@@ -1093,12 +1104,20 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       'n_center_south',
       'n_sec_door',
       'n_sec_front',
+      'n_sec_south',
       'n_a11y_east',
       'n_perf_front',
       'n_east_hub',
     ];
     const checkedBoxes = FURNITURE_AABBS.filter((b) =>
-      ['clara-desk', 'clara-chair', 'security-desk', 'reception-chair'].includes(b.id),
+      [
+        'clara-desk',
+        'clara-chair',
+        'artist-desk',
+        'artist-chair',
+        'security-desk',
+        'reception-chair',
+      ].includes(b.id),
     );
     for (const nodeId of corridorCheckNodes) {
       const node = CORRIDOR_NODES.find((n) => n.id === nodeId);
@@ -1145,34 +1164,45 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       z: 4.58,
       pose: 'sit_type',
     });
+    expect(PERMANENT_STATIONS_3D['5lVbOYZ1IK4'].dev_dispatch).toMatchObject({
+      x: 5.85,
+      z: 3.43,
+      facingY: 0,
+      pose: 'sit_type',
+    });
 
-    // 5. Female receptionist & seated procedural rigs align hands above keyboard surface (~0.79-0.84m, ~0.46-0.58m forward)
-    const receptionRig = buildArticulatedHuman('Z5RnqIOqgY4', 'permanent', 'sec');
-    expect(receptionRig.standingPelvisY).toBeLessThan(0.92);
-    const tPhase1 = (22.0 - receptionRig.microSeed * 19.3) % 20;
-    for (let step = 0; step < 40; step++) {
-      updateArticulatedHumanPose(receptionRig, 'sit_type', 0, tPhase1, 0.05, false, false, {
-        isSeated: true,
-      });
+    // 5. Female receptionist & female artist seated procedural rigs align hands above keyboard/pen-tablet surface (~0.79-0.86m, ~0.45-0.58m forward)
+    for (const [charId, roleKey] of [
+      ['Z5RnqIOqgY4', 'sec'],
+      ['5lVbOYZ1IK4', 'artist'],
+    ] as const) {
+      const seatedRig = buildArticulatedHuman(charId, 'permanent', roleKey);
+      expect(seatedRig.standingPelvisY).toBeLessThan(0.92);
+      const tPhase1 = (22.0 - seatedRig.microSeed * 19.3) % 20;
+      for (let step = 0; step < 40; step++) {
+        updateArticulatedHumanPose(seatedRig, 'sit_type', 0, tPhase1, 0.05, false, false, {
+          isSeated: true,
+        });
+      }
+      expect(seatedRig.sitWeight).toBeGreaterThan(0.8);
+      seatedRig.root.updateMatrixWorld(true);
+      const leftHandWorld = new THREE.Vector3(0, -0.25 * 0.96 - 0.018 * 0.96, 0).applyMatrix4(
+        seatedRig.leftElbow.matrixWorld,
+      );
+      expect(leftHandWorld.y).toBeGreaterThanOrEqual(0.785);
+      expect(leftHandWorld.y).toBeLessThanOrEqual(0.86);
+      expect(leftHandWorld.z).toBeGreaterThanOrEqual(0.45);
+      expect(leftHandWorld.z).toBeLessThanOrEqual(0.58);
+      seatedRig.dispose();
     }
-    expect(receptionRig.sitWeight).toBeGreaterThan(0.8);
-    receptionRig.root.updateMatrixWorld(true);
-    const leftHandWorld = new THREE.Vector3(0, -0.25 * 0.96 - 0.018 * 0.96, 0).applyMatrix4(
-      receptionRig.leftElbow.matrixWorld,
-    );
-    expect(leftHandWorld.y).toBeGreaterThanOrEqual(0.785);
-    expect(leftHandWorld.y).toBeLessThanOrEqual(0.86);
-    expect(leftHandWorld.z).toBeGreaterThanOrEqual(0.45);
-    expect(leftHandWorld.z).toBeLessThanOrEqual(0.58);
 
-    receptionRig.dispose();
     built.dispose();
     textures.dispose();
   });
 
-  it('guarantees zero 24x24px bounding-box overlap for all 10 compact 3D tags on desktop (1280x800) and mobile (390x844) (SC 2.5.8)', () => {
+  it('guarantees zero 24x24px bounding-box overlap for all 11 compact 3D tags on desktop (1280x800) and mobile (390x844) (SC 2.5.8)', () => {
     const makeClusteredCompact = (width: number, height: number): ProjectedOverlayItem[] =>
-      Array.from({ length: 10 }, (_, idx) => ({
+      Array.from({ length: 11 }, (_, idx) => ({
         id: `compact-${idx}`,
         kind: 'permanent',
         displayName: idx === 0 ? 'Clara' : `角色${idx}`,
@@ -1195,7 +1225,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       [390, 844],
     ] as const) {
       const laidOut = layoutProjectedOverlays(makeClusteredCompact(w, h), w, h, false);
-      expect(laidOut).toHaveLength(10);
+      expect(laidOut).toHaveLength(11);
 
       for (let i = 0; i < laidOut.length; i++) {
         const a = laidOut[i];

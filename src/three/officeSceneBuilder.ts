@@ -1042,6 +1042,201 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   addOfficeChair(1.85, 1.18, 0);
 
   // =========================================================================
+  // ZONE 5C: ARTIST CREATIVE STUDIO WORKSTATION (X ∈ [4.98, 6.72], Z ∈ [3.78, 4.62])
+  // Open front-right creative zone facing +Z with dual studio monitors, drawing pen tablet & stylus,
+  // warm articulated desk lamp, and color-swatch props.
+  // =========================================================================
+  const artistDeskGroup = new THREE.Group();
+  artistDeskGroup.name = 'artist-creative-desk';
+
+  const artistDeskTop = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.7, 0.05, 0.8)),
+    darkDeskMat,
+  );
+  artistDeskTop.position.set(5.85, 0.75, 4.2);
+  artistDeskTop.castShadow = true;
+  artistDeskTop.receiveShadow = true;
+  artistDeskGroup.add(artistDeskTop);
+
+  const artistModesty = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.58, 0.46, 0.045)),
+    woodWarmMat,
+  );
+  artistModesty.position.set(5.85, 0.49, 4.56);
+  artistModesty.castShadow = true;
+  artistDeskGroup.add(artistModesty);
+
+  const artistRoseLedMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf472b6,
+      emissive: new THREE.Color(0xec4899),
+      emissiveIntensity: 1.15,
+      roughness: 0.28,
+    }),
+  );
+  const artistDeskLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.58, 0.028, 0.03)),
+    artistRoseLedMat,
+  );
+  artistDeskLed.position.set(5.85, 0.735, 4.605);
+  artistDeskGroup.add(artistDeskLed);
+
+  for (const [lx, lz] of [
+    [5.08, 3.87],
+    [6.62, 3.87],
+    [5.08, 4.53],
+    [6.62, 4.53],
+  ]) {
+    const leg = new THREE.Mesh(legGeo, brushedMetalMat);
+    leg.position.set(lx, 0.37, lz);
+    leg.castShadow = true;
+    artistDeskGroup.add(leg);
+  }
+
+  const artistScreenMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.artistMonitor,
+      emissiveMap: textures.artistMonitor,
+      emissive: new THREE.Color(0xffffff),
+      emissiveIntensity: 0.7,
+      roughness: 0.3,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+
+  // Dual creative monitors slightly angled inward facing the artist (-Z)
+  for (const [offset, yaw] of [
+    [-0.34, Math.PI + 0.14],
+    [0.34, Math.PI - 0.14],
+  ] as const) {
+    const monGroup = new THREE.Group();
+    monGroup.position.set(5.85 + offset, 0, 4.41);
+    monGroup.rotation.y = yaw;
+
+    const stand = new THREE.Mesh(monStandGeo, brushedMetalMat);
+    stand.position.set(0, 0.86, 0);
+    monGroup.add(stand);
+
+    const body = new THREE.Mesh(monBodyGeo, screenBezelMat);
+    body.position.set(0, 1.04, 0);
+    body.castShadow = true;
+    monGroup.add(body);
+
+    const scr = new THREE.Mesh(monScreenGeo, artistScreenMat);
+    scr.position.set(0, 1.04, 0.032);
+    monGroup.add(scr);
+
+    artistDeskGroup.add(monGroup);
+  }
+
+  // Drawing Pen Tablet & Stylus Pad calibrated right at seated reach (z = 3.93, 0.50m from chair z = 3.43)
+  const penTabletBody = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.42, 0.016, 0.24)),
+    screenBezelMat,
+  );
+  penTabletBody.position.set(5.85, 0.783, 3.93);
+  penTabletBody.castShadow = true;
+  artistDeskGroup.add(penTabletBody);
+
+  const penTabletSurface = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.32, 0.004, 0.18)),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        color: 0x1e1633,
+        emissive: new THREE.Color(0x4c1d95),
+        emissiveIntensity: 0.25,
+        roughness: 0.26,
+        metalness: 0.18,
+      }),
+    ),
+  );
+  penTabletSurface.position.set(5.88, 0.792, 3.93);
+  artistDeskGroup.add(penTabletSurface);
+
+  // Express key dial ring on left edge of pen tablet
+  const tabletDial = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.024, 0.004, 8, 16)),
+    artistRoseLedMat,
+  );
+  tabletDial.rotation.x = Math.PI / 2;
+  tabletDial.position.set(5.68, 0.793, 3.93);
+  artistDeskGroup.add(tabletDial);
+
+  // Digital stylus resting diagonally on the pen tablet
+  const stylusPen = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.005, 0.007, 0.15, 8)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.3, metalness: 0.55 })),
+  );
+  stylusPen.rotation.z = Math.PI / 2;
+  stylusPen.rotation.y = 0.42;
+  stylusPen.position.set(5.96, 0.801, 3.91);
+  artistDeskGroup.add(stylusPen);
+
+  // Register pen tablet surface in proceduralKeyboards for consistent seated hand-reach verification
+  proceduralKeyboards.push({
+    mesh: penTabletBody,
+    x: 5.85,
+    y: 0.776,
+    z: 3.93,
+    facingY: Math.PI,
+  });
+
+  // Warm articulated studio desk lamp on left corner (x = 5.16, z = 4.04)
+  const artistLampBase = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.065, 0.075, 0.02, 12)),
+    brushedMetalMat,
+  );
+  artistLampBase.position.set(5.16, 0.785, 4.04);
+  artistDeskGroup.add(artistLampBase);
+
+  const artistLampStem = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.012, 0.014, 0.32, 8)),
+    brushedMetalMat,
+  );
+  artistLampStem.position.set(5.16, 0.94, 4.04);
+  artistLampStem.rotation.z = -0.18;
+  artistDeskGroup.add(artistLampStem);
+
+  const artistLampShade = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.075, 0.09, 12)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.45, metalness: 0.25 })),
+  );
+  artistLampShade.position.set(5.23, 1.07, 4.04);
+  artistLampShade.rotation.z = -0.52;
+  artistDeskGroup.add(artistLampShade);
+
+  const artistLampBulb = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.028, 8, 8)),
+    amberLedMat,
+  );
+  artistLampBulb.position.set(5.24, 1.045, 4.04);
+  artistDeskGroup.add(artistLampBulb);
+
+  // Ceramic stylus/brush cup + colorful swatch cards on right corner (x = 6.5, z = 4.0)
+  const brushCup = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.036, 0.03, 0.09, 12)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.42 })),
+  );
+  brushCup.position.set(6.5, 0.82, 4.0);
+  artistDeskGroup.add(brushCup);
+
+  const swatchColors = [0xf472b6, 0xc084fc, 0x38bdf8];
+  swatchColors.forEach((col, idx) => {
+    const card = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.08, 0.008, 0.045)),
+      trackMat(new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 })),
+    );
+    card.position.set(6.46 + idx * 0.025, 0.78 + idx * 0.004, 4.16);
+    card.rotation.y = 0.25 + idx * 0.28;
+    artistDeskGroup.add(card);
+  });
+
+  root.add(artistDeskGroup);
+  addOfficeChair(5.85, 3.43, 0);
+
+  // =========================================================================
   // ZONE 6: MID-RIGHT PERFORMANCE MONITORING WALL
   // =========================================================================
   const perfPartition = new THREE.Mesh(

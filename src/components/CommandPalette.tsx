@@ -38,7 +38,7 @@ interface CommandPaletteProps {
 
 interface PaletteItem {
   id: string;
-  group: '快捷操作' | '常用入口链接' | 'Loop 编排节点 (7)' | '研发任务';
+  group: string;
   label: string;
   subtitle: string;
   shortcut?: string;
@@ -104,7 +104,7 @@ export function CommandPalette({
         id: 'action-create-task',
         group: '快捷操作',
         label: '新建研发任务',
-        subtitle: '打开创建弹窗并分配给 7 个真实 Loop 之一',
+        subtitle: `打开创建弹窗并分配给 ${loops.length} 个真实 Loop 之一`,
         shortcut: 'N',
         kind: 'action',
         onExecute: () => {
@@ -132,7 +132,7 @@ export function CommandPalette({
         id: 'action-nav-hub',
         group: '快捷操作',
         label: '跳转至 Clara · 主控编排中枢',
-        subtitle: '查看 7 Loop 星图拓扑与吞吐量遥测',
+        subtitle: `查看 ${loops.length} Loop 星图拓扑与吞吐量遥测`,
         shortcut: 'G H',
         kind: 'action',
         onExecute: () => {
@@ -173,7 +173,7 @@ export function CommandPalette({
         subtitle:
           githubSource === 'live'
             ? '移除本地手动创建的任务，仅保留 GitHub 与工作流实时数据'
-            : '清空本地持久化并恢复 7-Loop 初始演示集',
+            : `清空本地持久化并恢复 ${loops.length}-Loop 初始演示集`,
         kind: 'action',
         onExecute: () => {
           onClose();
@@ -199,7 +199,7 @@ export function CommandPalette({
 
     const loopItems: PaletteItem[] = loops.map((loop) => ({
       id: `loop-${loop.id}`,
-      group: 'Loop 编排节点 (7)',
+      group: `Loop 编排节点 (${loops.length})`,
       label: `按 Loop 筛选：${loop.name}`,
       subtitle: `${loop.id} · ${loop.responsibility}`,
       kind: 'loop',
@@ -332,7 +332,7 @@ export function CommandPalette({
             aria-controls="command-palette-listbox"
             aria-activedescendant={items.length > 0 ? activeOptionId : undefined}
             className="command-search-input"
-            placeholder="搜索任务编号、PR、7 个 Loop 或输入快捷命令..."
+            placeholder={`搜索任务编号、PR、${loops.length} 个 Loop 或输入快捷命令...`}
             aria-label="搜索命令、任务或 Loop"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

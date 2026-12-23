@@ -110,6 +110,10 @@ const DEPARTMENT_SUMMON_SCRIPTS: Record<
     senderLine: '测试与 CI 这边有阻塞吗？',
     receiverLine: '收到，马上核对',
   },
+  '5lVbOYZ1IK4': {
+    senderLine: '看下这版 3D 造型和配色精修进度？',
+    receiverLine: '收到，刚在数位板上调好光影 ✨',
+  },
   Up1trh_F8Hw: {
     senderLine: '核验下无障碍门禁 WCAG 状态',
     receiverLine: '收到，全部达标',
