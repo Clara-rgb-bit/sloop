@@ -28,6 +28,8 @@ export interface RigPoseUpdateOptions {
 export interface CharacterRigAdapter {
   readonly root: THREE.Group;
   readonly headWorldAnchor: THREE.Object3D;
+  /** Lightweight invisible proxy hitbox mesh used for non-recursive O(N) character raycasting */
+  readonly hitProxy: THREE.Mesh;
   readonly sitWeight: number;
   readonly isGlbRig: boolean;
   readonly role: HumanRoleKey;
@@ -41,6 +43,48 @@ export interface CharacterRigAdapter {
     opts?: RigPoseUpdateOptions,
   ): void;
   dispose(): void;
+}
+
+const DEFAULT_PROCEDURAL_HEIGHT_M = 1.7;
+
+function createCharacterHitProxy(
+  characterId: string,
+  kind: 'permanent' | 'temp' | 'ambient',
+  role: HumanRoleKey,
+  standingHeightM: number,
+): {
+  mesh: THREE.Mesh;
+  geometry: THREE.CylinderGeometry;
+  material: THREE.MeshBasicMaterial;
+} {
+  // Low-segment cylinder (8 radial segments = 16 side + 16 cap tris) wrapping torso + head.
+  // `material.visible = false` skips WebGL rendering (0 draw calls) while `mesh.visible = true`
+  // keeps it raycastable via non-recursive `raycaster.intersectObjects(hitProxies, false)`.
+  const geometry = new THREE.CylinderGeometry(0.32, 0.32, 1.0, 8, 1);
+  const material = new THREE.MeshBasicMaterial({
+    visible: false,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = `hit-proxy-${characterId}`;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+  mesh.scale.set(1, standingHeightM, 1);
+  mesh.position.set(0, standingHeightM * 0.52, 0);
+  mesh.userData = { characterId, kind, role, isHitProxy: true };
+  return { mesh, geometry, material };
+}
+
+function syncHitProxyForSitWeight(
+  hitProxy: THREE.Mesh,
+  standingHeightM: number,
+  sitWeight: number,
+): void {
+  const seatedHeight = standingHeightM * (1 - 0.22 * sitWeight);
+  const centerY = standingHeightM * 0.52 - 0.18 * sitWeight;
+  hitProxy.scale.y = seatedHeight;
+  hitProxy.position.y = centerY;
 }
 
 export type CharacterGender = 'female' | 'male';
@@ -463,6 +507,10 @@ export function retargetUalClipToMixamo(
 
 export class ProceduralRigAdapter implements CharacterRigAdapter {
   private readonly rig: ArticulatedHumanRig;
+  readonly hitProxy: THREE.Mesh;
+  private readonly hitProxyGeo: THREE.CylinderGeometry;
+  private readonly hitProxyMat: THREE.MeshBasicMaterial;
+  private readonly standingHeightM = DEFAULT_PROCEDURAL_HEIGHT_M;
   readonly isGlbRig = false;
 
   constructor(
@@ -471,6 +519,11 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
     role: HumanRoleKey,
   ) {
     this.rig = buildArticulatedHuman(characterId, kind, role);
+    const proxy = createCharacterHitProxy(characterId, kind, role, this.standingHeightM);
+    this.hitProxy = proxy.mesh;
+    this.hitProxyGeo = proxy.geometry;
+    this.hitProxyMat = proxy.material;
+    this.rig.root.add(this.hitProxy);
   }
 
   get root(): THREE.Group {
@@ -508,9 +561,12 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
       isSyncPulsing,
       opts,
     );
+    syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this.rig.sitWeight);
   }
 
   dispose(): void {
+    this.hitProxyGeo.dispose();
+    this.hitProxyMat.dispose();
     this.rig.dispose();
   }
 }
@@ -533,10 +589,12 @@ export const WALK_TIMESCALE_MAX = 1.85;
 export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   readonly root: THREE.Group;
   readonly headWorldAnchor: THREE.Object3D;
+  readonly hitProxy: THREE.Mesh;
   readonly isGlbRig = true;
   readonly role: HumanRoleKey;
 
   private readonly modelScene: THREE.Group;
+  private readonly standingHeightM: number;
   private readonly gender: CharacterGender;
   private readonly mixer: THREE.AnimationMixer;
   private readonly actions = new Map<OfficeAnimClipName, THREE.AnimationAction>();
@@ -559,6 +617,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   ) {
     this.role = config.role;
     this.gender = config.gender;
+    this.standingHeightM = config.targetHeightM;
     this.modelScene = modelScene;
 
     this.root = new THREE.Group();
@@ -578,13 +637,14 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     modelScene.position.y = -scaledBox.min.y;
     modelScene.updateMatrixWorld(true);
 
-    // Stamp characterId & kind on all child meshes so Office3DCanvas raycasting works seamlessly
-    modelScene.traverse((obj) => {
-      obj.userData.characterId = characterId;
-      obj.userData.kind = kind;
-    });
-
     this.root.add(modelScene);
+
+    // Attach lightweight invisible proxy hitbox so raycasting never traverses SkinnedMesh triangles
+    const proxy = createCharacterHitProxy(characterId, kind, config.role, this.standingHeightM);
+    this.hitProxy = proxy.mesh;
+    this.extraGeometries.push(proxy.geometry);
+    this.extraMaterials.push(proxy.material);
+    this.root.add(this.hitProxy);
 
     // Softly curl finger joints so hands look natural and relaxed instead of splayed
     applyRelaxedFingerCurl(modelScene, 0.25);
@@ -706,6 +766,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     const isSeated = Boolean(opts?.isSeated) || pose === 'sit_type';
     const targetSit = isSeated && speedMps < 0.08 ? 1 : 0;
     this._sitWeight += (targetSit - this._sitWeight) * Math.min(1, clampedDt * 8);
+    syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this._sitWeight);
 
     // 1. Select & crossFade animation clip cleanly
     const desiredClip = selectOfficeAnimClip(pose, this.gender, speedMps, isSeated);
