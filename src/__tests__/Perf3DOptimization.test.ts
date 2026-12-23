@@ -23,9 +23,14 @@ import {
 } from '../three/characterNavigation';
 import type { CharacterStation3D } from '../three/officeLayout';
 import {
+  applyOverlayTagStyle,
   buildCharactersStationSignature,
+  layoutProjectedOverlays,
   Office3DCanvas,
+  type LayoutOverlayScratch,
   type Office3DCharacterInput,
+  type ProjectedOverlayItem,
+  type TagDomStyleCache,
 } from '../components/Office3DCanvas';
 
 function makeStation(
@@ -291,7 +296,68 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
     });
   });
 
-  describe('5. Loop buffer reuse', () => {
+  describe('5. Loop buffer reuse & dirty-checked overlay DOM styles', () => {
+    it('reuses LayoutOverlayScratch identically to pure layoutProjectedOverlays', () => {
+      const makeItems = (): ProjectedOverlayItem[] => [
+        {
+          id: 'clara',
+          kind: 'permanent',
+          displayName: 'Clara',
+          accent: 'violet',
+          bubble: '正在推进',
+          isExpanded: true,
+          showBubble: true,
+          isSelected: true,
+          isHovered: false,
+          isSpeaking: true,
+          screenX: 400,
+          screenY: 300,
+          visible: true,
+        },
+        {
+          id: 'pm',
+          kind: 'permanent',
+          displayName: 'PM',
+          accent: 'cyan',
+          isExpanded: false,
+          showBubble: false,
+          isSelected: false,
+          isHovered: false,
+          screenX: 410,
+          screenY: 305,
+          visible: true,
+        },
+        {
+          id: 'artist',
+          kind: 'permanent',
+          displayName: '美工妹子',
+          accent: 'amber',
+          isExpanded: false,
+          showBubble: false,
+          isSelected: false,
+          isHovered: false,
+          screenX: 700,
+          screenY: 260,
+          visible: true,
+        },
+      ];
+
+      const scratch: LayoutOverlayScratch = {
+        sorted: [],
+        placed: [],
+        out: [],
+      };
+
+      const pure = layoutProjectedOverlays(makeItems(), 1280, 720, false);
+      const reused1 = layoutProjectedOverlays(makeItems(), 1280, 720, false, scratch);
+      const reused2 = layoutProjectedOverlays(makeItems(), 1280, 720, false, scratch);
+
+      expect(reused1).toBe(scratch.out);
+      expect(reused2).toBe(scratch.out);
+      expect(reused1).toEqual(pure);
+      expect(reused2).toEqual(pure);
+    });
+
     it('reuses outResults in stepCharacterNavigation identically to fresh calls', () => {
       const agentsA = [
         createNavAgentState('clara', makeStation(-1, 1, 'idle', 0)),
@@ -312,6 +378,69 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
           expect(reused.get(id)).toEqual(val);
         }
       }
+    });
+
+    it('dirty-checks overlay DOM style writes and preserves culled-tag WCAG accessibility attributes', () => {
+      let styleWrites = 0;
+      let tabIndexWrites = 0;
+      const styleBacking: Record<string, string> = {
+        transform: '',
+        opacity: '',
+        visibility: '',
+        pointerEvents: '',
+      };
+      const fakeStyle = new Proxy(styleBacking, {
+        set(target, prop, value) {
+          styleWrites += 1;
+          target[String(prop)] = String(value);
+          return true;
+        },
+      });
+      let backingTabIndex = 0;
+      const fakeBtn = {
+        style: fakeStyle,
+        get tabIndex() {
+          return backingTabIndex;
+        },
+        set tabIndex(v: number) {
+          tabIndexWrites += 1;
+          backingTabIndex = v;
+        },
+      } as unknown as HTMLButtonElement;
+
+      const cache: TagDomStyleCache = {
+        x: 0,
+        y: 0,
+        initialized: false,
+        lastTransform: '',
+        lastVisible: null,
+        lastEl: null,
+      };
+
+      // First visible frame writes all properties
+      const wroteFirst = applyOverlayTagStyle(fakeBtn, cache, 120.4, 240.6, true);
+      expect(wroteFirst).toBe(true);
+      expect(styleWrites).toBe(4);
+      expect(tabIndexWrites).toBe(1);
+      expect(styleBacking.transform).toBe('translate3d(120.4px, 240.6px, 0) translate(-50%, -100%)');
+      expect(styleBacking.visibility).toBe('visible');
+      expect(backingTabIndex).toBe(0);
+
+      // Identical second frame performs ZERO writes
+      styleWrites = 0;
+      tabIndexWrites = 0;
+      const wroteSecond = applyOverlayTagStyle(fakeBtn, cache, 120.41, 240.62, true);
+      expect(wroteSecond).toBe(false);
+      expect(styleWrites).toBe(0);
+      expect(tabIndexWrites).toBe(0);
+
+      // Culled frame sets visibility: hidden and tabIndex = -1 (WCAG 2.2 SC 2.4.11)
+      const wroteCulled = applyOverlayTagStyle(fakeBtn, cache, 120.41, 240.62, false);
+      expect(wroteCulled).toBe(true);
+      expect(styleBacking.opacity).toBe('0');
+      expect(styleBacking.visibility).toBe('hidden');
+      expect(styleBacking.pointerEvents).toBe('none');
+      expect(backingTabIndex).toBe(-1);
     });
   });
 });

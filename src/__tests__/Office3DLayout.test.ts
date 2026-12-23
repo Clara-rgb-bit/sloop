@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
-import { OFFICE_RENDER_STABILITY } from '../components/Office3DCanvas';
+import {
+  layoutProjectedOverlays,
+  OFFICE_RENDER_STABILITY,
+  type ProjectedOverlayItem,
+} from '../components/Office3DCanvas';
 import {
   buildArticulatedHuman,
   expDamp,
@@ -296,6 +300,57 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
         );
         expect(dist).toBeGreaterThanOrEqual(4.2);
         expect(dist).toBeLessThanOrEqual(12);
+      }
+    }
+  });
+
+  it('omits compact 26x26 overview badges and guarantees zero overlaps and zero clipping for expanded bubbles on desktop (1440x900) and mobile (390x844)', () => {
+    const makeTenItems = (
+      width: number,
+      height: number,
+      expandedIndex: number | null,
+    ): ProjectedOverlayItem[] =>
+      Array.from({ length: 10 }, (_, idx) => ({
+        id: `char-${idx}`,
+        kind: 'permanent',
+        displayName: idx === 0 ? 'Clara' : `成员${idx}`,
+        accent: idx % 2 === 0 ? 'cyan' : 'violet',
+        bubble: '正在同步最新进展与门禁状态',
+        isExpanded: expandedIndex === idx,
+        showBubble: expandedIndex === idx,
+        isSelected: expandedIndex === idx,
+        isHovered: false,
+        isSpeaking: false,
+        isClara: idx === 0,
+        taskCount: 2,
+        // Intentionally cluster several coordinates close together to stress collision solver
+        screenX: Math.round(width * (0.12 + (idx % 5) * 0.16)),
+        screenY: Math.round(height * (0.28 + Math.floor(idx / 5) * 0.22)),
+        visible: true,
+      }));
+
+    for (const [w, h, drawerOpen] of [
+      [1440, 900, false],
+      [1440, 900, true],
+      [390, 844, false],
+    ] as const) {
+      // Overview with no expanded characters: compact 26x26 role-initial badges are omitted
+      const overview = layoutProjectedOverlays(makeTenItems(w, h, null), w, h, false);
+      expect(overview).toHaveLength(0);
+
+      // Expanded selected character + right-hand drawer safe-area check on desktop
+      const expanded = layoutProjectedOverlays(makeTenItems(w, h, 0), w, h, drawerOpen);
+      expect(expanded).toHaveLength(1);
+      const selected = expanded.find((it) => it.id === 'char-0');
+      expect(selected).toBeDefined();
+      expect(selected!.isExpanded).toBe(true);
+      expect(selected!.showBubble).toBe(true);
+      expect(selected!.screenX).toBeGreaterThanOrEqual(10);
+      expect(selected!.screenX).toBeLessThanOrEqual(w - 10);
+      expect(selected!.screenY).toBeGreaterThanOrEqual(56);
+      expect(selected!.screenY).toBeLessThanOrEqual(h - 50);
+      if (drawerOpen && w >= 560) {
+        expect(selected!.screenX).toBeLessThanOrEqual(w - 316);
       }
     }
   });
@@ -1349,6 +1404,46 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
           breakState!.station,
           stageMap[s],
         );
+      }
+    }
+  });
+
+  it('filters out non-expanded compact 3D tags while keeping expanded working/selected/hovered tags clamped inside desktop (1280x800) and mobile (390x844)', () => {
+    const makeMixedItems = (width: number, height: number): ProjectedOverlayItem[] =>
+      Array.from({ length: 11 }, (_, idx) => {
+        const isExpanded = idx < 2;
+        return {
+          id: `char-${idx}`,
+          kind: 'permanent',
+          displayName: idx === 0 ? 'Clara' : `角色${idx}`,
+          accent: idx % 2 === 0 ? 'cyan' : 'emerald',
+          bubble: isExpanded ? '代码审查 · 65%' : undefined,
+          isExpanded,
+          showBubble: isExpanded,
+          isSelected: idx === 0,
+          isHovered: false,
+          isSpeaking: false,
+          isWorkingRole: idx === 1,
+          isClara: idx === 0,
+          screenX: Math.round(width * 0.5 + (idx % 3) * 8),
+          screenY: Math.round(height * 0.45 + Math.floor(idx / 3) * 8),
+          visible: true,
+        };
+      });
+
+    for (const [w, h] of [
+      [1280, 800],
+      [390, 844],
+    ] as const) {
+      const laidOut = layoutProjectedOverlays(makeMixedItems(w, h), w, h, false);
+      expect(laidOut.length).toBeGreaterThanOrEqual(1);
+      expect(laidOut.length).toBeLessThanOrEqual(2);
+      for (const item of laidOut) {
+        expect(item.isExpanded).toBe(true);
+        expect(item.screenX).toBeGreaterThanOrEqual(10);
+        expect(item.screenX).toBeLessThanOrEqual(w - 10);
+        expect(item.screenY).toBeGreaterThanOrEqual(56);
+        expect(item.screenY).toBeLessThanOrEqual(h - 50);
       }
     }
   });

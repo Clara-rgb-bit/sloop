@@ -159,7 +159,7 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     );
   });
 
-  it('renders zero floating overhead letters, badges, nameplates, or speech bubbles in Office3DCanvas across all states', () => {
+  it('omits compact 26x26px overhead role-initials badges while preserving expanded selected/working/speaking tags and bubbles', () => {
     // Silence expected jsdom WebGLRenderer constructor error log in test stderr
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -171,9 +171,9 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
         displayName: 'Clara',
         accent: 'violet',
         station: { x: 0, z: 0, facingY: 0, pose: 'idle' },
-        bubble: '正在巡检',
+        bubble: '开发派单 · 48%',
         isSelected: true,
-        isSpeaking: true,
+        isSpeaking: false,
         isWorkingRole: true,
         isClara: true,
         taskCount: 3,
@@ -191,6 +191,19 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
         isWorkingRole: false,
         taskCount: 2,
       },
+      {
+        id: 'dev-speaking',
+        kind: 'permanent',
+        roleKey: 'dev-lead',
+        displayName: '研发主管',
+        accent: 'emerald',
+        station: { x: -2, z: -1, facingY: 0, pose: 'idle' },
+        bubble: '正在交接 PR 审查',
+        isSelected: false,
+        isSpeaking: true,
+        isWorkingRole: false,
+        taskCount: 1,
+      },
     ];
 
     const { container } = render(
@@ -206,12 +219,23 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
       />,
     );
 
-    expect(container.querySelector('[data-testid="office-3d-canvas"]')).not.toBeNull();
-    expect(container.querySelector('.office-3d-overlay-layer')).toBeNull();
-    expect(container.querySelectorAll('[data-testid^="office-3d-tag-"]')).toHaveLength(0);
+    // Compact 26x26px role-initials circle badges are completely removed
     expect(container.querySelectorAll('.office-3d-dot-badge')).toHaveLength(0);
     expect(container.querySelectorAll('.office-3d-dot-glyph')).toHaveLength(0);
-    expect(container.querySelectorAll('.office-3d-bubble')).toHaveLength(0);
-    expect(container.querySelectorAll('.office-3d-pill')).toHaveLength(0);
+    expect(container.querySelectorAll('.office-3d-tag.is-compact')).toHaveLength(0);
+    expect(container.querySelector('[data-testid="office-3d-tag-yEfP99g5IZw"]')).toBeNull();
+
+    // Expanded tags (selected/working Clara + speaking dev-lead) and their bubbles remain intact
+    const claraTag = container.querySelector('[data-testid="office-3d-tag-nOMWV1Hacco"]');
+    expect(claraTag).not.toBeNull();
+    expect(claraTag?.getAttribute('data-expanded')).toBe('true');
+    expect(claraTag?.querySelector('.office-3d-pill')?.textContent).toContain('Clara');
+    expect(claraTag?.querySelector('.office-3d-bubble')?.textContent).toBe('开发派单 · 48%');
+
+    const devTag = container.querySelector('[data-testid="office-3d-tag-dev-speaking"]');
+    expect(devTag).not.toBeNull();
+    expect(devTag?.getAttribute('data-expanded')).toBe('true');
+    expect(devTag?.querySelector('.office-3d-pill')?.textContent).toContain('研发主管');
+    expect(devTag?.querySelector('.office-3d-bubble')?.textContent).toBe('正在交接 PR 审查');
   });
 });
