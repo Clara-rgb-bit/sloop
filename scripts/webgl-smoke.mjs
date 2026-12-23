@@ -395,19 +395,17 @@ async function waitAnimationFrames(page, frames = 4) {
   );
 }
 
-async function assertNoFloatingOverheadLabels(page, label) {
+async function assertNoCompactOverheadBadges(page, label) {
   const selectors = [
-    '[data-testid^="office-3d-tag-"]',
-    '.office-3d-overlay-layer',
     '.office-3d-dot-badge',
-    '.office-3d-bubble',
-    '.office-3d-pill',
+    '.office-3d-dot-glyph',
+    '.office-3d-tag.is-compact',
   ];
   for (const sel of selectors) {
     const count = await page.locator(sel).count();
     if (count > 0) {
       throw new Error(
-        `Unexpected floating overhead label element "${sel}" (count=${count}) detected on ${label}`,
+        `Unexpected compact 26x26px role-initials badge element "${sel}" (count=${count}) detected on ${label}`,
       );
     }
   }
@@ -491,18 +489,28 @@ async function runDesktopChecks(browser, baseUrl) {
 
     await waitAnimationFrames(page, 2);
 
-    // Assert zero floating overhead letters/labels/bubbles over 3D characters
-    await assertNoFloatingOverheadLabels(page, 'desktop-initial');
+    // Assert zero compact 26x26px role-initials badges over 3D characters
+    await assertNoCompactOverheadBadges(page, 'desktop-initial');
 
     // Assert initial canvas frame is non-blank
     const initialPng = await canvas.screenshot({ type: 'png' });
     assertPngNonBlank(initialPng, 'desktop-initial');
 
-    // Verify character selection via keyboard shortcut opens character detail drawer with zero floating tags
+    // Verify character selection via keyboard shortcut opens character detail drawer + expanded overhead tag with zero compact badges
     await page.keyboard.press('1');
     const drawer = page.locator('[data-testid="office-character-drawer"]');
     await drawer.waitFor({ state: 'visible', timeout: 10_000 });
-    await assertNoFloatingOverheadLabels(page, 'desktop-character-selected');
+    const expandedTags = page.locator('[data-testid^="office-3d-tag-"][data-expanded="true"]');
+    await expandedTags.first().waitFor({ state: 'attached', timeout: 10_000 });
+    const expandedTagCount = await expandedTags.count();
+    if (expandedTagCount < 1) {
+      throw new Error(`Expected >= 1 expanded 3D character tag on selection, found ${expandedTagCount}`);
+    }
+    const expandedPillCount = await page.locator('.office-3d-pill').count();
+    if (expandedPillCount < 1) {
+      throw new Error(`Expected >= 1 .office-3d-pill on selection, found ${expandedPillCount}`);
+    }
+    await assertNoCompactOverheadBadges(page, 'desktop-character-selected');
     await page.keyboard.press('Escape');
     await drawer.waitFor({ state: 'hidden', timeout: 10_000 });
 
@@ -590,7 +598,7 @@ async function runDesktopChecks(browser, baseUrl) {
     }
 
     console.log(
-      `[webgl-smoke] Desktop 1280x800 PASS: canvas=${Math.round(box.width)}x${Math.round(box.height)}, floatingTags=0, drawerVerified=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
+      `[webgl-smoke] Desktop 1280x800 PASS: canvas=${Math.round(box.width)}x${Math.round(box.height)}, compactBadges=0, expandedTagsOnSelect=${expandedTagCount}, drawerVerified=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
     );
 
     await context.tracing.stop();
@@ -633,7 +641,7 @@ async function runMobileChecks(browser, baseUrl) {
 
     await waitAnimationFrames(page, 6);
 
-    await assertNoFloatingOverheadLabels(page, 'mobile (390x844)');
+    await assertNoCompactOverheadBadges(page, 'mobile (390x844)');
 
     const overflow = await assertNoHorizontalOverflow(page, 'mobile (390x844)');
 

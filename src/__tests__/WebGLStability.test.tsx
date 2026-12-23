@@ -159,7 +159,7 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     );
   });
 
-  it('renders zero floating overhead letters, badges, nameplates, or speech bubbles in Office3DCanvas across all states', () => {
+  it('omits compact 26x26px role-initials badges while preserving expanded nameplates and speech bubbles for selected, working, and speaking characters', () => {
     // Silence expected jsdom WebGLRenderer constructor error log in test stderr
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
@@ -188,8 +188,33 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
         bubble: '需求评审中',
         isSelected: false,
         isSpeaking: false,
-        isWorkingRole: false,
+        isWorkingRole: true,
         taskCount: 2,
+      },
+      {
+        id: 'dev-lead-1',
+        kind: 'permanent',
+        roleKey: 'dev-lead',
+        displayName: '技术负责人',
+        accent: 'emerald',
+        station: { x: -2, z: 1, facingY: 0, pose: 'idle' },
+        bubble: '同步架构方案',
+        isSelected: false,
+        isSpeaking: true,
+        isWorkingRole: false,
+        taskCount: 1,
+      },
+      {
+        id: 'idle-artist',
+        kind: 'permanent',
+        roleKey: 'artist',
+        displayName: '美工妹子',
+        accent: 'amber',
+        station: { x: 4, z: 2, facingY: 0, pose: 'idle' },
+        bubble: '待命中',
+        isSelected: false,
+        isSpeaking: false,
+        isWorkingRole: false,
       },
     ];
 
@@ -207,11 +232,23 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     );
 
     expect(container.querySelector('[data-testid="office-3d-canvas"]')).not.toBeNull();
-    expect(container.querySelector('.office-3d-overlay-layer')).toBeNull();
-    expect(container.querySelectorAll('[data-testid^="office-3d-tag-"]')).toHaveLength(0);
+    expect(container.querySelector('.office-3d-overlay-layer')).not.toBeNull();
+
+    // Zero compact 26x26px role-initials badges
     expect(container.querySelectorAll('.office-3d-dot-badge')).toHaveLength(0);
     expect(container.querySelectorAll('.office-3d-dot-glyph')).toHaveLength(0);
-    expect(container.querySelectorAll('.office-3d-bubble')).toHaveLength(0);
-    expect(container.querySelectorAll('.office-3d-pill')).toHaveLength(0);
+    expect(container.querySelectorAll('.office-3d-tag.is-compact')).toHaveLength(0);
+
+    // Idle character renders no overhead tag at all
+    expect(container.querySelector('[data-testid="office-3d-tag-idle-artist"]')).toBeNull();
+
+    // Selected, working, and speaking characters render expanded tags with pills and bubbles
+    const expandedTags = container.querySelectorAll('.office-3d-tag.is-expanded');
+    expect(expandedTags).toHaveLength(3);
+    expect(container.querySelector('[data-testid="office-3d-tag-nOMWV1Hacco"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="office-3d-tag-yEfP99g5IZw"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="office-3d-tag-dev-lead-1"]')).not.toBeNull();
+    expect(container.querySelectorAll('.office-3d-pill')).toHaveLength(3);
+    expect(container.querySelectorAll('.office-3d-bubble')).toHaveLength(3);
   });
 });

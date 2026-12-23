@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
-import { OFFICE_RENDER_STABILITY } from '../components/Office3DCanvas';
+import {
+  layoutProjectedOverlays,
+  OFFICE_RENDER_STABILITY,
+  type ProjectedOverlayItem,
+} from '../components/Office3DCanvas';
 import {
   buildArticulatedHuman,
   expDamp,
@@ -296,6 +300,70 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
         );
         expect(dist).toBeGreaterThanOrEqual(4.2);
         expect(dist).toBeLessThanOrEqual(12);
+      }
+    }
+  });
+
+  it('omits non-expanded compact badges and lays out expanded tags with zero clipping on desktop (1440x900) and mobile (390x844)', () => {
+    const makeTenItems = (
+      width: number,
+      height: number,
+      expandedIndices: ReadonlySet<number>,
+    ): ProjectedOverlayItem[] =>
+      Array.from({ length: 10 }, (_, idx) => {
+        const isExpanded = expandedIndices.has(idx);
+        return {
+          id: `char-${idx}`,
+          kind: 'permanent',
+          displayName: idx === 0 ? 'Clara' : `成员${idx}`,
+          accent: idx % 2 === 0 ? 'cyan' : 'violet',
+          bubble: '正在同步最新进展与门禁状态',
+          isExpanded,
+          showBubble: isExpanded,
+          isSelected: idx === 0 && isExpanded,
+          isHovered: idx === 1 && isExpanded,
+          isSpeaking: false,
+          isWorkingRole: idx === 2 && isExpanded,
+          isClara: idx === 0,
+          taskCount: 2,
+          // Intentionally cluster several coordinates close together to stress collision solver
+          screenX: Math.round(width * (0.12 + (idx % 5) * 0.16)),
+          screenY: Math.round(height * (0.28 + Math.floor(idx / 5) * 0.22)),
+          visible: true,
+        };
+      });
+
+    for (const [w, h, drawerOpen] of [
+      [1440, 900, false],
+      [1440, 900, true],
+      [390, 844, false],
+    ] as const) {
+      // Overview: when no characters are expanded, non-expanded compact badges are omitted completely
+      const overview = layoutProjectedOverlays(makeTenItems(w, h, new Set()), w, h, false);
+      expect(overview).toEqual([]);
+
+      // Expanded selected + hovered + working characters lay out cleanly and respect desktop drawer safe area
+      const expanded = layoutProjectedOverlays(
+        makeTenItems(w, h, new Set([0, 1, 2])),
+        w,
+        h,
+        drawerOpen,
+      );
+      expect(expanded.length).toBeGreaterThanOrEqual(2);
+      for (const it of expanded) {
+        expect(it.isExpanded).toBe(true);
+        expect(it.screenX).toBeGreaterThanOrEqual(10);
+        expect(it.screenX).toBeLessThanOrEqual(w - 10);
+        expect(it.screenY).toBeGreaterThanOrEqual(56);
+        expect(it.screenY).toBeLessThanOrEqual(h - 50);
+      }
+
+      const selected = expanded.find((it) => it.id === 'char-0');
+      expect(selected).toBeDefined();
+      expect(selected!.isExpanded).toBe(true);
+      expect(selected!.showBubble).toBe(true);
+      if (drawerOpen && w >= 560) {
+        expect(selected!.screenX).toBeLessThanOrEqual(w - 316);
       }
     }
   });
@@ -1349,6 +1417,127 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
           breakState!.station,
           stageMap[s],
         );
+      }
+    }
+  });
+
+  it('guarantees zero overlap and zero clipping for clustered expanded working/selected/hovered tags on desktop (1280x800) and mobile (390x844)', () => {
+    const makeClusteredExpanded = (width: number, height: number): ProjectedOverlayItem[] => [
+      {
+        id: 'selected-0',
+        kind: 'permanent',
+        displayName: 'Clara',
+        accent: 'violet',
+        bubble: '正在巡检',
+        isExpanded: true,
+        showBubble: true,
+        isSelected: true,
+        isHovered: false,
+        isSpeaking: false,
+        isWorkingRole: true,
+        isClara: true,
+        taskCount: 3,
+        screenX: Math.round(width * 0.5),
+        screenY: Math.round(height * 0.48),
+        visible: true,
+      },
+      {
+        id: 'hovered-1',
+        kind: 'permanent',
+        displayName: '产品经理',
+        accent: 'cyan',
+        isExpanded: true,
+        showBubble: false,
+        isSelected: false,
+        isHovered: true,
+        isSpeaking: false,
+        isWorkingRole: false,
+        screenX: Math.round(width * 0.5 + 8),
+        screenY: Math.round(height * 0.48 + 4),
+        visible: true,
+      },
+      {
+        id: 'working-2',
+        kind: 'permanent',
+        displayName: '开发主力',
+        accent: 'emerald',
+        isExpanded: true,
+        showBubble: false,
+        isSelected: false,
+        isHovered: false,
+        isSpeaking: false,
+        isWorkingRole: true,
+        screenX: Math.round(width * 0.5 - 8),
+        screenY: Math.round(height * 0.48 - 4),
+        visible: true,
+      },
+      {
+        id: 'idle-3',
+        kind: 'permanent',
+        displayName: '美工妹子',
+        accent: 'amber',
+        isExpanded: false,
+        showBubble: false,
+        isSelected: false,
+        isHovered: false,
+        isSpeaking: false,
+        isWorkingRole: false,
+        screenX: Math.round(width * 0.35),
+        screenY: Math.round(height * 0.4),
+        visible: true,
+      },
+    ];
+
+    for (const [w, h] of [
+      [1280, 800],
+      [390, 844],
+    ] as const) {
+      const isCompact = w < 560;
+      const laidOut = layoutProjectedOverlays(makeClusteredExpanded(w, h), w, h, false);
+      expect(laidOut.find((it) => it.id === 'idle-3')).toBeUndefined();
+      expect(laidOut.length).toBeGreaterThanOrEqual(2);
+
+      const boxOf = (it: ProjectedOverlayItem) => {
+        const nameCharW = isCompact ? 9.5 : 11;
+        const pillW = Math.min(
+          isCompact ? 124 : 156,
+          36 + it.displayName.length * nameCharW + (typeof it.taskCount === 'number' ? 22 : 0),
+        );
+        const bubbleW =
+          it.showBubble && it.bubble
+            ? Math.min(isCompact ? 164 : 212, 26 + it.bubble.length * (isCompact ? 9.5 : 10.5))
+            : 0;
+        const boxW = Math.max(pillW, bubbleW) + 8;
+        const boxH = it.showBubble ? (isCompact ? 52 : 60) : (isCompact ? 26 : 30);
+        return {
+          left: it.screenX - boxW * 0.5,
+          right: it.screenX + boxW * 0.5,
+          top: it.screenY - boxH,
+          bottom: it.screenY,
+        };
+      };
+
+      for (let i = 0; i < laidOut.length; i++) {
+        const a = laidOut[i];
+        const aBox = boxOf(a);
+        expect(aBox.left).toBeGreaterThanOrEqual(0);
+        expect(aBox.right).toBeLessThanOrEqual(w);
+        expect(aBox.top).toBeGreaterThanOrEqual(0);
+        expect(aBox.bottom).toBeLessThanOrEqual(h);
+
+        for (let j = i + 1; j < laidOut.length; j++) {
+          const b = laidOut[j];
+          const bBox = boxOf(b);
+          const overlaps =
+            aBox.left < bBox.right &&
+            aBox.right > bBox.left &&
+            aBox.top < bBox.bottom &&
+            aBox.bottom > bBox.top;
+          expect(
+            overlaps,
+            `Viewport ${w}x${h}: expanded tags "${a.id}" and "${b.id}" overlap`,
+          ).toBe(false);
+        }
       }
     }
   });
