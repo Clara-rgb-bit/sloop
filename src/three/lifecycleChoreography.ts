@@ -149,7 +149,8 @@ const DISPATCH_ORDER = [
   'temp-test-engineer', // Test Eng reacts (+840ms)
   'temp-ops-engineer', // Ops Eng reacts (+1060ms)
   'yEfP99g5IZw', // PM returns to command wall (+1260ms)
-  'Up1trh_F8Hw', // A11y (+1440ms)
+  '5lVbOYZ1IK4', // Artist (+1400ms)
+  'Up1trh_F8Hw', // A11y (+1560ms)
   '6q03Q_Kh-H4', // Perf (+1620ms)
   'Z5RnqIOqgY4', // Security (+1800ms)
 ];
@@ -164,7 +165,8 @@ const RELEASE_TO_IDLE_ORDER = [
   'temp-ops-engineer', // Ops Eng leaves server bay (+1440ms)
   'Z5RnqIOqgY4', // Security strolls over (+1680ms)
   'temp-test-engineer', // Test Eng stretches & strolls (+1920ms)
-  'Up1trh_F8Hw', // A11y wraps up at desk (+2160ms)
+  '5lVbOYZ1IK4', // Artist wraps up at creative desk (+2160ms)
+  'Up1trh_F8Hw', // A11y wraps up at desk (+2400ms)
 ];
 
 const IDLE_TO_INTAKE_ORDER = [
@@ -177,7 +179,8 @@ const IDLE_TO_INTAKE_ORDER = [
   'temp-ops-engineer', // Ops Eng (+1300ms)
   '6q03Q_Kh-H4', // Perf (+1520ms)
   'Z5RnqIOqgY4', // Security (+1740ms)
-  'Up1trh_F8Hw', // A11y (+1940ms)
+  '5lVbOYZ1IK4', // Artist (+1940ms)
+  'Up1trh_F8Hw', // A11y (+2140ms)
 ];
 
 const INTAKE_ORDER = [
@@ -188,6 +191,7 @@ const INTAKE_ORDER = [
   'temp-dev-engineer',
   'temp-test-engineer',
   'temp-ops-engineer',
+  '5lVbOYZ1IK4',
   'Up1trh_F8Hw',
   '6q03Q_Kh-H4',
   'Z5RnqIOqgY4',
@@ -253,6 +257,7 @@ export const RELEASE_CELEBRATION_BUBBLES: Record<string, string> = {
   yEfP99g5IZw: '新需求顺利上线，体验验收完美通过 ✓',
   bJ12_be9kYk: 'PR 合入且构建全绿，收尾打卡！',
   KLtMgzvhtP8: '回归与门禁全绿放行，今晚安心了 ✓',
+  '5lVbOYZ1IK4': '视觉与 3D 精修顺利上线 ✨',
   Up1trh_F8Hw: 'WCAG AA 合规上线，伸个懒腰～',
   '6q03Q_Kh-H4': 'LCP 0.8s 稳稳上线，性能达标 ✓',
   Z5RnqIOqgY4: '安全零告警上线，值守完毕 ✓',

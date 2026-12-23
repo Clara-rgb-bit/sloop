@@ -5,7 +5,7 @@ import { App } from '../App';
 import { clearGitHubCache } from '../services/github';
 import { STORAGE_KEY } from '../utils/storage';
 
-describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
+describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
   beforeEach(() => {
     window.localStorage.clear();
     clearGitHubCache();
@@ -21,7 +21,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
     clearGitHubCache();
   });
 
-  it('renders the 5 asymmetric Bento modules and all 7 active Loops (excluding deleted execution Loops)', () => {
+  it('renders the 5 asymmetric Bento modules and all 8 active Loops (excluding deleted execution Loops)', () => {
     render(<App />);
 
     expect(
@@ -37,20 +37,21 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
       screen.getByRole('heading', { name: '当前活跃冲刺 / 研发任务流' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: '7 Loop 效能雷达' }),
+      screen.getByRole('heading', { name: '8 Loop 效能雷达' }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: '安全与无障碍门禁 · 待同步' }),
     ).toBeInTheDocument();
 
-    expect(screen.getByTestId('active-loops-ratio')).toHaveTextContent('7/7');
+    expect(screen.getByTestId('active-loops-ratio')).toHaveTextContent('8/8');
 
-    // All 7 real Loops present in the 2.5D Virtual Office stage
+    // All 8 real Loops present in the 2.5D Virtual Office stage
     const activeLoopIds = [
       'nOMWV1Hacco',
       'yEfP99g5IZw',
       'bJ12_be9kYk',
       'KLtMgzvhtP8',
+      '5lVbOYZ1IK4',
       'Up1trh_F8Hw',
       '6q03Q_Kh-H4',
       'Z5RnqIOqgY4',
@@ -201,7 +202,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
     expect(screen.getByTestId('sprint-task-SL-413')).toHaveTextContent('100%');
   });
 
-  it('creates a new task via CreateTaskModal assigned to one of the 7 Loops and persists it', async () => {
+  it('creates a new task via CreateTaskModal assigned to one of the 8 Loops and persists it', async () => {
     const user = userEvent.setup();
     render(<App />);
 
@@ -214,9 +215,9 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
       '请填写任务标题',
     );
 
-    // Ensure 7 Loop options exist in select
-    const loopSelect = within(dialog).getByLabelText('归属 Loop (7)');
-    expect(within(loopSelect).getAllByRole('option')).toHaveLength(7);
+    // Ensure 8 Loop options exist in select
+    const loopSelect = within(dialog).getByLabelText('归属 Loop (8)');
+    expect(within(loopSelect).getAllByRole('option')).toHaveLength(8);
 
     await user.type(
       within(dialog).getByLabelText('任务标题 *'),

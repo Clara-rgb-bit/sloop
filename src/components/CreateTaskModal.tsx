@@ -77,7 +77,7 @@ export function CreateTaskModal({
       insightSummary: '来自工作区实时编排与手动录入的研发任务洞察。',
       solutionProposal:
         stage !== 'discovery'
-          ? '已完成初步方案拆解并纳入当前 7-Loop 冲刺闭环。'
+          ? `已完成初步方案拆解并纳入当前 ${loops.length}-Loop 冲刺闭环。`
           : undefined,
       progress: getStageProgress(stage),
       updatedAt: '刚刚',
@@ -243,7 +243,7 @@ export function CreateTaskModal({
 
               <div className="form-field">
                 <label htmlFor="new-task-loop" className="form-label">
-                  归属 Loop (7)
+                  归属 Loop ({loops.length})
                 </label>
                 <select
                   id="new-task-loop"

@@ -45,13 +45,14 @@ export interface OfficeScreenTextures {
   a11yMonitor: THREE.CanvasTexture;
   codeMonitor: THREE.CanvasTexture;
   qaMonitor: THREE.CanvasTexture;
+  artistMonitor: THREE.CanvasTexture;
   meetingTv: THREE.CanvasTexture;
   whiteboard: THREE.CanvasTexture;
   /**
    * Event-driven redraw for the 3 wall-mounted big screens ONLY (`productWall`, `meetingTv`, `perfWall`).
    * Computes deterministic per-screen snapshot signatures and only redraws + sets `needsUpdate = true`
    * when a screen's signature actually changes. Never called in `requestAnimationFrame`.
-   * All 9 desk monitors (`codeMonitor`, `qaMonitor`, `a11yMonitor`) and `whiteboard` remain purely static.
+   * All desk monitors (`codeMonitor`, `qaMonitor`, `a11yMonitor`, `artistMonitor`) and `whiteboard` remain purely static.
    */
   syncWallScreens: (snapshot: WallScreensSnapshot) => WallScreenRedrawResult;
   dispose: () => void;
@@ -65,16 +66,17 @@ export const DEFAULT_WALL_SCREENS_SNAPSHOT: WallScreensSnapshot = {
   openPrCount: 0,
   mergedPrCount: 0,
   activeWorkingRoles: 0,
-  totalRoles: 7,
+  totalRoles: 8,
   isSynced: false,
   roles: [
     { roleId: 'clara', name: 'Clara', isWorking: false, stageLabel: '待命', progress: 0 },
     { roleId: 'pm', name: '产品经理', isWorking: false, stageLabel: '待命', progress: 0 },
     { roleId: 'dev-lead', name: '研发主管', isWorking: false, stageLabel: '待命', progress: 0 },
     { roleId: 'qa-lead', name: '测试主管', isWorking: false, stageLabel: '待命', progress: 0 },
-    { roleId: 'a11y', name: '无障碍专项', isWorking: false, stageLabel: '待命', progress: 0 },
-    { roleId: 'perf', name: '性能专项', isWorking: false, stageLabel: '待命', progress: 0 },
-    { roleId: 'security', name: '前台 · 安全门禁', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'artist', name: '美工', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'a11y', name: '无障碍体验官', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'perf', name: '疯狂性能专家', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'security', name: '保安', isWorking: false, stageLabel: '待命', progress: 0 },
   ],
   stageLabel: '待机同步中',
   ciPassRate: 100,
@@ -725,7 +727,7 @@ function drawWhiteboard(ctx: CanvasRenderingContext2D, w: number, h: number) {
   // Title
   ctx.fillStyle = '#1e293b';
   ctx.font = 'bold 20px system-ui, sans-serif';
-  ctx.fillText('7-Loop Sprint Architecture', 24, 38);
+  ctx.fillText('8-Loop Sprint Architecture', 24, 38);
 
   // Colorful sticky notes
   const stickies = [
@@ -747,6 +749,100 @@ function drawWhiteboard(ctx: CanvasRenderingContext2D, w: number, h: number) {
   }
 }
 
+function drawArtistMonitor(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+): void {
+  // Deep creative studio canvas background
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#140f1f');
+  bg.addColorStop(1, '#1e132b');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Top studio toolbar bar
+  ctx.fillStyle = '#251a36';
+  ctx.fillRect(0, 0, w, 28);
+  ctx.fillStyle = '#f472b6';
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  ctx.fillText('STUDIO 3D · PBR & PALETTE', 14, 18);
+
+  // Left 3D viewport panel with subtle perspective grid & shaded studio sphere
+  ctx.fillStyle = '#0f0b18';
+  ctx.fillRect(14, 38, 304, 204);
+  ctx.strokeStyle = 'rgba(244, 114, 182, 0.22)';
+  ctx.lineWidth = 1;
+  for (let gx = 34; gx < 314; gx += 28) {
+    ctx.beginPath();
+    ctx.moveTo(gx, 42);
+    ctx.lineTo(gx, 238);
+    ctx.stroke();
+  }
+  for (let gy = 58; gy < 238; gy += 28) {
+    ctx.beginPath();
+    ctx.moveTo(18, gy);
+    ctx.lineTo(314, gy);
+    ctx.stroke();
+  }
+
+  // Shaded 3D PBR material sphere in viewport
+  const sphereGrad = ctx.createRadialGradient(148, 118, 12, 166, 140, 62);
+  sphereGrad.addColorStop(0, '#fbcfe8');
+  sphereGrad.addColorStop(0.42, '#ec4899');
+  sphereGrad.addColorStop(0.78, '#7e22ce');
+  sphereGrad.addColorStop(1, '#1e1b4b');
+  ctx.fillStyle = sphereGrad;
+  ctx.beginPath();
+  ctx.arc(166, 140, 56, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle wireframe rings around sphere
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(166, 140, 56, 18, -0.25, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Right inspector: Color swatch cards + shader sliders
+  ctx.fillStyle = '#1c152b';
+  ctx.fillRect(330, 38, 168, 204);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 11px system-ui, sans-serif';
+  ctx.fillText('COLOR SWATCHES', 342, 58);
+
+  const swatches = [
+    '#f472b6',
+    '#fb7185',
+    '#c084fc',
+    '#38bdf8',
+    '#fbbf24',
+    '#34d399',
+  ];
+  swatches.forEach((hex, idx) => {
+    const col = idx % 3;
+    const row = Math.floor(idx / 3);
+    ctx.fillStyle = hex;
+    ctx.fillRect(342 + col * 48, 70 + row * 36, 40, 26);
+  });
+
+  // Roughness / Metalness bars
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '10px monospace';
+  ctx.fillText('ROUGHNESS  0.42', 342, 164);
+  ctx.fillStyle = '#33284a';
+  ctx.fillRect(342, 172, 140, 8);
+  ctx.fillStyle = '#f472b6';
+  ctx.fillRect(342, 172, 62, 8);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillText('RIM GLOW   0.78', 342, 202);
+  ctx.fillStyle = '#33284a';
+  ctx.fillRect(342, 210, 140, 8);
+  ctx.fillStyle = '#a78bfa';
+  ctx.fillRect(342, 210, 108, 8);
+}
+
 /**
  * Creates CanvasTextures for all in-scene 3D displays:
  * - The 3 wall-mounted big screens (`productWall`, `meetingTv`, `perfWall`) support
@@ -764,6 +860,7 @@ export function createOfficeScreenTextures(
   const a11y = createCanvas(512, 256);
   const code = createCanvas(512, 256);
   const qa = createCanvas(512, 256);
+  const artist = createCanvas(512, 256);
   const wb = createCanvas(512, 320);
 
   if (pw.ctx) drawProductWall(pw.ctx, 1024, 512, initialSnapshot);
@@ -772,6 +869,7 @@ export function createOfficeScreenTextures(
   if (a11y.ctx) drawA11yMonitor(a11y.ctx, 512, 256);
   if (code.ctx) drawCodeMonitor(code.ctx, 512, 256);
   if (qa.ctx) drawQaMonitor(qa.ctx, 512, 256);
+  if (artist.ctx) drawArtistMonitor(artist.ctx, 512, 256);
   if (wb.ctx) drawWhiteboard(wb.ctx, 512, 320);
 
   const makeTex = (canvas: HTMLCanvasElement) => {
@@ -787,6 +885,7 @@ export function createOfficeScreenTextures(
   const a11yMonitor = makeTex(a11y.canvas);
   const codeMonitor = makeTex(code.canvas);
   const qaMonitor = makeTex(qa.canvas);
+  const artistMonitor = makeTex(artist.canvas);
   const meetingTv = makeTex(tv.canvas);
   const whiteboard = makeTex(wb.canvas);
 
@@ -800,6 +899,7 @@ export function createOfficeScreenTextures(
     a11yMonitor,
     codeMonitor,
     qaMonitor,
+    artistMonitor,
     meetingTv,
     whiteboard,
     syncWallScreens(snapshot: WallScreensSnapshot): WallScreenRedrawResult {
@@ -844,6 +944,7 @@ export function createOfficeScreenTextures(
       a11yMonitor.dispose();
       codeMonitor.dispose();
       qaMonitor.dispose();
+      artistMonitor.dispose();
       meetingTv.dispose();
       whiteboard.dispose();
     },

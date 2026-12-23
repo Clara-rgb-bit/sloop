@@ -104,6 +104,16 @@ const ROLE_PALETTES: Record<HumanRoleKey, Omit<RoleBadgePalette, 'rim' | 'glow'>
     monogram: 'OP',
     hasHardhat: true,
   },
+  artist: {
+    bgTop: '#31152c',
+    bgBottom: '#170a18',
+    hair: '#9a5838',
+    skin: '#f6d2ba',
+    outfit: '#db2777',
+    detail: '#f472b6',
+    monogram: 'AR',
+    longHair: true,
+  },
   a11y: {
     bgTop: '#0d2825',
     bgBottom: '#071413',

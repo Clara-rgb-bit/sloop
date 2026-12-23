@@ -4,6 +4,7 @@ import { BentoCard } from './BentoCard';
 
 interface PerformanceRadarCardProps {
   metrics: OverviewMetricsData;
+  loopCount?: number;
   highlighted?: boolean;
 }
 
@@ -38,8 +39,10 @@ function buildSparklineGeometry(points: number[]): {
 
 export function PerformanceRadarCard({
   metrics,
+  loopCount,
   highlighted = false,
 }: PerformanceRadarCardProps) {
+  const resolvedLoopCount = loopCount ?? metrics.totalLoops;
   const spark = buildSparklineGeometry(metrics.sparklinePoints);
   const formattedHealth =
     metrics.avgHealthScore >= 0
@@ -62,7 +65,7 @@ export function PerformanceRadarCard({
             </span>
           </div>
           <h2 id="radar-card-heading" className="bento-title-sm">
-            7 Loop 效能雷达
+            {resolvedLoopCount} Loop 效能雷达
           </h2>
         </div>
 

@@ -220,7 +220,7 @@ export function ActiveSprintCard({
             title={
               isLive
                 ? '清空本地新增任务并重新同步 GitHub 实时数据'
-                : '重置为初始 7-Loop 演示数据'
+                : `重置为初始 ${loopMap.size}-Loop 演示数据`
             }
           >
             <RotateCcw size={12} aria-hidden="true" />

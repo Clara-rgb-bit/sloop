@@ -231,7 +231,7 @@ export function App() {
         const loopName = loopMap.get(loopId)?.name ?? loopId;
         setAnnouncement(
           nextLoopId === 'ALL'
-            ? '已取消按 Loop 筛选，显示全部 7 个 Loop 任务'
+            ? `已取消按 Loop 筛选，显示全部 ${SEED_LOOPS.length} 个 Loop 任务`
             : `已选中编排节点：${loopName}`,
         );
         return {
@@ -394,7 +394,7 @@ export function App() {
     setFilters(INITIAL_FILTERS);
     setSelectedTaskId(null);
     setActivePrTaskId(null);
-    setAnnouncement('已重置为初始 7-Loop 演示数据');
+    setAnnouncement(`已重置为初始 ${SEED_LOOPS.length}-Loop 演示数据`);
   }, [githubSource, refreshGitHub, refreshWorkflow]);
 
   const handleToggleSingleKeyShortcuts = useCallback(() => {
@@ -469,7 +469,7 @@ export function App() {
                   ·
                 </span>
                 <span className="mono-value text-muted">
-                  {githubSnapshot.repo.defaultBranch} · 7-Loop Bento v3
+                  {githubSnapshot.repo.defaultBranch} · {SEED_LOOPS.length}-Loop Bento v3
                 </span>
               </div>
 
@@ -570,7 +570,7 @@ export function App() {
           </div>
 
           <p className="showcase-subtitle">
-            7 个自治 Stitch Loop 协同驱动，按{' '}
+            {SEED_LOOPS.length} 个自治 Stitch Loop 协同驱动，按{' '}
             <kbd className="inline-kbd">⌘K</kbd> 唤起命令面板
           </p>
         </section>
@@ -644,9 +644,10 @@ export function App() {
             }}
           />
 
-          {/* Module 4: Bottom-Middle Compact — 7 Loop Efficiency Radar */}
+          {/* Module 4: Bottom-Middle Compact — Dynamic Loop Efficiency Radar */}
           <PerformanceRadarCard
             metrics={overviewMetrics}
+            loopCount={SEED_LOOPS.length}
             highlighted={activeSection === 'gateway-radar'}
           />
 
@@ -671,7 +672,7 @@ export function App() {
               localStorage (v3)
             </span>
             <span className="mono-value">
-              WCAG 2.1/2.2 AA · 7/7 Loops Active
+              WCAG 2.1/2.2 AA · {overviewMetrics.activeLoops}/{SEED_LOOPS.length} Loops Active
             </span>
           </div>
         </footer>

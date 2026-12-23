@@ -561,6 +561,13 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       expect(claraSprite).toHaveAttribute('data-clara-target', 'KLtMgzvhtP8');
       expect(claraSprite).toHaveTextContent('巡检测试与 CI 验证进展');
 
+      // Advance to Artist station (5lVbOYZ1IK4)
+      act(() => {
+        vi.advanceTimersByTime(3200);
+      });
+      expect(claraSprite).toHaveAttribute('data-clara-target', '5lVbOYZ1IK4');
+      expect(claraSprite).toHaveTextContent('同步视觉精修与 3D 资产进度');
+
       // Advance to Web Accessibility & Performance gate terminals
       act(() => {
         vi.advanceTimersByTime(3200);
@@ -615,7 +622,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(claraSprite).toHaveTextContent('仅在无法确认时升级请示老板');
 
     // Clear selection -> Clara returns smoothly to idle patrol strolling
-    await user.click(screen.getByRole('button', { name: /显示全部 7 Loop/ }));
+    await user.click(screen.getByRole('button', { name: /显示全部 8 Loop/ }));
     expect(claraSprite).toHaveAttribute('data-clara-mode', 'patrolling');
     expect(
       screen.queryByTestId('clara-coordination-tether'),

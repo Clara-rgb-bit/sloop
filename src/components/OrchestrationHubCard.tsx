@@ -260,7 +260,7 @@ export function OrchestrationHubCard({
               onClick={onClearLoopFilter}
             >
               <RotateCcw size={12} aria-hidden="true" />
-              <span>显示全部 7 Loop</span>
+              <span>显示全部 {loops.length} Loop</span>
             </button>
           )}
           <span

@@ -84,6 +84,7 @@ const COMPACT_ROLE_GLYPH: Record<HumanRoleKey, string> = {
   pm: 'P',
   'dev-lead': 'D',
   'qa-lead': 'Q',
+  artist: 'M',
   a11y: 'A',
   perf: 'T',
   sec: 'S',
@@ -263,6 +264,14 @@ export function layoutProjectedOverlays(
           [56, 0],
           [-56, 0],
           [0, 56],
+          [28, -56],
+          [-28, -56],
+          [56, -28],
+          [-56, -28],
+          [56, 28],
+          [-56, 28],
+          [28, 56],
+          [-28, 56],
         ]
       : isCompact
         ? [

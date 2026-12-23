@@ -5,6 +5,7 @@ export type HumanRoleKey =
   | 'dev-eng'
   | 'qa-lead'
   | 'qa-eng'
+  | 'artist'
   | 'a11y'
   | 'perf'
   | 'ops'
@@ -165,6 +166,26 @@ const ROLE_APPEARANCES: Record<HumanRoleKey, RoleAppearance> = {
     shoeSole: '#1e293b',
     hasGlasses: true,
     prop: 'magnifier',
+  },
+  artist: {
+    skinLight: '#fce0cc',
+    skinMid: '#efc2a6',
+    skinShadow: '#c59072',
+    hairLight: '#c07a52',
+    hairMid: '#8a4f32',
+    hairDark: '#4f2818',
+    hairStyle: 'wavy-long',
+    topLight: '#f472b6',
+    topMid: '#db2777',
+    topDark: '#9d174d',
+    innerShirt: '#fff7ed',
+    bottomLight: '#312e46',
+    bottomDark: '#1b1829',
+    shoeColor: '#271e30',
+    shoeSole: '#f8fafc',
+    isSkirt: true,
+    hasBlazer: true,
+    prop: 'tablet',
   },
   a11y: {
     skinLight: '#f0cab0',

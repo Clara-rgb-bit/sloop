@@ -1,3 +1,9 @@
+import {
+  ROSTER_OWNER_LOOKUP,
+  ROSTER_ROLE_DISPLAY_NAMES,
+  ROSTER_ROLE_ID_ALIASES,
+  ROSTER_ROLE_TO_LOOP_ID,
+} from '../../shared/loopRoster';
 import { API_SECURITY_HEADERS } from './_middleware';
 
 export interface WorkflowEnv {
@@ -207,58 +213,15 @@ const GITHUB_HANDLE_PATTERN =
 const MERGED_PR_COMPLETION_WINDOW_MS = 15 * 60_000;
 
 const ROLE_ID_ALIASES: Record<string, EdgeCanonicalRoleId> = {
-  clara: 'clara',
-  nomwv1hacco: 'clara',
-  pm: 'pm',
-  yefp99g5izw: 'pm',
-  'dev-lead': 'dev-lead',
-  dev_lead: 'dev-lead',
-  dev: 'dev-lead',
-  bj12_be9kyk: 'dev-lead',
-  'qa-lead': 'qa-lead',
-  qa_lead: 'qa-lead',
-  qa: 'qa-lead',
-  kltmgzvhtp8: 'qa-lead',
-  artist: 'artist',
-  a11y: 'a11y',
-  accessibility: 'a11y',
-  up1trh_f8hw: 'a11y',
-  perf: 'perf',
-  performance: 'perf',
-  '6q03q_kh-h4': 'perf',
-  security: 'security',
-  sec: 'security',
-  z5rnqioqgy4: 'security',
-  'dev-eng': 'dev-eng',
-  'temp-dev-engineer': 'dev-eng',
-  'qa-eng': 'qa-eng',
-  'temp-test-engineer': 'qa-eng',
-  ops: 'ops',
-  'temp-ops-engineer': 'ops',
+  ...ROSTER_ROLE_ID_ALIASES,
 };
 
 const ROLE_TO_LOOP_ID: Partial<Record<EdgeCanonicalRoleId, string>> = {
-  clara: 'nOMWV1Hacco',
-  pm: 'yEfP99g5IZw',
-  'dev-lead': 'bJ12_be9kYk',
-  'qa-lead': 'KLtMgzvhtP8',
-  a11y: 'Up1trh_F8Hw',
-  perf: '6q03Q_Kh-H4',
-  security: 'Z5RnqIOqgY4',
+  ...ROSTER_ROLE_TO_LOOP_ID,
 };
 
 const ROLE_DISPLAY_NAMES: Record<EdgeCanonicalRoleId, string> = {
-  clara: 'Clara',
-  pm: '产品经理',
-  'dev-lead': '研发主管',
-  'qa-lead': '测试主管',
-  artist: '美术设计',
-  a11y: '无障碍体验官',
-  perf: '性能专项',
-  security: '安全门禁',
-  'dev-eng': '研发工程师',
-  'qa-eng': '测试工程师',
-  ops: '运维工程师',
+  ...ROSTER_ROLE_DISPLAY_NAMES,
 };
 
 const VALID_ROLE_STAGES: ReadonlySet<string> = new Set<EdgeRoleTaskStage>([
@@ -386,48 +349,7 @@ const LIVE_CACHE_CONTROL =
 const FALLBACK_CACHE_CONTROL = 'public, max-age=15, s-maxage=30';
 
 const OWNER_DIRECTORY: Record<string, EdgeWorkflowOwner> = {
-  nOMWV1Hacco: {
-    loopId: 'nOMWV1Hacco',
-    name: 'Clara',
-    department: '总控统筹中枢',
-    roleTitle: '个人秘书 · 巡检同步',
-  },
-  yEfP99g5IZw: {
-    loopId: 'yEfP99g5IZw',
-    name: '产品经理',
-    department: '产品规划部',
-    roleTitle: '需求规划与优先级',
-  },
-  bJ12_be9kYk: {
-    loopId: 'bJ12_be9kYk',
-    name: '研发主管',
-    department: '研发工程部',
-    roleTitle: '研发架构与交付',
-  },
-  KLtMgzvhtP8: {
-    loopId: 'KLtMgzvhtP8',
-    name: '测试主管',
-    department: '质量保障部',
-    roleTitle: '质量门禁与自动化测试',
-  },
-  Up1trh_F8Hw: {
-    loopId: 'Up1trh_F8Hw',
-    name: 'Web Accessibility',
-    department: '无障碍专项门禁',
-    roleTitle: 'WCAG AA 门禁',
-  },
-  '6q03Q_Kh-H4': {
-    loopId: '6q03Q_Kh-H4',
-    name: 'Performance',
-    department: '性能专项门禁',
-    roleTitle: 'LCP 性能门禁',
-  },
-  Z5RnqIOqgY4: {
-    loopId: 'Z5RnqIOqgY4',
-    name: 'Security',
-    department: '安全专项门禁',
-    roleTitle: '安全门禁哨位',
-  },
+  ...ROSTER_OWNER_LOOKUP,
 };
 
 const STAGE_METADATA: Record<

@@ -79,7 +79,14 @@ export function inferLoopIdFromText(text: string): string {
     return 'KLtMgzvhtP8';
   }
   if (
-    /\b(plan|prd|roadmap|ux|design|docs|readme)\b|需求|规划|原型|产品/.test(
+    /\b(artist|art|3d|model|modeling|texture|material|shader|pbr|rig|visual|ui[\s-]?polish|polish|illustration|palette|design)\b|美工|美术|视觉|建模|贴图|材质|光影|造型|精修/.test(
+      normalized,
+    )
+  ) {
+    return '5lVbOYZ1IK4';
+  }
+  if (
+    /\b(plan|prd|roadmap|ux|docs|readme)\b|需求|规划|原型|产品/.test(
       normalized,
     )
   ) {
