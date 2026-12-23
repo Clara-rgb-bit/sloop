@@ -184,12 +184,12 @@ textarea:focus-visible {
 .top-navbar-inner {
   max-width: 1680px;
   margin: 0 auto;
-  padding: 8px 16px;
-  min-height: 50px;
+  padding: 2px 16px;
+  min-height: 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .navbar-left {
@@ -454,7 +454,7 @@ textarea:focus-visible {
   width: 100%;
   max-width: 1680px;
   margin: 0 auto;
-  padding: 12px 16px 40px;
+  padding: 4px 16px 36px;
   flex: 1;
 }
 
@@ -462,15 +462,15 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  margin-bottom: 10px;
+  gap: 4px 12px;
+  margin-bottom: 4px;
   flex-wrap: wrap;
 }
 
 .hero-primary-cluster {
   display: flex;
   align-items: center;
-  gap: 8px 12px;
+  gap: 4px 10px;
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -479,11 +479,11 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 10px;
+  padding: 2px 8px;
   border-radius: var(--radius-full);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   margin-bottom: 0;
 }
 
@@ -493,10 +493,10 @@ textarea:focus-visible {
 
 .showcase-headline {
   margin: 0;
-  font-size: clamp(1.18rem, 1.55vw, 1.45rem);
+  font-size: clamp(1.04rem, 1.35vw, 1.26rem);
   font-weight: 700;
   letter-spacing: -0.025em;
-  line-height: 1.2;
+  line-height: 1.18;
   color: var(--text-primary);
   white-space: normal;
   overflow-wrap: break-word;
@@ -579,11 +579,11 @@ textarea:focus-visible {
 /* Bento Cell Placements */
 .bento-cell-hub {
   grid-column: span 12;
-  padding: 12px 16px 16px;
+  padding: 6px 14px 12px;
 }
 
 .bento-cell-hub .bento-card-content {
-  gap: 10px;
+  gap: 4px;
 }
 
 .bento-cell-pr {
@@ -2728,10 +2728,10 @@ textarea:focus-visible {
 .sync-status-badge {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
+  gap: 5px;
+  padding: 2px 9px;
   border-radius: var(--radius-full);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 500;
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
@@ -2776,13 +2776,14 @@ textarea:focus-visible {
 .sync-refresh-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 9px;
+  gap: 4px;
+  min-height: var(--a11y-target-min);
+  padding: 2px 8px;
   border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   font-weight: 500;
   transition: color 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
   white-space: nowrap;
@@ -2803,13 +2804,13 @@ textarea:focus-visible {
   margin-top: 0;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   max-width: 100%;
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: var(--radius-sm);
   background: rgba(17, 17, 20, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.07);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   color: var(--text-secondary);
 }
 
@@ -3167,9 +3168,25 @@ textarea:focus-visible {
     display: none;
   }
   .top-navbar-inner {
-    padding: 6px 12px;
+    padding: 4px 10px;
+    min-height: 40px;
+    gap: 5px;
+    flex-wrap: nowrap;
+  }
+
+  .brand-link {
     gap: 6px;
-    flex-wrap: wrap;
+  }
+
+  .brand-icon-box {
+    width: 26px;
+    height: 26px;
+  }
+
+  .mobile-nav-toggle-btn {
+    min-width: 30px;
+    min-height: 30px;
+    padding: 4px;
   }
 
   .brand-name {
@@ -3185,14 +3202,16 @@ textarea:focus-visible {
   }
 
   .cmd-trigger-pill {
-    padding: 6px 9px;
-    gap: 5px;
-    font-size: 0.72rem;
+    padding: 4px 7px;
+    gap: 4px;
+    font-size: 0.68rem;
+    min-height: 28px;
   }
 
   .navbar-shortcuts-toggle {
-    padding: 5px 7px;
-    font-size: 0.7rem;
+    padding: 4px 6px;
+    font-size: 0.66rem;
+    min-height: 28px;
   }
 
   .cmd-kbd {
@@ -3200,8 +3219,9 @@ textarea:focus-visible {
   }
 
   .glow-cta-btn {
-    padding: 7px 11px;
-    font-size: 0.76rem;
+    padding: 5px 8px;
+    font-size: 0.7rem;
+    min-height: 28px;
   }
 
   .online-status-pill {
@@ -3209,7 +3229,66 @@ textarea:focus-visible {
   }
 
   .showcase-main {
-    padding: 20px 14px 36px;
+    padding: 6px 10px 28px;
+  }
+
+  .showcase-hero-bar {
+    gap: 4px 6px;
+    margin-bottom: 5px;
+  }
+
+  .hero-primary-cluster {
+    gap: 4px 6px;
+    width: 100%;
+  }
+
+  .showcase-headline {
+    font-size: 0.94rem;
+    line-height: 1.15;
+  }
+
+  .hero-meta-row {
+    gap: 4px 6px;
+  }
+
+  .repo-context-pill,
+  .sync-status-badge,
+  .sync-refresh-btn {
+    padding: 2px 7px;
+    font-size: 0.64rem;
+  }
+
+  .latest-commit-strip {
+    padding: 2px 7px;
+    font-size: 0.64rem;
+  }
+
+  .bento-cell-hub {
+    padding: 7px 10px 12px;
+  }
+
+  .bento-cell-hub .bento-card-content {
+    gap: 5px;
+  }
+
+  .office-hub-header {
+    gap: 4px 8px;
+  }
+
+  .office-hub-header .bento-title {
+    font-size: 0.9rem;
+  }
+
+  .office-eyebrow-inline {
+    padding: 1px 6px;
+    font-size: 0.58rem;
+  }
+
+  .office-member-pill,
+  .office-latency-pill,
+  .office-hub-header .cyan-status-pill {
+    padding: 1px 7px;
+    font-size: 0.62rem;
   }
 
   .bento-cell-radar,
@@ -3249,56 +3328,57 @@ textarea:focus-visible {
    ========================================================================== */
 .office-hub-header {
   align-items: center;
-  gap: 8px 12px;
+  gap: 4px 10px;
 }
 
 .office-hub-header .bento-title {
-  font-size: 1.06rem;
+  font-size: 0.98rem;
+  line-height: 1.2;
 }
 
 .office-eyebrow-inline {
   margin-bottom: 0;
-  padding: 2px 8px;
+  padding: 1px 7px;
   border-radius: var(--radius-full);
   background: rgba(6, 182, 212, 0.1);
   border: 1px solid rgba(6, 182, 212, 0.24);
-  font-size: 0.64rem;
+  font-size: 0.62rem;
 }
 
 .office-title-cluster {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
 .office-member-pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
+  padding: 1px 8px;
   border-radius: var(--radius-full);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.1);
   color: var(--text-secondary);
-  font-size: 0.68rem;
+  font-size: 0.66rem;
 }
 
 .office-latency-pill {
   display: inline-flex;
   align-items: center;
-  padding: 3px 9px;
+  padding: 2px 8px;
   border-radius: var(--radius-full);
   background: rgba(16, 185, 129, 0.1);
   border: 1px solid rgba(16, 185, 129, 0.28);
   color: var(--accent-emerald-bright);
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   font-weight: 500;
 }
 
 .virtual-office-wrapper {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 
 /* Live Workflow Broadcast Bar + Subtle Replay Toggle */
@@ -3306,7 +3386,7 @@ textarea:focus-visible {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: nowrap;
 }
 
@@ -3438,13 +3518,14 @@ textarea:focus-visible {
 .office-subtle-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
+  gap: 4px;
+  min-height: var(--a11y-target-min);
+  padding: 2px 8px;
   border-radius: var(--radius-full);
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.03);
   color: var(--text-secondary);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 500;
   white-space: nowrap;
   transition: color 0.16s ease, background-color 0.16s ease, border-color 0.16s ease;
@@ -3568,8 +3649,8 @@ textarea:focus-visible {
 
 @media (min-width: 1280px) {
   .virtual-office-stage {
-    min-height: 680px;
-    height: clamp(680px, 76vh, 920px);
+    min-height: 640px;
+    height: clamp(640px, calc(100vh - 156px), 920px);
   }
 }
 
@@ -4953,6 +5034,7 @@ textarea:focus-visible {
   .office-live-bar {
     flex-direction: column;
     align-items: stretch;
+    gap: 5px;
     max-width: 100%;
     overflow: visible;
   }
@@ -4964,11 +5046,17 @@ textarea:focus-visible {
     max-width: 100%;
     min-width: 0;
     flex-shrink: 1;
-    gap: 6px;
+    gap: 4px;
+  }
+
+  .office-live-controls .office-subtle-btn {
+    padding: 2px 7px;
+    font-size: 0.64rem;
   }
 
   .office-live-status {
     flex-wrap: wrap;
+    gap: 4px;
     width: 100%;
     max-width: 100%;
     min-width: 0;
@@ -4986,7 +5074,9 @@ textarea:focus-visible {
   .office-clara-patrol-bar {
     width: 100%;
     max-width: 100%;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    padding: 2px 7px;
+    font-size: 0.64rem;
     overflow: hidden;
   }
 

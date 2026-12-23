@@ -67,8 +67,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'overview',
     label: '全景视角',
-    position: { x: -6.8, y: 11.2, z: 15.6 },
-    target: { x: 0.3, y: 0.85, z: -0.4 },
+    position: { x: -6.4, y: 10.9, z: 15.2 },
+    target: { x: 0.25, y: 0.85, z: -0.15 },
   },
   {
     id: 'desks',

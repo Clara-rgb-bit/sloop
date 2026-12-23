@@ -828,14 +828,16 @@ export function VirtualOfficeStage({
     return () => window.clearInterval(timer);
   }, [isAmbientIdlePatrol, isMotionPaused, prefersReducedMotion]);
 
-  // Ambient strolling for Dev Lead & Test Lead during routine office mode
+  const [webglReady, setWebglReady] = useState<boolean>(() => isWebGLAvailable());
+
+  // Ambient strolling for Dev Lead & Test Lead is 2D-fallback-only (in 3D mode AMBIENT_STROLL_3D is empty)
   useEffect(() => {
-    if (!isAmbientIdlePatrol || isMotionPaused || prefersReducedMotion) return;
+    if (webglReady || !isAmbientIdlePatrol || isMotionPaused || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
       setStrollTick((prev) => prev + 1);
     }, AMBIENT_STROLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [isAmbientIdlePatrol, isMotionPaused, prefersReducedMotion]);
+  }, [webglReady, isAmbientIdlePatrol, isMotionPaused, prefersReducedMotion]);
 
   const claraMotion = useMemo(
     () =>
@@ -857,7 +859,6 @@ export function VirtualOfficeStage({
     ],
   );
 
-  const [webglReady, setWebglReady] = useState<boolean>(() => isWebGLAvailable());
   const handleWebGLFatalError = useCallback(() => {
     setWebglReady(false);
   }, []);
@@ -936,7 +937,7 @@ export function VirtualOfficeStage({
 
   useEffect(() => {
     if (!handoffExchange) {
-      setActiveBeatBubbles({});
+      setActiveBeatBubbles((prev) => (Object.keys(prev).length === 0 ? prev : {}));
       return;
     }
 
