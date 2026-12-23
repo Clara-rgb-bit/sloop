@@ -13,6 +13,7 @@ import {
   type SharedAnimationLibrary,
 } from './glbAssetLoader';
 import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from './claraAnimations';
+import { buildDevLeadCustomClips, DEV_LEAD_REF_WALK_SPEED } from './devLeadAnimations';
 
 export interface RigPoseUpdateOptions {
   hasCoffeeCup?: boolean;
@@ -523,11 +524,10 @@ const CROSSFADE_SEC = 0.25;
 /**
  * Calibrated walk reference speeds (m/s) to eliminate foot-sliding:
  * - Female (Clara): calibrated to Clara's custom `Walk_Formal_Loop` on her 1.68 m Mixamo rig.
- * - Male (Dev Lead): calibrated to `office-anims.glb` (`Walk_Loop`: duration = 1.333s,
- *   fullStride = 1.323m -> natural ground speed ~1.02 m/s on 1.78 m rig).
+ * - Male (Dev Lead): calibrated to Dev Lead's custom `Walk_Loop` on his 1.78 m Mixamo rig.
  */
 export const REF_WALK_SPEED_FEMALE = CLARA_REF_WALK_SPEED;
-export const REF_WALK_SPEED_MALE = 1.02;
+export const REF_WALK_SPEED_MALE = DEV_LEAD_REF_WALK_SPEED;
 export const WALK_TIMESCALE_MIN = 0.55;
 export const WALK_TIMESCALE_MAX = 1.85;
 
@@ -643,11 +643,18 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     }
 
     // Build AnimationMixer & register clips:
-    // Clara uses custom persona-aligned Mixamo clips authored directly for her skeleton;
-    // Dev Lead (and other flagship rigs) retarget shared CC0 office-anims.glb clips.
+    // Clara and Dev Lead use custom persona-aligned Mixamo clips authored directly for their skeletons;
+    // any future flagship rigs can still retarget shared CC0 office-anims.glb clips.
     this.mixer = new THREE.AnimationMixer(modelScene);
     if (config.role === 'clara') {
       const customClips = buildClaraCustomClips(modelScene);
+      for (const [clipName, clip] of customClips) {
+        const action = this.mixer.clipAction(clip);
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        this.actions.set(clipName, action);
+      }
+    } else if (config.role === 'dev-lead') {
+      const customClips = buildDevLeadCustomClips(modelScene);
       for (const [clipName, clip] of customClips) {
         const action = this.mixer.clipAction(clip);
         action.setLoop(THREE.LoopRepeat, Infinity);
@@ -784,7 +791,7 @@ export async function loadFlagshipCharacterRigAdapter(
   const config = FLAGSHIP_CHARACTER_CONFIGS[role];
   if (!config) return null;
 
-  if (role === 'clara') {
+  if (role === 'clara' || role === 'dev-lead') {
     const modelScene = await loadCharacterGlb(config.modelPath);
     return new GlbSkinnedRigAdapter(characterId, kind, config, modelScene);
   }
