@@ -1,5 +1,44 @@
 import * as THREE from 'three';
 
+export interface WallScreenRoleStatus {
+  roleId: string;
+  name: string;
+  isWorking: boolean;
+  stageLabel: string;
+  progress: number;
+}
+
+export interface WallScreensSnapshot {
+  // productWall (左后方产品数据大屏)
+  requirementId: string;
+  requirementTitle: string;
+  overallProgress: number;
+  prMergeRate: number;
+  openPrCount: number;
+  mergedPrCount: number;
+  activeWorkingRoles: number;
+  totalRoles: number;
+  isSynced: boolean;
+
+  // meetingTv (中后方会议室电视大屏)
+  roles: WallScreenRoleStatus[];
+  stageLabel: string;
+
+  // perfWall (中右侧性能监控大屏)
+  ciPassRate: number;
+  latestBuildStatus: 'passing' | 'running' | 'failing' | 'idle';
+  latestBuildLabel: string;
+  efficiencyIndex: number;
+  passingCiCount: number;
+  totalCiPipelines: number;
+}
+
+export interface WallScreenRedrawResult {
+  productWall: boolean;
+  meetingTv: boolean;
+  perfWall: boolean;
+}
+
 export interface OfficeScreenTextures {
   productWall: THREE.CanvasTexture;
   perfWall: THREE.CanvasTexture;
@@ -8,7 +47,96 @@ export interface OfficeScreenTextures {
   qaMonitor: THREE.CanvasTexture;
   meetingTv: THREE.CanvasTexture;
   whiteboard: THREE.CanvasTexture;
+  /**
+   * Event-driven redraw for the 3 wall-mounted big screens ONLY (`productWall`, `meetingTv`, `perfWall`).
+   * Computes deterministic per-screen snapshot signatures and only redraws + sets `needsUpdate = true`
+   * when a screen's signature actually changes. Never called in `requestAnimationFrame`.
+   * All 9 desk monitors (`codeMonitor`, `qaMonitor`, `a11yMonitor`) and `whiteboard` remain purely static.
+   */
+  syncWallScreens: (snapshot: WallScreensSnapshot) => WallScreenRedrawResult;
   dispose: () => void;
+}
+
+export const DEFAULT_WALL_SCREENS_SNAPSHOT: WallScreensSnapshot = {
+  requirementId: 'SLOOP',
+  requirementTitle: '',
+  overallProgress: 0,
+  prMergeRate: 0,
+  openPrCount: 0,
+  mergedPrCount: 0,
+  activeWorkingRoles: 0,
+  totalRoles: 7,
+  isSynced: false,
+  roles: [
+    { roleId: 'clara', name: 'Clara', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'pm', name: '产品经理', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'dev-lead', name: '研发主管', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'qa-lead', name: '测试主管', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'a11y', name: '无障碍专项', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'perf', name: '性能专项', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'security', name: '前台 · 安全门禁', isWorking: false, stageLabel: '待命', progress: 0 },
+  ],
+  stageLabel: '待机同步中',
+  ciPassRate: 100,
+  latestBuildStatus: 'idle',
+  latestBuildLabel: 'STANDBY',
+  efficiencyIndex: 0,
+  passingCiCount: 0,
+  totalCiPipelines: 0,
+};
+
+function clampPct(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.max(0, Math.min(100, Math.round(v)));
+}
+
+function truncateText(text: string, maxChars: number): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  return `${clean.slice(0, Math.max(1, maxChars - 1))}…`;
+}
+
+export function computeProductWallSignature(snapshot: WallScreensSnapshot): string {
+  return [
+    snapshot.isSynced ? '1' : '0',
+    snapshot.requirementId,
+    snapshot.requirementTitle,
+    clampPct(snapshot.overallProgress),
+    clampPct(snapshot.prMergeRate),
+    snapshot.openPrCount,
+    snapshot.mergedPrCount,
+    snapshot.activeWorkingRoles,
+    snapshot.totalRoles,
+  ].join('|');
+}
+
+export function computeMeetingTvSignature(snapshot: WallScreensSnapshot): string {
+  const roleParts = snapshot.roles
+    .map(
+      (r) =>
+        `${r.roleId}:${r.name}:${r.isWorking ? '1' : '0'}:${r.stageLabel}:${clampPct(r.progress)}`,
+    )
+    .join(',');
+  return `${snapshot.isSynced ? '1' : '0'}|${snapshot.stageLabel}|${roleParts}`;
+}
+
+export function computePerfWallSignature(snapshot: WallScreensSnapshot): string {
+  const eff = Number.isFinite(snapshot.efficiencyIndex)
+    ? snapshot.efficiencyIndex.toFixed(1)
+    : '0.0';
+  return [
+    snapshot.isSynced ? '1' : '0',
+    clampPct(snapshot.ciPassRate),
+    snapshot.latestBuildStatus,
+    snapshot.latestBuildLabel,
+    eff,
+    snapshot.passingCiCount,
+    snapshot.totalCiPipelines,
+  ].join('|');
+}
+
+function isJsdomEnvironment(): boolean {
+  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
 }
 
 function createCanvas(width: number, height: number): {
@@ -18,7 +146,7 @@ function createCanvas(width: number, height: number): {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = canvas.getContext('2d');
+  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
   return { canvas, ctx };
 }
 
@@ -47,6 +175,7 @@ function drawProductWall(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
+  snapshot: WallScreensSnapshot,
 ) {
   // Deep obsidian glass backdrop
   const bg = ctx.createLinearGradient(0, 0, w, h);
@@ -56,204 +185,328 @@ function drawProductWall(
   ctx.fillRect(0, 0, w, h);
 
   // Top header bar
-  ctx.fillStyle = 'rgba(14, 30, 52, 0.9)';
-  ctx.fillRect(0, 0, w, 54);
-  ctx.strokeStyle = 'rgba(34, 211, 238, 0.35)';
+  ctx.fillStyle = 'rgba(14, 30, 52, 0.92)';
+  ctx.fillRect(0, 0, w, 58);
+  ctx.strokeStyle = 'rgba(34, 211, 238, 0.38)';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(0, 54);
-  ctx.lineTo(w, 54);
+  ctx.moveTo(0, 58);
+  ctx.lineTo(w, 58);
   ctx.stroke();
 
   ctx.fillStyle = '#38bdf8';
   ctx.font = 'bold 20px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText('SLOOP · PRODUCT & LOOP COMMAND TELEMETRY', 24, 34);
+  ctx.fillText('SLOOP · PRODUCT & LOOP COMMAND', 24, 36);
 
-  ctx.fillStyle = '#34d399';
+  const syncColor = snapshot.isSynced ? '#34d399' : '#94a3b8';
+  const syncLabel = snapshot.isSynced ? '● LIVE SYNC' : '○ STANDBY MODE';
+  ctx.fillStyle = syncColor;
   ctx.font = 'bold 18px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText('7-LOOP STUDIO · ALL GREEN ✓', w - 340, 34);
+  ctx.textAlign = 'right';
+  ctx.fillText(syncLabel, w - 24, 36);
+  ctx.textAlign = 'left';
 
-  // Panel 1 (Top-Left): Area Trend Chart
-  drawRoundedRect(ctx, 24, 74, 460, 198, 12);
-  ctx.fillStyle = 'rgba(12, 24, 42, 0.85)';
+  // Panel 1 (Top Full-Width): Current Main Requirement + Overall Progress Bar
+  drawRoundedRect(ctx, 24, 76, w - 48, 184, 14);
+  ctx.fillStyle = 'rgba(12, 24, 42, 0.88)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  const hasReq = Boolean(snapshot.requirementTitle.trim());
+  const reqIdLabel = snapshot.requirementId ? `[${snapshot.requirementId}]` : '[SLOOP]';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '600 15px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(`CURRENT REQUIREMENT  ${reqIdLabel}`, 44, 108);
+
+  const pct = clampPct(snapshot.overallProgress);
+  ctx.fillStyle = pct >= 85 ? '#34d399' : '#22d3ee';
+  ctx.font = 'bold 34px ui-monospace, SFMono-Regular, monospace';
+  ctx.textAlign = 'right';
+  ctx.fillText(`${pct}%`, w - 44, 122);
+  ctx.textAlign = 'left';
+
+  const displayTitle = hasReq
+    ? truncateText(snapshot.requirementTitle, 38)
+    : '等待实时需求同步 · Standby';
+  ctx.fillStyle = hasReq ? '#f8fafc' : '#94a3b8';
+  ctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
+  ctx.fillText(displayTitle, 44, 158);
+
+  // Overall Progress Bar
+  const barX = 44;
+  const barY = 190;
+  const barW = w - 88;
+  const barH = 30;
+  drawRoundedRect(ctx, barX, barY, barW, barH, 10);
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.92)';
+  ctx.fill();
+
+  const fillW = Math.max(pct > 0 ? 18 : 0, Math.round((barW * pct) / 100));
+  if (fillW > 0) {
+    drawRoundedRect(ctx, barX, barY, fillW, barH, 10);
+    const barGrad = ctx.createLinearGradient(barX, barY, barX + barW, barY);
+    barGrad.addColorStop(0, '#06b6d4');
+    barGrad.addColorStop(1, '#34d399');
+    ctx.fillStyle = barGrad;
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '600 14px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText('OVERALL DELIVERY PROGRESS', 44, 244);
+
+  // Panel 2 (Bottom-Left): PR Merge Rate KPI + Donut
+  drawRoundedRect(ctx, 24, 280, 476, 208, 14);
+  ctx.fillStyle = 'rgba(12, 24, 42, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(52, 211, 153, 0.35)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
   ctx.fillStyle = '#94a3b8';
-  ctx.font = '600 14px system-ui, sans-serif';
-  ctx.fillText('SPRINT VELOCITY & THROUGHPUT (ops/min)', 42, 100);
+  ctx.font = '600 15px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText('PR MERGE RATE', 44, 312);
 
-  // Grid lines
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
-  ctx.lineWidth = 1;
-  for (let i = 0; i < 4; i++) {
-    const gy = 122 + i * 36;
-    ctx.beginPath();
-    ctx.moveTo(42, gy);
-    ctx.lineTo(466, gy);
-    ctx.stroke();
-  }
+  const mergeRate = clampPct(snapshot.prMergeRate);
+  const hasPrData = snapshot.openPrCount + snapshot.mergedPrCount > 0;
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 46px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(hasPrData ? `${mergeRate}%` : '--', 44, 378);
 
-  // Static preset area chart
-  const pts: [number, number][] = [];
-  for (let i = 0; i <= 14; i++) {
-    const px = 42 + (i / 14) * 424;
-    const wave =
-      Math.sin(i * 0.65) * 24 +
-      Math.cos(i * 0.35) * 18;
-    const py = 188 - wave;
-    pts.push([px, py]);
-  }
-  ctx.beginPath();
-  ctx.moveTo(pts[0][0], 254);
-  for (const [px, py] of pts) ctx.lineTo(px, py);
-  ctx.lineTo(pts[pts.length - 1][0], 254);
-  ctx.closePath();
-  const areaGrad = ctx.createLinearGradient(0, 120, 0, 254);
-  areaGrad.addColorStop(0, 'rgba(34, 211, 238, 0.42)');
-  areaGrad.addColorStop(1, 'rgba(34, 211, 238, 0.02)');
-  ctx.fillStyle = areaGrad;
-  ctx.fill();
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = '600 17px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(
+    hasPrData
+      ? `${snapshot.mergedPrCount} MERGED  ·  ${snapshot.openPrCount} OPEN`
+      : 'NO ACTIVE PR DATA',
+    44,
+    420,
+  );
+  ctx.fillStyle = '#64748b';
+  ctx.font = '15px system-ui, sans-serif';
+  ctx.fillText('Auto-Merge CI Gate · Main Branch', 44, 456);
 
-  ctx.beginPath();
-  pts.forEach(([px, py], idx) => (idx === 0 ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
-  ctx.strokeStyle = '#22d3ee';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-
-  // Panel 2 (Top-Right): Global Loop Topology + Donut KPI
-  drawRoundedRect(ctx, 504, 74, 496, 198, 12);
-  ctx.fillStyle = 'rgba(12, 24, 42, 0.85)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(139, 92, 246, 0.35)';
-  ctx.stroke();
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillText('7-LOOP ORCHESTRATION HEALTH', 524, 100);
-
-  // Donut Ring
-  const cx = 890;
-  const cy = 180;
-  ctx.lineWidth = 18;
-  ctx.strokeStyle = 'rgba(30, 41, 59, 0.9)';
+  // Donut Ring for PR Merge Rate
+  const cx = 414;
+  const cy = 388;
+  ctx.lineWidth = 16;
+  ctx.strokeStyle = 'rgba(30, 41, 59, 0.92)';
   ctx.beginPath();
   ctx.arc(cx, cy, 56, 0, Math.PI * 2);
   ctx.stroke();
 
-  ctx.strokeStyle = '#22d3ee';
-  ctx.beginPath();
-  ctx.arc(cx, cy, 56, -Math.PI / 2, Math.PI * 1.15);
-  ctx.stroke();
-
-  ctx.strokeStyle = '#f59e0b';
-  ctx.beginPath();
-  ctx.arc(cx, cy, 56, Math.PI * 1.15, Math.PI * 1.42);
-  ctx.stroke();
-
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 24px ui-monospace, monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('98.4%', cx, cy + 8);
-  ctx.textAlign = 'left';
-
-  // Node topology dots
-  const nodes: [number, number, string][] = [
-    [560, 165, '#22d3ee'],
-    [625, 138, '#8b5cf6'],
-    [690, 180, '#34d399'],
-    [630, 224, '#f59e0b'],
-    [745, 145, '#38bdf8'],
-    [760, 215, '#a78bfa'],
-  ];
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
-  ctx.lineWidth = 1.5;
-  for (let i = 0; i < nodes.length - 1; i++) {
+  if (hasPrData && mergeRate > 0) {
+    ctx.strokeStyle = '#34d399';
     ctx.beginPath();
-    ctx.moveTo(nodes[i][0], nodes[i][1]);
-    ctx.lineTo(nodes[i + 1][0], nodes[i + 1][1]);
+    ctx.arc(cx, cy, 56, -Math.PI / 2, -Math.PI / 2 + (Math.PI * 2 * mergeRate) / 100);
     ctx.stroke();
   }
-  for (const [nx, ny, col] of nodes) {
-    ctx.fillStyle = col;
+  ctx.fillStyle = '#e2e8f0';
+  ctx.font = 'bold 20px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText(hasPrData ? `${mergeRate}%` : 'IDLE', cx, cy + 7);
+  ctx.textAlign = 'left';
+
+  // Panel 3 (Bottom-Right): Active Working Roles Count + Status Dots
+  drawRoundedRect(ctx, 524, 280, 476, 208, 14);
+  ctx.fillStyle = 'rgba(12, 24, 42, 0.88)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(139, 92, 246, 0.38)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '600 15px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText('ACTIVE WORKING ROLES', 544, 312);
+
+  const activeCount = Math.max(0, snapshot.activeWorkingRoles);
+  const totalRoles = Math.max(1, snapshot.totalRoles);
+  ctx.fillStyle = activeCount > 0 ? '#22d3ee' : '#94a3b8';
+  ctx.font = 'bold 46px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(`${activeCount}`, 544, 378);
+  ctx.fillStyle = '#64748b';
+  ctx.font = 'bold 28px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText(`/ ${totalRoles} LOOPS`, 608, 378);
+
+  // 7-role indicator pills
+  const dotCount = Math.min(7, totalRoles);
+  for (let i = 0; i < dotCount; i++) {
+    const dx = 556 + i * 58;
+    const dy = 426;
+    const isActive = i < activeCount;
+    ctx.fillStyle = isActive ? '#22d3ee' : 'rgba(100, 116, 139, 0.35)';
     ctx.beginPath();
-    ctx.arc(nx, ny, 7, 0, Math.PI * 2);
+    ctx.arc(dx, dy, 12, 0, Math.PI * 2);
     ctx.fill();
+    if (isActive) {
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.45)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
   }
 
-  // Panel 3 (Bottom-Left): Bar Chart
-  drawRoundedRect(ctx, 24, 290, 460, 198, 12);
-  ctx.fillStyle = 'rgba(12, 24, 42, 0.85)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(52, 211, 153, 0.32)';
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '15px system-ui, sans-serif';
+  ctx.fillText(
+    activeCount > 0
+      ? `${activeCount} 位核心角色正在并行推进任务`
+      : '全员待命中 · 随时响应新需求',
+    544,
+    468,
+  );
+}
+
+function drawMeetingTv(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  snapshot: WallScreensSnapshot,
+) {
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#07111e');
+  bg.addColorStop(1, '#0c1c30');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Header
+  ctx.fillStyle = 'rgba(15, 29, 50, 0.95)';
+  ctx.fillRect(0, 0, w, 62);
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(0, 62);
+  ctx.lineTo(w, 62);
   ctx.stroke();
 
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '600 14px system-ui, sans-serif';
-  ctx.fillText('PR MERGE & CI PASS DISTRIBUTION', 42, 316);
-
-  const bars = [0.62, 0.84, 0.71, 0.92, 0.78, 0.96, 0.88, 0.69, 0.94, 0.85];
-  bars.forEach((val, idx) => {
-    const bw = 28;
-    const bx = 48 + idx * 41;
-    const bh = Math.max(24, val * 130);
-    const by = 468 - bh;
-    const g = ctx.createLinearGradient(0, by, 0, 468);
-    g.addColorStop(0, idx % 3 === 0 ? '#34d399' : '#22d3ee');
-    g.addColorStop(1, 'rgba(15, 23, 42, 0.4)');
-    ctx.fillStyle = g;
-    drawRoundedRect(ctx, bx, by, bw, bh, 4);
-    ctx.fill();
-  });
-
-  // Panel 4 (Bottom-Right): Active PR & CI Status
-  drawRoundedRect(ctx, 504, 290, 496, 198, 12);
-  ctx.fillStyle = 'rgba(12, 24, 42, 0.85)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(56, 189, 248, 0.32)';
-  ctx.stroke();
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.fillText('PIPELINE GATEWAY PRESET', 524, 316);
+  ctx.fillStyle = '#38bdf8';
+  ctx.font = 'bold 21px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText('MEETING HUB · 7-LOOP REALTIME STATUS', 24, 39);
 
   ctx.fillStyle = '#e2e8f0';
-  ctx.font = 'bold 28px ui-monospace, monospace';
-  ctx.fillText('SLOOP · MAIN', 524, 368);
+  ctx.font = 'bold 18px system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  ctx.fillText(truncateText(snapshot.stageLabel || '协同同步中', 18), w - 24, 39);
+  ctx.textAlign = 'left';
 
-  const badgeColor = '#34d399';
-  drawRoundedRect(ctx, 740, 336, 152, 42, 8);
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
+  // Render up to 7 roles in a crisp 2-column grid (4 left, 3 right)
+  const roles =
+    snapshot.roles.length > 0 ? snapshot.roles.slice(0, 7) : DEFAULT_WALL_SCREENS_SNAPSHOT.roles;
+
+  const colW = 472;
+  const rowH = 92;
+  const gapX = 32;
+  const gapY = 14;
+  const startX = 24;
+  const startY = 82;
+
+  roles.forEach((role, idx) => {
+    const col = idx < 4 ? 0 : 1;
+    const row = idx < 4 ? idx : idx - 4;
+    const x = startX + col * (colW + gapX);
+    const y = startY + row * (rowH + gapY);
+
+    drawRoundedRect(ctx, x, y, colW, rowH, 12);
+    ctx.fillStyle = role.isWorking ? 'rgba(14, 36, 58, 0.95)' : 'rgba(13, 23, 39, 0.85)';
+    ctx.fill();
+    ctx.strokeStyle = role.isWorking
+      ? 'rgba(34, 211, 238, 0.65)'
+      : 'rgba(100, 116, 139, 0.28)';
+    ctx.lineWidth = role.isWorking ? 2 : 1.2;
+    ctx.stroke();
+
+    // Working vs Idle indicator dot
+    ctx.fillStyle = role.isWorking ? '#34d399' : '#64748b';
+    ctx.beginPath();
+    ctx.arc(x + 24, y + 32, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Role Name
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 20px system-ui, sans-serif';
+    ctx.fillText(truncateText(role.name, 14), x + 44, y + 39);
+
+    // Stage label & %
+    const pct = clampPct(role.progress);
+    const statusText = role.isWorking
+      ? `${truncateText(role.stageLabel || '进行中', 8)} · ${pct}%`
+      : role.stageLabel || '待命';
+    ctx.fillStyle = role.isWorking ? '#38bdf8' : '#94a3b8';
+    ctx.font = 'bold 17px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(statusText, x + colW - 18, y + 39);
+    ctx.textAlign = 'left';
+
+    // Mini progress bar
+    const pbX = x + 44;
+    const pbY = y + 58;
+    const pbW = colW - 62;
+    const pbH = 14;
+    drawRoundedRect(ctx, pbX, pbY, pbW, pbH, 6);
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.9)';
+    ctx.fill();
+
+    if (role.isWorking && pct > 0) {
+      const fw = Math.max(12, Math.round((pbW * pct) / 100));
+      drawRoundedRect(ctx, pbX, pbY, fw, pbH, 6);
+      ctx.fillStyle = pct >= 90 ? '#34d399' : '#22d3ee';
+      ctx.fill();
+    }
+  });
+
+  // Bottom-right summary card in slot (col 1, row 3)
+  const sumX = startX + colW + gapX;
+  const sumY = startY + 3 * (rowH + gapY);
+  drawRoundedRect(ctx, sumX, sumY, colW, rowH, 12);
+  ctx.fillStyle = 'rgba(15, 29, 50, 0.92)';
   ctx.fill();
-  ctx.strokeStyle = badgeColor;
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = 'rgba(139, 92, 246, 0.45)';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
-  ctx.fillStyle = badgeColor;
-  ctx.font = 'bold 18px ui-monospace, monospace';
-  ctx.fillText('CI PASS ✓', 766, 363);
 
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = '16px ui-monospace, monospace';
-  ctx.fillText('WCAG AA: 98.5%   |   LCP: 0.8s   |   SEC: 0 ALERTS', 524, 426);
-  ctx.fillStyle = '#38bdf8';
-  ctx.fillText('AUTO-MERGE CI GATE: ARMED & READY', 524, 460);
+  const workingCount = roles.filter((r) => r.isWorking).length;
+  ctx.fillStyle = '#a78bfa';
+  ctx.font = 'bold 16px ui-monospace, SFMono-Regular, monospace';
+  ctx.fillText('SYNC SUMMARY', sumX + 20, sumY + 34);
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 22px system-ui, sans-serif';
+  ctx.fillText(
+    `运行中 ${workingCount} / 待命 ${roles.length - workingCount}`,
+    sumX + 20,
+    sumY + 70,
+  );
 }
 
 function drawPerfWall(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
+  snapshot: WallScreensSnapshot,
 ) {
   ctx.fillStyle = '#08121f';
   ctx.fillRect(0, 0, w, h);
 
+  // Header
   ctx.fillStyle = '#22d3ee';
   ctx.font = 'bold 20px ui-monospace, monospace';
-  ctx.fillText('PERFORMANCE TELEMETRY WALL', 24, 38);
-  ctx.fillStyle = '#34d399';
-  ctx.fillText('LCP 0.8s · INP 18ms', w - 250, 38);
+  ctx.fillText('PERFORMANCE & CI TELEMETRY WALL', 24, 38);
 
-  // Top wave panel
+  const buildColor =
+    snapshot.latestBuildStatus === 'passing'
+      ? '#34d399'
+      : snapshot.latestBuildStatus === 'running'
+        ? '#38bdf8'
+        : snapshot.latestBuildStatus === 'failing'
+          ? '#f87171'
+          : '#94a3b8';
+
+  ctx.fillStyle = buildColor;
+  ctx.textAlign = 'right';
+  ctx.fillText(snapshot.latestBuildLabel || 'STANDBY', w - 24, 38);
+  ctx.textAlign = 'left';
+
+  // Top telemetry wave panel
   drawRoundedRect(ctx, 24, 58, w - 48, 190, 12);
   ctx.fillStyle = 'rgba(15, 28, 48, 0.9)';
   ctx.fill();
@@ -262,11 +515,12 @@ function drawPerfWall(
   ctx.stroke();
 
   // Dual line chart (cyan & amber)
+  const effNorm = Math.max(0.25, Math.min(1, (snapshot.efficiencyIndex || 75) / 100));
   const drawWave = (color: string, phase: number, amp: number, baseY: number) => {
     ctx.beginPath();
     for (let i = 0; i <= 24; i++) {
       const px = 44 + (i / 24) * (w - 88);
-      const py = baseY - Math.sin(i * 0.5 + phase) * amp;
+      const py = baseY - Math.sin(i * 0.5 + phase) * amp * effNorm;
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     }
@@ -277,17 +531,67 @@ function drawPerfWall(
   drawWave('#22d3ee', 0, 32, 148);
   drawWave('#f59e0b', 1.7, 22, 180);
 
-  // Bottom 3 circular gauges
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '600 15px ui-monospace, monospace';
+  const pipeSummary =
+    snapshot.totalCiPipelines > 0
+      ? `PIPELINES: ${snapshot.passingCiCount}/${snapshot.totalCiPipelines} PASSING   ·   ${snapshot.isSynced ? 'LIVE GITHUB SYNC' : 'LOCAL TELEMETRY'}`
+      : 'PIPELINES: STANDBY · AWAITING CI TELEMETRY';
+  ctx.fillText(pipeSummary, 44, 230);
+
+  // Bottom 3 circular gauges: CI PASS RATE, LATEST BUILD, EFFICIENCY INDEX
+  const ciPct = clampPct(snapshot.ciPassRate);
+  const effScore = Number.isFinite(snapshot.efficiencyIndex)
+    ? Math.max(0, Math.min(100, snapshot.efficiencyIndex))
+    : 0;
+
+  const buildShort =
+    snapshot.latestBuildStatus === 'passing'
+      ? 'PASS'
+      : snapshot.latestBuildStatus === 'running'
+        ? 'RUN'
+        : snapshot.latestBuildStatus === 'failing'
+          ? 'FAIL'
+          : 'IDLE';
+  const buildPct =
+    snapshot.latestBuildStatus === 'passing'
+      ? 1.0
+      : snapshot.latestBuildStatus === 'running'
+        ? 0.65
+        : snapshot.latestBuildStatus === 'failing'
+          ? 0.25
+          : 0.15;
+
   const gauges = [
-    { label: 'FPS', val: '60', pct: 0.96, col: '#34d399', x: 180 },
-    { label: 'LATENCY', val: '14ms', pct: 0.84, col: '#22d3ee', x: 512 },
-    { label: 'HEAP', val: '42%', pct: 0.42, col: '#a78bfa', x: 844 },
+    {
+      label: 'CI PASS RATE',
+      val: snapshot.totalCiPipelines > 0 || snapshot.isSynced ? `${ciPct}%` : '--',
+      pct: snapshot.totalCiPipelines > 0 || snapshot.isSynced ? ciPct / 100 : 0.15,
+      col: ciPct >= 85 ? '#34d399' : ciPct >= 60 ? '#f59e0b' : '#f87171',
+      x: 180,
+    },
+    {
+      label: 'LATEST BUILD',
+      val: buildShort,
+      pct: buildPct,
+      col: buildColor,
+      x: 512,
+    },
+    {
+      label: 'EFFICIENCY',
+      val: effScore > 0 ? effScore.toFixed(1) : '--',
+      pct: effScore > 0 ? effScore / 100 : 0.15,
+      col: '#a78bfa',
+      x: 844,
+    },
   ];
+
   for (const g of gauges) {
     drawRoundedRect(ctx, g.x - 135, 272, 270, 216, 12);
     ctx.fillStyle = 'rgba(15, 28, 48, 0.88)';
     ctx.fill();
     ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+    ctx.lineWidth = 1.5;
     ctx.stroke();
 
     ctx.lineWidth = 14;
@@ -302,11 +606,11 @@ function drawPerfWall(
     ctx.stroke();
 
     ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 24px ui-monospace, monospace';
+    ctx.font = 'bold 26px ui-monospace, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(g.val, g.x, 380);
+    ctx.fillText(g.val, g.x, 381);
     ctx.fillStyle = '#94a3b8';
-    ctx.font = 'bold 15px ui-monospace, monospace';
+    ctx.font = 'bold 14px ui-monospace, monospace';
     ctx.fillText(g.label, g.x, 464);
     ctx.textAlign = 'left';
   }
@@ -404,38 +708,6 @@ function drawQaMonitor(ctx: CanvasRenderingContext2D, w: number, h: number) {
   });
 }
 
-function drawMeetingTv(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-) {
-  ctx.fillStyle = '#091423';
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.fillStyle = '#38bdf8';
-  ctx.font = 'bold 20px ui-monospace, monospace';
-  ctx.fillText('SYNC HUB · SLOOP STUDIO', 24, 42);
-
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 26px system-ui, sans-serif';
-  ctx.fillText('7-Loop Architecture Board', 24, 96);
-
-  // 7-stage progress nodes
-  for (let i = 0; i < 7; i++) {
-    const nx = 46 + i * 68;
-    const ny = 172;
-    ctx.fillStyle = i < 4 ? '#22d3ee' : 'rgba(148, 163, 184, 0.3)';
-    ctx.beginPath();
-    ctx.arc(nx, ny, 14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#091423';
-    ctx.font = 'bold 14px ui-monospace, monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(String(i + 1), nx, ny + 5);
-  }
-  ctx.textAlign = 'left';
-}
-
 function drawWhiteboard(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.fillStyle = '#e8edf2';
   ctx.fillRect(0, 0, w, h);
@@ -476,26 +748,30 @@ function drawWhiteboard(ctx: CanvasRenderingContext2D, w: number, h: number) {
 }
 
 /**
- * Creates lightweight, static one-time-baked preset CanvasTextures for all
- * in-scene 3D displays (workstation monitors, meeting room TV, wall data
- * displays, and whiteboard). Drawn once at scene creation and never redrawn
- * in the animation loop so GPU/CPU budget stays dedicated to 60fps animation.
+ * Creates CanvasTextures for all in-scene 3D displays:
+ * - The 3 wall-mounted big screens (`productWall`, `meetingTv`, `perfWall`) support
+ *   event-driven live redraw via `syncWallScreens(snapshot)` ONLY when their deterministic
+ *   snapshot signature changes (zero per-frame overhead).
+ * - All desk monitors (`a11yMonitor`, `codeMonitor`, `qaMonitor`) and `whiteboard` are
+ *   baked once at scene creation and never redrawn dynamically.
  */
-export function createOfficeScreenTextures(): OfficeScreenTextures {
+export function createOfficeScreenTextures(
+  initialSnapshot: WallScreensSnapshot = DEFAULT_WALL_SCREENS_SNAPSHOT,
+): OfficeScreenTextures {
   const pw = createCanvas(1024, 512);
   const perf = createCanvas(1024, 512);
+  const tv = createCanvas(1024, 512);
   const a11y = createCanvas(512, 256);
   const code = createCanvas(512, 256);
   const qa = createCanvas(512, 256);
-  const tv = createCanvas(512, 256);
   const wb = createCanvas(512, 320);
 
-  if (pw.ctx) drawProductWall(pw.ctx, 1024, 512);
-  if (perf.ctx) drawPerfWall(perf.ctx, 1024, 512);
+  if (pw.ctx) drawProductWall(pw.ctx, 1024, 512, initialSnapshot);
+  if (perf.ctx) drawPerfWall(perf.ctx, 1024, 512, initialSnapshot);
+  if (tv.ctx) drawMeetingTv(tv.ctx, 1024, 512, initialSnapshot);
   if (a11y.ctx) drawA11yMonitor(a11y.ctx, 512, 256);
   if (code.ctx) drawCodeMonitor(code.ctx, 512, 256);
   if (qa.ctx) drawQaMonitor(qa.ctx, 512, 256);
-  if (tv.ctx) drawMeetingTv(tv.ctx, 512, 256);
   if (wb.ctx) drawWhiteboard(wb.ctx, 512, 320);
 
   const makeTex = (canvas: HTMLCanvasElement) => {
@@ -514,6 +790,10 @@ export function createOfficeScreenTextures(): OfficeScreenTextures {
   const meetingTv = makeTex(tv.canvas);
   const whiteboard = makeTex(wb.canvas);
 
+  let lastProductSig = computeProductWallSignature(initialSnapshot);
+  let lastMeetingSig = computeMeetingTvSignature(initialSnapshot);
+  let lastPerfSig = computePerfWallSignature(initialSnapshot);
+
   return {
     productWall,
     perfWall,
@@ -522,6 +802,42 @@ export function createOfficeScreenTextures(): OfficeScreenTextures {
     qaMonitor,
     meetingTv,
     whiteboard,
+    syncWallScreens(snapshot: WallScreensSnapshot): WallScreenRedrawResult {
+      const nextProductSig = computeProductWallSignature(snapshot);
+      const nextMeetingSig = computeMeetingTvSignature(snapshot);
+      const nextPerfSig = computePerfWallSignature(snapshot);
+
+      let productRedrawn = false;
+      let meetingRedrawn = false;
+      let perfRedrawn = false;
+
+      if (nextProductSig !== lastProductSig) {
+        lastProductSig = nextProductSig;
+        if (pw.ctx) drawProductWall(pw.ctx, 1024, 512, snapshot);
+        productWall.needsUpdate = true;
+        productRedrawn = true;
+      }
+
+      if (nextMeetingSig !== lastMeetingSig) {
+        lastMeetingSig = nextMeetingSig;
+        if (tv.ctx) drawMeetingTv(tv.ctx, 1024, 512, snapshot);
+        meetingTv.needsUpdate = true;
+        meetingRedrawn = true;
+      }
+
+      if (nextPerfSig !== lastPerfSig) {
+        lastPerfSig = nextPerfSig;
+        if (perf.ctx) drawPerfWall(perf.ctx, 1024, 512, snapshot);
+        perfWall.needsUpdate = true;
+        perfRedrawn = true;
+      }
+
+      return {
+        productWall: productRedrawn,
+        meetingTv: meetingRedrawn,
+        perfWall: perfRedrawn,
+      };
+    },
     dispose() {
       productWall.dispose();
       perfWall.dispose();

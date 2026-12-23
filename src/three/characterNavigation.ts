@@ -21,6 +21,8 @@ const CHAIR_AABB_IDS = new Set([
   'chair-back-left',
   'chair-qa-eng',
   'a11y-chair',
+  'clara-chair',
+  'reception-chair',
 ]);
 
 /**

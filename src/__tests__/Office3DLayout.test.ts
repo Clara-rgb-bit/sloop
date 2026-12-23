@@ -36,6 +36,7 @@ import {
   classifyLifecycleTransition,
   computeTransitionStaggerSec,
   LIFECYCLE_PHASES,
+  MEETING_ROOM_STAGE_ROLES,
   resolveLifecyclePhase,
 } from '../three/lifecycleChoreography';
 import {
@@ -53,7 +54,14 @@ import {
 } from '../three/characterNavigation';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { computeTimeOfDayMood } from '../three/officeMood';
-import { createOfficeScreenTextures } from '../three/screenTextures';
+import {
+  computeMeetingTvSignature,
+  computePerfWallSignature,
+  computeProductWallSignature,
+  createOfficeScreenTextures,
+  DEFAULT_WALL_SCREENS_SNAPSHOT,
+  type WallScreensSnapshot,
+} from '../three/screenTextures';
 import { isWebGLAvailable } from '../three/webglSupport';
 import type { WorkflowStageId } from '../types/workflow';
 
@@ -117,6 +125,8 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       'chair-back-left',
       'chair-qa-eng',
       'a11y-chair',
+      'clara-chair',
+      'reception-chair',
     ]);
 
     for (const [loopId, stageMap] of Object.entries(PERMANENT_STATIONS_3D)) {
@@ -920,5 +930,212 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     claraRig.dispose();
     built.dispose();
     screenTextures.dispose();
+  });
+
+  it('redraws the 3 wall-mounted big screens strictly on signature changes while keeping all desk monitors and whiteboard static', () => {
+    const textures = createOfficeScreenTextures();
+    const initialStaticVersions = {
+      codeMonitor: textures.codeMonitor.version,
+      qaMonitor: textures.qaMonitor.version,
+      a11yMonitor: textures.a11yMonitor.version,
+      whiteboard: textures.whiteboard.version,
+    };
+
+    // 1. Default snapshot already drawn on creation -> no-op redraw
+    const noopResult = textures.syncWallScreens(DEFAULT_WALL_SCREENS_SNAPSHOT);
+    expect(noopResult).toEqual({
+      productWall: false,
+      meetingTv: false,
+      perfWall: false,
+    });
+
+    // 2. Mutating only productWall fields redraws ONLY productWall
+    const productUpdated: WallScreensSnapshot = {
+      ...DEFAULT_WALL_SCREENS_SNAPSHOT,
+      requirementId: 'REQ-42',
+      requirementTitle: '3D 办公室大屏联动与会议室协作升级',
+      overallProgress: 74,
+      prMergeRate: 86,
+      openPrCount: 3,
+      mergedPrCount: 18,
+      activeWorkingRoles: 4,
+    };
+    expect(computeProductWallSignature(productUpdated)).not.toBe(
+      computeProductWallSignature(DEFAULT_WALL_SCREENS_SNAPSHOT),
+    );
+    expect(computeMeetingTvSignature(productUpdated)).toBe(
+      computeMeetingTvSignature(DEFAULT_WALL_SCREENS_SNAPSHOT),
+    );
+    expect(computePerfWallSignature(productUpdated)).toBe(
+      computePerfWallSignature(DEFAULT_WALL_SCREENS_SNAPSHOT),
+    );
+
+    const productResult = textures.syncWallScreens(productUpdated);
+    expect(productResult).toEqual({
+      productWall: true,
+      meetingTv: false,
+      perfWall: false,
+    });
+    // Repeat with same snapshot -> zero redraws
+    expect(textures.syncWallScreens(productUpdated)).toEqual({
+      productWall: false,
+      meetingTv: false,
+      perfWall: false,
+    });
+
+    // 3. Mutating only meetingTv fields redraws ONLY meetingTv
+    const meetingUpdated: WallScreensSnapshot = {
+      ...productUpdated,
+      stageLabel: '需求评审',
+      roles: [
+        { roleId: 'clara', name: 'Clara', isWorking: true, stageLabel: '主持需求对齐', progress: 80 },
+        { roleId: 'pm', name: '产品经理', isWorking: true, stageLabel: '拆解验收标准', progress: 72 },
+        { roleId: 'dev-lead', name: '研发主管', isWorking: true, stageLabel: '评估技术方案', progress: 65 },
+      ],
+    };
+    expect(textures.syncWallScreens(meetingUpdated)).toEqual({
+      productWall: false,
+      meetingTv: true,
+      perfWall: false,
+    });
+
+    // 4. Mutating only perfWall fields redraws ONLY perfWall
+    const perfUpdated: WallScreensSnapshot = {
+      ...meetingUpdated,
+      ciPassRate: 96,
+      latestBuildStatus: 'passing',
+      latestBuildLabel: 'PASS #48',
+      efficiencyIndex: 92,
+      passingCiCount: 46,
+      totalCiPipelines: 48,
+    };
+    expect(textures.syncWallScreens(perfUpdated)).toEqual({
+      productWall: false,
+      meetingTv: false,
+      perfWall: true,
+    });
+
+    // 5. All 9 desk monitor textures and whiteboard remain strictly untouched
+    expect(textures.codeMonitor.version).toBe(initialStaticVersions.codeMonitor);
+    expect(textures.qaMonitor.version).toBe(initialStaticVersions.qaMonitor);
+    expect(textures.a11yMonitor.version).toBe(initialStaticVersions.a11yMonitor);
+    expect(textures.whiteboard.version).toBe(initialStaticVersions.whiteboard);
+
+    textures.dispose();
+  });
+
+  it('utilizes the glass meeting room during pm_analysis, pr_review, deploy_release, and Social Break Mode with >= 1.35m spacing and valid corridor entry', () => {
+    const isInsideMeetingRoom = (pt: { x: number; z: number }) =>
+      pt.x >= -1.8 && pt.x <= 3.8 && pt.z >= -4.8 && pt.z <= -0.8;
+
+    // 1. Meeting room waypoints exist and stay strictly outside furniture
+    const meetingNodeIds = ['n_meeting_door', 'n_meeting_inner', 'n_meeting_north', 'n_meeting_south'];
+    for (const id of meetingNodeIds) {
+      const node = CORRIDOR_NODES.find((n) => n.id === id);
+      expect(node, `Missing corridor node ${id}`).toBeDefined();
+      expect(pointIntersectsFurniture(node!, 0.15)).toBe(false);
+    }
+
+    // 2. Verify all configured meeting-room stage participants gather inside the room with >= 1.35m spacing
+    for (const [stage, roleIds] of Object.entries(MEETING_ROOM_STAGE_ROLES) as Array<
+      [keyof typeof MEETING_ROOM_STAGE_ROLES, readonly string[]]
+    >) {
+      expect(roleIds.length).toBeGreaterThanOrEqual(3);
+      const pts = roleIds.map((id) => ({
+        id,
+        station: PERMANENT_STATIONS_3D[id][stage],
+      }));
+      for (const p of pts) {
+        expect(
+          isInsideMeetingRoom(p.station),
+          `Role ${p.id} in stage "${stage}" should be inside the glass meeting room (${p.station.x}, ${p.station.z})`,
+        ).toBe(true);
+      }
+      for (let i = 0; i < pts.length; i++) {
+        for (let j = i + 1; j < pts.length; j++) {
+          const dist = Math.hypot(
+            pts[i].station.x - pts[j].station.x,
+            pts[i].station.z - pts[j].station.z,
+          );
+          expect(
+            dist,
+            `Meeting stage "${stage}": ${pts[i].id} and ${pts[j].id} only ${dist.toFixed(2)}m apart`,
+          ).toBeGreaterThanOrEqual(1.35);
+        }
+      }
+    }
+
+    // 3. Social Break Mode includes a meeting_room_discussion cluster inside the glass meeting room
+    const meetingCluster = SOCIAL_BREAK_CLUSTERS.find((c) => c.id === 'meeting_room_discussion');
+    expect(meetingCluster).toBeDefined();
+    expect(meetingCluster!.members.length).toBeGreaterThanOrEqual(2);
+    for (const member of meetingCluster!.members) {
+      expect(isInsideMeetingRoom(member)).toBe(true);
+    }
+  });
+
+  it('assigns Clara, Dev Lead, Test Lead, and Female Receptionist to their dedicated non-blocking workstations with >= 0.45m corridor clearance', () => {
+    const textures = createOfficeScreenTextures();
+    const built = buildOfficeScene(textures);
+
+    // 1. Clara secretary desk & chair + reception counter & chair exist in scene and FURNITURE_AABBS
+    expect(built.root.getObjectByName('clara-secretary-desk')).toBeDefined();
+    expect(built.root.getObjectByName('reception-counter')).toBeDefined();
+    for (const id of ['clara-desk', 'clara-chair', 'reception-chair', 'security-desk']) {
+      expect(FURNITURE_AABBS.some((b) => b.id === id), `Missing FURNITURE_AABB "${id}"`).toBe(true);
+    }
+
+    // 2. Clara desk & reception counter maintain >= 0.45m clearance from entrance/corridor nodes
+    const entranceNodes = ['n_sec_door', 'n_sec_front', 'n_a11y_east', 'n_perf_front', 'n_east_hub'];
+    const checkedBoxes = FURNITURE_AABBS.filter((b) =>
+      ['clara-desk', 'clara-chair', 'security-desk', 'reception-chair'].includes(b.id),
+    );
+    for (const nodeId of entranceNodes) {
+      const node = CORRIDOR_NODES.find((n) => n.id === nodeId);
+      expect(node).toBeDefined();
+      for (const box of checkedBoxes) {
+        const dx = Math.max(box.minX - node!.x, 0, node!.x - box.maxX);
+        const dz = Math.max(box.minZ - node!.z, 0, node!.z - box.maxZ);
+        const clearance = Math.hypot(dx, dz);
+        expect(
+          clearance,
+          `Corridor node "${nodeId}" is only ${clearance.toFixed(2)}m from "${box.id}"`,
+        ).toBeGreaterThanOrEqual(0.45);
+      }
+    }
+
+    // 3. Dedicated workstation assignments for Clara, Dev Lead, Test Lead, and Female Receptionist
+    expect(PERMANENT_STATIONS_3D.nOMWV1Hacco.dev_dispatch).toMatchObject({
+      x: 5.85,
+      z: 4.85,
+      pose: 'sit_type',
+    });
+    expect(PERMANENT_STATIONS_3D.bJ12_be9kYk.dev_dispatch).toMatchObject({
+      x: -2.7,
+      z: 4.68,
+      pose: 'sit_type',
+    });
+    expect(PERMANENT_STATIONS_3D.KLtMgzvhtP8.dev_dispatch).toMatchObject({
+      x: -4.8,
+      z: 1.62,
+      pose: 'sit_type',
+    });
+    expect(PERMANENT_STATIONS_3D.Z5RnqIOqgY4.dev_dispatch).toMatchObject({
+      x: 9.05,
+      z: 4.85,
+      pose: 'sit_type',
+    });
+
+    // 4. Female receptionist rig builds cleanly with refined proportions & seated posture support
+    const receptionRig = buildArticulatedHuman('Z5RnqIOqgY4', 'permanent', 'sec');
+    expect(receptionRig.standingPelvisY).toBeLessThan(0.92);
+    for (let step = 0; step < 20; step++) {
+      updateArticulatedHumanPose(receptionRig, 'sit_type', 0, step * 0.1, 0.033, false, false);
+    }
+    expect(receptionRig.sitWeight).toBeGreaterThan(0.8);
+
+    receptionRig.dispose();
+    built.dispose();
+    textures.dispose();
   });
 });

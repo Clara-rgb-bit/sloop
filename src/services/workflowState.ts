@@ -113,9 +113,9 @@ const OWNER_LOOKUP: Record<string, WorkflowOwnerSummary> = {
   },
   Z5RnqIOqgY4: {
     loopId: 'Z5RnqIOqgY4',
-    name: 'Security',
+    name: '前台 · 安全门禁',
     department: '安全专项门禁',
-    roleTitle: '安全门禁哨位',
+    roleTitle: '前台接待 · 安全门禁',
   },
 };
 
@@ -150,7 +150,7 @@ export const ROLE_DISPLAY_NAMES: Record<CanonicalRoleId, string> = {
   artist: '美术设计',
   a11y: '无障碍体验官',
   perf: '性能专项',
-  security: '安全门禁',
+  security: '前台 · 安全门禁',
   'dev-eng': '研发工程师',
   'qa-eng': '测试工程师',
   ops: '运维工程师',

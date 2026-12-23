@@ -202,10 +202,10 @@ export const SEED_LOOPS: LoopAgent[] = [
   {
     id: 'Z5RnqIOqgY4',
     name: 'Harden Application Security',
-    shortName: 'Security',
+    shortName: '前台 · 安全门禁',
     roleGroup: 'specialized',
     responsibility:
-      '扫描依赖漏洞、权限边界、CSP 策略与输入校验，保障零高危漏洞与零阻断告警。',
+      '担任入口接待前台与安全门禁守护，扫描依赖漏洞、权限边界、CSP 策略与输入校验，保障零高危漏洞与零阻断告警。',
     autonomyLevel: 'CREATE_SUGGESTIONS',
     healthScore: 2,
     active: true,

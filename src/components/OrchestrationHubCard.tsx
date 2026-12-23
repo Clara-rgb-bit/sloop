@@ -279,6 +279,7 @@ export function OrchestrationHubCard({
         selectedLoopId={selectedLoopId}
         selectedCollaboratorId={selectedCollaboratorId}
         workflow={workflow}
+        metrics={metrics}
         isReplaying={isReplaying}
         hasManualOverride={hasManualOverride}
         claraSyncPulse={claraSyncPulse}
