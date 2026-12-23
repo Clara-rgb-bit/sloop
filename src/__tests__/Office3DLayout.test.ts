@@ -1078,14 +1078,28 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     const textures = createOfficeScreenTextures();
     const built = buildOfficeScene(textures);
 
-    // 1. Clara secretary desk & chair + reception counter & chair exist in scene and FURNITURE_AABBS
+    // 1. Clara L-shaped executive desk & chair + reception counter & chair exist in scene and FURNITURE_AABBS
     expect(built.root.getObjectByName('clara-secretary-desk')).toBeDefined();
     expect(built.root.getObjectByName('reception-counter')).toBeDefined();
-    for (const id of ['clara-desk', 'clara-chair', 'reception-chair', 'security-desk']) {
+    for (const partName of [
+      'clara-desk-main-top',
+      'clara-desk-return-wing',
+      'clara-desk-brass-trim',
+      'clara-desk-fluted-modesty',
+      'clara-desk-leather-mat',
+      'clara-desk-dual-arm-stand',
+      'clara-desk-warm-lamp',
+      'clara-desk-nameplate',
+      'clara-desk-plant',
+      'clara-desk-coffee-mug',
+    ]) {
+      expect(built.root.getObjectByName(partName), `Missing Clara executive desk part "${partName}"`).toBeDefined();
+    }
+    for (const id of ['clara-desk', 'clara-desk-return', 'clara-chair', 'reception-chair', 'security-desk']) {
       expect(FURNITURE_AABBS.some((b) => b.id === id), `Missing FURNITURE_AABB "${id}"`).toBe(true);
     }
 
-    // 2. Clara central hub desk & reception counter maintain >= 0.45m clearance from surrounding corridor nodes
+    // 2. Clara central hub L-desk & reception counter maintain >= 0.45m clearance from surrounding corridor nodes
     const corridorCheckNodes = [
       'n_center_west',
       'n_center_hub',
@@ -1098,7 +1112,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       'n_east_hub',
     ];
     const checkedBoxes = FURNITURE_AABBS.filter((b) =>
-      ['clara-desk', 'clara-chair', 'security-desk', 'reception-chair'].includes(b.id),
+      ['clara-desk', 'clara-desk-return', 'clara-chair', 'security-desk', 'reception-chair'].includes(b.id),
     );
     for (const nodeId of corridorCheckNodes) {
       const node = CORRIDOR_NODES.find((n) => n.id === nodeId);

@@ -163,8 +163,10 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
   { id: 'a11y-chair', zone: 'a11y', minX: 1.65, maxX: 2.25, minZ: 4.3, maxZ: 4.86 },
   { id: 'a11y-plant', zone: 'a11y', minX: 3.1, maxX: 3.7, minZ: 3.6, maxZ: 4.2 },
 
-  // Zone 5B: Dedicated Clara Executive Secretary Hub (prominent center-front hub facing +Z into the studio, >= 0.45m corridor clearance)
-  { id: 'clara-desk', zone: 'workstations', minX: 0.98, maxX: 2.72, minZ: 1.53, maxZ: 2.37 },
+  // Zone 5B: Dedicated Clara L-Shaped Dark Walnut Executive Desk (prominent center-front hub facing +Z into the studio, >= 0.45m corridor clearance)
+  // Composite 2-AABB L-footprint so the inner leg-well & chair area remain completely unobstructed
+  { id: 'clara-desk', zone: 'workstations', minX: 0.83, maxX: 3.17, minZ: 1.53, maxZ: 2.45 },
+  { id: 'clara-desk-return', zone: 'workstations', minX: 2.52, maxX: 3.17, minZ: 0.92, maxZ: 1.53 },
   { id: 'clara-chair', zone: 'workstations', minX: 1.55, maxX: 2.15, minZ: 0.9, maxZ: 1.46 },
 
   // Zone 6: Mid-Right Performance Monitoring Wall & Credenza
