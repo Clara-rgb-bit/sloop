@@ -1,5 +1,14 @@
-import * as THREE from 'three';
+import type * as THREE from 'three';
 import type { OfficeAnimClipName } from './rigAdapter';
+import {
+  DEG,
+  MIXAMO_CORE_ANIMATED_BONES,
+  captureRestFrames,
+  sampleClip,
+  setClipWithAlias,
+  type PoseMap,
+  type PoseSample,
+} from './mixamoAnimationFactory';
 
 /**
  * Calibrated reference ground speed (m/s) for Artist (美工妹子)'s custom `Walk_Formal_Loop`
@@ -14,254 +23,6 @@ import type { OfficeAnimClipName } from './rigAdapter';
  * ground velocity matches `WALK_SPEED` (1.48 m/s) and `BREAK_WALK_SPEED` (1.12 m/s) 1:1.
  */
 export const ARTIST_REF_WALK_SPEED = 0.85;
-
-const DEG = Math.PI / 180;
-const LOCAL_Y = new THREE.Vector3(0, 1, 0);
-
-interface BoneRestFrame {
-  node: THREE.Object3D;
-  restLocalPos: THREE.Vector3;
-  restWorldQuat: THREE.Quaternion;
-  parentRestWorldQuatInv: THREE.Quaternion;
-  parentWorldScaleY: number;
-}
-
-/**
- * Character-space anatomical rotation delta (in radians) for a bone:
- * - `rx`: Pitch around character +X (Left).
- *         For downward limbs (legs/arms): negative swings FORWARD (+Z), positive swings BACKWARD (-Z).
- *         For upright spine/head: positive nods/leans FORWARD (+Z), negative tilts BACKWARD (-Z).
- * - `ry`: Yaw around character +Y (Up). Positive turns toward character's Left (+X -> -Z).
- * - `rz`: Roll around character +Z (Forward).
- *         For Left arm (+X): negative drops arm DOWN toward side; positive raises arm OUTWARD.
- *         For Right arm (-X): positive drops arm DOWN toward side; negative raises arm OUTWARD.
- *         For Left leg: negative adducts leg INWARD toward centerline.
- *         For Right leg: positive adducts leg INWARD toward centerline.
- * - `twistY`: Optional twist around the bone's own lengthwise local +Y axis (e.g. forearm pronation).
- */
-interface BonePoseDelta {
-  rx?: number;
-  ry?: number;
-  rz?: number;
-  twistY?: number;
-}
-
-type PoseMap = Record<string, BonePoseDelta>;
-
-interface PoseSample {
-  /** World-space hip translation offset in meters relative to bind pose */
-  hipsOffset?: { x?: number; y?: number; z?: number };
-  bones: PoseMap;
-}
-
-function buildBoneLookup(root: THREE.Object3D): Map<string, THREE.Object3D> {
-  const map = new Map<string, THREE.Object3D>();
-  root.traverse((obj) => {
-    if (!obj.name) return;
-    map.set(obj.name, obj);
-    map.set(THREE.PropertyBinding.sanitizeNodeName(obj.name), obj);
-    if (obj.name.includes(':')) {
-      map.set(obj.name.replace(/:/g, ''), obj);
-    }
-  });
-  return map;
-}
-
-function captureRestFrames(
-  targetRoot: THREE.Object3D,
-  boneNames: string[],
-): Map<string, BoneRestFrame> {
-  targetRoot.updateMatrixWorld(true);
-  const rootWorldQuatInv = targetRoot.getWorldQuaternion(new THREE.Quaternion()).invert();
-  const lookup = buildBoneLookup(targetRoot);
-  const frames = new Map<string, BoneRestFrame>();
-
-  const tmpQuat = new THREE.Quaternion();
-  const tmpScale = new THREE.Vector3();
-
-  for (const name of boneNames) {
-    const node = lookup.get(name);
-    if (!node || !node.parent) continue;
-
-    node.getWorldQuaternion(tmpQuat);
-    const restWorldQuat = rootWorldQuatInv.clone().multiply(tmpQuat).normalize();
-
-    node.parent.getWorldQuaternion(tmpQuat);
-    const parentRestWorldQuatInv = rootWorldQuatInv.clone().multiply(tmpQuat).normalize().invert();
-
-    node.parent.getWorldScale(tmpScale);
-    const parentWorldScaleY = tmpScale.y > 1e-4 ? tmpScale.y : 1;
-
-    frames.set(name, {
-      node,
-      restLocalPos: node.position.clone(),
-      restWorldQuat,
-      parentRestWorldQuatInv,
-      parentWorldScaleY,
-    });
-  }
-
-  return frames;
-}
-
-const _euler = new THREE.Euler(0, 0, 0, 'YXZ');
-const _charDeltaQuat = new THREE.Quaternion();
-const _twistQuat = new THREE.Quaternion();
-const _outQuat = new THREE.Quaternion();
-
-/**
- * Converts a character-space anatomical delta + optional local-Y twist into a
- * valid unit local quaternion for a Mixamo bone in its bind-pose reference frame:
- * `q_local = inv(R_parent_rest) * D_char * R_rest * Q_localTwist`
- */
-function computeLocalQuat(frame: BoneRestFrame, delta: BonePoseDelta | undefined): THREE.Quaternion {
-  const rx = delta?.rx ?? 0;
-  const ry = delta?.ry ?? 0;
-  const rz = delta?.rz ?? 0;
-  const twistY = delta?.twistY ?? 0;
-
-  _euler.set(rx, ry, rz, 'YXZ');
-  _charDeltaQuat.setFromEuler(_euler);
-
-  _outQuat
-    .copy(frame.parentRestWorldQuatInv)
-    .multiply(_charDeltaQuat)
-    .multiply(frame.restWorldQuat);
-
-  if (Math.abs(twistY) > 1e-6) {
-    _twistQuat.setFromAxisAngle(LOCAL_Y, twistY);
-    _outQuat.multiply(_twistQuat);
-  }
-
-  if (
-    Number.isFinite(_outQuat.x) &&
-    Number.isFinite(_outQuat.y) &&
-    Number.isFinite(_outQuat.z) &&
-    Number.isFinite(_outQuat.w) &&
-    _outQuat.lengthSq() > 1e-12
-  ) {
-    _outQuat.normalize();
-  } else {
-    _outQuat.identity();
-  }
-
-  return _outQuat.clone();
-}
-
-/**
- * Samples a procedural pose function `evalPose(phase)` over `[0, 1]` into a smooth
- * `THREE.AnimationClip` with guaranteed hemisphere continuity (shortest-path slerp)
- * and exact start/end loop matching.
- */
-function sampleClip(
-  name: OfficeAnimClipName,
-  duration: number,
-  sampleCount: number,
-  frames: Map<string, BoneRestFrame>,
-  evalPose: (phase: number) => PoseSample,
-): THREE.AnimationClip {
-  const times = new Float32Array(sampleCount + 1);
-  const samples: PoseSample[] = [];
-
-  for (let i = 0; i <= sampleCount; i++) {
-    const phase = i / sampleCount;
-    times[i] = phase * duration;
-    // Use exact phase 0 at the end sample for seamless periodic loops
-    samples.push(evalPose(i === sampleCount ? 0 : phase));
-  }
-
-  const boneNames = new Set<string>();
-  let hasHipsOffset = false;
-  for (const s of samples) {
-    if (s.hipsOffset) hasHipsOffset = true;
-    for (const key of Object.keys(s.bones)) {
-      boneNames.add(key);
-    }
-  }
-
-  const tracks: THREE.KeyframeTrack[] = [];
-
-  // 1. Root hips position track (scaled by hips parent world scale)
-  const hipsFrame = frames.get('mixamorigHips');
-  if (hipsFrame && hasHipsOffset) {
-    const posValues = new Float32Array((sampleCount + 1) * 3);
-    const invScale = 1 / hipsFrame.parentWorldScaleY;
-    for (let i = 0; i <= sampleCount; i++) {
-      const off = samples[i].hipsOffset;
-      const dx = (off?.x ?? 0) * invScale;
-      const dy = (off?.y ?? 0) * invScale;
-      const dz = (off?.z ?? 0) * invScale;
-      posValues[i * 3] = hipsFrame.restLocalPos.x + (Number.isFinite(dx) ? dx : 0);
-      posValues[i * 3 + 1] = hipsFrame.restLocalPos.y + (Number.isFinite(dy) ? dy : 0);
-      posValues[i * 3 + 2] = hipsFrame.restLocalPos.z + (Number.isFinite(dz) ? dz : 0);
-    }
-    tracks.push(
-      new THREE.VectorKeyframeTrack(`${hipsFrame.node.name}.position`, times, posValues),
-    );
-  }
-
-  // 2. Bone quaternion tracks with hemisphere continuity
-  for (const boneName of boneNames) {
-    const frame = frames.get(boneName);
-    if (!frame) continue;
-
-    const quatValues = new Float32Array((sampleCount + 1) * 4);
-    let prevX = 0;
-    let prevY = 0;
-    let prevZ = 0;
-    let prevW = 1;
-
-    for (let i = 0; i <= sampleCount; i++) {
-      const q = computeLocalQuat(frame, samples[i].bones[boneName]);
-      if (i > 0) {
-        const dot = prevX * q.x + prevY * q.y + prevZ * q.z + prevW * q.w;
-        if (dot < 0) {
-          q.set(-q.x, -q.y, -q.z, -q.w);
-        }
-      }
-      prevX = q.x;
-      prevY = q.y;
-      prevZ = q.z;
-      prevW = q.w;
-
-      quatValues[i * 4] = q.x;
-      quatValues[i * 4 + 1] = q.y;
-      quatValues[i * 4 + 2] = q.z;
-      quatValues[i * 4 + 3] = q.w;
-    }
-
-    tracks.push(
-      new THREE.QuaternionKeyframeTrack(`${frame.node.name}.quaternion`, times, quatValues),
-    );
-  }
-
-  return new THREE.AnimationClip(name, duration, tracks);
-}
-
-const ARTIST_ANIMATED_BONES = [
-  'mixamorigHips',
-  'mixamorigSpine',
-  'mixamorigSpine1',
-  'mixamorigSpine2',
-  'mixamorigNeck',
-  'mixamorigHead',
-  'mixamorigLeftShoulder',
-  'mixamorigLeftArm',
-  'mixamorigLeftForeArm',
-  'mixamorigLeftHand',
-  'mixamorigRightShoulder',
-  'mixamorigRightArm',
-  'mixamorigRightForeArm',
-  'mixamorigRightHand',
-  'mixamorigLeftUpLeg',
-  'mixamorigLeftLeg',
-  'mixamorigLeftFoot',
-  'mixamorigLeftToeBase',
-  'mixamorigRightUpLeg',
-  'mixamorigRightLeg',
-  'mixamorigRightFoot',
-  'mixamorigRightToeBase',
-];
 
 /**
  * Shared baseline relaxed arm-at-sides pose for Artist (drops her 34.9° Mixamo A-pose arms
@@ -839,7 +600,7 @@ function evalDanceLoop(phase: number): PoseSample {
 export function buildArtistCustomClips(
   targetRoot: THREE.Object3D,
 ): Map<OfficeAnimClipName, THREE.AnimationClip> {
-  const frames = captureRestFrames(targetRoot, ARTIST_ANIMATED_BONES);
+  const frames = captureRestFrames(targetRoot, MIXAMO_CORE_ANIMATED_BONES);
   const clips = new Map<OfficeAnimClipName, THREE.AnimationClip>();
 
   const idleClip = sampleClip('Idle_Loop', 4.0, 24, frames, evalIdleLoop);
@@ -858,10 +619,8 @@ export function buildArtistCustomClips(
 
   clips.set('Idle_Loop', idleClip);
   clips.set('Idle_Talking_Loop', idleTalkingClip);
-  clips.set('Walk_Formal_Loop', walkFormalClip);
   // Provide Walk_Loop alias so any fallback walk request uses Artist's graceful stride
-  clips.set('Walk_Loop', walkFormalClip.clone());
-  clips.get('Walk_Loop')!.name = 'Walk_Loop';
+  setClipWithAlias(clips, 'Walk_Formal_Loop', walkFormalClip, 'Walk_Loop');
   clips.set('Sitting_Idle_Loop', sittingIdleClip);
   clips.set('Sitting_Talking_Loop', sittingTalkingClip);
   clips.set('Interact', interactClip);

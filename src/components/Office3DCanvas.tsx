@@ -685,7 +685,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = OFFICE_RENDER_STABILITY.toneMappingExposure;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
