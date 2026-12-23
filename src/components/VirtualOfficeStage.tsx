@@ -61,6 +61,8 @@ import type {
   WorkflowStageId,
 } from '../types/workflow';
 import {
+  createRandomBreakSeed,
+  getNextBreakTickDelayMs,
   resolveOfficeBreakMode,
   type OfficeModeOverride,
 } from '../three/socialBreakMode';
@@ -105,7 +107,6 @@ import type { Office3DCharacterInput } from './Office3DCanvas';
 import { Office3DSkeleton } from './Office3DSkeleton';
 import {
   AMBIENT_STROLL_INTERVAL_MS,
-  BREAK_CHAT_INTERVAL_MS,
   CHARACTER_WALK_STEP_MS,
   CLARA_PATROL_INTERVAL_MS,
   CLARA_WALK_STEP_MS,
@@ -627,6 +628,9 @@ export function VirtualOfficeStage({
   const [patrolIndex, setPatrolIndex] = useState(0);
   const [strollTick, setStrollTick] = useState(0);
   const [breakTick, setBreakTick] = useState(0);
+  const [breakSessionSeed, setBreakSessionSeed] = useState<number>(() =>
+    createRandomBreakSeed(),
+  );
   const [officeModeOverride, setOfficeModeOverride] =
     useState<OfficeModeOverride>('auto');
   const [releaseWrapupComplete, setReleaseWrapupComplete] = useState(false);
@@ -811,13 +815,36 @@ export function VirtualOfficeStage({
   const isAmbientIdlePatrol =
     !isBreakMode && !summonedDepartmentId && !isIssueAlert && !isActiveHandoff;
 
-  // Rotate casual break-mode conversations & leisurely corridor strolling
+  // Refresh randomized break session seed whenever entering Break Mode so groupings vary each break
+  const prevBreakModeRef = useRef(isBreakMode);
+  useEffect(() => {
+    if (isBreakMode && !prevBreakModeRef.current) {
+      setBreakSessionSeed(createRandomBreakSeed());
+      setBreakTick(0);
+    }
+    prevBreakModeRef.current = isBreakMode;
+  }, [isBreakMode]);
+
+  // Rotate casual break-mode conversations, randomized cluster formations & corridor strolling
+  // on jittered intervals (3.6s–5.6s) so social rhythm feels natural rather than metronomic
   useEffect(() => {
     if (!isBreakMode || isMotionPaused || prefersReducedMotion) return;
-    const timer = window.setInterval(() => {
-      setBreakTick((prev) => prev + 1);
-    }, BREAK_CHAT_INTERVAL_MS);
-    return () => window.clearInterval(timer);
+    let cancelled = false;
+    let timerId = 0;
+
+    const scheduleNextTick = () => {
+      timerId = window.setTimeout(() => {
+        if (cancelled) return;
+        setBreakTick((prev) => prev + 1);
+        scheduleNextTick();
+      }, getNextBreakTickDelayMs());
+    };
+
+    scheduleNextTick();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timerId);
+    };
   }, [isBreakMode, isMotionPaused, prefersReducedMotion]);
 
   useEffect(() => {
@@ -987,6 +1014,7 @@ export function VirtualOfficeStage({
         isBreakMode,
         isReleaseBeat,
         breakTick,
+        breakSessionSeed,
         activeBeatBubbles,
         strollTick,
         selectedLoopId,
@@ -1008,6 +1036,7 @@ export function VirtualOfficeStage({
       isBreakMode,
       isReleaseBeat,
       breakTick,
+      breakSessionSeed,
       activeBeatBubbles,
       strollTick,
       selectedLoopId,

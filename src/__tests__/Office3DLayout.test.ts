@@ -34,6 +34,8 @@ import {
   computeBreakCharacterState,
   computeFacingAngle,
   getAllBreakModeAnchors,
+  getAllBreakZoneSlots,
+  resolveBreakFormation,
   resolveOfficeBreakMode,
   SOCIAL_BREAK_CLUSTERS,
 } from '../three/socialBreakMode';
@@ -423,12 +425,18 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     const anchors = getAllBreakModeAnchors();
     expect(anchors.length).toBe(11);
 
-    // 1. All 10 break anchors & stroll waypoints strictly outside furniture AABBs
+    // 1. All 18 candidate zone slots & stroll waypoints strictly outside furniture AABBs
     for (const anchor of anchors) {
       const ignore = anchor.station.pose === 'sip_coffee' ? chairIds : undefined;
       expect(
         pointIntersectsFurniture(anchor.station, 0.12, ignore),
         `Break anchor for "${anchor.id}" (${anchor.station.x}, ${anchor.station.z}) clips furniture`,
+      ).toBe(false);
+    }
+    for (const slot of getAllBreakZoneSlots()) {
+      expect(
+        pointIntersectsFurniture(slot.station, 0.12),
+        `Break zone slot "${slot.label}" (${slot.station.x}, ${slot.station.z}) clips furniture`,
       ).toBe(false);
     }
     for (const wp of BREAK_STROLL_WAYPOINTS) {
@@ -438,35 +446,42 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       ).toBe(false);
     }
 
-    // 2. Pairwise inter-character spacing >= 1.25m (strictly exceeding >= 1.1m requirement) across multiple breakTicks
+    // 2. Pairwise inter-character spacing >= 1.25m across multiple epochs & random seeds
     const allIds = anchors.map((a) => a.id);
-    for (let tick = 0; tick < 6; tick++) {
-      const states = allIds.map((id) => ({
-        id,
-        state: computeBreakCharacterState(id, tick)!,
-      }));
-      for (let i = 0; i < states.length; i++) {
-        expect(states[i].state).not.toBeNull();
-        for (let j = i + 1; j < states.length; j++) {
-          const a = states[i].state.station;
-          const b = states[j].state.station;
-          const dist = Math.hypot(a.x - b.x, a.z - b.z);
-          expect(
-            dist,
-            `Break tick ${tick}: "${states[i].id}" and "${states[j].id}" are only ${dist.toFixed(2)}m apart`,
-          ).toBeGreaterThanOrEqual(1.25);
+    for (const seed of [0, 42, 1337]) {
+      for (let tick = 0; tick < 24; tick++) {
+        const states = allIds.map((id) => ({
+          id,
+          state: computeBreakCharacterState(id, tick, seed)!,
+        }));
+        for (let i = 0; i < states.length; i++) {
+          expect(states[i].state).not.toBeNull();
+          for (let j = i + 1; j < states.length; j++) {
+            const a = states[i].state.station;
+            const b = states[j].state.station;
+            const dist = Math.hypot(a.x - b.x, a.z - b.z);
+            expect(
+              dist,
+              `Break seed=${seed} tick=${tick}: "${states[i].id}" and "${states[j].id}" are only ${dist.toFixed(2)}m apart`,
+            ).toBeGreaterThanOrEqual(1.25);
+          }
         }
       }
     }
 
-    // 3. Every cluster participant faces toward their group center
-    for (const cluster of SOCIAL_BREAK_CLUSTERS) {
-      expect(cluster.members.length).toBeGreaterThanOrEqual(2);
-      expect(cluster.members.length).toBeLessThanOrEqual(3);
-      for (const m of cluster.members) {
-        const st = computeBreakCharacterState(m.id, 0)!;
-        const expectedFacing = computeFacingAngle({ x: m.x, z: m.z }, cluster.center);
-        expect(st.station.facingY).toBeCloseTo(expectedFacing, 5);
+    // 3. Every active randomized cluster participant faces toward their active group center
+    for (const seed of [0, 42]) {
+      for (const tick of [0, 7, 15]) {
+        const formation = resolveBreakFormation(tick, seed);
+        for (const cluster of formation.clusters) {
+          expect(cluster.members.length).toBeGreaterThanOrEqual(2);
+          expect(cluster.members.length).toBeLessThanOrEqual(3);
+          for (const m of cluster.members) {
+            const st = computeBreakCharacterState(m.id, tick, seed)!;
+            const expectedFacing = computeFacingAngle({ x: m.x, z: m.z }, cluster.center);
+            expect(st.station.facingY).toBeCloseTo(expectedFacing, 5);
+          }
+        }
       }
     }
 

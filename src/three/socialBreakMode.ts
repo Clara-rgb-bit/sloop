@@ -117,9 +117,81 @@ const PANTRY_CORRIDOR_CONVERSATIONS: SocialConversation[] = [
   { topic: 'work', initiatorIndex: 0, lines: ['「饮水机就在旁边，接水方便」', '「多喝热水，顺便活动下肩颈」'] },
 ];
 
+export interface SocialZoneSlot {
+  x: number;
+  z: number;
+  hasCoffeeCup: boolean;
+}
+
+export interface SocialBreakZone {
+  id: SocialBreakCluster['id'];
+  label: string;
+  /** Up to 3 collision-free standing/chat slots (>= 1.5m pairwise clearance) */
+  slots: [SocialZoneSlot, SocialZoneSlot, SocialZoneSlot];
+  conversations: SocialConversation[];
+}
+
+export const ALL_BREAK_CHARACTER_IDS = [
+  'nOMWV1Hacco', // Clara
+  'yEfP99g5IZw', // Product Manager
+  'bJ12_be9kYk', // Dev Lead
+  'KLtMgzvhtP8', // Test Lead
+  '5lVbOYZ1IK4', // Artist (美工妹子)
+  'Up1trh_F8Hw', // Web Accessibility
+  '6q03Q_Kh-H4', // Performance
+  'Z5RnqIOqgY4', // Receptionist / Security
+  'temp-dev-engineer',
+  'temp-test-engineer',
+  'temp-ops-engineer',
+] as const;
+
+export const SOCIAL_BREAK_ZONES: SocialBreakZone[] = [
+  {
+    id: 'lounge_coffee',
+    label: '左侧沙发咖啡区',
+    conversations: LOUNGE_COFFEE_CONVERSATIONS,
+    slots: [
+      { x: -7.8, z: -0.45, hasCoffeeCup: true },
+      { x: -8.15, z: 2.35, hasCoffeeCup: false },
+      { x: -6.35, z: 0.75, hasCoffeeCup: true },
+    ],
+  },
+  {
+    id: 'whiteboard_pair',
+    label: '白板与数据墙前',
+    conversations: WHITEBOARD_PAIR_CONVERSATIONS,
+    slots: [
+      { x: -7.2, z: -2.65, hasCoffeeCup: true },
+      { x: -5.65, z: -2.35, hasCoffeeCup: true },
+      { x: -6.35, z: -3.95, hasCoffeeCup: false },
+    ],
+  },
+  {
+    id: 'meeting_room_discussion',
+    label: '玻璃会议室看板交流',
+    conversations: MEETING_ROOM_CONVERSATIONS,
+    slots: [
+      { x: 1.5, z: -1.35, hasCoffeeCup: true },
+      { x: -0.55, z: -3.75, hasCoffeeCup: true },
+      { x: -0.55, z: -1.85, hasCoffeeCup: false },
+    ],
+  },
+  {
+    id: 'pantry_corridor',
+    label: '茶水间与东侧走廊',
+    conversations: PANTRY_CORRIDOR_CONVERSATIONS,
+    slots: [
+      { x: 6.95, z: 0.95, hasCoffeeCup: true },
+      { x: 6.2, z: 2.45, hasCoffeeCup: false },
+      { x: 8.25, z: 1.85, hasCoffeeCup: true },
+    ],
+  },
+];
+
 /**
  * Autonomous post-work social clusters ("三三两两聊天摸鱼") placed strictly in open,
  * collision-free lounge, whiteboard, meeting room, and pantry/corridor zones with >= 1.35m spacing.
+ * Kept exported as canonical zone metadata & default baseline while live formations randomize dynamically.
  */
 export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
   {
@@ -213,12 +285,22 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
 ];
 
 /**
- * Leisurely corridor strolling & stretching waypoints for Test Engineer during break mode.
+ * Primary leisurely corridor strolling & stretching waypoints during break mode.
  */
 export const BREAK_STROLL_WAYPOINTS: CharacterStation3D[] = [
   { x: -0.65, z: 0.55, facingY: 0.4, pose: 'stretch' },
   { x: 1.15, z: 0.35, facingY: -0.6, pose: 'idle' },
   { x: -0.65, z: 2.65, facingY: 0.8, pose: 'stretch' },
+];
+
+/**
+ * Secondary open strolling loop strictly disjoint (>= 1.7m clearance) from all cluster slots
+ * and primary stroll waypoints, used when a randomized formation has 2 solo strollers.
+ */
+export const BREAK_SECONDARY_STROLL_WAYPOINTS: CharacterStation3D[] = [
+  { x: -3.6, z: 0.35, facingY: 0.5, pose: 'stretch' },
+  { x: 4.15, z: 0.55, facingY: -0.9, pose: 'idle' },
+  { x: 4.65, z: 3.85, facingY: -0.45, pose: 'sip_coffee' },
 ];
 
 export const BREAK_STROLL_BUBBLES: string[] = [
@@ -342,24 +424,300 @@ export interface BreakCharacterAssignment {
   clusterId?: SocialBreakCluster['id'];
 }
 
+export interface ActiveBreakClusterMember {
+  id: string;
+  x: number;
+  z: number;
+  hasCoffeeCup: boolean;
+}
+
+export interface ActiveBreakCluster {
+  id: SocialBreakCluster['id'];
+  label: string;
+  center: Vec2XZ;
+  members: ActiveBreakClusterMember[];
+  conversations: SocialConversation[];
+}
+
+export interface ActiveBreakStroller {
+  id: string;
+  loopIndex: 0 | 1;
+  waypointOffset: number;
+}
+
+export interface BreakFormation {
+  epochIndex: number;
+  epochDuration: number;
+  clusters: ActiveBreakCluster[];
+  strollers: ActiveBreakStroller[];
+}
+
 export function normalizeBreakCharacterId(id: string): string {
   return id.startsWith('ambient-') ? id.slice('ambient-'.length) : id;
 }
 
 /**
- * Computes a character's break-mode station, facing angle (toward cluster center/partner),
+ * Generates a fresh random 31-bit session seed so each Break Mode session starts
+ * with genuinely randomized groupings and zone assignments.
+ */
+export function createRandomBreakSeed(rng: () => number = Math.random): number {
+  return Math.max(1, Math.floor(rng() * 0x7fffffff));
+}
+
+/**
+ * Returns a human-paced randomized interval (3.6s–5.6s) between break ticks so
+ * dialogue cadence and cluster regrouping feel organic rather than metronomic.
+ */
+export function getNextBreakTickDelayMs(rng: () => number = Math.random): number {
+  const clamped = Math.max(0, Math.min(1, rng()));
+  return Math.round(3600 + clamped * 2000);
+}
+
+function hashSeed(a: number, b: number, c = 0): number {
+  let h = (a ^ 0x9e3779b9) >>> 0;
+  h = Math.imul(h ^ (b >>> 0), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (c >>> 0), 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+function createSeededRng(seed: number): () => number {
+  let state = (seed >>> 0) || 0x6d2b79f5;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shuffleWithRng<T>(items: readonly T[], rng: () => number): T[] {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = out[i];
+    out[i] = out[j];
+    out[j] = tmp;
+  }
+  return out;
+}
+
+/**
+ * Returns the varied duration (5–8 ticks) for a given formation epoch so characters
+ * stay long enough for 2–3 conversations before organically reshuffling groups & zones.
+ */
+export function getFormationDurationTicks(
+  epochIndex: number,
+  sessionSeed = 0,
+): number {
+  const safeEpoch = Math.max(0, Math.floor(epochIndex));
+  const h = hashSeed(sessionSeed, safeEpoch, 0x517cc1b7);
+  return 5 + (h % 4);
+}
+
+/**
+ * Maps a `breakTick` + `sessionSeed` to its formation `epochIndex`, offset `tickInEpoch`,
+ * and that epoch's duration in ticks.
+ */
+export function resolveFormationEpoch(
+  breakTick: number,
+  sessionSeed = 0,
+): { epochIndex: number; tickInEpoch: number; epochDuration: number } {
+  const safeTick = Math.max(0, Math.floor(breakTick));
+  let cursor = 0;
+  let epochIndex = 0;
+  while (true) {
+    const duration = getFormationDurationTicks(epochIndex, sessionSeed);
+    if (safeTick < cursor + duration) {
+      return {
+        epochIndex,
+        tickInEpoch: safeTick - cursor,
+        epochDuration: duration,
+      };
+    }
+    cursor += duration;
+    epochIndex++;
+  }
+}
+
+function clusterMemberSignature(members: readonly ActiveBreakClusterMember[]): string {
+  return members
+    .map((m) => m.id)
+    .sort()
+    .join('+');
+}
+
+function hasBackToBackFormationOverlap(
+  prev: BreakFormation,
+  next: BreakFormation,
+): boolean {
+  const prevClusterSigs = new Set(
+    prev.clusters.map((c) => clusterMemberSignature(c.members)),
+  );
+  for (const cluster of next.clusters) {
+    if (prevClusterSigs.has(clusterMemberSignature(cluster.members))) {
+      return true;
+    }
+  }
+  const prevStrollers = new Set(prev.strollers.map((s) => s.id));
+  for (const stroller of next.strollers) {
+    if (prevStrollers.has(stroller.id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildCandidateFormation(
+  epochIndex: number,
+  epochDuration: number,
+  sessionSeed: number,
+  attempt: number,
+): BreakFormation {
+  const rng = createSeededRng(
+    hashSeed(sessionSeed + 17, epochIndex * 31 + attempt * 97, 0x27d4eb2d),
+  );
+
+  const shuffledChars = shuffleWithRng(ALL_BREAK_CHARACTER_IDS, rng);
+  const shuffledZones = shuffleWithRng(SOCIAL_BREAK_ZONES, rng);
+
+  // Mix 2-person and 3-person clusters: either [3, 3, 2, 2] + 1 stroller OR [3, 2, 2, 2] + 2 strollers
+  const baseSizes: number[] = rng() < 0.52 ? [3, 3, 2, 2] : [3, 2, 2, 2];
+  const clusterSizes = shuffleWithRng(baseSizes, rng);
+
+  const clusters: ActiveBreakCluster[] = [];
+  let charCursor = 0;
+
+  for (let zIdx = 0; zIdx < shuffledZones.length; zIdx++) {
+    const zone = shuffledZones[zIdx];
+    const size = clusterSizes[zIdx];
+    const pickedSlots = shuffleWithRng(zone.slots, rng).slice(0, size);
+    const members: ActiveBreakClusterMember[] = [];
+    let sumX = 0;
+    let sumZ = 0;
+
+    for (let mIdx = 0; mIdx < size; mIdx++) {
+      const charId = shuffledChars[charCursor++];
+      const slot = pickedSlots[mIdx];
+      members.push({
+        id: charId,
+        x: slot.x,
+        z: slot.z,
+        hasCoffeeCup: slot.hasCoffeeCup,
+      });
+      sumX += slot.x;
+      sumZ += slot.z;
+    }
+
+    clusters.push({
+      id: zone.id,
+      label: zone.label,
+      center: {
+        x: sumX / members.length,
+        z: sumZ / members.length,
+      },
+      members,
+      conversations: zone.conversations,
+    });
+  }
+
+  // Keep canonical zone order for stable bubble staggering across zones
+  const zoneOrder = new Map(SOCIAL_BREAK_ZONES.map((z, idx) => [z.id, idx]));
+  clusters.sort(
+    (a, b) => (zoneOrder.get(a.id) ?? 0) - (zoneOrder.get(b.id) ?? 0),
+  );
+
+  const strollers: ActiveBreakStroller[] = [];
+  let loopIdx = 0;
+  while (charCursor < shuffledChars.length) {
+    strollers.push({
+      id: shuffledChars[charCursor++],
+      loopIndex: (loopIdx % 2) as 0 | 1,
+      waypointOffset: Math.floor(rng() * 3),
+    });
+    loopIdx++;
+  }
+
+  return {
+    epochIndex,
+    epochDuration,
+    clusters,
+    strollers,
+  };
+}
+
+const FORMATION_CACHE = new Map<string, BreakFormation>();
+const MAX_FORMATION_CACHE_SIZE = 160;
+
+function getOrBuildFormationEpoch(
+  epochIndex: number,
+  sessionSeed: number,
+): BreakFormation {
+  const key = `${sessionSeed}:${epochIndex}`;
+  const cached = FORMATION_CACHE.get(key);
+  if (cached) return cached;
+
+  const prev =
+    epochIndex > 0
+      ? getOrBuildFormationEpoch(epochIndex - 1, sessionSeed)
+      : null;
+  const epochDuration = getFormationDurationTicks(epochIndex, sessionSeed);
+
+  let chosen = buildCandidateFormation(epochIndex, epochDuration, sessionSeed, 0);
+  if (prev) {
+    for (let attempt = 1; attempt <= 12; attempt++) {
+      if (!hasBackToBackFormationOverlap(prev, chosen)) {
+        break;
+      }
+      chosen = buildCandidateFormation(epochIndex, epochDuration, sessionSeed, attempt);
+    }
+  }
+
+  if (FORMATION_CACHE.size >= MAX_FORMATION_CACHE_SIZE) {
+    FORMATION_CACHE.clear();
+  }
+  FORMATION_CACHE.set(key, chosen);
+  return chosen;
+}
+
+/**
+ * Resolves the active randomized 2–3 person social cluster formation for a given
+ * `(breakTick, sessionSeed)`. Pure and deterministic for identical inputs while
+ * varying groupings, zones, cluster sizes, and rotation intervals across epochs/sessions.
+ */
+export function resolveBreakFormation(
+  breakTick: number,
+  sessionSeed = 0,
+): BreakFormation {
+  const { epochIndex } = resolveFormationEpoch(breakTick, sessionSeed);
+  return getOrBuildFormationEpoch(epochIndex, sessionSeed);
+}
+
+function getSoloBubblePoolForCharacter(charId: string): string[] {
+  if (charId === '5lVbOYZ1IK4') return BREAK_ARTIST_CHILL_BUBBLES;
+  if (charId === 'Up1trh_F8Hw') return BREAK_DESK_CHILL_BUBBLES;
+  return BREAK_STROLL_BUBBLES;
+}
+
+/**
+ * Computes a character's break-mode station, facing angle (toward active cluster center),
  * alternating speaker/listener pose, coffee mug prop state, and anti-repeating Chinese chat bubble.
+ * All 11 characters (including `artist` / `5lVbOYZ1IK4`) actively participate in randomized
+ * 2–3 person social clusters and occasional corridor strolls.
  */
 export function computeBreakCharacterState(
   rawCharId: string,
   breakTick: number,
+  sessionSeed = 0,
 ): BreakCharacterAssignment | null {
   const charId = normalizeBreakCharacterId(rawCharId);
   const safeTick = Math.max(0, Math.floor(breakTick));
+  const { epochIndex, tickInEpoch } = resolveFormationEpoch(safeTick, sessionSeed);
+  const formation = getOrBuildFormationEpoch(epochIndex, sessionSeed);
 
-  // 1. Check 2-3 person social clusters with synchronized Q&A conversations
-  for (let cIdx = 0; cIdx < SOCIAL_BREAK_CLUSTERS.length; cIdx++) {
-    const cluster = SOCIAL_BREAK_CLUSTERS[cIdx];
+  // 1. Check active randomized 2-3 person social clusters with synchronized Q&A conversations
+  for (let cIdx = 0; cIdx < formation.clusters.length; cIdx++) {
+    const cluster = formation.clusters[cIdx];
     const memberIdx = cluster.members.findIndex((m) => m.id === charId);
     if (memberIdx !== -1) {
       const member = cluster.members[memberIdx];
@@ -372,10 +730,16 @@ export function computeBreakCharacterState(
       const conv = pickFromShuffleBag(
         cluster.conversations,
         roundIdx,
-        `break-cluster:${cluster.id}`,
+        `break-cluster:${cluster.id}:${sessionSeed}`,
       );
-      const openerIdx = conv.initiatorIndex ?? 0;
-      const responderIdx = openerIdx === 0 ? 1 : 0;
+
+      // For 3-person clusters, rotate the active speaking pair each round so all 3 talk
+      const memberCount = cluster.members.length;
+      const slotA = memberCount === 3 ? roundIdx % 3 : 0;
+      const slotB = memberCount === 3 ? (roundIdx + 1) % 3 : 1;
+      const openerIdx = (conv.initiatorIndex ?? 0) === 0 ? slotA : slotB;
+      const responderIdx = openerIdx === slotA ? slotB : slotA;
+
       const activeSpeakerIdx = cyclePos === 0 ? openerIdx : responderIdx;
       const isSpeaker = memberIdx === activeSpeakerIdx;
 
@@ -384,6 +748,12 @@ export function computeBreakCharacterState(
         cluster.center,
       );
       const pose: CharacterPoseType = isSpeaker ? 'chat_talk' : 'chat_listen';
+      const bubble =
+        memberIdx === openerIdx
+          ? conv.lines[0]
+          : memberIdx === responderIdx
+            ? conv.lines[1]
+            : conv.lines[1];
 
       return {
         station: {
@@ -392,7 +762,7 @@ export function computeBreakCharacterState(
           facingY,
           pose,
         },
-        bubble: conv.lines[memberIdx] ?? member.lines[0],
+        bubble,
         isSpeaking: isSpeaker && clusterShowsBubble,
         hasCoffeeCup: member.hasCoffeeCup,
         clusterId: cluster.id,
@@ -400,49 +770,27 @@ export function computeBreakCharacterState(
     }
   }
 
-  // 2. Leisurely corridor stroller / stretcher (Test Engineer)
-  if (charId === 'temp-test-engineer') {
-    const wpIdx = safeTick % BREAK_STROLL_WAYPOINTS.length;
+  // 2. Active solo corridor stroller (moves across open waypoints, never frozen in one spot)
+  const stroller = formation.strollers.find((s) => s.id === charId);
+  if (stroller) {
+    const waypoints =
+      stroller.loopIndex === 0
+        ? BREAK_STROLL_WAYPOINTS
+        : BREAK_SECONDARY_STROLL_WAYPOINTS;
+    const wpIdx = (tickInEpoch + stroller.waypointOffset) % waypoints.length;
+    const station = waypoints[wpIdx];
+    const pool = getSoloBubblePoolForCharacter(charId);
     const speakTurn = Math.floor(safeTick / 3);
-    return {
-      station: BREAK_STROLL_WAYPOINTS[wpIdx],
-      bubble: pickFromShuffleBag(
-        BREAK_STROLL_BUBBLES,
-        speakTurn,
-        'break-solo:temp-test-engineer',
-      ),
-      isSpeaking: safeTick % 3 === 2,
-      hasCoffeeCup: false,
-    };
-  }
 
-  // 3. Casual desk wrap-up / slacking off (Web Accessibility)
-  if (charId === 'Up1trh_F8Hw') {
-    const speakTurn = Math.floor(safeTick / 4);
     return {
-      station: BREAK_DESK_CHILL_STATION,
+      station,
       bubble: pickFromShuffleBag(
-        BREAK_DESK_CHILL_BUBBLES,
+        pool,
         speakTurn,
-        'break-solo:Up1trh_F8Hw',
+        `break-solo:${charId}:${sessionSeed}`,
       ),
-      isSpeaking: safeTick % 4 === 1,
-      hasCoffeeCup: true,
-    };
-  }
-
-  // 4. Casual creative studio coffee break (Artist)
-  if (charId === '5lVbOYZ1IK4') {
-    const speakTurn = Math.floor(safeTick / 4);
-    return {
-      station: BREAK_ARTIST_CHILL_STATION,
-      bubble: pickFromShuffleBag(
-        BREAK_ARTIST_CHILL_BUBBLES,
-        speakTurn,
-        'break-solo:5lVbOYZ1IK4',
-      ),
-      isSpeaking: safeTick % 4 === 3,
-      hasCoffeeCup: true,
+      isSpeaking: (safeTick + stroller.loopIndex) % 3 === 2,
+      hasCoffeeCup: station.pose === 'sip_coffee',
     };
   }
 
@@ -450,9 +798,9 @@ export function computeBreakCharacterState(
 }
 
 /**
- * Returns every static/waypoint break anchor for automated anti-clipping & spacing tests.
+ * Returns every static/active break anchor for automated anti-clipping & spacing tests.
  */
-export function getAllBreakModeAnchors(): Array<{
+export function getAllBreakModeAnchors(sessionSeed = 0): Array<{
   id: string;
   station: CharacterStation3D;
   clusterId?: string;
@@ -463,33 +811,52 @@ export function getAllBreakModeAnchors(): Array<{
     clusterId?: string;
   }> = [];
 
-  for (const cluster of SOCIAL_BREAK_CLUSTERS) {
-    for (const member of cluster.members) {
+  for (const id of ALL_BREAK_CHARACTER_IDS) {
+    const state = computeBreakCharacterState(id, 0, sessionSeed);
+    if (state) {
       anchors.push({
-        id: member.id,
-        clusterId: cluster.id,
-        station: {
-          x: member.x,
-          z: member.z,
-          facingY: computeFacingAngle({ x: member.x, z: member.z }, cluster.center),
-          pose: 'chat_listen',
-        },
+        id,
+        station: state.station,
+        clusterId: state.clusterId,
       });
     }
   }
 
-  anchors.push({
-    id: 'temp-test-engineer',
-    station: BREAK_STROLL_WAYPOINTS[0],
+  return anchors;
+}
+
+/**
+ * Returns every candidate zone slot (all 12 cluster slots) and solo stroll waypoint (all 6)
+ * for exhaustive obstacle-clearance and corridor-path verification tests.
+ */
+export function getAllBreakZoneSlots(): Array<{
+  label: string;
+  station: CharacterStation3D;
+}> {
+  const slots: Array<{ label: string; station: CharacterStation3D }> = [];
+
+  for (const zone of SOCIAL_BREAK_ZONES) {
+    const cx = (zone.slots[0].x + zone.slots[1].x + zone.slots[2].x) / 3;
+    const cz = (zone.slots[0].z + zone.slots[1].z + zone.slots[2].z) / 3;
+    zone.slots.forEach((slot, idx) => {
+      slots.push({
+        label: `${zone.id}:slot-${idx}`,
+        station: {
+          x: slot.x,
+          z: slot.z,
+          facingY: computeFacingAngle(slot, { x: cx, z: cz }),
+          pose: 'chat_listen',
+        },
+      });
+    });
+  }
+
+  BREAK_STROLL_WAYPOINTS.forEach((wp, idx) => {
+    slots.push({ label: `stroll-primary:${idx}`, station: wp });
   });
-  anchors.push({
-    id: 'Up1trh_F8Hw',
-    station: BREAK_DESK_CHILL_STATION,
-  });
-  anchors.push({
-    id: '5lVbOYZ1IK4',
-    station: BREAK_ARTIST_CHILL_STATION,
+  BREAK_SECONDARY_STROLL_WAYPOINTS.forEach((wp, idx) => {
+    slots.push({ label: `stroll-secondary:${idx}`, station: wp });
   });
 
-  return anchors;
+  return slots;
 }
