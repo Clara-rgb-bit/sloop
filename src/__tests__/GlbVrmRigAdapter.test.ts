@@ -25,6 +25,10 @@ import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from '../three/claraAnima
 import { buildDevLeadCustomClips, DEV_LEAD_REF_WALK_SPEED } from '../three/devLeadAnimations';
 import { buildArtistCustomClips, ARTIST_REF_WALK_SPEED } from '../three/artistAnimations';
 import {
+  buildReceptionistCustomClips,
+  RECEPTIONIST_REF_WALK_SPEED,
+} from '../three/receptionistAnimations';
+import {
   CORRIDOR_NODES,
   FURNITURE_AABBS,
   pointIntersectsFurniture,
@@ -730,11 +734,82 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     artistAdapter.updatePose('celebrate', 0, 3.5, 0.033, false, false, { isSeated: false });
     expect(artistAdapter.getActiveClipName()).toBe('Dance_Loop');
     artistAdapter.dispose();
+
+    // Receptionist (`sec`) custom persona-aligned Mixamo clips
+    const { scene: secScene, hips: secHips } = createMockMixamoCharacter();
+    const secClips = buildReceptionistCustomClips(secScene);
+
+    const expectedSecClips = [
+      'Idle_Loop',
+      'Idle_Talking_Loop',
+      'Walk_Formal_Loop',
+      'Walk_Loop',
+      'Sitting_Idle_Loop',
+      'Sitting_Talking_Loop',
+      'Interact',
+      'Dance_Loop',
+    ] as const;
+
+    for (const clipName of expectedSecClips) {
+      const clip = secClips.get(clipName);
+      expect(clip, `missing custom Receptionist clip ${clipName}`).toBeDefined();
+      expect(clip!.duration).toBeGreaterThan(0.5);
+      expect(clip!.tracks.length).toBeGreaterThan(0);
+
+      for (const track of clip!.tracks) {
+        expect(track.name).toMatch(/^mixamorig/);
+        if (track instanceof THREE.QuaternionKeyframeTrack) {
+          for (let i = 0; i < track.values.length; i += 4) {
+            const x = track.values[i];
+            const y = track.values[i + 1];
+            const z = track.values[i + 2];
+            const w = track.values[i + 3];
+            expect(Number.isFinite(x)).toBe(true);
+            expect(Number.isFinite(y)).toBe(true);
+            expect(Number.isFinite(z)).toBe(true);
+            expect(Number.isFinite(w)).toBe(true);
+            expect(Math.hypot(x, y, z, w)).toBeCloseTo(1, 4);
+          }
+        } else if (track instanceof THREE.VectorKeyframeTrack) {
+          for (let i = 0; i < track.values.length; i++) {
+            expect(Number.isFinite(track.values[i])).toBe(true);
+          }
+        }
+      }
+    }
+
+    // Receptionist sitting clip lowers hips Y cleanly scaled by armature parent scale (1.42)
+    const secSitClip = secClips.get('Sitting_Idle_Loop')!;
+    const secSitHipsPos = secSitClip.tracks.find((t) => t.name === 'mixamorigHips.position')!;
+    expect(secSitHipsPos).toBeDefined();
+    expect(secSitHipsPos.values[1]).toBeLessThan(secHips.position.y - 0.2);
+
+    // Receptionist GlbSkinnedRigAdapter initializes standalone without external animLib
+    const secConfig = FLAGSHIP_CHARACTER_CONFIGS.sec!;
+    expect(secConfig.modelPath).toBe('models/characters/receptionist.glb');
+    expect(secConfig.targetHeightM).toBe(1.67);
+    const secAdapter = new GlbSkinnedRigAdapter('Z5RnqIOqgY4', 'permanent', secConfig, secScene);
+    expect(secAdapter.getActiveClipName()).toBe('Idle_Loop');
+    secAdapter.updatePose('walk', 1.48, 1.0, 0.033, false, false);
+    expect(secAdapter.getActiveClipName()).toBe('Walk_Formal_Loop');
+    expect(secAdapter.getActiveTimeScale()).toBeCloseTo(1.48 / RECEPTIONIST_REF_WALK_SPEED, 3);
+    secAdapter.updatePose('sit_type', 0, 1.5, 0.033, false, false, { isSeated: true });
+    expect(secAdapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    secAdapter.updatePose('chat_talk', 0, 2.0, 0.033, false, false, { isSeated: true });
+    expect(secAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+    secAdapter.updatePose('stretch', 0, 2.5, 0.033, false, false, { isSeated: false });
+    expect(secAdapter.getActiveClipName()).toBe('Interact');
+    secAdapter.dispose();
   });
 
-  it('returns null for non-pilot roles so remaining 7 characters remain on ProceduralRigAdapter', async () => {
+  it('returns null for non-pilot roles so remaining 6 characters remain on ProceduralRigAdapter', async () => {
     const result = await loadFlagshipCharacterRigAdapter('yEfP99g5IZw', 'permanent', 'pm');
     expect(result).toBeNull();
-    expect(Object.keys(FLAGSHIP_CHARACTER_CONFIGS).sort()).toEqual(['artist', 'clara', 'dev-lead']);
+    expect(Object.keys(FLAGSHIP_CHARACTER_CONFIGS).sort()).toEqual([
+      'artist',
+      'clara',
+      'dev-lead',
+      'sec',
+    ]);
   });
 });
