@@ -589,7 +589,41 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
 // GlbSkinnedRigAdapter (Mixamo PBR GLB + Shared CC0 Animations)
 // ============================================================================
 
-const CROSSFADE_SEC = 0.25;
+export const DEFAULT_CROSSFADE_SEC = 0.3;
+export const WALK_TRANSITION_CROSSFADE_SEC = 0.28;
+export const SEAT_TRANSITION_CROSSFADE_SEC = 0.42;
+
+function isSeatedAnimClip(clip: OfficeAnimClipName | null): boolean {
+  return (
+    clip === 'Sitting_Idle_Loop' ||
+    clip === 'Sitting_Talking_Loop' ||
+    clip === 'Sitting_Enter' ||
+    clip === 'Sitting_Exit'
+  );
+}
+
+function isWalkAnimClip(clip: OfficeAnimClipName | null): boolean {
+  return clip === 'Walk_Loop' || clip === 'Walk_Formal_Loop';
+}
+
+/**
+ * Selects a natural blend duration between two animation clips:
+ * - Standing <-> Seated uses a longer 0.42 s ease so hip drop and knee flexion never pop.
+ * - Walk entry/exit uses a crisp 0.28 s blend to stay locked to locomotion velocity.
+ * - All other state switches use a balanced 0.30 s crossfade.
+ */
+export function computeClipCrossfadeSec(
+  fromClip: OfficeAnimClipName | null,
+  toClip: OfficeAnimClipName,
+): number {
+  if (fromClip && isSeatedAnimClip(fromClip) !== isSeatedAnimClip(toClip)) {
+    return SEAT_TRANSITION_CROSSFADE_SEC;
+  }
+  if (isWalkAnimClip(fromClip) || isWalkAnimClip(toClip)) {
+    return WALK_TRANSITION_CROSSFADE_SEC;
+  }
+  return DEFAULT_CROSSFADE_SEC;
+}
 /**
  * Calibrated walk reference speeds (m/s) to eliminate foot-sliding:
  * - Female (Clara): calibrated to Clara's custom `Walk_Formal_Loop` on her 1.68 m Mixamo rig.
@@ -803,7 +837,8 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     const clampedDt = Math.max(0, Math.min(dt, 0.08));
     const isSeated = Boolean(opts?.isSeated) || pose === 'sit_type';
     const targetSit = isSeated && speedMps < 0.08 ? 1 : 0;
-    this._sitWeight += (targetSit - this._sitWeight) * Math.min(1, clampedDt * 8);
+    const sitAlpha = 1 - Math.exp(-7.5 * clampedDt);
+    this._sitWeight += (targetSit - this._sitWeight) * sitAlpha;
     syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this._sitWeight);
 
     // 1. Select & crossFade animation clip cleanly
@@ -812,11 +847,12 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
 
     if (nextAction && desiredClip !== this.activeClipName) {
       const prevAction = this.activeClipName ? this.actions.get(this.activeClipName) : undefined;
+      const crossfadeSec = computeClipCrossfadeSec(this.activeClipName, desiredClip);
       nextAction.reset();
       nextAction.setEffectiveWeight(1);
       nextAction.play();
       if (prevAction && prevAction !== nextAction) {
-        prevAction.crossFadeTo(nextAction, CROSSFADE_SEC, false);
+        prevAction.crossFadeTo(nextAction, crossfadeSec, false);
       }
       this.activeClipName = desiredClip;
     }

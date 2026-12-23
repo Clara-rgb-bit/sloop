@@ -361,6 +361,6 @@ export const OFFICE_RENDER_STABILITY = {
   shadowExtentX: 12.5,
   shadowExtentY: 9.5,
   shadowBias: -0.00025,
-  shadowNormalBias: 0.025,
+  shadowNormalBias: 0.04,
   pointLightCount: 4,
 } as const;

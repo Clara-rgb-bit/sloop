@@ -8,6 +8,8 @@ import {
 } from '../three/glbAssetLoader';
 import {
   applyRelaxedFingerCurl,
+  computeClipCrossfadeSec,
+  DEFAULT_CROSSFADE_SEC,
   FLAGSHIP_CHARACTER_CONFIGS,
   GlbSkinnedRigAdapter,
   loadFlagshipCharacterRigAdapter,
@@ -17,10 +19,12 @@ import {
   REF_WALK_SPEED_MALE,
   REF_WALK_SPEED_PERF,
   retargetUalClipToMixamo,
+  SEAT_TRANSITION_CROSSFADE_SEC,
   selectOfficeAnimClip,
   UAL_TO_MIXAMO_BONE_MAP,
   WALK_TIMESCALE_MAX,
   WALK_TIMESCALE_MIN,
+  WALK_TRANSITION_CROSSFADE_SEC,
 } from '../three/rigAdapter';
 import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from '../three/claraAnimations';
 import { buildDevLeadCustomClips, DEV_LEAD_REF_WALK_SPEED } from '../three/devLeadAnimations';
@@ -928,5 +932,79 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
 
     const maxBudgetBytes = 4.5 * 1024 * 1024;
     expect(totalBytes).toBeLessThanOrEqual(maxBudgetBytes);
+  });
+
+  it('uses smooth context-aware crossfade durations for standing<->seated and walk transitions', () => {
+    expect(computeClipCrossfadeSec('Idle_Loop', 'Sitting_Idle_Loop')).toBe(
+      SEAT_TRANSITION_CROSSFADE_SEC,
+    );
+    expect(computeClipCrossfadeSec('Sitting_Idle_Loop', 'Walk_Formal_Loop')).toBe(
+      SEAT_TRANSITION_CROSSFADE_SEC,
+    );
+    expect(computeClipCrossfadeSec('Sitting_Talking_Loop', 'Idle_Loop')).toBe(
+      SEAT_TRANSITION_CROSSFADE_SEC,
+    );
+    expect(computeClipCrossfadeSec('Idle_Loop', 'Walk_Loop')).toBe(WALK_TRANSITION_CROSSFADE_SEC);
+    expect(computeClipCrossfadeSec('Walk_Formal_Loop', 'Idle_Loop')).toBe(
+      WALK_TRANSITION_CROSSFADE_SEC,
+    );
+    expect(computeClipCrossfadeSec('Idle_Loop', 'Idle_Talking_Loop')).toBe(DEFAULT_CROSSFADE_SEC);
+    expect(computeClipCrossfadeSec('Sitting_Idle_Loop', 'Sitting_Talking_Loop')).toBe(
+      DEFAULT_CROSSFADE_SEC,
+    );
+  });
+
+  it('caps character PBR normalScale and balances envMapIntensity for clean facial shading', () => {
+    const root = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.7,
+      metalness: 0.0,
+      normalMap: new THREE.Texture(),
+      normalScale: new THREE.Vector2(1.0, 1.0),
+      envMapIntensity: 1.35,
+    });
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), mat);
+    root.add(mesh);
+
+    normalizeCharacterPbrMaterials(root);
+
+    expect(mat.normalScale.x).toBeLessThanOrEqual(0.62);
+    expect(mat.normalScale.y).toBeLessThanOrEqual(0.62);
+    expect(mat.envMapIntensity).toBeGreaterThanOrEqual(0.6);
+    expect(mat.envMapIntensity).toBeLessThanOrEqual(0.85);
+  });
+
+  it('keeps resting Idle_Loop and Sitting_Idle_Loop head/neck poses symmetrically centered at t=0 across all 5 flagship characters', () => {
+    const builders = [
+      { name: 'clara', build: buildClaraCustomClips },
+      { name: 'dev-lead', build: buildDevLeadCustomClips },
+      { name: 'artist', build: buildArtistCustomClips },
+      { name: 'receptionist', build: buildReceptionistCustomClips },
+      { name: 'perf', build: buildPerfCustomClips },
+    ];
+
+    const q = new THREE.Quaternion();
+    const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+    for (const { name, build } of builders) {
+      const { scene } = createMockMixamoCharacter();
+      const clips = build(scene);
+
+      for (const clipName of ['Idle_Loop', 'Sitting_Idle_Loop'] as const) {
+        const clip = clips.get(clipName)!;
+        expect(clip, `${name} missing ${clipName}`).toBeDefined();
+
+        for (const boneName of ['mixamorigNeck', 'mixamorigHead']) {
+          const track = clip.tracks.find((t) => t.name === `${boneName}.quaternion`);
+          if (!track) continue;
+          q.set(track.values[0], track.values[1], track.values[2], track.values[3]);
+          euler.setFromQuaternion(q, 'YXZ');
+          // Symmetrically centered around ry = 0, rz = 0 (within 0.03 rad ≈ 1.7°)
+          expect(Math.abs(euler.y), `${name} ${clipName} ${boneName} yaw`).toBeLessThan(0.03);
+          expect(Math.abs(euler.z), `${name} ${clipName} ${boneName} roll`).toBeLessThan(0.03);
+        }
+      }
+    }
   });
 });

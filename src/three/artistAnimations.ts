@@ -132,9 +132,10 @@ function neatArtistSeatedLegs(): {
 function evalIdleLoop(phase: number): PoseSample {
   const tau = phase * Math.PI * 2;
   const breath = Math.sin(tau);
-  const slowSway = Math.sin(tau - 0.5);
-  const headLook = Math.sin(tau + 0.35);
-  const headTilt = Math.cos(tau + 0.7);
+  const slowSway = Math.sin(tau);
+  // Symmetric gaze micro-motion centered cleanly at ry = 0, rz = 0 at phase = 0
+  const headLook = Math.sin(tau);
+  const headMicroTilt = Math.sin(tau);
 
   const legs = gracefulStandingLegs(slowSway);
   const arms = relaxedArtistArms(breath);
@@ -143,27 +144,28 @@ function evalIdleLoop(phase: number): PoseSample {
     hipsOffset: legs.hipsOffset,
     bones: {
       ...legs.bones,
+      // Counter-balance hips static rz (-1.5°) and ry (+2.0°) cleanly so neck/head sits level
       mixamorigSpine: {
         rx: (-1.0 - breath * 0.5) * DEG,
-        rz: (1.0 - slowSway * 0.4) * DEG,
+        rz: (1.5 - slowSway * 0.6) * DEG,
       },
       mixamorigSpine1: {
         rx: (-0.8 - breath * 0.8) * DEG,
-        ry: -1.0 * DEG,
+        ry: (-1.1 - slowSway * 0.55) * DEG,
       },
       mixamorigSpine2: {
         rx: (-0.5 - breath * 1.0) * DEG,
-        ry: -0.8 * DEG,
+        ry: (-0.9 - slowSway * 0.55) * DEG,
       },
       mixamorigNeck: {
         rx: (1.2 + breath * 0.5) * DEG,
-        ry: headLook * 3.2 * DEG,
-        rz: headTilt * 1.6 * DEG,
+        ry: headLook * 2.4 * DEG,
+        rz: headMicroTilt * 0.45 * DEG,
       },
       mixamorigHead: {
         rx: (0.8 - breath * 0.5) * DEG,
-        ry: headLook * 4.2 * DEG,
-        rz: headTilt * 2.2 * DEG,
+        ry: headLook * 3.0 * DEG,
+        rz: headMicroTilt * 0.55 * DEG,
       },
       ...arms,
     },
@@ -202,13 +204,13 @@ function evalIdleTalkingLoop(phase: number): PoseSample {
       },
       mixamorigNeck: {
         rx: (1.8 + nod * 2.4) * DEG,
-        ry: Math.sin(tau + 0.4) * 4.5 * DEG,
-        rz: Math.cos(tau) * 2.5 * DEG,
+        ry: Math.sin(tau) * 3.8 * DEG,
+        rz: Math.sin(tau) * 1.2 * DEG,
       },
       mixamorigHead: {
         rx: (1.0 + nod * 3.2) * DEG,
-        ry: Math.sin(tau + 0.4) * 5.2 * DEG,
-        rz: Math.cos(tau) * 3.2 * DEG,
+        ry: Math.sin(tau) * 4.4 * DEG,
+        rz: Math.sin(tau) * 1.5 * DEG,
       },
       mixamorigLeftShoulder: { rz: (-1.5 + gLeft * 3.5) * DEG },
       mixamorigRightShoulder: { rz: (1.5 - gRight * 3.5) * DEG },
@@ -354,7 +356,7 @@ function evalSittingIdleLoop(phase: number): PoseSample {
   const sketchZ = Math.cos(tau * 2 + 0.4);
   const dialTap = Math.sin(tau * 2 - 0.6);
   // Gentle gaze switching between dual monitors and pen tablet
-  const headScan = Math.sin(tau + 0.4);
+  const headScan = Math.sin(tau);
   const headLookDown = Math.sin(tau * 2) * 0.5 + 0.5;
 
   const legs = neatArtistSeatedLegs();
@@ -369,12 +371,13 @@ function evalSittingIdleLoop(phase: number): PoseSample {
       mixamorigSpine2: { rx: (2.2 - breath * 0.6) * DEG },
       mixamorigNeck: {
         rx: (4.0 + headLookDown * 2.0 + breath * 0.4) * DEG,
-        ry: headScan * 4.0 * DEG,
+        ry: headScan * 3.0 * DEG,
+        rz: headScan * 0.35 * DEG,
       },
       mixamorigHead: {
         rx: (4.5 + headLookDown * 2.5 - breath * 0.4) * DEG,
-        ry: headScan * 5.5 * DEG,
-        rz: Math.cos(tau) * 1.5 * DEG,
+        ry: headScan * 4.0 * DEG,
+        rz: headScan * 0.45 * DEG,
       },
       mixamorigLeftShoulder: { rz: (-1.5 + breath * 0.7) * DEG },
       mixamorigRightShoulder: { rz: (1.5 - breath * 0.7) * DEG },

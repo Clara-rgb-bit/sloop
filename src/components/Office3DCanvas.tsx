@@ -467,6 +467,15 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     rimFill.position.set(-11, 7.5, -8);
     scene.add(rimFill);
 
+    // Subtle non-shadow-casting bilateral front-left fill so all 5 flagship characters' faces & eyes
+    // read symmetrically and crisply in close-up without washing out obsidian studio contrast
+    const frontFill = new THREE.DirectionalLight(
+      0xf4f8ff,
+      initialMood.period === 'daylight' ? 0.42 : initialMood.period === 'evening' ? 0.36 : 0.38,
+    );
+    frontFill.position.set(-8.5, 5.2, 11.0);
+    scene.add(frontFill);
+
     // 4 balanced non-shadow-casting accent PointLights (smooth falloff, zero specular strobing)
     const loungeDaisWarmLight = new THREE.PointLight(
       0xffa84c,
@@ -517,6 +526,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       keyLight.intensity = mood.keyIntensity;
       rimFill.color.setHex(mood.rimColorHex);
       rimFill.intensity = mood.rimIntensity;
+      frontFill.intensity =
+        mood.period === 'daylight' ? 0.42 : mood.period === 'evening' ? 0.36 : 0.38;
       loungeDaisWarmLight.intensity = 2.6 * mood.warmLampScale;
       meetingWarmLight.intensity = 2.4 * mood.warmLampScale;
       centerCyanLight.intensity = 1.8 * mood.cyanLampScale;
@@ -967,7 +978,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             const desiredHeading = stepOut?.desiredHeading ?? sim.nav.targetStation.facingY;
 
             // Frame-rate-independent quaternion slerp for silky-smooth yaw turns
-            const turnLambda = sim.nav.waypoints.length > 0 ? 9.0 : 6.8;
+            const turnLambda = sim.nav.waypoints.length > 0 ? 8.5 : 6.2;
             targetQuat.setFromAxisAngle(UP_AXIS, desiredHeading);
             const turnAlpha = isReduced ? 1 : 1 - Math.exp(-turnLambda * dt);
             sim.facingQuat.slerp(targetQuat, turnAlpha);
