@@ -638,10 +638,10 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   );
 
   const seatsConfig = [
-    { x: -4.8, deskZ: 3.42, kbZ: 3.82, chairZ: 4.68, facingY: Math.PI, isQa: false },
-    { x: -2.7, deskZ: 3.42, kbZ: 3.82, chairZ: 4.68, facingY: Math.PI, isQa: false },
-    { x: -4.8, deskZ: 2.88, kbZ: 2.48, chairZ: 1.62, facingY: 0, isQa: true },
-    { x: -2.7, deskZ: 2.88, kbZ: 2.48, chairZ: 1.62, facingY: 0, isQa: true },
+    { x: -4.8, deskZ: 3.42, kbZ: 3.88, chairZ: 4.38, facingY: Math.PI, isQa: false },
+    { x: -2.7, deskZ: 3.42, kbZ: 3.88, chairZ: 4.38, facingY: Math.PI, isQa: false },
+    { x: -4.8, deskZ: 2.88, kbZ: 2.42, chairZ: 1.92, facingY: 0, isQa: true },
+    { x: -2.7, deskZ: 2.88, kbZ: 2.42, chairZ: 1.92, facingY: 0, isQa: true },
   ];
 
   for (const s of seatsConfig) {
@@ -942,55 +942,57 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   root.add(a11yStand);
 
   const a11yKb = new THREE.Mesh(kbGeo, screenBezelMat);
-  a11yKb.position.set(1.95, 0.785, 4.0);
+  a11yKb.position.set(1.95, 0.785, 4.09);
   root.add(a11yKb);
   proceduralKeyboards.push({
     mesh: a11yKb,
     x: 1.95,
     y: 0.776,
-    z: 4.0,
+    z: 4.09,
     facingY: 0,
   });
 
-  addOfficeChair(1.95, 4.85, Math.PI);
+  addOfficeChair(1.95, 4.58, Math.PI);
   addPottedPlant(3.4, 3.9, 0.88);
 
   // =========================================================================
-  // ZONE 5B: DEDICATED CLARA SECRETARY WORKSTATION (X ∈ [5.0, 6.7], Z ∈ [3.45, 4.25])
+  // ZONE 5B: CENTRAL CLARA EXECUTIVE SECRETARY HUB (X ∈ [0.98, 2.72], Z ∈ [1.53, 2.37])
+  // Commands the center-front studio sightline between the glass meeting room & engineering island,
+  // facing +Z cleanly into the room and toward the main isometric camera.
   // =========================================================================
   const claraDeskGroup = new THREE.Group();
   claraDeskGroup.name = 'clara-secretary-desk';
 
   const claraDeskTop = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.66, 0.05, 0.78)),
+    trackGeo(new THREE.BoxGeometry(1.7, 0.05, 0.8)),
     darkDeskMat,
   );
-  claraDeskTop.position.set(5.85, 0.75, 3.85);
+  claraDeskTop.position.set(1.85, 0.75, 1.95);
   claraDeskTop.castShadow = true;
   claraDeskTop.receiveShadow = true;
   claraDeskGroup.add(claraDeskTop);
 
-  // Warm walnut front modesty trim & subtle cyan secretary accent strip
+  // Warm walnut executive front modesty fascia & signature cyan dispatch accent strip facing +Z
   const claraDeskModesty = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.54, 0.44, 0.04)),
+    trackGeo(new THREE.BoxGeometry(1.58, 0.46, 0.045)),
     woodWarmMat,
   );
-  claraDeskModesty.position.set(5.85, 0.5, 3.5);
+  claraDeskModesty.position.set(1.85, 0.49, 2.31);
   claraDeskModesty.castShadow = true;
   claraDeskGroup.add(claraDeskModesty);
 
   const claraDeskLed = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.54, 0.028, 0.03)),
+    trackGeo(new THREE.BoxGeometry(1.58, 0.028, 0.03)),
     cyanLedMat,
   );
-  claraDeskLed.position.set(5.85, 0.735, 3.455);
+  claraDeskLed.position.set(1.85, 0.735, 2.355);
   claraDeskGroup.add(claraDeskLed);
 
   for (const [lx, lz] of [
-    [5.1, 3.52],
-    [6.6, 3.52],
-    [5.1, 4.18],
-    [6.6, 4.18],
+    [1.08, 1.62],
+    [2.62, 1.62],
+    [1.08, 2.28],
+    [2.62, 2.28],
   ]) {
     const leg = new THREE.Mesh(legGeo, brushedMetalMat);
     leg.position.set(lx, 0.37, lz);
@@ -998,40 +1000,46 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     claraDeskGroup.add(leg);
   }
 
-  // Dual monitors (reusing static codeMonitor & qaMonitor textures — zero dynamic redraws)
-  for (const [offset, mat] of [
-    [-0.31, codeScreenMat],
-    [0.31, qaScreenMat],
+  // Dual executive monitors positioned along the south half facing Clara (-Z), slightly angled inward
+  for (const [offset, yaw, mat] of [
+    [-0.33, Math.PI + 0.12, codeScreenMat],
+    [0.33, Math.PI - 0.12, qaScreenMat],
   ] as const) {
+    const monGroup = new THREE.Group();
+    monGroup.position.set(1.85 + offset, 0, 2.16);
+    monGroup.rotation.y = yaw;
+
     const stand = new THREE.Mesh(monStandGeo, brushedMetalMat);
-    stand.position.set(5.85 + offset, 0.86, 3.6);
-    claraDeskGroup.add(stand);
+    stand.position.set(0, 0.86, 0);
+    monGroup.add(stand);
 
     const body = new THREE.Mesh(monBodyGeo, screenBezelMat);
-    body.position.set(5.85 + offset, 1.04, 3.6);
+    body.position.set(0, 1.04, 0);
     body.castShadow = true;
-    claraDeskGroup.add(body);
+    monGroup.add(body);
 
     const scr = new THREE.Mesh(monScreenGeo, mat);
-    scr.position.set(5.85 + offset, 1.04, 3.632);
-    claraDeskGroup.add(scr);
+    scr.position.set(0, 1.04, 0.032);
+    monGroup.add(scr);
+
+    claraDeskGroup.add(monGroup);
   }
 
-  // Secretary keyboard & compact side laptop
+  // Secretary keyboard aligned right at Clara's seated typing reach (z = 1.68, 0.50m from chair root z = 1.18)
   const claraKb = new THREE.Mesh(kbGeo, screenBezelMat);
-  claraKb.position.set(5.85, 0.785, 4.02);
+  claraKb.position.set(1.85, 0.785, 1.68);
   claraDeskGroup.add(claraKb);
   proceduralKeyboards.push({
     mesh: claraKb,
-    x: 5.85,
+    x: 1.85,
     y: 0.776,
-    z: 4.02,
-    facingY: 0,
+    z: 1.68,
+    facingY: Math.PI,
   });
 
   root.add(claraDeskGroup);
-  addLaptop(6.48, 0.79, 3.94, Math.PI * 0.9);
-  addOfficeChair(5.85, 4.85, Math.PI);
+  addLaptop(2.46, 0.79, 1.82, -Math.PI * 0.15);
+  addOfficeChair(1.85, 1.18, 0);
 
   // =========================================================================
   // ZONE 6: MID-RIGHT PERFORMANCE MONITORING WALL
@@ -1190,20 +1198,30 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   receptionGroup.name = 'reception-counter';
 
   const recMainDesk = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.36, 0.76, 0.72)),
+    trackGeo(new THREE.BoxGeometry(1.36, 0.05, 0.72)),
     darkDeskMat,
   );
-  recMainDesk.position.set(9.05, 0.38, 3.85);
+  recMainDesk.position.set(9.05, 0.75, 3.85);
   recMainDesk.castShadow = true;
   recMainDesk.receiveShadow = true;
   receptionGroup.add(recMainDesk);
+
+  // Side support pedestals (leaving an open knee-well underneath for zero leg/knee clipping)
+  const recSidePanelGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.73, 0.7));
+  for (const sx of [8.41, 9.69]) {
+    const sidePanel = new THREE.Mesh(recSidePanelGeo, darkDeskMat);
+    sidePanel.position.set(sx, 0.365, 3.85);
+    sidePanel.castShadow = true;
+    sidePanel.receiveShadow = true;
+    receptionGroup.add(sidePanel);
+  }
 
   // Warm wood-slat front reception fascia facing the entrance (-Z)
   const recFrontFascia = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(1.32, 0.74, 0.05)),
     woodWarmMat,
   );
-  recFrontFascia.position.set(9.05, 0.38, 3.48);
+  recFrontFascia.position.set(9.05, 0.38, 3.49);
   recFrontFascia.castShadow = true;
   receptionGroup.add(recFrontFascia);
 
@@ -1245,18 +1263,18 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   receptionGroup.add(recMonScr);
 
   const recKb = new THREE.Mesh(kbGeo, screenBezelMat);
-  recKb.position.set(9.05, 0.785, 4.04);
+  recKb.position.set(9.05, 0.785, 4.08);
   receptionGroup.add(recKb);
   proceduralKeyboards.push({
     mesh: recKb,
     x: 9.05,
     y: 0.776,
-    z: 4.04,
+    z: 4.08,
     facingY: 0,
   });
 
   root.add(receptionGroup);
-  addOfficeChair(9.05, 4.85, Math.PI);
+  addOfficeChair(9.05, 4.58, Math.PI);
 
   // =========================================================================
   // OFFICE LIFE PROPS (Perimeter Walls & Break Nooks — Zero Corridor Obstruction)
@@ -1499,6 +1517,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
           { x: -4.42, y: 0.776, z: 3.74, rotY: 1.1 }, // Front-left dev workstation
           { x: -2.34, y: 0.776, z: 2.56, rotY: -0.8 }, // Back-right QA workstation
           { x: 2.48, y: 0.776, z: 3.92, rotY: 0.3 }, // A11y workstation
+          { x: 1.24, y: 0.776, z: 1.78, rotY: 0.9 }, // Clara central executive desk
         ];
         for (const spot of mugSpots) {
           const mugClone = mugTemplate.clone(true);

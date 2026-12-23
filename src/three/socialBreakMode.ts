@@ -172,7 +172,7 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
  */
 export const BREAK_STROLL_WAYPOINTS: CharacterStation3D[] = [
   { x: -0.65, z: 0.55, facingY: 0.4, pose: 'stretch' },
-  { x: 1.35, z: 0.55, facingY: -0.6, pose: 'idle' },
+  { x: 1.15, z: 0.35, facingY: -0.6, pose: 'idle' },
   { x: -0.65, z: 2.65, facingY: 0.8, pose: 'stretch' },
 ];
 
@@ -189,7 +189,7 @@ export const BREAK_STROLL_BUBBLES: string[] = [
  */
 export const BREAK_DESK_CHILL_STATION: CharacterStation3D = {
   x: 1.95,
-  z: 4.85,
+  z: 4.58,
   facingY: Math.PI,
   pose: 'sip_coffee',
 };
