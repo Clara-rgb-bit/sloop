@@ -1542,4 +1542,83 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       }
     }
   });
+
+  it('grounds lounge, meeting, artist, and reception zones with non-overlapping polygonOffset floor inlays >= 0.004m', () => {
+    const textures = createOfficeScreenTextures();
+    const built = buildOfficeScene(textures);
+    const expectedNames = [
+      'lounge-area-rug',
+      'meeting-room-rug',
+      'artist-zone-inlay',
+      'reception-zone-inlay',
+    ];
+    const boxes: Array<{ name: string; minX: number; maxX: number; minZ: number; maxZ: number }> = [
+      // Existing desk island rug & entrance welcome mat
+      { name: 'island-rug', minX: -6.3, maxX: -1.1, minZ: 0.95, maxZ: 5.35 },
+      { name: 'entrance-mat', minX: 9.825, maxX: 10.775, minZ: 1.775, maxZ: 3.225 },
+    ];
+
+    built.root.updateMatrixWorld(true);
+    for (const name of expectedNames) {
+      const obj = built.root.getObjectByName(name);
+      expect(obj, `Expected floor inlay "${name}" to exist`).toBeInstanceOf(THREE.Mesh);
+      const mesh = obj as THREE.Mesh;
+      expect(mesh.receiveShadow).toBe(true);
+      expect(mesh.position.y).toBeGreaterThanOrEqual(0.004);
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      expect(mat.polygonOffset).toBe(true);
+
+      const b = new THREE.Box3().setFromObject(mesh);
+      expect(b.max.y).toBeGreaterThanOrEqual(0.004);
+      boxes.push({ name, minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z });
+    }
+
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        expect(
+          aabbsOverlap(boxes[i], boxes[j]),
+          `Floor inlay overlap between "${boxes[i].name}" and "${boxes[j].name}"`,
+        ).toBe(false);
+      }
+    }
+
+    built.dispose();
+    textures.dispose();
+  });
+
+  it('keeps the directional shadow frustum tightly fitted around all 8 office floor/wall bounds', () => {
+    expect(OFFICE_RENDER_STABILITY.shadowNear).toBeGreaterThanOrEqual(9);
+    expect(OFFICE_RENDER_STABILITY.shadowFar).toBeLessThanOrEqual(34);
+    expect(OFFICE_RENDER_STABILITY.shadowFar - OFFICE_RENDER_STABILITY.shadowNear).toBeLessThanOrEqual(25);
+    expect(OFFICE_RENDER_STABILITY.shadowExtentX).toBeLessThanOrEqual(12.5);
+    expect(OFFICE_RENDER_STABILITY.shadowExtentY).toBeLessThanOrEqual(9.5);
+
+    const lightCam = new THREE.OrthographicCamera(
+      -OFFICE_RENDER_STABILITY.shadowExtentX,
+      OFFICE_RENDER_STABILITY.shadowExtentX,
+      OFFICE_RENDER_STABILITY.shadowExtentY,
+      -OFFICE_RENDER_STABILITY.shadowExtentY,
+      OFFICE_RENDER_STABILITY.shadowNear,
+      OFFICE_RENDER_STABILITY.shadowFar,
+    );
+    lightCam.position.set(11.5, 16.5, 9.5);
+    lightCam.lookAt(0, 0, 0);
+    lightCam.updateMatrixWorld(true);
+    lightCam.updateProjectionMatrix();
+
+    // Every floor corner (y = 0) and wall top corner (y = 3.8) must stay inside [near, far]
+    for (const x of [-11, 11]) {
+      for (const z of [-6.5, 6.5]) {
+        for (const y of [0, 3.8]) {
+          const p = new THREE.Vector3(x, y, z).project(lightCam);
+          expect(p.z, `Corner (${x},${y},${z}) clipped by shadow near/far`).toBeGreaterThanOrEqual(-1);
+          expect(p.z, `Corner (${x},${y},${z}) clipped by shadow near/far`).toBeLessThanOrEqual(1);
+          if (y === 0) {
+            expect(Math.abs(p.x), `Floor corner (${x},0,${z}) outside shadow X extent`).toBeLessThanOrEqual(1);
+            expect(Math.abs(p.y), `Floor corner (${x},0,${z}) outside shadow Y extent`).toBeLessThanOrEqual(1);
+          }
+        }
+      }
+    }
+  });
 });

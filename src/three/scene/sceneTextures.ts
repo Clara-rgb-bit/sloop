@@ -37,6 +37,47 @@ export function createWoodPlankFloorTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+export function createWovenRugTexture(
+  baseHex = '#1a2333',
+  threadHex = 'rgba(148, 163, 184, 0.08)',
+  accentHex = 'rgba(245, 193, 108, 0.18)',
+): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = baseHex;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Subtle orthogonal woven textile cross-hatch
+    ctx.fillStyle = threadHex;
+    for (let y = 0; y < 256; y += 8) {
+      ctx.fillRect(0, y, 256, 2);
+    }
+    for (let x = 0; x < 256; x += 8) {
+      ctx.fillRect(x, 0, 2, 256);
+    }
+
+    // Soft alternating micro-weave flecks for matte tactile contrast
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.028)';
+    for (let y = 4; y < 256; y += 16) {
+      for (let x = (y % 32 === 4 ? 4 : 12); x < 256; x += 16) {
+        ctx.fillRect(x, y, 5, 3);
+      }
+    }
+
+    // Tasteful inset hairline border framing the rug perimeter
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(10, 10, 236, 236);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export function createClaraNameplateTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;

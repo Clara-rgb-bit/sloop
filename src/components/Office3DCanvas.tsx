@@ -478,18 +478,18 @@ export const Office3DCanvas = memo(function Office3DCanvas({
 
     // 4 balanced non-shadow-casting accent PointLights (smooth falloff, zero specular strobing)
     const loungeDaisWarmLight = new THREE.PointLight(
-      0xffa84c,
-      2.6 * initialMood.warmLampScale,
-      13.0,
-      1.6,
+      0xffaa52,
+      2.8 * initialMood.warmLampScale,
+      14.5,
+      1.55,
     );
-    loungeDaisWarmLight.position.set(-7.6, 3.0, -2.0);
+    loungeDaisWarmLight.position.set(-8.1, 2.9, -0.3);
     scene.add(loungeDaisWarmLight);
 
     const meetingWarmLight = new THREE.PointLight(
       0xffbe6b,
-      2.4 * initialMood.warmLampScale,
-      11.0,
+      2.5 * initialMood.warmLampScale,
+      11.5,
       1.6,
     );
     meetingWarmLight.position.set(1.5, 2.55, -3.0);
@@ -497,24 +497,27 @@ export const Office3DCanvas = memo(function Office3DCanvas({
 
     const centerCyanLight = new THREE.PointLight(
       0x22d3ee,
-      1.8 * initialMood.cyanLampScale,
-      11.0,
-      1.6,
+      2.0 * initialMood.cyanLampScale,
+      13.0,
+      1.55,
     );
-    centerCyanLight.position.set(2.4, 2.2, -0.6);
+    centerCyanLight.position.set(3.4, 2.4, 1.8);
     scene.add(centerCyanLight);
 
     const serverEntranceCyanLight = new THREE.PointLight(
       0x22d3ee,
-      2.2 * initialMood.cyanLampScale,
-      11.5,
-      1.6,
+      2.3 * initialMood.cyanLampScale,
+      13.5,
+      1.55,
     );
-    serverEntranceCyanLight.position.set(9.2, 2.5, -1.6);
+    serverEntranceCyanLight.position.set(9.1, 2.6, 1.2);
     scene.add(serverEntranceCyanLight);
 
+    let lastAppliedMoodPeriod = initialMood.period;
     const applyTimeOfDayMood = () => {
       const mood = computeTimeOfDayMood(new Date().getHours());
+      if (mood.period === lastAppliedMoodPeriod) return;
+      lastAppliedMoodPeriod = mood.period;
       (scene.background as THREE.Color).setHex(mood.backgroundHex);
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.setHex(mood.fogHex);
@@ -528,10 +531,10 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       rimFill.intensity = mood.rimIntensity;
       frontFill.intensity =
         mood.period === 'daylight' ? 0.42 : mood.period === 'evening' ? 0.36 : 0.38;
-      loungeDaisWarmLight.intensity = 2.6 * mood.warmLampScale;
-      meetingWarmLight.intensity = 2.4 * mood.warmLampScale;
-      centerCyanLight.intensity = 1.8 * mood.cyanLampScale;
-      serverEntranceCyanLight.intensity = 2.2 * mood.cyanLampScale;
+      loungeDaisWarmLight.intensity = 2.8 * mood.warmLampScale;
+      meetingWarmLight.intensity = 2.5 * mood.warmLampScale;
+      centerCyanLight.intensity = 2.0 * mood.cyanLampScale;
+      serverEntranceCyanLight.intensity = 2.3 * mood.cyanLampScale;
     };
     const moodIntervalId = window.setInterval(applyTimeOfDayMood, 60_000);
 

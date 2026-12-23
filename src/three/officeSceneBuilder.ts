@@ -7,6 +7,7 @@ import {
   createCurvedCounterUShape,
   createVisitorCheckinTexture,
   createWoodPlankFloorTexture,
+  createWovenRugTexture,
 } from './scene/sceneTextures';
 import {
   upgradeFurnitureWithGlbs,
@@ -124,6 +125,71 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     new THREE.MeshStandardMaterial({
       color: 0x1b2433,
       roughness: 0.94,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  // Subtle woven & architectural floor zone inlays (clean Y elevation >= 0.006m + polygonOffset)
+  const loungeRugTex = createWovenRugTexture(
+    '#1b2537',
+    'rgba(148, 163, 184, 0.09)',
+    'rgba(245, 193, 108, 0.24)',
+  );
+  ownedTextures.push(loungeRugTex);
+  const loungeRugMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: loungeRugTex,
+      roughness: 0.92,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  const artistInlayTex = createWovenRugTexture(
+    '#1a2134',
+    'rgba(167, 139, 250, 0.08)',
+    'rgba(244, 114, 182, 0.24)',
+  );
+  ownedTextures.push(artistInlayTex);
+  const artistInlayMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: artistInlayTex,
+      roughness: 0.88,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  const receptionInlayTex = createWovenRugTexture(
+    '#172335',
+    'rgba(103, 232, 249, 0.07)',
+    'rgba(34, 211, 238, 0.24)',
+  );
+  ownedTextures.push(receptionInlayTex);
+  const receptionInlayMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: receptionInlayTex,
+      roughness: 0.84,
+      metalness: 0.08,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  const meetingRugTex = createWovenRugTexture(
+    '#162030',
+    'rgba(148, 163, 184, 0.07)',
+    'rgba(148, 163, 184, 0.2)',
+  );
+  ownedTextures.push(meetingRugTex);
+  const meetingRugMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: meetingRugTex,
+      roughness: 0.92,
       metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -400,6 +466,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   wbFace.position.set(-10.795, 1.85, 0.7);
   wbFace.rotation.y = Math.PI / 2;
   root.add(wbFace);
+
+  // Low-contrast woven lounge area rug grounding sofa + coffee table (X ∈ [-10.45, -7.05], Z ∈ [-0.70, 2.80])
+  const loungeAreaRug = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(3.4, 0.01, 3.5)),
+    loungeRugMat,
+  );
+  loungeAreaRug.name = 'lounge-area-rug';
+  loungeAreaRug.position.set(-8.75, 0.006, 1.05);
+  loungeAreaRug.receiveShadow = true;
+  root.add(loungeAreaRug);
 
   // Curved / L-style modern teal sofa (AABB: X ∈ [-10.4, -8.8], Z ∈ [-0.5, 2.5]) — grouped for progressive GLB swap
   const proceduralSofaGroup = new THREE.Group();
@@ -756,6 +832,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   }
   canopyInstanced.instanceMatrix.needsUpdate = true;
   root.add(canopyInstanced);
+
+  // Subtle woven floor rug inside the glass meeting room (X ∈ [-0.45, 3.45], Z ∈ [-4.40, -1.60])
+  const meetingRoomRug = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(3.9, 0.01, 2.8)),
+    meetingRugMat,
+  );
+  meetingRoomRug.name = 'meeting-room-rug';
+  meetingRoomRug.position.set(1.5, 0.006, -3.0);
+  meetingRoomRug.receiveShadow = true;
+  root.add(meetingRoomRug);
 
   // Conference table (AABB: X ∈ [0.1, 2.9], Z ∈ [-3.7, -2.3])
   const confTableTop = new THREE.Mesh(
@@ -1398,6 +1484,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const artistDeskGroup = new THREE.Group();
   artistDeskGroup.name = 'artist-creative-desk';
 
+  // Subtle creative studio floor mat grounding artist desk & chair (X ∈ [4.675, 7.025], Z ∈ [2.87, 4.97])
+  const artistZoneInlay = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.35, 0.01, 2.1)),
+    artistInlayMat,
+  );
+  artistZoneInlay.name = 'artist-zone-inlay';
+  artistZoneInlay.position.set(5.85, 0.006, 3.92);
+  artistZoneInlay.receiveShadow = true;
+  artistDeskGroup.add(artistZoneInlay);
+
   const artistDeskTop = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(1.7, 0.05, 0.8)),
     darkDeskMat,
@@ -1764,6 +1860,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   // Positioned cleanly south of the entrance doorway (Z ∈ [1.7, 3.3]) with open knee-well underneath
   const receptionGroup = new THREE.Group();
   receptionGroup.name = 'reception-counter';
+
+  // Subtle architectural floor inlay grounding reception counter & chair (X ∈ [7.925, 10.175], Z ∈ [3.28, 5.16], clear of entrance mat)
+  const receptionZoneInlay = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.25, 0.01, 1.88)),
+    receptionInlayMat,
+  );
+  receptionZoneInlay.name = 'reception-zone-inlay';
+  receptionZoneInlay.position.set(9.05, 0.006, 4.22);
+  receptionZoneInlay.receiveShadow = true;
+  receptionGroup.add(receptionZoneInlay);
 
   const sinteredStoneMat = trackMat(
     new THREE.MeshStandardMaterial({
