@@ -15,6 +15,10 @@ import {
   type ProceduralMeetingChairSpot,
   type ProceduralPlantSpot,
 } from './scene/furnitureUpgrades';
+import {
+  createEnvironmentalLife,
+  type EnvironmentalLifeRig,
+} from './environmentalLife';
 
 export interface BuiltOfficeScene {
   root: THREE.Group;
@@ -22,7 +26,13 @@ export interface BuiltOfficeScene {
   serverLedColors: THREE.Color[];
   entranceGlowMat: THREE.MeshStandardMaterial;
   holoRingMesh: THREE.Mesh;
-  updateAmbient: (elapsedSec: number, isEntranceActive: boolean, isHoloActive: boolean) => void;
+  environmentalLife: EnvironmentalLifeRig;
+  updateAmbient: (
+    elapsedSec: number,
+    isEntranceActive: boolean,
+    isHoloActive: boolean,
+    reducedMotion?: boolean,
+  ) => void;
   /** Progressively upgrades core furniture & props with compressed .glb models (instant procedural fallback on failure). */
   upgradeFurnitureWithGlbs: () => Promise<boolean>;
   dispose: () => void;
@@ -2266,6 +2276,10 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   addPottedPlant(10.55, -2.25, 0.92);
   addPottedPlant(-10.35, 5.75, 1.05);
 
+  // 4. Zero-Alloc Environmental Life (coffee steam wisps, sunlit dust motes, real-time wall clock)
+  const environmentalLife = createEnvironmentalLife();
+  root.add(environmentalLife.root);
+
   const tempColor = new THREE.Color();
   const LED_UPDATE_INTERVAL_SEC = 1 / 12; // Throttled to ~12 Hz to keep RAF loop lean
   let lastLedUpdateSec = -1;
@@ -2276,7 +2290,13 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     serverLedColors,
     entranceGlowMat,
     holoRingMesh,
-    updateAmbient(elapsedSec: number, isEntranceActive: boolean, isHoloActive: boolean) {
+    environmentalLife,
+    updateAmbient(
+      elapsedSec: number,
+      isEntranceActive: boolean,
+      isHoloActive: boolean,
+      reducedMotion = false,
+    ) {
       // Gentle, flicker-free status breathing on server rack LEDs (throttled to ~12 Hz)
       if (
         lastLedUpdateSec < 0 ||
@@ -2296,11 +2316,19 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
         ? 1.65 + Math.sin(elapsedSec * 2.0) * 0.2
         : 1.05;
 
+      // Subtle warm desk-lamp & lounge reading-lamp breathing glow (0 extra draw calls)
+      amberLedMat.emissiveIntensity = reducedMotion
+        ? 1.85
+        : 1.85 + Math.sin(elapsedSec * 0.85) * 0.12;
+
       holoRingMesh.visible = isHoloActive;
       if (isHoloActive) {
         const s = 1 + Math.sin(elapsedSec * 2.5) * 0.08;
         holoRingMesh.scale.set(s, s, 1);
       }
+
+      // Update coffee steam wisps, sunlit dust motes & real-time local wall clock (zero-alloc)
+      environmentalLife.update(elapsedSec, reducedMotion);
     },
     async upgradeFurnitureWithGlbs(): Promise<boolean> {
       return upgradeFurnitureWithGlbs({
@@ -2314,6 +2342,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     },
     dispose() {
       isDisposed = true;
+      environmentalLife.dispose();
       disposeObject3DResources(glbUpgradeRoot);
       slatInstanced.dispose();
       canopyInstanced.dispose();

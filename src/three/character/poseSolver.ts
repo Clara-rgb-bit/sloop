@@ -73,6 +73,16 @@ export interface HumanPoseOptions {
   reducedMotion?: boolean;
   /** Keep seated leg posture during seated celebration/wrap-up beats */
   isSeated?: boolean;
+  /** Additive head yaw offset (radians) from passerby glance or speaker tracking */
+  glanceYawOffset?: number;
+  /** Additive head pitch offset (radians) from subtle nod micro-beats */
+  nodPitchOffset?: number;
+  /** Additive head roll offset (radians) from creative tilt micro-beats */
+  headRollOffset?: number;
+  /** Brief friendly acknowledge wave weight (0..1) */
+  waveWeight?: number;
+  /** Subtle idle stretch micro-motion weight (0..1) */
+  stretchBoost?: number;
 }
 
 /**
@@ -105,6 +115,7 @@ export function updateArticulatedHumanPose(
         (pose === 'chat_talk' ||
           pose === 'chat_listen' ||
           pose === 'celebrate' ||
+          pose === 'stretch' ||
           pose === 'idle')))
       ? 1
       : 0;
@@ -335,11 +346,20 @@ export function updateArticulatedHumanPose(
     headYaw = Math.sin(t * 0.6 + phase) * 0.11;
     headRoll = Math.sin(t * 0.45 + phase) * 0.055;
   } else if (pose === 'stretch') {
-    // Standing full-body shoulder/arm stretch & deep breath
+    // Full-body or seated shoulder/arm stretch & deep breath
     const cycle = (t + rig.microSeed * 8) % 6.0;
     const stretchW = cycle < 3.4 ? smoothstep(Math.sin((cycle / 3.4) * Math.PI)) : 0;
     const breathe = Math.sin(t * 1.6 + phase) * 0.008;
-    pelvisY = rig.standingPelvisY + breathe + stretchW * 0.014;
+    if (keepSeated) {
+      pelvisY = 0.515 + breathe;
+      pelvisZ = 0.12;
+      lHip = -1.48;
+      rHip = -1.48;
+      lKnee = 1.48;
+      rKnee = 1.48;
+    } else {
+      pelvisY = rig.standingPelvisY + breathe + stretchW * 0.014;
+    }
     spinePitch = -0.11 * stretchW;
     lShoulder = -0.15 - 1.15 * stretchW;
     rShoulder = -0.15 - 1.15 * stretchW;
@@ -455,6 +475,31 @@ export function updateArticulatedHumanPose(
     rElbow = -0.18;
     headYaw = Math.sin(t * 0.65 + phase) * 0.14;
     headRoll = Math.sin(t * 0.45 + phase) * 0.04;
+  }
+
+  // Apply subtle zero-alloc social reactivity & individual micro-habit offsets
+  if (!reducedMotion && options) {
+    if (options.glanceYawOffset) headYaw += options.glanceYawOffset;
+    if (options.nodPitchOffset) headPitch += options.nodPitchOffset;
+    if (options.headRollOffset) headRoll += options.headRollOffset;
+    if (options.stretchBoost && options.stretchBoost > 0.01 && !isWalking) {
+      const sb = options.stretchBoost;
+      spinePitch -= 0.06 * sb;
+      lShoulder -= 0.12 * sb;
+      rShoulder -= 0.12 * sb;
+    }
+    if (
+      options.waveWeight &&
+      options.waveWeight > 0.04 &&
+      !baseHasCoffee &&
+      !keepSeated
+    ) {
+      const ww = options.waveWeight;
+      const waveOsc = Math.sin(t * 9.5 + phase) * 0.12 * ww;
+      rShoulder = rShoulder * (1 - ww) + (-0.92 + waveOsc) * ww;
+      rElbow = rElbow * (1 - ww) + (-1.18 + waveOsc * 0.5) * ww;
+      rShoulderZ = rShoulderZ * (1 - ww) + -0.22 * ww;
+    }
   }
 
   // Toggle held coffee mug visibility cleanly
