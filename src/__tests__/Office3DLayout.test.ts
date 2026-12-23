@@ -1085,12 +1085,22 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       expect(FURNITURE_AABBS.some((b) => b.id === id), `Missing FURNITURE_AABB "${id}"`).toBe(true);
     }
 
-    // 2. Clara desk & reception counter maintain >= 0.45m clearance from entrance/corridor nodes
-    const entranceNodes = ['n_sec_door', 'n_sec_front', 'n_a11y_east', 'n_perf_front', 'n_east_hub'];
+    // 2. Clara central hub desk & reception counter maintain >= 0.45m clearance from surrounding corridor nodes
+    const corridorCheckNodes = [
+      'n_center_west',
+      'n_center_hub',
+      'n_center_east',
+      'n_center_south',
+      'n_sec_door',
+      'n_sec_front',
+      'n_a11y_east',
+      'n_perf_front',
+      'n_east_hub',
+    ];
     const checkedBoxes = FURNITURE_AABBS.filter((b) =>
       ['clara-desk', 'clara-chair', 'security-desk', 'reception-chair'].includes(b.id),
     );
-    for (const nodeId of entranceNodes) {
+    for (const nodeId of corridorCheckNodes) {
       const node = CORRIDOR_NODES.find((n) => n.id === nodeId);
       expect(node).toBeDefined();
       for (const box of checkedBoxes) {
@@ -1104,35 +1114,56 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       }
     }
 
-    // 3. Dedicated workstation assignments for Clara, Dev Lead, Test Lead, and Female Receptionist
+    // 3. Clara's secretary hub sits prominently in the center of the studio facing +Z
+    const claraDeskBox = FURNITURE_AABBS.find((b) => b.id === 'clara-desk')!;
+    const claraDeskCenterX = (claraDeskBox.minX + claraDeskBox.maxX) / 2;
+    const claraDeskCenterZ = (claraDeskBox.minZ + claraDeskBox.maxZ) / 2;
+    expect(claraDeskCenterX).toBeGreaterThanOrEqual(0.5);
+    expect(claraDeskCenterX).toBeLessThanOrEqual(3.0);
+    expect(claraDeskCenterZ).toBeGreaterThanOrEqual(1.0);
+    expect(claraDeskCenterZ).toBeLessThanOrEqual(2.5);
+
+    // 4. Dedicated workstation assignments calibrated close to keyboards for Clara, Dev Lead, Test Lead, and Female Receptionist
     expect(PERMANENT_STATIONS_3D.nOMWV1Hacco.dev_dispatch).toMatchObject({
-      x: 5.85,
-      z: 4.85,
+      x: 1.85,
+      z: 1.18,
+      facingY: 0,
       pose: 'sit_type',
     });
     expect(PERMANENT_STATIONS_3D.bJ12_be9kYk.dev_dispatch).toMatchObject({
       x: -2.7,
-      z: 4.68,
+      z: 4.38,
       pose: 'sit_type',
     });
     expect(PERMANENT_STATIONS_3D.KLtMgzvhtP8.dev_dispatch).toMatchObject({
       x: -4.8,
-      z: 1.62,
+      z: 1.92,
       pose: 'sit_type',
     });
     expect(PERMANENT_STATIONS_3D.Z5RnqIOqgY4.dev_dispatch).toMatchObject({
       x: 9.05,
-      z: 4.85,
+      z: 4.58,
       pose: 'sit_type',
     });
 
-    // 4. Female receptionist rig builds cleanly with refined proportions & seated posture support
+    // 5. Female receptionist & seated procedural rigs align hands above keyboard surface (~0.79-0.84m, ~0.46-0.58m forward)
     const receptionRig = buildArticulatedHuman('Z5RnqIOqgY4', 'permanent', 'sec');
     expect(receptionRig.standingPelvisY).toBeLessThan(0.92);
-    for (let step = 0; step < 20; step++) {
-      updateArticulatedHumanPose(receptionRig, 'sit_type', 0, step * 0.1, 0.033, false, false);
+    const tPhase1 = (22.0 - receptionRig.microSeed * 19.3) % 20;
+    for (let step = 0; step < 40; step++) {
+      updateArticulatedHumanPose(receptionRig, 'sit_type', 0, tPhase1, 0.05, false, false, {
+        isSeated: true,
+      });
     }
     expect(receptionRig.sitWeight).toBeGreaterThan(0.8);
+    receptionRig.root.updateMatrixWorld(true);
+    const leftHandWorld = new THREE.Vector3(0, -0.25 * 0.96 - 0.018 * 0.96, 0).applyMatrix4(
+      receptionRig.leftElbow.matrixWorld,
+    );
+    expect(leftHandWorld.y).toBeGreaterThanOrEqual(0.785);
+    expect(leftHandWorld.y).toBeLessThanOrEqual(0.86);
+    expect(leftHandWorld.z).toBeGreaterThanOrEqual(0.45);
+    expect(leftHandWorld.z).toBeLessThanOrEqual(0.58);
 
     receptionRig.dispose();
     built.dispose();

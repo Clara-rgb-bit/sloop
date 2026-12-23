@@ -351,7 +351,7 @@ function relaxedSeatedLegs(): {
   bones: PoseMap;
 } {
   return {
-    hipsOffset: { x: 0, y: -0.415, z: -0.02 },
+    hipsOffset: { x: 0, y: -0.39, z: 0.08 },
     bones: {
       mixamorigHips: { rx: -3 * DEG, ry: 0, rz: 0 },
       // Thighs forward (-85°) with relaxed natural male knee spacing
@@ -622,27 +622,27 @@ function evalSittingIdleLoop(phase: number): PoseSample {
       },
       mixamorigLeftShoulder: { rz: (-2.0 + breath * 0.7) * DEG },
       mixamorigRightShoulder: { rz: (2.0 - breath * 0.7) * DEG },
-      // Upper arms relaxed alongside torso, forearms/hands resting cleanly at desk height (~0.76 m)
+      // Upper arms angled forward so forearms/hands hover cleanly over the keyboard (~0.81 m, ~0.49 m forward)
       mixamorigLeftArm: {
-        rx: (-18 + typeL * 0.7) * DEG,
-        ry: -6 * DEG,
-        rz: -32 * DEG,
+        rx: (-30 + typeL * 0.7) * DEG,
+        ry: -8 * DEG,
+        rz: -28 * DEG,
       },
       mixamorigRightArm: {
-        rx: (-18 + typeR * 0.7) * DEG,
-        ry: 6 * DEG,
-        rz: 32 * DEG,
+        rx: (-30 + typeR * 0.7) * DEG,
+        ry: 8 * DEG,
+        rz: 28 * DEG,
       },
       mixamorigLeftForeArm: {
-        rx: (-68 + typeL * 2.0) * DEG,
-        ry: -22 * DEG,
-        rz: -10 * DEG,
+        rx: (-43 + typeL * 2.0) * DEG,
+        ry: -32 * DEG,
+        rz: -8 * DEG,
         twistY: 126 * DEG, // palms downward over keyboard
       },
       mixamorigRightForeArm: {
-        rx: (-68 + typeR * 2.0) * DEG,
-        ry: 22 * DEG,
-        rz: 10 * DEG,
+        rx: (-43 + typeR * 2.0) * DEG,
+        ry: 32 * DEG,
+        rz: 8 * DEG,
         twistY: -126 * DEG,
       },
       mixamorigLeftHand: { rx: (5 + typeL * 2.8) * DEG },

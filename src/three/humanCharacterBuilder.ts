@@ -1446,9 +1446,9 @@ export function updateArticulatedHumanPose(
     spineRoll = -sinP * 0.025 * w;
     headYaw = Math.sin(t * 0.7 + phase) * 0.06 * w;
   } else if (pose === 'sit_type' || pose === 'sip_coffee') {
-    // Clean seated posture on chair cushion (y = 0.50), feet planted at y = 0
+    // Clean seated posture on chair cushion (y = 0.515), feet planted at y = 0, hands aligned above keyboard (~0.81 m)
     const breathe = Math.sin(t * 1.65 + phase) * 0.006;
-    pelvisY = 0.5 + breathe;
+    pelvisY = 0.515 + breathe;
     pelvisZ = 0.12;
     lHip = -1.48;
     rHip = -1.48;
@@ -1464,26 +1464,26 @@ export function updateArticulatedHumanPose(
       // Relaxed break desk mode: sipping coffee & leaning back comfortably
       const sipArc = smoothstep(Math.sin(((cyclePos % 5) / 5) * Math.PI));
       spinePitch = 0.02 - sipArc * 0.05;
-      lShoulder = -0.36;
-      lElbow = -1.05;
+      lShoulder = -0.58;
+      lElbow = -1.16;
       lShoulderZ = 0.05;
       lShoulderY = 0.12;
-      rShoulder = -0.45 - sipArc * 0.46;
-      rElbow = -1.08 - sipArc * 0.52;
+      rShoulder = -0.56 - sipArc * 0.42;
+      rElbow = -1.16 - sipArc * 0.48;
       rShoulderZ = -0.04;
       rShoulderY = -0.18;
       headYaw = Math.sin(t * 0.5 + phase) * 0.14;
       headPitch = -0.04 - sipArc * 0.08;
       showCoffeeMug = true;
     } else if (cyclePos < 9.0) {
-      // Phase 1: Organic typing bursts with natural micro-pauses
+      // Phase 1: Organic typing bursts with natural micro-pauses (hands poised cleanly above keyboard at y ~ 0.81 m)
       const burstEnvelope = smoothstep(Math.sin((cyclePos / 9.0) * Math.PI * 3) * 0.5 + 0.5);
-      const typeWave = Math.sin(t * 8.2 + phase * 3) * 0.032 * burstEnvelope;
+      const typeWave = Math.sin(t * 8.2 + phase * 3) * 0.028 * burstEnvelope;
       spinePitch = 0.075 + Math.sin(t * 0.9 + phase) * 0.015;
-      lShoulder = -0.44 + typeWave;
-      rShoulder = -0.44 - typeWave;
-      lElbow = -1.14 - typeWave * 0.9;
-      rElbow = -1.14 + typeWave * 0.9;
+      lShoulder = -0.64 + typeWave;
+      rShoulder = -0.64 - typeWave;
+      lElbow = -1.22 - typeWave * 0.9;
+      rElbow = -1.22 + typeWave * 0.9;
       lShoulderZ = 0.06;
       rShoulderZ = -0.06;
       lShoulderY = 0.16;
@@ -1491,15 +1491,15 @@ export function updateArticulatedHumanPose(
       headYaw = Math.sin(t * 0.65 + phase) * 0.09;
       headPitch = 0.05 + Math.sin(t * 1.4 + phase) * 0.025;
     } else if (cyclePos < 13.0) {
-      // Phase 2: Glance toward secondary monitor + subtle thoughtful nod
+      // Phase 2: Glance toward secondary monitor + subtle thoughtful nod (hands resting cleanly above keyboard)
       const sub = (cyclePos - 9.0) / 4.0;
       const glanceWeight = smoothstep(Math.sin(sub * Math.PI));
       const glanceDir = rig.microSeed > 0.5 ? 1 : -1;
       spinePitch = 0.05;
-      lShoulder = -0.42;
-      rShoulder = -0.38;
-      lElbow = -1.12;
-      rElbow = -1.04;
+      lShoulder = -0.62;
+      rShoulder = -0.58;
+      lElbow = -1.2;
+      rElbow = -1.16;
       lShoulderZ = 0.05;
       rShoulderZ = -0.05;
       lShoulderY = 0.14;
@@ -1512,12 +1512,12 @@ export function updateArticulatedHumanPose(
       const sub = (cyclePos - 13.0) / 3.5;
       const sipWeight = smoothstep(Math.sin(sub * Math.PI));
       spinePitch = 0.04 - sipWeight * 0.04;
-      lShoulder = -0.42;
-      lElbow = -1.1;
+      lShoulder = -0.62;
+      lElbow = -1.2;
       lShoulderZ = 0.06;
       lShoulderY = 0.14;
-      rShoulder = -0.44 - sipWeight * 0.48;
-      rElbow = -1.1 - sipWeight * 0.56;
+      rShoulder = -0.6 - sipWeight * 0.42;
+      rElbow = -1.18 - sipWeight * 0.5;
       rShoulderZ = -0.04;
       rShoulderY = -0.22 * sipWeight - 0.12;
       headPitch = -0.06 * sipWeight;
@@ -1528,10 +1528,10 @@ export function updateArticulatedHumanPose(
       const sub = (cyclePos - 16.5) / 3.5;
       const stretchWeight = smoothstep(Math.sin(sub * Math.PI));
       spinePitch = 0.05 - 0.14 * stretchWeight;
-      lShoulder = -0.44 - 0.58 * stretchWeight;
-      rShoulder = -0.44 - 0.58 * stretchWeight;
-      lElbow = -1.12 + 0.48 * stretchWeight;
-      rElbow = -1.12 + 0.48 * stretchWeight;
+      lShoulder = -0.62 - 0.52 * stretchWeight;
+      rShoulder = -0.62 - 0.52 * stretchWeight;
+      lElbow = -1.2 + 0.48 * stretchWeight;
+      rElbow = -1.2 + 0.48 * stretchWeight;
       lShoulderZ = 0.06 + 0.24 * stretchWeight;
       rShoulderZ = -0.06 - 0.24 * stretchWeight;
       headRoll = Math.sin(sub * Math.PI * 2) * 0.16 * stretchWeight;

@@ -346,7 +346,7 @@ function neatSeatedLegs(): {
   bones: PoseMap;
 } {
   return {
-    hipsOffset: { x: 0, y: -0.38, z: -0.02 },
+    hipsOffset: { x: 0, y: -0.365, z: 0.055 },
     bones: {
       mixamorigHips: { rx: -2 * DEG, ry: 0, rz: 0 },
       // Thighs forward (-84°) and neatly adducted together for pencil skirt
@@ -619,27 +619,27 @@ function evalSittingIdleLoop(phase: number): PoseSample {
       },
       mixamorigLeftShoulder: { rz: (-1.5 + breath * 0.8) * DEG },
       mixamorigRightShoulder: { rz: (1.5 - breath * 0.8) * DEG },
-      // Upper arms relaxed alongside torso so forearms/hands rest flat at desk/keyboard height (~0.76 m)
+      // Upper arms angled forward so forearms/hands hover cleanly over the keyboard (~0.81 m, ~0.49 m forward)
       mixamorigLeftArm: {
-        rx: (-10 + typeL * 0.8) * DEG,
+        rx: (-26 + typeL * 0.8) * DEG,
         ry: -8 * DEG,
-        rz: -26 * DEG,
+        rz: -24 * DEG,
       },
       mixamorigRightArm: {
-        rx: (-10 + typeR * 0.8) * DEG,
+        rx: (-26 + typeR * 0.8) * DEG,
         ry: 8 * DEG,
-        rz: 26 * DEG,
+        rz: 24 * DEG,
       },
       mixamorigLeftForeArm: {
-        rx: (-48 + typeL * 2.0) * DEG,
-        ry: -28 * DEG,
-        rz: -14 * DEG,
+        rx: (-43 + typeL * 2.0) * DEG,
+        ry: -26 * DEG,
+        rz: -10 * DEG,
         twistY: 130 * DEG, // palms facing cleanly downward over keyboard
       },
       mixamorigRightForeArm: {
-        rx: (-48 + typeR * 2.0) * DEG,
-        ry: 28 * DEG,
-        rz: 14 * DEG,
+        rx: (-43 + typeR * 2.0) * DEG,
+        ry: 26 * DEG,
+        rz: 10 * DEG,
         twistY: -130 * DEG,
       },
       mixamorigLeftHand: { rx: (6 + typeL * 3.0) * DEG },
