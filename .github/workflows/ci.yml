@@ -53,3 +53,60 @@ jobs:
             echo "::error::Entry bundle ${ENTRY_FILE} exceeds 200 KiB gzip (${GZIP_BYTES} >= ${LIMIT_BYTES})"
             exit 1
           fi
+
+      - name: Upload built dist bundle for WebGL smoke test
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-bundle
+          path: dist/
+          retention-days: 1
+
+  webgl-smoke:
+    name: Headless WebGL & Orbit Smoke Test
+    needs: verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Download built dist bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-bundle
+          path: dist/
+
+      - name: Cache Playwright Chromium binaries
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium & system dependencies
+        run: |
+          if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
+            npx playwright install chromium
+          fi
+          npx playwright install-deps chromium
+
+      - name: Run headless SwiftShader WebGL smoke suite
+        run: npm run test:webgl
+
+      - name: Upload WebGL smoke failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: webgl-smoke-failure-artifacts
+          path: test-results/webgl-smoke/
+          if-no-files-found: ignore
+          retention-days: 5

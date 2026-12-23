@@ -19,6 +19,7 @@ import {
   DEFAULT_WORKFLOW_STATE,
   deriveLiveWorkflowState,
 } from '../services/workflowState';
+import { renderApp } from '../test/renderApp';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -43,8 +44,8 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     clearGitHubCache();
   });
 
-  it('renders a unified 2.5D obsidian room without card-in-card zone boxes, all 7 inline SVG character emblems (zero legacy PNGs), and the 7-stage progress bar', () => {
-    render(<App />);
+  it('renders a unified 2.5D obsidian room without card-in-card zone boxes, all 7 inline SVG character emblems (zero legacy PNGs), and the 7-stage progress bar', async () => {
+    await renderApp();
 
     const stage = screen.getByTestId('virtual-office-stage');
     expect(stage).toBeInTheDocument();
@@ -536,10 +537,10 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(duties).toHaveTextContent('杂活统筹');
   });
 
-  it('strolls Clara along the idle patrol loop across all 6 departments during ambient live state', () => {
+  it('strolls Clara along the idle patrol loop across all 6 departments during ambient live state', async () => {
     vi.useFakeTimers();
     try {
-      render(<App />);
+      await renderApp();
 
       const claraSprite = screen.getByTestId('office-character-nOMWV1Hacco');
       expect(claraSprite).toHaveAttribute('data-clara-mode', 'patrolling');
@@ -629,10 +630,10 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     ).not.toBeInTheDocument();
   });
 
-  it('renders normal human characters without skeleton copy, crisp 2.5D isometric furniture, and directional walking animations', () => {
+  it('renders normal human characters without skeleton copy, crisp 2.5D isometric furniture, and directional walking animations', async () => {
     vi.useFakeTimers();
     try {
-      render(<App />);
+      await renderApp();
 
       const stage = screen.getByTestId('virtual-office-stage');
 
@@ -676,8 +677,8 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     }
   });
 
-  it('renders all 8 reference 2.5D architectural zones and all 10 semi-realistic 3D human roles with natural postures', () => {
-    render(<App />);
+  it('renders all 8 reference 2.5D architectural zones and all 10 semi-realistic 3D human roles with natural postures', async () => {
+    await renderApp();
 
     const stage = screen.getByTestId('virtual-office-stage');
 

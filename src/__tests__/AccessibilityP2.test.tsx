@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { App } from '../App';
 import { clearGitHubCache } from '../services/github';
+import { renderApp } from '../test/renderApp';
 import {
   matchesLabelInName,
   normalizeAccessibleText,
@@ -44,8 +44,8 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
   });
 
   describe('2. SC 1.4.11 / 1.4.1 / 1.4.3 / 1.3.1 — Semantic status cues & diff annotations', () => {
-    it('renders distinct Lucide icons and sr-only status labels on CI check pills and sr-only diff line labels', () => {
-      render(<App />);
+    it('renders distinct Lucide icons and sr-only status labels on CI check pills and sr-only diff line labels', async () => {
+      await renderApp();
 
       const prSection = document.getElementById('pr-stream') as HTMLElement;
       expect(prSection).not.toBeNull();
@@ -86,7 +86,7 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
 
   describe('4. SC 4.1.2 / 1.3.1 / 3.3.1 / 2.4.7 — WAI-ARIA widgets and form semantics', () => {
     it('implements complete WAI-ARIA Tabs semantics with roving tabIndex and keyboard navigation in LivePrStreamCard', async () => {
-      render(<App />);
+      await renderApp();
 
       const tablist = screen.getByRole('tablist', { name: '切换活跃 PR 代码流' });
       const tabs = within(tablist).getAllByRole('tab');
@@ -139,7 +139,7 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
       const scrollSpy = vi.fn();
       Element.prototype.scrollIntoView = scrollSpy;
 
-      render(<App />);
+      await renderApp();
 
       await user.click(screen.getByTestId('cmd-trigger-pill'));
       const dialog = screen.getByRole('dialog', { name: '快速命令面板' });
@@ -185,7 +185,7 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
 
     it('binds aria-required, aria-invalid, and aria-describedby on #new-task-title in CreateTaskModal', async () => {
       const user = userEvent.setup();
-      render(<App />);
+      await renderApp();
 
       await user.click(screen.getByRole('button', { name: /\+ 新建研发任务/ }));
       const dialog = screen.getByRole('dialog', { name: '新建研发任务' });
@@ -211,8 +211,8 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
       expect(document.getElementById('new-task-title-error')).toBeNull();
     });
 
-    it('adds role="status" on TopNavbar health pill and role="list"/role="listitem" on PerformanceRadarCard breakdown', () => {
-      render(<App />);
+    it('adds role="status" on TopNavbar health pill and role="list"/role="listitem" on PerformanceRadarCard breakdown', async () => {
+      await renderApp();
 
       const healthPill = screen.getByTestId('navbar-health-pill');
       expect(healthPill).toHaveAttribute('role', 'status');
@@ -235,7 +235,7 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
 
     it('toggles motion pause via button and P shortcut, updates aria-pressed, .is-motion-paused, localStorage, and live region', async () => {
       const user = userEvent.setup();
-      render(<App />);
+      await renderApp();
 
       const motionBtn = screen.getByTestId('office-motion-toggle');
       const stage = screen.getByTestId('virtual-office-stage');
@@ -278,9 +278,9 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
       expect(within(popover).getByText(/暂停 \/ 恢复办公室动画/)).toBeInTheDocument();
     });
 
-    it('gates shortcut P when single-key shortcuts are disabled', () => {
+    it('gates shortcut P when single-key shortcuts are disabled', async () => {
       window.localStorage.setItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY, 'false');
-      render(<App />);
+      await renderApp();
 
       const motionBtn = screen.getByTestId('office-motion-toggle');
       expect(motionBtn).toHaveAttribute('aria-pressed', 'false');
@@ -289,7 +289,7 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
       expect(motionBtn).toHaveAttribute('aria-pressed', 'false');
     });
 
-    it('initializes paused when prefers-reduced-motion: reduce matches and no saved override exists', () => {
+    it('initializes paused when prefers-reduced-motion: reduce matches and no saved override exists', async () => {
       vi.stubGlobal(
         'matchMedia',
         vi.fn().mockImplementation((query: string) => ({
@@ -304,7 +304,7 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
         })),
       );
 
-      render(<App />);
+      await renderApp();
       const motionBtn = screen.getByTestId('office-motion-toggle');
       const stage = screen.getByTestId('virtual-office-stage');
       expect(motionBtn).toHaveAttribute('aria-pressed', 'true');
