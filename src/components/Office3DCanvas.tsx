@@ -26,7 +26,6 @@ import {
   type NavAgentState,
   type NavStepResult,
 } from '../three/characterNavigation';
-import type { SpeechBeatRole } from '../three/handoffDialogue';
 import {
   classifyLifecycleTransition,
   computeTransitionStaggerSec,
@@ -39,30 +38,35 @@ import {
   DEFAULT_WALL_SCREENS_SNAPSHOT,
   type WallScreensSnapshot,
 } from '../three/screenTextures';
+import {
+  OFFICE_RENDER_STABILITY,
+  WEBGL_CONTEXT_RESTORE_TIMEOUT_MS,
+  applyOverlayTagStyle,
+  buildCharactersStationSignature,
+  getResponsiveFov,
+  getResponsivePresetCamera,
+  layoutProjectedOverlays,
+  type LayoutOverlayScratch,
+  type Office3DCharacterInput,
+  type ProjectedOverlayItem,
+  type TagDomStyleCache,
+} from './office3d/overlayLayout';
 
-export interface Office3DCharacterInput {
-  id: string;
-  kind: 'permanent' | 'temp' | 'ambient';
-  roleKey: HumanRoleKey;
-  displayName: string;
-  accent: 'cyan' | 'violet' | 'emerald' | 'amber';
-  station: CharacterStation3D;
-  bubble?: string;
-  isSelected: boolean;
-  /** True only when character is actively speaking or performing a live collaboration action */
-  isSpeaking?: boolean;
-  /** True when character has an active synced per-role task with live stage + progress % */
-  isWorkingRole?: boolean;
-  /** Sequential Q&A beat role when displaying a transient handoff speech bubble */
-  speechBeatRole?: SpeechBeatRole;
-  hasCoffeeCup?: boolean;
-  /** True if this character's current station is a seated chair (used for seated celebration beat) */
-  isSeatedStation?: boolean;
-  isClara?: boolean;
-  isSyncPulsing?: boolean;
-  taskCount?: number;
-  dispatchedByLoopId?: string;
-}
+export {
+  OFFICE_RENDER_STABILITY,
+  WEBGL_CONTEXT_RESTORE_TIMEOUT_MS,
+  applyOverlayTagStyle,
+  buildCharactersStationSignature,
+  getResponsiveFov,
+  getResponsivePresetCamera,
+  layoutProjectedOverlays,
+} from './office3d/overlayLayout';
+export type {
+  LayoutOverlayScratch,
+  Office3DCharacterInput,
+  ProjectedOverlayItem,
+  TagDomStyleCache,
+} from './office3d/overlayLayout';
 
 export interface Office3DCanvasProps {
   characters: Office3DCharacterInput[];
@@ -93,345 +97,9 @@ interface CharacterSimState {
   input: Office3DCharacterInput;
 }
 
-export interface ProjectedOverlayItem {
-  id: string;
-  kind: 'permanent' | 'temp' | 'ambient';
-  dispatchedByLoopId?: string;
-  displayName: string;
-  accent: 'cyan' | 'violet' | 'emerald' | 'amber';
-  bubble?: string;
-  /** True when expanded into full nameplate (+ optional speech bubble) on hover, selection, or active speaking */
-  isExpanded: boolean;
-  showBubble: boolean;
-  isSelected: boolean;
-  isHovered?: boolean;
-  isSpeaking?: boolean;
-  isWorkingRole?: boolean;
-  isClara?: boolean;
-  taskCount?: number;
-  screenX: number;
-  screenY: number;
-  visible: boolean;
-}
-
-function getResponsiveFov(aspect: number): number {
-  if (aspect < 0.85) return 52;
-  if (aspect < 1.15) return 44;
-  return 36;
-}
-
-function getResponsivePresetCamera(
-  preset: CameraPreset,
-  aspect: number,
-): { pos: THREE.Vector3; target: THREE.Vector3 } {
-  const pos = new THREE.Vector3(
-    preset.position.x,
-    preset.position.y,
-    preset.position.z,
-  );
-  const target = new THREE.Vector3(
-    preset.target.x,
-    preset.target.y,
-    preset.target.z,
-  );
-
-  // Pull overview camera back gracefully on portrait / mobile viewports so the full 22m studio fits cleanly
-  if (preset.id === 'overview' && aspect < 1.1) {
-    const scale = aspect < 0.85 ? 1.38 : 1.18;
-    const offset = pos.clone().sub(target).multiplyScalar(scale);
-    pos.copy(target).add(offset);
-  }
-  return { pos, target };
-}
-
-interface OverlayRect {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-
-export interface LayoutOverlayScratch {
-  sorted: ProjectedOverlayItem[];
-  placed: OverlayRect[];
-  out: ProjectedOverlayItem[];
-}
-
-export interface TagDomStyleCache {
-  x: number;
-  y: number;
-  initialized: boolean;
-  lastTransform: string;
-  lastVisible: boolean | null;
-  lastEl: HTMLButtonElement | null;
-}
-
-const EXPANDED_COMPACT_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
-  [0, 0],
-  [0, -28],
-  [0, 30],
-  [-24, -28],
-  [24, -28],
-  [0, -54],
-];
-
-const EXPANDED_DESKTOP_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
-  [0, 0],
-  [0, -28],
-  [0, 32],
-  [0, -56],
-  [0, 60],
-  [-32, -28],
-  [32, -28],
-  [-32, 32],
-  [32, 32],
-];
-
-function overlayPriority(it: ProjectedOverlayItem): number {
-  return (
-    (it.isHovered ? 16 : 0) +
-    (it.isSelected ? 12 : 0) +
-    (it.isSpeaking ? 8 : 0) +
-    (it.isWorkingRole ? 6 : 0) +
-    (it.isClara ? 4 : 0) +
-    ((it.taskCount ?? 0) > 0 ? 1 : 0)
-  );
-}
-
-function compareOverlayItems(a: ProjectedOverlayItem, b: ProjectedOverlayItem): number {
-  const diff = overlayPriority(b) - overlayPriority(a);
-  if (diff !== 0) return diff;
-  return a.screenY - b.screenY;
-}
-
-function hasOverlapWithPlaced(
-  left: number,
-  right: number,
-  top: number,
-  bottom: number,
-  placed: OverlayRect[],
-  placedCount: number,
-): boolean {
-  for (let i = 0; i < placedCount; i++) {
-    const other = placed[i];
-    if (left < other.right && right > other.left && top < other.bottom && bottom > other.top) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Dirty-checked DOM style writer for projected 3D overlay tags.
- * Skips redundant style & attribute assignments when coordinates and visibility are unchanged,
- * while preserving WCAG 2.2 culled-tag `visibility: hidden` and `tabIndex = -1`.
- */
-export function applyOverlayTagStyle(
-  el: HTMLButtonElement,
-  state: TagDomStyleCache,
-  x: number,
-  y: number,
-  visible: boolean,
-): boolean {
-  const elChanged = state.lastEl !== el;
-  let wroteAny = false;
-
-  if (!visible) {
-    if (elChanged || state.lastVisible !== false) {
-      el.style.opacity = '0';
-      el.style.visibility = 'hidden';
-      el.style.pointerEvents = 'none';
-      el.tabIndex = -1;
-      state.lastVisible = false;
-      state.lastEl = el;
-      wroteAny = true;
-    }
-    return wroteAny;
-  }
-
-  const nextTransform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-  if (elChanged || state.lastTransform !== nextTransform) {
-    el.style.transform = nextTransform;
-    state.lastTransform = nextTransform;
-    wroteAny = true;
-  }
-  if (elChanged || state.lastVisible !== true) {
-    el.style.opacity = '1';
-    el.style.visibility = 'visible';
-    el.style.pointerEvents = 'auto';
-    el.tabIndex = 0;
-    state.lastVisible = true;
-    wroteAny = true;
-  }
-  state.lastEl = el;
-  return wroteAny;
-}
-
-/**
- * Builds a deterministic structural signature for character station sync so `syncCharacters`
- * skips `deconflictTargetStations` and per-rig target checks when stations & lifecyclePhase
- * have not changed.
- */
-export function buildCharactersStationSignature(
-  list: Office3DCharacterInput[],
-  lifecyclePhase: LifecyclePhaseId,
-): string {
-  let sig = `${lifecyclePhase}|${list.length}`;
-  for (let i = 0; i < list.length; i++) {
-    const c = list[i];
-    const st = c.station;
-    sig += `|${c.id}:${c.kind}:${c.roleKey}:${st.x.toFixed(3)},${st.z.toFixed(3)},${st.pose},${st.facingY.toFixed(3)}`;
-  }
-  return sig;
-}
-
-/**
- * Clamps projected expanded HUD nameplates and speech bubbles strictly inside the canvas safe
- * area and runs an exact bottom-anchored 2D bounding-box collision-avoidance pass so expanded
- * nameplates and speech bubbles never overlap or clip off-screen on desktop or mobile.
- * Non-expanded items are omitted so idle characters render no overhead badge.
- *
- * When `scratch` is provided (from the 60fps RAF loop), reuses scratch arrays & rect objects
- * to avoid per-frame allocations. When omitted, stays pure and never mutates input items.
- */
-export function layoutProjectedOverlays(
-  items: ProjectedOverlayItem[],
-  width: number,
-  height: number,
-  hasRightDrawerOpen = false,
-  scratch?: LayoutOverlayScratch,
-): ProjectedOverlayItem[] {
-  const isCompact = width < 560;
-  const topSafe = isCompact ? 76 : 56;
-  const bottomSafe = isCompact ? (hasRightDrawerOpen ? 236 : 56) : 62;
-  const leftSafe = isCompact ? 10 : 12;
-  const rightSafe = !isCompact && hasRightDrawerOpen ? 316 : isCompact ? 10 : 12;
-
-  const sorted = scratch ? scratch.sorted : [];
-  sorted.length = 0;
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i];
-    if (!it.visible || !it.isExpanded) continue;
-    const nextShowBubble = isCompact
-      ? Boolean(
-          it.showBubble &&
-            (it.isSelected || it.isHovered || it.isSpeaking || it.isWorkingRole),
-        )
-      : Boolean(it.showBubble);
-    if (scratch) {
-      it.showBubble = nextShowBubble;
-      sorted.push(it);
-    } else {
-      sorted.push({ ...it, showBubble: nextShowBubble });
-    }
-  }
-  sorted.sort(compareOverlayItems);
-
-  const placed = scratch ? scratch.placed : [];
-  let placedCount = 0;
-  const result = scratch ? scratch.out : [];
-  result.length = 0;
-
-  for (let i = 0; i < sorted.length; i++) {
-    const it = sorted[i];
-    const nameCharW = isCompact ? 9.5 : 11;
-    const pillW = Math.min(
-      isCompact ? 124 : 156,
-      36 + it.displayName.length * nameCharW + (typeof it.taskCount === 'number' ? 22 : 0),
-    );
-    const bubbleW =
-      it.showBubble && it.bubble
-        ? Math.min(isCompact ? 164 : 212, 26 + it.bubble.length * (isCompact ? 9.5 : 10.5))
-        : 0;
-    const boxW = Math.max(pillW, bubbleW) + 8;
-    const boxH = it.showBubble ? (isCompact ? 52 : 60) : (isCompact ? 26 : 30);
-
-    const halfW = boxW * 0.5;
-    const minX = halfW + leftSafe;
-    const maxX = Math.max(minX, width - halfW - rightSafe);
-    const minY = topSafe + boxH;
-    const maxY = Math.max(minY, height - bottomSafe);
-
-    const baseX = Math.max(minX, Math.min(maxX, it.screenX));
-    const baseY = Math.max(minY, Math.min(maxY, it.screenY));
-
-    const offsets = isCompact
-      ? EXPANDED_COMPACT_OVERLAY_OFFSETS
-      : EXPANDED_DESKTOP_OVERLAY_OFFSETS;
-
-    let chosenX = baseX;
-    let chosenY = baseY;
-    let foundClean = false;
-
-    for (let j = 0; j < offsets.length; j++) {
-      const off = offsets[j];
-      const cx = Math.max(minX, Math.min(maxX, baseX + off[0]));
-      const cy = Math.max(minY, Math.min(maxY, baseY + off[1]));
-      if (!hasOverlapWithPlaced(cx - halfW, cx + halfW, cy - boxH, cy, placed, placedCount)) {
-        chosenX = cx;
-        chosenY = cy;
-        foundClean = true;
-        break;
-      }
-    }
-
-    // If a secondary expanded item still collides, skip it cleanly
-    if (!foundClean && !it.isSelected && !it.isHovered) {
-      continue;
-    }
-
-    let rect = placed[placedCount];
-    if (!rect) {
-      rect = { left: 0, right: 0, top: 0, bottom: 0 };
-      placed[placedCount] = rect;
-    }
-    rect.left = chosenX - halfW;
-    rect.right = chosenX + halfW;
-    rect.top = chosenY - boxH;
-    rect.bottom = chosenY;
-    placedCount++;
-
-    const roundedX = Math.round(chosenX);
-    const roundedY = Math.round(chosenY);
-    if (scratch) {
-      it.screenX = roundedX;
-      it.screenY = roundedY;
-      result.push(it);
-    } else {
-      result.push({
-        ...it,
-        screenX: roundedX,
-        screenY: roundedY,
-      });
-    }
-  }
-
-  return result;
-}
-
 const WALK_SPEED = 1.48; // meters/sec (calibrated to office-anims.glb stride speed to avoid foot-sliding)
 const BREAK_WALK_SPEED = 1.12; // leisurely stroll speed in break mode
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
-export const WEBGL_CONTEXT_RESTORE_TIMEOUT_MS = 5000;
-
-/**
- * Rock-steady camera, shadow, and lighting constants tuned to eliminate Z-fighting,
- * shadow shimmering, and specular strobing while dragging/orbiting the 3D studio.
- */
-export const OFFICE_RENDER_STABILITY = {
-  cameraNear: 0.5,
-  cameraFar: 120,
-  toneMappingExposure: 1.04,
-  environmentIntensity: 0.3,
-  shadowMapSize: 2048,
-  shadowNear: 5,
-  shadowFar: 38,
-  shadowExtentX: 12.5,
-  shadowExtentY: 9.5,
-  shadowBias: -0.00025,
-  shadowNormalBias: 0.025,
-  pointLightCount: 4,
-} as const;
 
 export const Office3DCanvas = memo(function Office3DCanvas({
   characters,
