@@ -172,9 +172,10 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
   { id: 'artist-desk', zone: 'workstations', minX: 4.98, maxX: 6.72, minZ: 3.78, maxZ: 4.62 },
   { id: 'artist-chair', zone: 'workstations', minX: 5.55, maxX: 6.15, minZ: 3.15, maxZ: 3.71 },
 
-  // Zone 6: Mid-Right Performance Monitoring Wall & Credenza
+  // Zone 6: Mid-Right Performance Monitoring Wall, Workstation Desk & Chair
   { id: 'perf-wall', zone: 'performance', minX: 4.9, maxX: 7.3, minZ: -2.15, maxZ: -1.75 },
   { id: 'perf-credenza', zone: 'performance', minX: 5.05, maxX: 7.15, minZ: -1.65, maxZ: -0.95 },
+  { id: 'perf-chair', zone: 'performance', minX: 5.8, maxX: 6.4, minZ: -0.9, maxZ: -0.34 },
 
   // Zone 7: Right Server Room (3 Racks along back-right)
   { id: 'server-rack-1', zone: 'server-room', minX: 7.75, maxX: 8.55, minZ: -5.65, maxZ: -4.75 },
@@ -216,6 +217,7 @@ export const CHAIR_AABB_IDS = new Set<string>([
   'a11y-chair',
   'clara-chair',
   'artist-chair',
+  'perf-chair',
   'reception-chair',
 ]);
 
@@ -734,15 +736,15 @@ export const PERMANENT_STATIONS_3D: Record<
     gate_audit: { x: 0.65, z: 4.4, facingY: 0.8, pose: 'present_discuss' },
     deploy_release: { x: 1.95, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
   },
-  // Performance — Mid-right Performance Monitoring Wall (standing facing wall -Z)
+  // Performance (疯狂性能专家) — Mid-right Performance Monitoring Workstation (seated at perf-chair facing desk/wall -Z; stands to present during gate_audit)
   '6q03Q_Kh-H4': {
-    intake_translate: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
-    pm_analysis: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
-    dev_dispatch: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
-    pr_review: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
-    qa_ci: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
-    gate_audit: { x: 5.9, z: 0.55, facingY: Math.PI * 0.95, pose: 'present_discuss' },
-    deploy_release: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
+    intake_translate: { x: 6.1, z: -0.62, facingY: Math.PI, pose: 'sit_type' },
+    pm_analysis: { x: 6.1, z: -0.62, facingY: Math.PI, pose: 'sit_type' },
+    dev_dispatch: { x: 6.1, z: -0.62, facingY: Math.PI, pose: 'sit_type' },
+    pr_review: { x: 6.1, z: -0.62, facingY: Math.PI, pose: 'sit_type' },
+    qa_ci: { x: 6.1, z: -0.62, facingY: Math.PI, pose: 'sit_type' },
+    gate_audit: { x: 6.1, z: 0.35, facingY: Math.PI, pose: 'present_discuss' },
+    deploy_release: { x: 6.1, z: -0.62, facingY: Math.PI, pose: 'sit_type' },
   },
   // Female Receptionist / Security Gatekeeper — Seated cleanly behind non-blocking entrance reception counter
   Z5RnqIOqgY4: {

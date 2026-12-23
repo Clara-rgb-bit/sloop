@@ -1801,16 +1801,40 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   perfLightBar.position.set(6.1, 2.62, -1.68);
   root.add(perfLightBar);
 
-  // Credenza desk with laptop below performance wall
-  const perfCredenza = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(2.05, 0.74, 0.64)),
+  // Performance workstation desk with open center leg-well below performance wall (top at y = 0.775)
+  const perfDeskTop = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.05, 0.05, 0.66)),
     darkDeskMat,
   );
-  perfCredenza.position.set(6.1, 0.37, -1.3);
-  perfCredenza.castShadow = true;
-  perfCredenza.receiveShadow = true;
-  root.add(perfCredenza);
-  addLaptop(6.1, 0.75, -1.25, 0);
+  perfDeskTop.position.set(6.1, 0.75, -1.3);
+  perfDeskTop.castShadow = true;
+  perfDeskTop.receiveShadow = true;
+  root.add(perfDeskTop);
+
+  // Side drawer pedestals leaving an open 1.25 m central leg-well for knees-together seated posture
+  const perfPedestalGeo = trackGeo(new THREE.BoxGeometry(0.36, 0.725, 0.58));
+  for (const px of [5.28, 6.92]) {
+    const pedestal = new THREE.Mesh(perfPedestalGeo, darkDeskMat);
+    pedestal.position.set(px, 0.3625, -1.32);
+    pedestal.castShadow = true;
+    pedestal.receiveShadow = true;
+    root.add(pedestal);
+  }
+
+  // Laptop offset slightly toward back-right and mechanical keyboard aligned directly in front of perf-chair
+  addLaptop(6.58, 0.776, -1.36, -0.22);
+  const perfKb = new THREE.Mesh(kbGeo, screenBezelMat);
+  perfKb.position.set(6.1, 0.785, -1.14);
+  root.add(perfKb);
+  proceduralKeyboards.push({
+    mesh: perfKb,
+    x: 6.1,
+    y: 0.776,
+    z: -1.14,
+    facingY: 0,
+  });
+
+  addOfficeChair(6.1, -0.62, Math.PI);
 
   // =========================================================================
   // ZONE 7: RIGHT SERVER ROOM (3 RACKS + INSTANCED GLOWING STATUS LEDS)
