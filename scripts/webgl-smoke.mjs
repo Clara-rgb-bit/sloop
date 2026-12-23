@@ -395,6 +395,24 @@ async function waitAnimationFrames(page, frames = 4) {
   );
 }
 
+async function assertNoFloatingOverheadLabels(page, label) {
+  const selectors = [
+    '[data-testid^="office-3d-tag-"]',
+    '.office-3d-overlay-layer',
+    '.office-3d-dot-badge',
+    '.office-3d-bubble',
+    '.office-3d-pill',
+  ];
+  for (const sel of selectors) {
+    const count = await page.locator(sel).count();
+    if (count > 0) {
+      throw new Error(
+        `Unexpected floating overhead label element "${sel}" (count=${count}) detected on ${label}`,
+      );
+    }
+  }
+}
+
 async function assertNoHorizontalOverflow(page, label) {
   const metrics = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
@@ -471,19 +489,22 @@ async function runDesktopChecks(browser, baseUrl) {
       );
     }
 
-    // Wait for character tags to render
-    const tags = page.locator('[data-testid^="office-3d-tag-"]');
-    await tags.first().waitFor({ state: 'attached', timeout: 15_000 });
-    const tagCount = await tags.count();
-    if (tagCount < 7) {
-      throw new Error(`Expected >= 7 3D character tags, found ${tagCount}`);
-    }
-
     await waitAnimationFrames(page, 2);
+
+    // Assert zero floating overhead letters/labels/bubbles over 3D characters
+    await assertNoFloatingOverheadLabels(page, 'desktop-initial');
 
     // Assert initial canvas frame is non-blank
     const initialPng = await canvas.screenshot({ type: 'png' });
     assertPngNonBlank(initialPng, 'desktop-initial');
+
+    // Verify character selection via keyboard shortcut opens character detail drawer with zero floating tags
+    await page.keyboard.press('1');
+    const drawer = page.locator('[data-testid="office-character-drawer"]');
+    await drawer.waitFor({ state: 'visible', timeout: 10_000 });
+    await assertNoFloatingOverheadLabels(page, 'desktop-character-selected');
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'hidden', timeout: 10_000 });
 
     // 4-step orbit pointer drag across the canvas, verifying no black-frame flicker
     const startX = box.x + box.width * 0.45;
@@ -569,7 +590,7 @@ async function runDesktopChecks(browser, baseUrl) {
     }
 
     console.log(
-      `[webgl-smoke] Desktop 1280x800 PASS: canvas=${Math.round(box.width)}x${Math.round(box.height)}, tags=${tagCount}, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
+      `[webgl-smoke] Desktop 1280x800 PASS: canvas=${Math.round(box.width)}x${Math.round(box.height)}, floatingTags=0, drawerVerified=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
     );
 
     await context.tracing.stop();
@@ -611,6 +632,8 @@ async function runMobileChecks(browser, baseUrl) {
     );
 
     await waitAnimationFrames(page, 6);
+
+    await assertNoFloatingOverheadLabels(page, 'mobile (390x844)');
 
     const overflow = await assertNoHorizontalOverflow(page, 'mobile (390x844)');
 

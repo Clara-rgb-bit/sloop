@@ -1,11 +1,9 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Camera, RotateCcw } from 'lucide-react';
 import type { HumanRoleKey } from './HumanCharacter3D';
-import { formatLabelInName } from '../utils/accessibleName';
-import { expDamp } from '../three/humanCharacterBuilder';
 import {
   FLAGSHIP_CHARACTER_CONFIGS,
   loadFlagshipCharacterRigAdapter,
@@ -82,20 +80,6 @@ export interface Office3DCanvasProps {
   onFatalError?: (error: Error) => void;
 }
 
-const COMPACT_ROLE_GLYPH: Record<HumanRoleKey, string> = {
-  clara: 'C',
-  pm: 'P',
-  'dev-lead': 'D',
-  'qa-lead': 'Q',
-  artist: 'M',
-  a11y: 'A',
-  perf: 'T',
-  sec: 'S',
-  'dev-eng': 'E',
-  'qa-eng': 'R',
-  ops: 'O',
-};
-
 interface CharacterSimState {
   rig: CharacterRigAdapter;
   nav: NavAgentState;
@@ -106,27 +90,6 @@ interface CharacterSimState {
   /** Brief stand-up beat before a seated character walks out into the corridor */
   standupDelayRemaining: number;
   input: Office3DCharacterInput;
-}
-
-export interface ProjectedOverlayItem {
-  id: string;
-  kind: 'permanent' | 'temp' | 'ambient';
-  dispatchedByLoopId?: string;
-  displayName: string;
-  accent: 'cyan' | 'violet' | 'emerald' | 'amber';
-  bubble?: string;
-  /** True when expanded into full nameplate (+ optional speech bubble) on hover, selection, or active speaking */
-  isExpanded: boolean;
-  showBubble: boolean;
-  isSelected: boolean;
-  isHovered?: boolean;
-  isSpeaking?: boolean;
-  isWorkingRole?: boolean;
-  isClara?: boolean;
-  taskCount?: number;
-  screenX: number;
-  screenY: number;
-  visible: boolean;
 }
 
 function getResponsiveFov(aspect: number): number {
@@ -159,153 +122,6 @@ function getResponsivePresetCamera(
   return { pos, target };
 }
 
-interface OverlayRect {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-
-export interface LayoutOverlayScratch {
-  sorted: ProjectedOverlayItem[];
-  placed: OverlayRect[];
-  out: ProjectedOverlayItem[];
-}
-
-export interface TagDomStyleCache {
-  x: number;
-  y: number;
-  initialized: boolean;
-  lastTransform: string;
-  lastVisible: boolean | null;
-  lastEl: HTMLButtonElement | null;
-}
-
-const COMPACT_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
-  [0, 0],
-  [0, -28],
-  [28, 0],
-  [-28, 0],
-  [0, 28],
-  [28, -28],
-  [-28, -28],
-  [28, 28],
-  [-28, 28],
-  [0, -56],
-  [56, 0],
-  [-56, 0],
-  [0, 56],
-  [28, -56],
-  [-28, -56],
-  [56, -28],
-  [-56, -28],
-  [56, 28],
-  [-56, 28],
-  [28, 56],
-  [-28, 56],
-];
-
-const EXPANDED_COMPACT_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
-  [0, 0],
-  [0, -28],
-  [0, 30],
-  [-24, -28],
-  [24, -28],
-  [0, -54],
-];
-
-const EXPANDED_DESKTOP_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
-  [0, 0],
-  [0, -28],
-  [0, 32],
-  [0, -56],
-  [0, 60],
-  [-32, -28],
-  [32, -28],
-  [-32, 32],
-  [32, 32],
-];
-
-function overlayPriority(it: ProjectedOverlayItem): number {
-  return (
-    (it.isHovered ? 16 : 0) +
-    (it.isSelected ? 12 : 0) +
-    (it.isSpeaking ? 8 : 0) +
-    (it.isWorkingRole ? 6 : 0) +
-    (it.isClara ? 4 : 0) +
-    ((it.taskCount ?? 0) > 0 ? 1 : 0)
-  );
-}
-
-function compareOverlayItems(a: ProjectedOverlayItem, b: ProjectedOverlayItem): number {
-  const diff = overlayPriority(b) - overlayPriority(a);
-  if (diff !== 0) return diff;
-  return a.screenY - b.screenY;
-}
-
-function hasOverlapWithPlaced(
-  left: number,
-  right: number,
-  top: number,
-  bottom: number,
-  placed: OverlayRect[],
-  placedCount: number,
-): boolean {
-  for (let i = 0; i < placedCount; i++) {
-    const other = placed[i];
-    if (left < other.right && right > other.left && top < other.bottom && bottom > other.top) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
- * Dirty-checked DOM style writer for projected 3D overlay tags.
- * Skips redundant style & attribute assignments when coordinates and visibility are unchanged,
- * while preserving WCAG 2.2 culled-tag `visibility: hidden` and `tabIndex = -1`.
- */
-export function applyOverlayTagStyle(
-  el: HTMLButtonElement,
-  state: TagDomStyleCache,
-  x: number,
-  y: number,
-  visible: boolean,
-): boolean {
-  const elChanged = state.lastEl !== el;
-  let wroteAny = false;
-
-  if (!visible) {
-    if (elChanged || state.lastVisible !== false) {
-      el.style.opacity = '0';
-      el.style.visibility = 'hidden';
-      el.style.pointerEvents = 'none';
-      el.tabIndex = -1;
-      state.lastVisible = false;
-      state.lastEl = el;
-      wroteAny = true;
-    }
-    return wroteAny;
-  }
-
-  const nextTransform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-  if (elChanged || state.lastTransform !== nextTransform) {
-    el.style.transform = nextTransform;
-    state.lastTransform = nextTransform;
-    wroteAny = true;
-  }
-  if (elChanged || state.lastVisible !== true) {
-    el.style.opacity = '1';
-    el.style.visibility = 'visible';
-    el.style.pointerEvents = 'auto';
-    el.tabIndex = 0;
-    state.lastVisible = true;
-    wroteAny = true;
-  }
-  state.lastEl = el;
-  return wroteAny;
-}
-
 /**
  * Builds a deterministic structural signature for character station sync so `syncCharacters`
  * skips `deconflictTargetStations` and per-rig target checks when stations & lifecyclePhase
@@ -322,141 +138,6 @@ export function buildCharactersStationSignature(
     sig += `|${c.id}:${c.kind}:${c.roleKey}:${st.x.toFixed(3)},${st.z.toFixed(3)},${st.pose},${st.facingY.toFixed(3)}`;
   }
   return sig;
-}
-
-/**
- * Clamps projected HUD badges/nameplates strictly inside the canvas safe area and runs an
- * exact bottom-anchored 2D bounding-box collision-avoidance pass so minimal dots, expanded
- * nameplates, and speech bubbles never overlap or clip off-screen on desktop or mobile.
- *
- * When `scratch` is provided (from the 60fps RAF loop), reuses scratch arrays & rect objects
- * to avoid per-frame allocations. When omitted, stays pure and never mutates input items.
- */
-export function layoutProjectedOverlays(
-  items: ProjectedOverlayItem[],
-  width: number,
-  height: number,
-  hasRightDrawerOpen = false,
-  scratch?: LayoutOverlayScratch,
-): ProjectedOverlayItem[] {
-  const isCompact = width < 560;
-  const topSafe = isCompact ? 76 : 56;
-  const bottomSafe = isCompact ? (hasRightDrawerOpen ? 236 : 56) : 62;
-  const leftSafe = isCompact ? 10 : 12;
-  const rightSafe = !isCompact && hasRightDrawerOpen ? 316 : isCompact ? 10 : 12;
-
-  const sorted = scratch ? scratch.sorted : [];
-  sorted.length = 0;
-  for (let i = 0; i < items.length; i++) {
-    const it = items[i];
-    if (!it.visible) continue;
-    const nextShowBubble = isCompact
-      ? Boolean(
-          it.showBubble &&
-            it.isExpanded &&
-            (it.isSelected || it.isHovered || it.isSpeaking || it.isWorkingRole),
-        )
-      : Boolean(it.showBubble && it.isExpanded);
-    if (scratch) {
-      it.showBubble = nextShowBubble;
-      sorted.push(it);
-    } else {
-      sorted.push({ ...it, showBubble: nextShowBubble });
-    }
-  }
-  sorted.sort(compareOverlayItems);
-
-  const placed = scratch ? scratch.placed : [];
-  let placedCount = 0;
-  const result = scratch ? scratch.out : [];
-  result.length = 0;
-
-  for (let i = 0; i < sorted.length; i++) {
-    const it = sorted[i];
-    let boxW: number;
-    let boxH: number;
-
-    if (!it.isExpanded) {
-      // Minimal compact role dot/badge at default overview zoom (26x26px clearance for 24x24px SC 2.5.8 target)
-      boxW = 26;
-      boxH = 26;
-    } else {
-      const nameCharW = isCompact ? 9.5 : 11;
-      const pillW = Math.min(
-        isCompact ? 124 : 156,
-        36 + it.displayName.length * nameCharW + (typeof it.taskCount === 'number' ? 22 : 0),
-      );
-      const bubbleW =
-        it.showBubble && it.bubble
-          ? Math.min(isCompact ? 164 : 212, 26 + it.bubble.length * (isCompact ? 9.5 : 10.5))
-          : 0;
-      boxW = Math.max(pillW, bubbleW) + 8;
-      boxH = it.showBubble ? (isCompact ? 52 : 60) : (isCompact ? 26 : 30);
-    }
-
-    const halfW = boxW * 0.5;
-    const minX = halfW + leftSafe;
-    const maxX = Math.max(minX, width - halfW - rightSafe);
-    const minY = topSafe + boxH;
-    const maxY = Math.max(minY, height - bottomSafe);
-
-    const baseX = Math.max(minX, Math.min(maxX, it.screenX));
-    const baseY = Math.max(minY, Math.min(maxY, it.screenY));
-
-    const offsets = !it.isExpanded
-      ? COMPACT_OVERLAY_OFFSETS
-      : isCompact
-        ? EXPANDED_COMPACT_OVERLAY_OFFSETS
-        : EXPANDED_DESKTOP_OVERLAY_OFFSETS;
-
-    let chosenX = baseX;
-    let chosenY = baseY;
-    let foundClean = false;
-
-    for (let j = 0; j < offsets.length; j++) {
-      const off = offsets[j];
-      const cx = Math.max(minX, Math.min(maxX, baseX + off[0]));
-      const cy = Math.max(minY, Math.min(maxY, baseY + off[1]));
-      if (!hasOverlapWithPlaced(cx - halfW, cx + halfW, cy - boxH, cy, placed, placedCount)) {
-        chosenX = cx;
-        chosenY = cy;
-        foundClean = true;
-        break;
-      }
-    }
-
-    // If an expanded secondary item still collides, gracefully downgrade to compact dot or skip
-    if (!foundClean && !it.isSelected && !it.isHovered) {
-      continue;
-    }
-
-    let rect = placed[placedCount];
-    if (!rect) {
-      rect = { left: 0, right: 0, top: 0, bottom: 0 };
-      placed[placedCount] = rect;
-    }
-    rect.left = chosenX - halfW;
-    rect.right = chosenX + halfW;
-    rect.top = chosenY - boxH;
-    rect.bottom = chosenY;
-    placedCount++;
-
-    const roundedX = Math.round(chosenX);
-    const roundedY = Math.round(chosenY);
-    if (scratch) {
-      it.screenX = roundedX;
-      it.screenY = roundedY;
-      result.push(it);
-    } else {
-      result.push({
-        ...it,
-        screenX: roundedX,
-        screenY: roundedY,
-      });
-    }
-  }
-
-  return result;
 }
 
 const WALK_SPEED = 1.48; // meters/sec (calibrated to office-anims.glb stride speed to avoid foot-sliding)
@@ -492,7 +173,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   lifecyclePhase = 'working',
   focusedCharacterId = null,
   cameraResetNonce = 0,
-  hasRightDrawerOpen = false,
   reducedMotion = false,
   isPaused = false,
   onSelectCharacter,
@@ -511,43 +191,9 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   const updateRafPlaybackRef = useRef<(() => void) | null>(null);
   const schedulePausedRenderRef = useRef<(() => void) | null>(null);
   const [activePreset, setActivePreset] = useState<CameraPreset['id'] | 'character'>('overview');
-  const [hoveredCharId, setHoveredCharId] = useState<string | null>(null);
+  const hoveredCharIdRef = useRef<string | null>(null);
   const [loadedGlbRigs, setLoadedGlbRigs] = useState<string[]>([]);
   const [glbFurnitureLoaded, setGlbFurnitureLoaded] = useState(false);
-
-  // Direct DOM refs for 2D projected HUD tags so 60fps position updates bypass React re-renders completely
-  const tagDomRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const tagScreenPosRef = useRef<Map<string, TagDomStyleCache>>(new Map());
-
-  // Structural/text overlay metadata lives in React (changes only when characters/selection/hover/speech change)
-  const overlayMeta = useMemo(() => {
-    return characters.map((char) => {
-      const isHovered = hoveredCharId === char.id;
-      const isSpeaking = Boolean(char.isSpeaking);
-      const isWorkingRole = Boolean(char.isWorkingRole);
-      const isExpanded = Boolean(
-        char.isSelected || isHovered || isSpeaking || isWorkingRole,
-      );
-      return {
-        id: char.id,
-        kind: char.kind,
-        roleKey: char.roleKey,
-        dispatchedByLoopId: char.dispatchedByLoopId,
-        displayName: char.displayName,
-        accent: char.accent,
-        bubble: char.bubble,
-        isExpanded,
-        showBubble: Boolean(char.bubble && isExpanded),
-        isSelected: char.isSelected,
-        isHovered,
-        isSpeaking,
-        isWorkingRole,
-        speechBeatRole: char.speechBeatRole,
-        isClara: char.isClara,
-        taskCount: char.taskCount,
-      };
-    });
-  }, [characters, hoveredCharId]);
 
   // Latest props ref so the 60fps animation loop always reads fresh React state without recreating WebGL context
   const propsRef = useRef({
@@ -558,12 +204,10 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     isBreakMode,
     lifecyclePhase,
     focusedCharacterId,
-    hasRightDrawerOpen,
     reducedMotion,
     isPaused,
     onSelectCharacter,
     onFatalError,
-    hoveredCharId,
   });
 
   propsRef.current = {
@@ -574,12 +218,10 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     isBreakMode,
     lifecyclePhase,
     focusedCharacterId,
-    hasRightDrawerOpen,
     reducedMotion,
     isPaused,
     onSelectCharacter,
     onFatalError,
-    hoveredCharId,
   };
 
   // Smooth camera flight target ref + live sim lookup ref for character fly-to
@@ -646,13 +288,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   useEffect(() => {
     updateRafPlaybackRef.current?.();
   }, [isPaused]);
-
-  // Refresh projected overlays on hover or drawer layout changes while paused
-  useEffect(() => {
-    if (isPaused) {
-      schedulePausedRenderRef.current?.();
-    }
-  }, [hoveredCharId, hasRightDrawerOpen, isPaused]);
 
   // 3A: Smooth camera fly-to focus whenever focusedCharacterId changes (from 3D click OR side panel/HUD)
   useEffect(() => {
@@ -982,7 +617,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           scene.remove(sim.rig.root);
           sim.rig.dispose();
           simMap.delete(id);
-          tagScreenPosRef.current.delete(id);
           proxiesDirty = true;
         }
       }
@@ -1153,7 +787,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           if (isDisposed || propsRef.current.isPaused) return;
           const hit = findHitCharacter(pendingHoverX, pendingHoverY);
           renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
-          setHoveredCharId((prev) => (prev === (hit?.id ?? null) ? prev : (hit?.id ?? null)));
+          hoveredCharIdRef.current = hit?.id ?? null;
         });
       }
     };
@@ -1163,7 +797,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         hoverRafId = 0;
       }
       renderer.domElement.style.cursor = 'grab';
-      setHoveredCharId((prev) => (prev === null ? prev : null));
+      hoveredCharIdRef.current = null;
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -1201,7 +835,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     let isInViewport = true;
     let lastTime = performance.now();
     let elapsedSec = 0;
-    const projVec = new THREE.Vector3();
     const targetQuat = new THREE.Quaternion();
 
     const stopAllScheduledFrames = () => {
@@ -1237,10 +870,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const allSimsBuf: CharacterSimState[] = [];
     const navAgentsBuf: NavAgentState[] = [];
     const navResultsBuf = new Map<string, NavStepResult>();
-    const rawProjectedPool: ProjectedOverlayItem[] = [];
-    const rawProjectedBuf: ProjectedOverlayItem[] = [];
-    const layoutScratch: LayoutOverlayScratch = { sorted: [], placed: [], out: [] };
-    const laidOutMapBuf = new Map<string, ProjectedOverlayItem>();
     const poseOptsScratch: RigPoseUpdateOptions = {
       hasCoffeeCup: false,
       reducedMotion: false,
@@ -1347,7 +976,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
               sim.nav.currentSpeed,
               animTime,
               dt,
-              sim.input.isSelected || curProps.hoveredCharId === sim.input.id,
+              sim.input.isSelected || hoveredCharIdRef.current === sim.input.id,
               Boolean(sim.input.isSyncPulsing),
               poseOptsScratch,
             );
@@ -1369,120 +998,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         }
 
         renderer.render(scene, camera);
-
-        // Direct GPU-composited DOM transform update at full 60fps — ZERO React setState, ZERO per-frame allocations & dirty-checked DOM writes!
-        const { width: w, height: h } = canvasSizeRef.current;
-        if (w > 0 && h > 0) {
-          rawProjectedBuf.length = 0;
-          for (let i = 0; i < allSimsBuf.length; i++) {
-            const sim = allSimsBuf[i];
-            sim.rig.headWorldAnchor.getWorldPosition(projVec);
-            projVec.project(camera);
-            const visible =
-              projVec.z >= -1 &&
-              projVec.z <= 1 &&
-              projVec.x >= -1.02 &&
-              projVec.x <= 1.02 &&
-              projVec.y >= -1.02 &&
-              projVec.y <= 1.02;
-            const sx = (projVec.x * 0.5 + 0.5) * w;
-            const sy = (-projVec.y * 0.5 + 0.5) * h;
-            const isHovered = curProps.hoveredCharId === sim.input.id;
-            const isSpeaking = Boolean(sim.input.isSpeaking);
-            const isWorkingRole = Boolean(sim.input.isWorkingRole);
-            const isExpanded = Boolean(
-              sim.input.isSelected || isHovered || isSpeaking || isWorkingRole,
-            );
-
-            let slot = rawProjectedPool[i];
-            if (!slot) {
-              slot = {
-                id: sim.input.id,
-                kind: sim.input.kind,
-                dispatchedByLoopId: sim.input.dispatchedByLoopId,
-                displayName: sim.input.displayName,
-                accent: sim.input.accent,
-                bubble: sim.input.bubble,
-                isExpanded,
-                showBubble: Boolean(sim.input.bubble && isExpanded),
-                isSelected: sim.input.isSelected,
-                isHovered,
-                isSpeaking,
-                isWorkingRole,
-                isClara: sim.input.isClara,
-                taskCount: sim.input.taskCount,
-                screenX: sx,
-                screenY: sy,
-                visible,
-              };
-              rawProjectedPool[i] = slot;
-            } else {
-              slot.id = sim.input.id;
-              slot.kind = sim.input.kind;
-              slot.dispatchedByLoopId = sim.input.dispatchedByLoopId;
-              slot.displayName = sim.input.displayName;
-              slot.accent = sim.input.accent;
-              slot.bubble = sim.input.bubble;
-              slot.isExpanded = isExpanded;
-              slot.showBubble = Boolean(sim.input.bubble && isExpanded);
-              slot.isSelected = sim.input.isSelected;
-              slot.isHovered = isHovered;
-              slot.isSpeaking = isSpeaking;
-              slot.isWorkingRole = isWorkingRole;
-              slot.isClara = sim.input.isClara;
-              slot.taskCount = sim.input.taskCount;
-              slot.screenX = sx;
-              slot.screenY = sy;
-              slot.visible = visible;
-            }
-            rawProjectedBuf.push(slot);
-          }
-
-          const laidOut = layoutProjectedOverlays(
-            rawProjectedBuf,
-            w,
-            h,
-            Boolean(curProps.hasRightDrawerOpen),
-            layoutScratch,
-          );
-          laidOutMapBuf.clear();
-          for (let i = 0; i < laidOut.length; i++) {
-            laidOutMapBuf.set(laidOut[i].id, laidOut[i]);
-          }
-
-          for (const [id, el] of tagDomRefs.current.entries()) {
-            const placed = laidOutMapBuf.get(id);
-            let posState = tagScreenPosRef.current.get(id);
-            if (!posState) {
-              posState = {
-                x: 0,
-                y: 0,
-                initialized: false,
-                lastTransform: '',
-                lastVisible: null,
-                lastEl: null,
-              };
-              tagScreenPosRef.current.set(id, posState);
-            }
-
-            if (!placed || !placed.visible) {
-              applyOverlayTagStyle(el, posState, posState.x, posState.y, false);
-              continue;
-            }
-
-            if (!posState.initialized || !advanceSimulation || curProps.reducedMotion) {
-              posState.x = placed.screenX;
-              posState.y = placed.screenY;
-              posState.initialized = true;
-            } else {
-              // Smoothly damp screen coordinates so badges track heads cleanly without jitter
-              posState.x = expDamp(posState.x, placed.screenX, 24, dt);
-              posState.y = expDamp(posState.y, placed.screenY, 24, dt);
-            }
-
-            applyOverlayTagStyle(el, posState, posState.x, posState.y, true);
-          }
-        }
       } catch (error) {
         reportFatalError(error);
       } finally {
@@ -1676,116 +1191,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         ref={mountRef}
         className="office-3d-mount"
       />
-
-      {/* 1A: Minimal Floating Role Dots at Overview; Expand Nameplate + Speech Bubble on Hover / Speaking / Selection (GPU-composited via refs) */}
-      <span id="office-3d-tag-action-hint" className="sr-only">
-        点击聚焦角色并查看详情
-      </span>
-      <div className="office-3d-overlay-layer">
-        {overlayMeta.map((item) => (
-          <button
-            key={item.id}
-            ref={(el) => {
-              if (el) {
-                tagDomRefs.current.set(item.id, el);
-                let cached = tagScreenPosRef.current.get(item.id);
-                if (!cached) {
-                  cached = {
-                    x: 0,
-                    y: 0,
-                    initialized: false,
-                    lastTransform: '',
-                    lastVisible: null,
-                    lastEl: null,
-                  };
-                  tagScreenPosRef.current.set(item.id, cached);
-                }
-                if (cached.lastEl !== el) {
-                  // Reset dirty cache when React mounts a fresh button element
-                  cached.lastEl = null;
-                  cached.lastTransform = '';
-                  cached.lastVisible = null;
-                  if (cached.initialized) {
-                    applyOverlayTagStyle(el, cached, cached.x, cached.y, true);
-                  } else {
-                    applyOverlayTagStyle(el, cached, 0, 0, false);
-                  }
-                }
-              } else {
-                tagDomRefs.current.delete(item.id);
-              }
-            }}
-            type="button"
-            data-testid={`office-3d-tag-${item.id}`}
-            data-expanded={item.isExpanded ? 'true' : 'false'}
-            data-working={item.isWorkingRole ? 'true' : 'false'}
-            className={`office-3d-tag accent-${item.accent}${
-              item.isExpanded ? ' is-expanded' : ' is-compact'
-            }${item.isSelected ? ' is-selected' : ''}${
-              item.isHovered ? ' is-hovered' : ''
-            }${item.isSpeaking ? ' is-speaking' : ''}${
-              item.isWorkingRole ? ' is-working-role' : ''
-            }${
-              item.speechBeatRole === 'sender'
-                ? ' is-beat-sender'
-                : item.speechBeatRole === 'receiver'
-                  ? ' is-beat-receiver'
-                  : ''
-            }${
-              isBreakMode && item.showBubble ? ' is-break-bubble' : ''
-            }`}
-            aria-pressed={item.isSelected}
-            aria-label={
-              item.isExpanded
-                ? undefined
-                : formatLabelInName(
-                    item.displayName,
-                    item.bubble ? `${item.bubble}，点击聚焦并查看详情` : '点击聚焦并查看详情',
-                  )
-            }
-            aria-describedby={
-              item.isExpanded ? 'office-3d-tag-action-hint' : undefined
-            }
-            onMouseEnter={() => setHoveredCharId(item.id)}
-            onMouseLeave={() =>
-              setHoveredCharId((prev) => (prev === item.id ? null : prev))
-            }
-            onFocus={() => setHoveredCharId(item.id)}
-            onBlur={() =>
-              setHoveredCharId((prev) => (prev === item.id ? null : prev))
-            }
-            onClick={() =>
-              onSelectCharacter(item.id, item.kind, item.dispatchedByLoopId)
-            }
-          >
-            {item.isExpanded ? (
-              <>
-                {item.showBubble && item.bubble && (
-                  <span className="office-3d-bubble">{item.bubble}</span>
-                )}
-                <span className="office-3d-pill">
-                  <span className={`node-status-dot accent-${item.accent}`} />
-                  <span>{item.displayName}</span>
-                  {typeof item.taskCount === 'number' && (
-                    <span className="mono-value office-3d-pill-count">
-                      {item.taskCount}
-                    </span>
-                  )}
-                </span>
-              </>
-            ) : (
-              <span
-                className={`office-3d-dot-badge accent-${item.accent}`}
-                title={item.displayName}
-              >
-                <span className="office-3d-dot-glyph mono-value" aria-hidden="true">
-                  {COMPACT_ROLE_GLYPH[item.roleKey] ?? item.displayName.slice(0, 1)}
-                </span>
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
 
       {/* Camera Preset Toolbar (Bottom-Left) + One-Click Reset Overview */}
       <div
