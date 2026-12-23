@@ -15,14 +15,19 @@ import {
 } from '../three/humanCharacterBuilder';
 import {
   CAMERA_PRESETS,
+  CHAIR_AABB_IDS,
   CLARA_PATROL_3D,
   COLLABORATOR_STATIONS_3D,
   computeCharacterFocusCamera,
   computeCorridorPath,
+  CORRIDOR_EDGES,
   CORRIDOR_NODES,
+  findNearestCorridorNode,
   FURNITURE_AABBS,
+  NAVIGATION_OBSTACLES,
   PERMANENT_STATIONS_3D,
   pointIntersectsFurniture,
+  segmentIntersectsObstacles,
 } from '../three/officeLayout';
 import {
   BREAK_STROLL_WAYPOINTS,
@@ -1081,12 +1086,22 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     const textures = createOfficeScreenTextures();
     const built = buildOfficeScene(textures);
 
-    // 1. Clara secretary desk & chair + artist creative desk & chair + reception counter & chair exist in scene and FURNITURE_AABBS
+    // 1. Clara L-shaped executive desk & chair + artist creative desk & chair + modern curved reception counter & chair exist in scene and FURNITURE_AABBS
     expect(built.root.getObjectByName('clara-secretary-desk')).toBeDefined();
+    expect(built.root.getObjectByName('clara-nameplate')).toBeDefined();
+    expect(built.root.getObjectByName('clara-desk-lamp')).toBeDefined();
+    expect(built.root.getObjectByName('clara-dual-monitor-arm')).toBeDefined();
+    expect(built.root.getObjectByName('clara-leather-mat')).toBeDefined();
+    expect(built.root.getObjectByName('clara-coffee-mug')).toBeDefined();
+    expect(built.root.getObjectByName('clara-desk-plant')).toBeDefined();
     expect(built.root.getObjectByName('artist-creative-desk')).toBeDefined();
     expect(built.root.getObjectByName('reception-counter')).toBeDefined();
+    expect(built.root.getObjectByName('reception-rfid-reader')).toBeDefined();
+    expect(built.root.getObjectByName('reception-visitor-display')).toBeDefined();
+    expect(built.root.getObjectByName('reception-desk-organizer')).toBeDefined();
     for (const id of [
       'clara-desk',
+      'clara-desk-wing',
       'clara-chair',
       'artist-desk',
       'artist-chair',
@@ -1096,7 +1111,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       expect(FURNITURE_AABBS.some((b) => b.id === id), `Missing FURNITURE_AABB "${id}"`).toBe(true);
     }
 
-    // 2. Clara central hub, artist creative desk & reception counter maintain >= 0.45m clearance from surrounding corridor nodes
+    // 2. Clara central hub L-desk (+ wing), artist creative desk & curved reception counter maintain >= 0.45m clearance from surrounding corridor nodes
     const corridorCheckNodes = [
       'n_center_west',
       'n_center_hub',
@@ -1112,6 +1127,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     const checkedBoxes = FURNITURE_AABBS.filter((b) =>
       [
         'clara-desk',
+        'clara-desk-wing',
         'clara-chair',
         'artist-desk',
         'artist-chair',
@@ -1198,6 +1214,115 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
 
     built.dispose();
     textures.dispose();
+  });
+
+  it('guarantees every CORRIDOR_EDGES segment has zero intersection with any wall, glass partition, perimeter wall, or FURNITURE_AABBS', () => {
+    const nodeMap = new Map(CORRIDOR_NODES.map((n) => [n.id, n]));
+    expect(CORRIDOR_EDGES.length).toBeGreaterThanOrEqual(25);
+    expect(NAVIGATION_OBSTACLES.length).toBeGreaterThan(FURNITURE_AABBS.length);
+
+    for (const [fromId, toId] of CORRIDOR_EDGES) {
+      const a = nodeMap.get(fromId);
+      const b = nodeMap.get(toId);
+      expect(a, `Missing corridor node "${fromId}"`).toBeDefined();
+      expect(b, `Missing corridor node "${toId}"`).toBeDefined();
+      expect(
+        segmentIntersectsObstacles(a!, b!, 0.16),
+        `Corridor edge "${fromId}" (${a!.x}, ${a!.z}) -> "${toId}" (${b!.x}, ${b!.z}) intersects a wall or furniture AABB`,
+      ).toBe(false);
+    }
+  });
+
+  it('guarantees zero wall/partition/furniture segment intersections across ALL cross-stage, patrol, meeting-room, and break paths for Clara and all 8 permanent characters', () => {
+    const stages: WorkflowStageId[] = [
+      'intake_translate',
+      'pm_analysis',
+      'dev_dispatch',
+      'pr_review',
+      'qa_ci',
+      'gate_audit',
+      'deploy_release',
+    ];
+
+    const assertPathCollisionFree = (
+      label: string,
+      from: { x: number; z: number },
+      to: { x: number; z: number },
+    ) => {
+      const waypoints = computeCorridorPath(from, to);
+      expect(waypoints.length, `${label}: empty path`).toBeGreaterThanOrEqual(1);
+      const fullPts = [{ x: from.x, z: from.z }, ...waypoints];
+      for (let i = 0; i < fullPts.length - 1; i++) {
+        const p0 = fullPts[i];
+        const p1 = fullPts[i + 1];
+        // Ignore chair AABBs ONLY on the very first or very last segment (standing up / sitting down);
+        // walls, glass partitions, perimeter walls, and all desks/counters are NEVER ignored.
+        const ignoreChairs =
+          i === 0 || i === fullPts.length - 2 ? CHAIR_AABB_IDS : undefined;
+        expect(
+          segmentIntersectsObstacles(p0, p1, 0.12, ignoreChairs),
+          `${label}: segment #${i} (${p0.x.toFixed(2)}, ${p0.z.toFixed(2)}) -> (${p1.x.toFixed(2)}, ${p1.z.toFixed(2)}) clips a wall/partition/furniture AABB`,
+        ).toBe(false);
+      }
+    };
+
+    // 1. Line-of-sight entry node check across meeting room glass partition
+    const insideMeetingNode = findNearestCorridorNode({ x: 1.5, z: -1.35 });
+    expect(insideMeetingNode.z).toBeLessThan(-0.6); // Must stay inside meeting room, never jump glass wall
+    const outsideMeetingNode = findNearestCorridorNode({ x: 1.85, z: 1.18 });
+    expect(outsideMeetingNode.z).toBeGreaterThan(-0.5); // Must stay outside meeting room
+
+    // 2. Every cross-stage transition for all 8 permanent characters (including Clara & 美工妹子)
+    expect(Object.keys(PERMANENT_STATIONS_3D).length).toBe(8);
+    for (const [loopId, stageMap] of Object.entries(PERMANENT_STATIONS_3D)) {
+      for (const sA of stages) {
+        for (const sB of stages) {
+          if (sA === sB) continue;
+          assertPathCollisionFree(
+            `Permanent ${loopId} stage ${sA} -> ${sB}`,
+            stageMap[sA],
+            stageMap[sB],
+          );
+        }
+      }
+    }
+
+    // 3. Every Clara patrol leg (between all patrol targets + from/to Clara's desk and meeting room)
+    const patrolEntries = Object.entries(CLARA_PATROL_3D);
+    expect(patrolEntries.length).toBe(7);
+    for (let i = 0; i < patrolEntries.length; i++) {
+      const [idA, ptA] = patrolEntries[i];
+      const [idB, ptB] = patrolEntries[(i + 1) % patrolEntries.length];
+      assertPathCollisionFree(`Clara patrol ${idA} -> ${idB}`, ptA, ptB);
+      assertPathCollisionFree(
+        `Clara desk -> patrol ${idA}`,
+        PERMANENT_STATIONS_3D.nOMWV1Hacco.dev_dispatch,
+        ptA,
+      );
+      assertPathCollisionFree(
+        `Clara patrol ${idA} -> meeting`,
+        ptA,
+        PERMANENT_STATIONS_3D.nOMWV1Hacco.pm_analysis,
+      );
+    }
+
+    // 4. Every work <-> social/break transition for all 8 permanent characters
+    for (const [loopId, stageMap] of Object.entries(PERMANENT_STATIONS_3D)) {
+      const breakState = computeBreakCharacterState(loopId, 0);
+      expect(breakState).not.toBeNull();
+      for (const s of stages) {
+        assertPathCollisionFree(
+          `${loopId} stage ${s} -> break`,
+          stageMap[s],
+          breakState!.station,
+        );
+        assertPathCollisionFree(
+          `${loopId} break -> stage ${s}`,
+          breakState!.station,
+          stageMap[s],
+        );
+      }
+    }
   });
 
   it('guarantees zero 24x24px bounding-box overlap for all 11 compact 3D tags on desktop (1280x800) and mobile (390x844) (SC 2.5.8)', () => {

@@ -19,11 +19,15 @@ export interface BuiltOfficeScene {
   dispose: () => void;
 }
 
+function isJsdomEnvironment(): boolean {
+  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
+}
+
 function createWoodPlankFloorTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
-  const ctx = canvas.getContext('2d');
+  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
   if (ctx) {
     ctx.fillStyle = '#090d14';
     ctx.fillRect(0, 0, 512, 512);
@@ -50,6 +54,146 @@ function createWoodPlankFloorTexture(): THREE.CanvasTexture {
   tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+function createClaraNameplateTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
+  if (ctx) {
+    // Deep brushed obsidian plate with champagne-gold hairline border
+    const grad = ctx.createLinearGradient(0, 0, 512, 128);
+    grad.addColorStop(0, '#14110f');
+    grad.addColorStop(0.5, '#1d1814');
+    grad.addColorStop(1, '#120f0d');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 128);
+
+    ctx.strokeStyle = '#d4af6a';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, 496, 112);
+
+    ctx.strokeStyle = 'rgba(212, 175, 106, 0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(16, 16, 480, 96);
+
+    // Crisp engraved champagne-gold CLARA wordmark
+    ctx.fillStyle = '#f3d79b';
+    ctx.font = 'bold 54px Georgia, "Times New Roman", serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('C L A R A', 256, 54);
+
+    ctx.fillStyle = '#c8a45e';
+    ctx.font = '600 17px ui-monospace, SFMono-Regular, monospace';
+    ctx.fillText('EXECUTIVE COORDINATOR', 256, 94);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createVisitorCheckinTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 320;
+  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
+  if (ctx) {
+    const bg = ctx.createLinearGradient(0, 0, 512, 320);
+    bg.addColorStop(0, '#071320');
+    bg.addColorStop(1, '#0d2236');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 320);
+
+    // Top bar
+    ctx.fillStyle = 'rgba(14, 34, 56, 0.95)';
+    ctx.fillRect(0, 0, 512, 54);
+    ctx.fillStyle = '#22d3ee';
+    ctx.font = 'bold 20px ui-monospace, SFMono-Regular, monospace';
+    ctx.fillText('SLOOP · ACCESS CONTROL', 22, 34);
+
+    // Online green dot
+    ctx.fillStyle = '#34d399';
+    ctx.beginPath();
+    ctx.arc(478, 28, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Welcome heading
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+    ctx.fillText('WELCOME · 访客登记', 24, 112);
+
+    // Tap badge CTA card
+    ctx.fillStyle = 'rgba(6, 182, 212, 0.16)';
+    ctx.fillRect(24, 140, 464, 96);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(24, 140, 464, 96);
+
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = 'bold 24px ui-monospace, SFMono-Regular, monospace';
+    ctx.fillText('◉  TAP RFID BADGE TO ENTER', 46, 186);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '18px system-ui, sans-serif';
+    ctx.fillText('请轻触右侧门禁感应区完成签到', 46, 218);
+
+    // Footer status
+    ctx.fillStyle = '#34d399';
+    ctx.font = 'bold 17px ui-monospace, SFMono-Regular, monospace';
+    ctx.fillText('GATE STATUS: ARMED · 0 ALERTS', 24, 286);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Builds a U-shaped curved counter extrusion shape in 2D (x = world dx, y = world dz)
+ * with smooth rounded front corners facing -Z (negative y in 2D shape space).
+ */
+function createCurvedCounterUShape(
+  halfW: number,
+  halfD: number,
+  wallThick: number,
+  outerRadius: number,
+): THREE.Shape {
+  const r = Math.min(outerRadius, halfW * 0.45, halfD * 0.85);
+  const ir = Math.max(0.04, r - wallThick);
+  const shape = new THREE.Shape();
+
+  // Outer perimeter (clockwise from back-right -> front-right -> front-left -> back-left)
+  shape.moveTo(halfW, halfD);
+  shape.lineTo(halfW, -halfD + r);
+  shape.quadraticCurveTo(halfW, -halfD, halfW - r, -halfD);
+  shape.lineTo(-halfW + r, -halfD);
+  shape.quadraticCurveTo(-halfW, -halfD, -halfW, -halfD + r);
+  shape.lineTo(-halfW, halfD);
+
+  // Inner cutout perimeter (back-left -> front-left -> front-right -> back-right)
+  shape.lineTo(-halfW + wallThick, halfD);
+  shape.lineTo(-halfW + wallThick, -halfD + wallThick + ir);
+  shape.quadraticCurveTo(
+    -halfW + wallThick,
+    -halfD + wallThick,
+    -halfW + wallThick + ir,
+    -halfD + wallThick,
+  );
+  shape.lineTo(halfW - wallThick - ir, -halfD + wallThick);
+  shape.quadraticCurveTo(
+    halfW - wallThick,
+    -halfD + wallThick,
+    halfW - wallThick,
+    -halfD + wallThick + ir,
+  );
+  shape.lineTo(halfW - wallThick, halfD);
+  shape.closePath();
+
+  return shape;
 }
 
 export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeScene {
@@ -956,89 +1100,463 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   addPottedPlant(3.4, 3.9, 0.88);
 
   // =========================================================================
-  // ZONE 5B: CENTRAL CLARA EXECUTIVE SECRETARY HUB (X ∈ [0.98, 2.72], Z ∈ [1.53, 2.37])
-  // Commands the center-front studio sightline between the glass meeting room & engineering island,
-  // facing +Z cleanly into the room and toward the main isometric camera.
+  // ZONE 5B: CENTRAL CLARA L-SHAPED DARK WALNUT EXECUTIVE DESK
+  // Main desk AABB: X ∈ [0.85, 2.85], Z ∈ [1.53, 2.37]
+  // East return wing AABB: X ∈ [2.86, 3.46], Z ∈ [0.95, 2.37]
+  // Preserves open inner leg-well around clara-chair (1.85, 1.18) facing +Z
+  // and exact PR #43 seated hand-to-keyboard alignment (kb at z = 1.68).
   // =========================================================================
   const claraDeskGroup = new THREE.Group();
   claraDeskGroup.name = 'clara-secretary-desk';
 
-  const claraDeskTop = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.7, 0.05, 0.8)),
-    darkDeskMat,
+  // Executive materials: deep dark walnut, brushed champagne-gold/brass, dark leather, warm lamp diffuser
+  const darkWalnutMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x4a2c1a,
+      roughness: 0.38,
+      metalness: 0.07,
+    }),
   );
-  claraDeskTop.position.set(1.85, 0.75, 1.95);
-  claraDeskTop.castShadow = true;
-  claraDeskTop.receiveShadow = true;
-  claraDeskGroup.add(claraDeskTop);
-
-  // Warm walnut executive front modesty fascia & signature cyan dispatch accent strip facing +Z
-  const claraDeskModesty = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.58, 0.46, 0.045)),
-    woodWarmMat,
+  const walnutSlatMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x613a22,
+      roughness: 0.44,
+      metalness: 0.06,
+    }),
   );
-  claraDeskModesty.position.set(1.85, 0.49, 2.31);
-  claraDeskModesty.castShadow = true;
-  claraDeskGroup.add(claraDeskModesty);
-
-  const claraDeskLed = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.58, 0.028, 0.03)),
-    cyanLedMat,
+  const walnutRecessMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x1c120d,
+      roughness: 0.72,
+      metalness: 0.08,
+    }),
   );
-  claraDeskLed.position.set(1.85, 0.735, 2.355);
-  claraDeskGroup.add(claraDeskLed);
+  const champagneGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd4af6a,
+      roughness: 0.28,
+      metalness: 0.82,
+    }),
+  );
+  const leatherMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x171a21,
+      roughness: 0.86,
+      metalness: 0.05,
+    }),
+  );
+  const warmLampGlowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff1d0,
+      emissive: 0xffb347,
+      emissiveIntensity: 1.75,
+      roughness: 0.35,
+      metalness: 0.04,
+    }),
+  );
+  const ceramicCreamMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe7dfd5,
+      roughness: 0.36,
+      metalness: 0.05,
+    }),
+  );
 
-  for (const [lx, lz] of [
-    [1.08, 1.62],
-    [2.62, 1.62],
-    [1.08, 2.28],
-    [2.62, 2.28],
-  ]) {
-    const leg = new THREE.Mesh(legGeo, brushedMetalMat);
-    leg.position.set(lx, 0.37, lz);
-    leg.castShadow = true;
-    claraDeskGroup.add(leg);
+  // 1. L-Shaped Deep Walnut Main Desktop (X ∈ [0.86, 2.86], Z ∈ [1.54, 2.36]) + East Return Wing (X ∈ [2.86, 3.45], Z ∈ [0.96, 2.36])
+  const claraMainTop = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.0, 0.052, 0.82)),
+    darkWalnutMat,
+  );
+  claraMainTop.position.set(1.86, 0.75, 1.95);
+  claraMainTop.castShadow = true;
+  claraMainTop.receiveShadow = true;
+  claraDeskGroup.add(claraMainTop);
+
+  const claraWingTop = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.6, 0.052, 1.4)),
+    darkWalnutMat,
+  );
+  claraWingTop.position.set(3.15, 0.75, 1.66);
+  claraWingTop.castShadow = true;
+  claraWingTop.receiveShadow = true;
+  claraDeskGroup.add(claraWingTop);
+
+  // Brushed champagne-gold / brass edge trim wrapping the L-shaped desktop perimeter
+  const goldTrimFront = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.6, 0.018, 0.018)),
+    champagneGoldMat,
+  );
+  goldTrimFront.position.set(2.155, 0.752, 2.364);
+  claraDeskGroup.add(goldTrimFront);
+
+  const goldTrimWest = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.018, 0.018, 0.836)),
+    champagneGoldMat,
+  );
+  goldTrimWest.position.set(0.856, 0.752, 1.95);
+  claraDeskGroup.add(goldTrimWest);
+
+  const goldTrimEast = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.018, 0.018, 1.416)),
+    champagneGoldMat,
+  );
+  goldTrimEast.position.set(3.454, 0.752, 1.66);
+  claraDeskGroup.add(goldTrimEast);
+
+  const goldTrimWingNorth = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.616, 0.018, 0.018)),
+    champagneGoldMat,
+  );
+  goldTrimWingNorth.position.set(3.15, 0.752, 0.956);
+  claraDeskGroup.add(goldTrimWingNorth);
+
+  const goldTrimMainNorth = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.0, 0.016, 0.014)),
+    champagneGoldMat,
+  );
+  goldTrimMainNorth.position.set(1.86, 0.752, 1.536);
+  claraDeskGroup.add(goldTrimMainNorth);
+
+  // 2. Sculpted West Architectural Pedestal & East Executive Return Credenza Cabinet (open center knee-well X ∈ [1.12, 2.84])
+  const westPedestal = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.18, 0.70, 0.72)),
+    darkWalnutMat,
+  );
+  westPedestal.position.set(0.98, 0.37, 1.95);
+  westPedestal.castShadow = true;
+  westPedestal.receiveShadow = true;
+  claraDeskGroup.add(westPedestal);
+
+  const westPedestalPlinth = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.20, 0.04, 0.74)),
+    champagneGoldMat,
+  );
+  westPedestalPlinth.position.set(0.98, 0.02, 1.95);
+  claraDeskGroup.add(westPedestalPlinth);
+
+  const eastCredenza = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.54, 0.69, 1.32)),
+    darkWalnutMat,
+  );
+  eastCredenza.position.set(3.15, 0.375, 1.66);
+  eastCredenza.castShadow = true;
+  eastCredenza.receiveShadow = true;
+  claraDeskGroup.add(eastCredenza);
+
+  const eastCredenzaPlinth = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.56, 0.04, 1.34)),
+    champagneGoldMat,
+  );
+  eastCredenzaPlinth.position.set(3.15, 0.02, 1.66);
+  claraDeskGroup.add(eastCredenzaPlinth);
+
+  // Champagne-gold horizontal drawer pull strips on the east credenza inner & north faces
+  for (const dy of [0.22, 0.44, 0.62]) {
+    const pull = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.016, 0.018, 0.28)),
+      champagneGoldMat,
+    );
+    pull.position.set(2.875, dy, 1.24);
+    claraDeskGroup.add(pull);
   }
 
-  // Dual executive monitors positioned along the south half facing Clara (-Z), slightly angled inward
-  for (const [offset, yaw, mat] of [
-    [-0.33, Math.PI + 0.12, codeScreenMat],
-    [0.33, Math.PI - 0.12, qaScreenMat],
-  ] as const) {
-    const monGroup = new THREE.Group();
-    monGroup.position.set(1.85 + offset, 0, 2.16);
-    monGroup.rotation.y = yaw;
+  // 3. Fluted Wood Slat Modesty Panel on the viewer-facing (+Z) front face
+  const claraModestyBack = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.44, 0.64, 0.035)),
+    walnutRecessMat,
+  );
+  claraModestyBack.position.set(2.14, 0.39, 2.31);
+  claraModestyBack.castShadow = true;
+  claraDeskGroup.add(claraModestyBack);
 
-    const stand = new THREE.Mesh(monStandGeo, brushedMetalMat);
-    stand.position.set(0, 0.86, 0);
-    monGroup.add(stand);
-
-    const body = new THREE.Mesh(monBodyGeo, screenBezelMat);
-    body.position.set(0, 1.04, 0);
-    body.castShadow = true;
-    monGroup.add(body);
-
-    const scr = new THREE.Mesh(monScreenGeo, mat);
-    scr.position.set(0, 1.04, 0.032);
-    monGroup.add(scr);
-
-    claraDeskGroup.add(monGroup);
+  const claraFluteGeo = trackGeo(new THREE.BoxGeometry(0.046, 0.60, 0.028));
+  const claraFluteCount = 26;
+  const claraFlutes = new THREE.InstancedMesh(claraFluteGeo, walnutSlatMat, claraFluteCount);
+  for (let i = 0; i < claraFluteCount; i++) {
+    const fx = 0.98 + i * (2.34 / (claraFluteCount - 1));
+    dummy.position.set(fx, 0.39, 2.338);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    claraFlutes.setMatrixAt(i, dummy.matrix);
   }
+  claraFlutes.instanceMatrix.needsUpdate = true;
+  claraFlutes.castShadow = true;
+  claraDeskGroup.add(claraFlutes);
+
+  // Top & bottom champagne-gold framing rails around fluted modesty panel
+  for (const ry of [0.08, 0.70]) {
+    const rail = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(2.46, 0.022, 0.036)),
+      champagneGoldMat,
+    );
+    rail.position.set(2.14, ry, 2.342);
+    claraDeskGroup.add(rail);
+  }
+
+  // 4. Dark Leather Desk Mat + Calibrated Keyboard & Mouse right beneath Clara's seated hands
+  const claraDeskMat = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.88, 0.006, 0.36)),
+    leatherMat,
+  );
+  claraDeskMat.name = 'clara-leather-mat';
+  claraDeskMat.position.set(1.85, 0.779, 1.72);
+  claraDeskMat.receiveShadow = true;
+  claraDeskGroup.add(claraDeskMat);
+
+  // Subtle gold stitching accent along front edge of leather mat
+  const matTrim = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.88, 0.005, 0.006)),
+    champagneGoldMat,
+  );
+  matTrim.position.set(1.85, 0.7805, 1.902);
+  claraDeskGroup.add(matTrim);
 
   // Secretary keyboard aligned right at Clara's seated typing reach (z = 1.68, 0.50m from chair root z = 1.18)
   const claraKb = new THREE.Mesh(kbGeo, screenBezelMat);
-  claraKb.position.set(1.85, 0.785, 1.68);
+  claraKb.position.set(1.85, 0.790, 1.68);
   claraDeskGroup.add(claraKb);
   proceduralKeyboards.push({
     mesh: claraKb,
     x: 1.85,
-    y: 0.776,
+    y: 0.782,
     z: 1.68,
     facingY: Math.PI,
   });
 
+  // Wireless ergonomic mouse resting cleanly on the right side of the leather desk mat
+  const claraMouse = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.065, 0.022, 0.105)),
+    screenBezelMat,
+  );
+  claraMouse.position.set(2.15, 0.793, 1.69);
+  claraDeskGroup.add(claraMouse);
+
+  // 5. Dual-Monitor Floating Arm Stand (single desk clamp + central pole + twin articulated VESA arms)
+  const dualArmGroup = new THREE.Group();
+  dualArmGroup.name = 'clara-dual-monitor-arm';
+
+  const armClamp = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.11, 0.03, 0.10)),
+    champagneGoldMat,
+  );
+  armClamp.position.set(1.85, 0.791, 2.26);
+  dualArmGroup.add(armClamp);
+
+  const armPole = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.024, 0.026, 0.30, 12)),
+    brushedMetalMat,
+  );
+  armPole.position.set(1.85, 0.94, 2.26);
+  dualArmGroup.add(armPole);
+
+  const armHub = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.055, 12)),
+    champagneGoldMat,
+  );
+  armHub.position.set(1.85, 1.04, 2.26);
+  dualArmGroup.add(armHub);
+
+  for (const [offset, yaw, mat] of [
+    [-0.32, Math.PI + 0.14, codeScreenMat],
+    [0.32, Math.PI - 0.14, qaScreenMat],
+  ] as const) {
+    const sign = offset < 0 ? -1 : 1;
+    // Articulated floating arm segment reaching from central hub to monitor VESA mount
+    const armLink = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.32, 0.026, 0.026)),
+      brushedMetalMat,
+    );
+    armLink.position.set(1.85 + sign * 0.16, 1.04, 2.22);
+    armLink.rotation.y = sign * 0.24;
+    dualArmGroup.add(armLink);
+
+    const vesaJoint = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.07, 0.07, 0.028)),
+      champagneGoldMat,
+    );
+    vesaJoint.position.set(1.85 + offset, 1.04, 2.185);
+    vesaJoint.rotation.y = yaw;
+    dualArmGroup.add(vesaJoint);
+
+    const monGroup = new THREE.Group();
+    monGroup.position.set(1.85 + offset, 0, 2.16);
+    monGroup.rotation.y = yaw;
+
+    const body = new THREE.Mesh(monBodyGeo, screenBezelMat);
+    body.position.set(0, 1.05, 0);
+    body.castShadow = true;
+    monGroup.add(body);
+
+    const scr = new THREE.Mesh(monScreenGeo, mat);
+    scr.position.set(0, 1.05, 0.024);
+    monGroup.add(scr);
+
+    dualArmGroup.add(monGroup);
+  }
+  claraDeskGroup.add(dualArmGroup);
+
+  // 6. Warm-Glow Metallic Desk Lamp on west desk corner (emissive lampshade, zero extra dynamic lights)
+  const claraLampGroup = new THREE.Group();
+  claraLampGroup.name = 'clara-desk-lamp';
+  claraLampGroup.position.set(1.06, 0.776, 2.12);
+
+  const lampFoot = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.085, 0.095, 0.024, 16)),
+    champagneGoldMat,
+  );
+  lampFoot.position.y = 0.012;
+  lampFoot.castShadow = true;
+  claraLampGroup.add(lampFoot);
+
+  const lampLowerStem = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.012, 0.014, 0.28, 10)),
+    champagneGoldMat,
+  );
+  lampLowerStem.position.set(0, 0.15, 0);
+  lampLowerStem.rotation.z = -0.14;
+  claraLampGroup.add(lampLowerStem);
+
+  const lampUpperArm = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.01, 0.012, 0.18, 10)),
+    champagneGoldMat,
+  );
+  lampUpperArm.position.set(0.065, 0.31, -0.02);
+  lampUpperArm.rotation.z = -0.92;
+  claraLampGroup.add(lampUpperArm);
+
+  const lampDome = new THREE.Mesh(
+    trackGeo(new THREE.ConeGeometry(0.105, 0.09, 18)),
+    champagneGoldMat,
+  );
+  lampDome.position.set(0.135, 0.335, -0.035);
+  lampDome.rotation.z = -0.22;
+  lampDome.castShadow = true;
+  claraLampGroup.add(lampDome);
+
+  const lampDiffuser = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.082, 0.095, 0.022, 16)),
+    warmLampGlowMat,
+  );
+  lampDiffuser.position.set(0.138, 0.292, -0.035);
+  lampDiffuser.rotation.z = -0.22;
+  claraLampGroup.add(lampDiffuser);
+  claraDeskGroup.add(claraLampGroup);
+
+  // 7. CLARA Metallic Nameplate (chamfered champagne-gold wedge facing +Z viewer)
+  const claraNameplateTex = createClaraNameplateTexture();
+  ownedTextures.push(claraNameplateTex);
+
+  const nameplateGroup = new THREE.Group();
+  nameplateGroup.name = 'clara-nameplate';
+  nameplateGroup.position.set(1.38, 0.776, 2.26);
+
+  const plateBase = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.36, 0.018, 0.075)),
+    champagneGoldMat,
+  );
+  plateBase.position.y = 0.009;
+  plateBase.castShadow = true;
+  nameplateGroup.add(plateBase);
+
+  const plateBody = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.34, 0.075, 0.022)),
+    champagneGoldMat,
+  );
+  plateBody.position.set(0, 0.048, 0.004);
+  plateBody.rotation.x = -0.24;
+  plateBody.castShadow = true;
+  nameplateGroup.add(plateBody);
+
+  const plateFace = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.32, 0.068)),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        map: claraNameplateTex,
+        emissiveMap: claraNameplateTex,
+        emissive: new THREE.Color(0xffe6b3),
+        emissiveIntensity: 0.28,
+        roughness: 0.28,
+        metalness: 0.45,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    ),
+  );
+  plateFace.position.set(0, 0.050, 0.018);
+  plateFace.rotation.x = -0.24;
+  nameplateGroup.add(plateFace);
+  claraDeskGroup.add(nameplateGroup);
+
+  // 8. Side Return Wing Props: Ceramic Coffee Mug, Small Potted Desk Plant, and Laptop
+  // Coffee mug at (3.06, 0.776, 1.24)
+  const claraMugGroup = new THREE.Group();
+  claraMugGroup.name = 'clara-coffee-mug';
+  claraMugGroup.position.set(3.06, 0.776, 1.24);
+
+  const mugCup = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.042, 0.038, 0.092, 14)),
+    ceramicCreamMat,
+  );
+  mugCup.position.y = 0.046;
+  mugCup.castShadow = true;
+  claraMugGroup.add(mugCup);
+
+  const mugCoffee = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.008, 12)),
+    walnutRecessMat,
+  );
+  mugCoffee.position.y = 0.088;
+  claraMugGroup.add(mugCoffee);
+
+  const mugHandle = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.024, 0.007, 8, 14, Math.PI)),
+    champagneGoldMat,
+  );
+  mugHandle.position.set(0.04, 0.048, 0);
+  mugHandle.rotation.z = -Math.PI / 2;
+  claraMugGroup.add(mugHandle);
+  claraDeskGroup.add(claraMugGroup);
+
+  // Small potted desk plant at (3.22, 0.776, 2.12)
+  const deskPlantGroup = new THREE.Group();
+  deskPlantGroup.name = 'clara-desk-plant';
+  deskPlantGroup.position.set(3.22, 0.776, 2.12);
+
+  const miniPot = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.075, 0.058, 0.11, 14)),
+    ceramicCreamMat,
+  );
+  miniPot.position.y = 0.055;
+  miniPot.castShadow = true;
+  deskPlantGroup.add(miniPot);
+
+  const miniPotRim = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.078, 0.078, 0.014, 14)),
+    champagneGoldMat,
+  );
+  miniPotRim.position.y = 0.106;
+  deskPlantGroup.add(miniPotRim);
+
+  for (const [lx, ly, lz, ls, light] of [
+    [0, 0.165, 0, 0.34, false],
+    [0.045, 0.145, 0.03, 0.25, true],
+    [-0.042, 0.15, -0.025, 0.26, true],
+    [0.01, 0.205, -0.01, 0.22, false],
+  ] as const) {
+    const leaf = new THREE.Mesh(
+      leafBallGeo,
+      light ? foliageLightMat : foliageDarkMat,
+    );
+    leaf.position.set(lx, ly, lz);
+    leaf.scale.setScalar(ls);
+    leaf.castShadow = true;
+    deskPlantGroup.add(leaf);
+  }
+  claraDeskGroup.add(deskPlantGroup);
+
   root.add(claraDeskGroup);
-  addLaptop(2.46, 0.79, 1.82, -Math.PI * 0.15);
+  addLaptop(3.12, 0.79, 1.66, -Math.PI * 0.42);
   addOfficeChair(1.85, 1.18, 0);
 
   // =========================================================================
@@ -1387,74 +1905,274 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   matMesh.receiveShadow = true;
   root.add(matMesh);
 
-  // Clean Reception & Security Front Desk Counter (AABB: X ∈ [8.35, 9.75], Z ∈ [3.45, 4.25])
-  // Positioned cleanly south of the entrance doorway (Z ∈ [1.7, 3.3]) so entrance & corridor stay unobstructed
+  // Modern Curved Access-Control Welcome Counter (AABB: X ∈ [8.22, 9.88], Z ∈ [3.38, 4.25])
+  // Positioned cleanly south of the entrance doorway (Z ∈ [1.7, 3.3]) with open knee-well underneath
   const receptionGroup = new THREE.Group();
   receptionGroup.name = 'reception-counter';
 
+  const sinteredStoneMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xe8edf4,
+      roughness: 0.36,
+      metalness: 0.06,
+    }),
+  );
+  const stoneTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.32,
+      metalness: 0.16,
+    }),
+  );
+  const rfidGreenLedMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xa7f3d0,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.9,
+      roughness: 0.35,
+      metalness: 0.05,
+    }),
+  );
+  const warmWhiteStripMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      emissive: 0x7dd3fc,
+      emissiveIntensity: 1.45,
+      roughness: 0.38,
+      metalness: 0.05,
+    }),
+  );
+
+  const recCX = 9.05;
+  const recCZ = 3.815;
+
+  // 1. Curved White Sintered-Stone Outer Facade (U-shaped rounded shell leaving south knee-well open)
+  const outerShellShape = createCurvedCounterUShape(0.82, 0.43, 0.10, 0.28);
+  const outerShellGeo = trackGeo(
+    new THREE.ExtrudeGeometry(outerShellShape, {
+      depth: 0.88,
+      bevelEnabled: true,
+      bevelThickness: 0.015,
+      bevelSize: 0.012,
+      bevelSegments: 2,
+      curveSegments: 14,
+    }),
+  );
+  const outerShell = new THREE.Mesh(outerShellGeo, sinteredStoneMat);
+  outerShell.rotation.x = Math.PI / 2;
+  outerShell.position.set(recCX, 0.94, recCZ);
+  outerShell.castShadow = true;
+  outerShell.receiveShadow = true;
+  receptionGroup.add(outerShell);
+
+  // Recessed dark obsidian floor plinth / toe-kick
+  const toeKickShape = createCurvedCounterUShape(0.77, 0.39, 0.08, 0.24);
+  const toeKickGeo = trackGeo(
+    new THREE.ExtrudeGeometry(toeKickShape, {
+      depth: 0.065,
+      bevelEnabled: false,
+      curveSegments: 12,
+    }),
+  );
+  const toeKick = new THREE.Mesh(toeKickGeo, brushedMetalMat);
+  toeKick.rotation.x = Math.PI / 2;
+  toeKick.position.set(recCX, 0.065, recCZ);
+  receptionGroup.add(toeKick);
+
+  // Curved White Sintered-Stone Transaction Counter Cap along the top rim
+  const counterCapShape = createCurvedCounterUShape(0.83, 0.435, 0.22, 0.29);
+  const counterCapGeo = trackGeo(
+    new THREE.ExtrudeGeometry(counterCapShape, {
+      depth: 0.048,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.008,
+      bevelSegments: 2,
+      curveSegments: 14,
+    }),
+  );
+  const counterCap = new THREE.Mesh(counterCapGeo, stoneTrimMat);
+  counterCap.rotation.x = Math.PI / 2;
+  counterCap.position.set(recCX, 1.022, recCZ);
+  counterCap.castShadow = true;
+  counterCap.receiveShadow = true;
+  receptionGroup.add(counterCap);
+
+  // 2. Subtle Glowing Cyan / Warm-White Curved LED Accent Strips (under-ledge & floor toe-kick reveals)
+  const upperLedShape = createCurvedCounterUShape(0.825, 0.432, 0.032, 0.285);
+  const upperLedGeo = trackGeo(
+    new THREE.ExtrudeGeometry(upperLedShape, {
+      depth: 0.026,
+      bevelEnabled: false,
+      curveSegments: 14,
+    }),
+  );
+  const upperLedStrip = new THREE.Mesh(upperLedGeo, cyanLedMat);
+  upperLedStrip.rotation.x = Math.PI / 2;
+  upperLedStrip.position.set(recCX, 0.968, recCZ);
+  receptionGroup.add(upperLedStrip);
+
+  const lowerLedShape = createCurvedCounterUShape(0.79, 0.405, 0.025, 0.255);
+  const lowerLedGeo = trackGeo(
+    new THREE.ExtrudeGeometry(lowerLedShape, {
+      depth: 0.022,
+      bevelEnabled: false,
+      curveSegments: 12,
+    }),
+  );
+  const lowerLedStrip = new THREE.Mesh(lowerLedGeo, warmWhiteStripMat);
+  lowerLedStrip.rotation.x = Math.PI / 2;
+  lowerLedStrip.position.set(recCX, 0.052, recCZ);
+  receptionGroup.add(lowerLedStrip);
+
+  // 3. Recessed Dark Inner Workstation Desktop (open knee-well underneath so knees never clip)
   const recMainDesk = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.36, 0.05, 0.72)),
+    trackGeo(new THREE.BoxGeometry(1.42, 0.05, 0.62)),
     darkDeskMat,
   );
-  recMainDesk.position.set(9.05, 0.75, 3.85);
+  recMainDesk.position.set(recCX, 0.75, 3.92);
   recMainDesk.castShadow = true;
   recMainDesk.receiveShadow = true;
   receptionGroup.add(recMainDesk);
 
-  // Side support pedestals (leaving an open knee-well underneath for zero leg/knee clipping)
-  const recSidePanelGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.73, 0.7));
-  for (const sx of [8.41, 9.69]) {
-    const sidePanel = new THREE.Mesh(recSidePanelGeo, darkDeskMat);
-    sidePanel.position.set(sx, 0.365, 3.85);
-    sidePanel.castShadow = true;
-    sidePanel.receiveShadow = true;
-    receptionGroup.add(sidePanel);
-  }
+  // 4. Access-Control RFID Badge Reader Pad with green/cyan status indicator LED on visitor-facing ledge
+  const rfidGroup = new THREE.Group();
+  rfidGroup.name = 'reception-rfid-reader';
+  rfidGroup.position.set(9.48, 1.03, 3.50);
 
-  // Warm wood-slat front reception fascia facing the entrance (-Z)
-  const recFrontFascia = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.32, 0.74, 0.05)),
-    woodWarmMat,
+  const rfidBody = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.18, 0.024, 0.14)),
+    screenBezelMat,
   );
-  recFrontFascia.position.set(9.05, 0.38, 3.49);
-  recFrontFascia.castShadow = true;
-  receptionGroup.add(recFrontFascia);
+  rfidBody.position.y = 0.012;
+  rfidBody.rotation.x = 0.12;
+  rfidBody.castShadow = true;
+  rfidGroup.add(rfidBody);
 
-  // Raised reception transaction ledge along entrance-facing edge
-  const recTopLedge = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.36, 0.05, 0.24)),
-    woodLightMat,
+  const rfidStatusLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.14, 0.01, 0.016)),
+    rfidGreenLedMat,
   );
-  recTopLedge.position.set(9.05, 0.96, 3.58);
-  recTopLedge.castShadow = true;
-  receptionGroup.add(recTopLedge);
+  rfidStatusLed.position.set(0, 0.027, -0.045);
+  rfidStatusLed.rotation.x = 0.12;
+  rfidGroup.add(rfidStatusLed);
 
-  const recLedgeRiser = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.32, 0.18, 0.04)),
-    darkDeskMat,
-  );
-  recLedgeRiser.position.set(9.05, 0.85, 3.5);
-  receptionGroup.add(recLedgeRiser);
-
-  const secDeskLed = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.32, 0.032, 0.035)),
+  const rfidRing = new THREE.Mesh(
+    trackGeo(new THREE.RingGeometry(0.024, 0.036, 18)),
     cyanLedMat,
   );
-  secDeskLed.position.set(9.05, 0.92, 3.455);
-  receptionGroup.add(secDeskLed);
+  rfidRing.rotation.x = -Math.PI / 2 + 0.12;
+  rfidRing.position.set(0, 0.027, 0.012);
+  rfidGroup.add(rfidRing);
+  receptionGroup.add(rfidGroup);
 
-  // Receptionist monitor (reusing static a11yMonitor texture — zero dynamic redraws)
+  // 5. Visitor Check-In Display angled toward entrance (lightweight static CanvasTexture)
+  const visitorTex = createVisitorCheckinTexture();
+  ownedTextures.push(visitorTex);
+
+  const visitorDisplayGroup = new THREE.Group();
+  visitorDisplayGroup.name = 'reception-visitor-display';
+  visitorDisplayGroup.position.set(8.56, 1.03, 3.52);
+  visitorDisplayGroup.rotation.y = Math.PI + 0.34; // Angled toward entrance (-Z / +X)
+
+  const vdBase = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.06, 0.07, 0.018, 14)),
+    brushedMetalMat,
+  );
+  vdBase.position.y = 0.009;
+  visitorDisplayGroup.add(vdBase);
+
+  const vdStem = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.014, 0.016, 0.12, 10)),
+    brushedMetalMat,
+  );
+  vdStem.position.set(0, 0.075, -0.01);
+  visitorDisplayGroup.add(vdStem);
+
+  const vdFrame = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.36, 0.24, 0.022)),
+    screenBezelMat,
+  );
+  vdFrame.position.set(0, 0.185, 0);
+  vdFrame.rotation.x = -0.18;
+  vdFrame.castShadow = true;
+  visitorDisplayGroup.add(vdFrame);
+
+  const vdScreen = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.33, 0.21)),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        map: visitorTex,
+        emissiveMap: visitorTex,
+        emissive: new THREE.Color(0xffffff),
+        emissiveIntensity: 0.68,
+        roughness: 0.3,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      }),
+    ),
+  );
+  vdScreen.position.set(0, 0.185, 0.014);
+  vdScreen.rotation.x = -0.18;
+  visitorDisplayGroup.add(vdScreen);
+  receptionGroup.add(visitorDisplayGroup);
+
+  // 6. Small Desk Calendar & File Organizer on inner workstation away from keyboard & arms
+  const organizerGroup = new THREE.Group();
+  organizerGroup.name = 'reception-desk-organizer';
+  organizerGroup.position.set(9.52, 0.776, 3.92);
+
+  // Desk tent calendar
+  const calStand = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.11, 0.11, 0.065)),
+    ceramicCreamMat,
+  );
+  calStand.position.set(-0.08, 0.055, 0.08);
+  calStand.rotation.y = -0.22;
+  calStand.castShadow = true;
+  organizerGroup.add(calStand);
+
+  const calHeader = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.112, 0.028, 0.067)),
+    trackMat(new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.45 })),
+  );
+  calHeader.position.set(-0.08, 0.098, 0.08);
+  calHeader.rotation.y = -0.22;
+  organizerGroup.add(calHeader);
+
+  // 3-slot vertical file organizer with colored folder tabs
+  const fileTray = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.16, 0.018, 0.20)),
+    brushedMetalMat,
+  );
+  fileTray.position.set(0.08, 0.009, -0.02);
+  organizerGroup.add(fileTray);
+
+  const folderColors = [0x38bdf8, 0x34d399, 0xf59e0b];
+  for (let i = 0; i < 3; i++) {
+    const folder = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.032, 0.16 + i * 0.018, 0.18)),
+      trackMat(new THREE.MeshStandardMaterial({ color: folderColors[i], roughness: 0.62 })),
+    );
+    folder.position.set(0.03 + i * 0.048, 0.09 + i * 0.009, -0.02);
+    folder.castShadow = true;
+    organizerGroup.add(folder);
+  }
+  receptionGroup.add(organizerGroup);
+
+  // 7. Receptionist Monitor & Calibrated Keyboard (preserving PR #43 hand-to-keyboard alignment)
   const recStand = new THREE.Mesh(monStandGeo, brushedMetalMat);
-  recStand.position.set(8.85, 0.86, 3.74);
+  recStand.position.set(8.95, 0.86, 3.74);
   receptionGroup.add(recStand);
 
   const recMonBody = new THREE.Mesh(monBodyGeo, screenBezelMat);
-  recMonBody.position.set(8.85, 1.03, 3.74);
+  recMonBody.position.set(8.95, 1.03, 3.74);
   recMonBody.castShadow = true;
   receptionGroup.add(recMonBody);
 
   const recMonScr = new THREE.Mesh(monScreenGeo, codeScreenMat);
-  recMonScr.position.set(8.85, 1.03, 3.772);
+  recMonScr.position.set(8.95, 1.03, 3.772);
   receptionGroup.add(recMonScr);
 
   const recKb = new THREE.Mesh(kbGeo, screenBezelMat);
@@ -1712,7 +2430,6 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
           { x: -4.42, y: 0.776, z: 3.74, rotY: 1.1 }, // Front-left dev workstation
           { x: -2.34, y: 0.776, z: 2.56, rotY: -0.8 }, // Back-right QA workstation
           { x: 2.48, y: 0.776, z: 3.92, rotY: 0.3 }, // A11y workstation
-          { x: 1.24, y: 0.776, z: 1.78, rotY: 0.9 }, // Clara central executive desk
         ];
         for (const spot of mugSpots) {
           const mugClone = mugTemplate.clone(true);
