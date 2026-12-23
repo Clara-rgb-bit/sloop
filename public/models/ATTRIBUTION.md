@@ -22,10 +22,11 @@ All 3D models, animations, and decoders bundled under `public/models/` and `publ
 
 | File | Base Asset | Source | License |
 | --- | --- | --- | --- |
-| `clara.glb` | Custom Clara character (`Clara_rigged.fbx` Mixamo humanoid rig + 1K PBR albedo/normal/roughness/metallic textures, Draco + WebP optimized, 1.68 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
-| `dev-lead.glb` | Custom Dev Lead character (`Male_rigged.fbx` Mixamo humanoid rig + 1K PBR albedo/normal/roughness/metallic textures, Draco + WebP optimized, 1.78 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
-| `artist.glb` | Custom Artist (美工妹子) character (`ArtistGirl_rigged.fbx` Mixamo humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, Draco + WebP optimized, 1.66 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
-| `perf.glb` | Custom Performance Specialist (疯狂性能专家) character (`Analyst_rigged.fbx` Mixamo humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, Draco + WebP optimized, 1.67 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
+| `clara.glb` | Custom Clara character (`Clara_rigged.fbx` Mixamo humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, Draco + WebP optimized, 1.68 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
+| `dev-lead.glb` | Custom Dev Lead character (`Male_rigged.fbx` Mixamo humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, Draco + WebP optimized, 1.78 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
+| `artist.glb` | Custom Artist (美工妹子) character (`ArtistGirl_rigged.fbx` Mixamo humanoid rig + 2K2 PBR albedo/normal/roughness/metallic textures, smooth welded normals, Draco + WebP optimized, 1.66 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
+| `receptionist.glb` | Custom Receptionist / Security Specialist character (`Receptionist_rigged.fbx` Mixamo humanoid rig + 2K2 PBR albedo/normal/roughness/metallic textures, smooth welded normals, Draco + WebP optimized, 1.67 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
+| `perf.glb` | Custom Performance Specialist (疯狂性能专家) character (`Analyst_rigged.fbx` Mixamo humanoid rig + 2K2 PBR albedo/normal/roughness/metallic textures, smooth welded normals, Draco + WebP optimized, 1.67 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
 
 ## Draco Decoder (`public/draco/`)
 
