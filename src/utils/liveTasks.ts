@@ -14,8 +14,15 @@ import type {
   KanbanTask,
   Priority,
 } from '../types/stitch';
+import {
+  getRoleDisplayName,
+  isRoleStateFresh,
+  ROLE_ID_TO_LOOP_ID,
+} from '../services/workflowState';
 import type {
   ResolvedWorkflowState,
+  RoleTaskStage,
+  RoleTaskState,
   WorkflowStageId,
 } from '../types/workflow';
 import { VALID_LOOP_IDS } from '../data/seedData';
@@ -158,9 +165,67 @@ function buildChecksForPull(
   ];
 }
 
+function mapRoleTaskStageToKanbanStage(stage: RoleTaskStage): KanbanStage {
+  switch (stage) {
+    case 'accepted':
+    case 'received':
+      return 'discovery';
+    case 'analyzing':
+    case 'designing':
+      return 'solutions';
+    case 'working':
+    case 'developing':
+      return 'coding';
+    case 'testing':
+    case 'review':
+    case 'ci':
+      return 'review_qa';
+    case 'handed_off':
+    case 'done':
+      return 'done';
+    default:
+      return 'discovery';
+  }
+}
+
+function mapRoleStateToTask(role: RoleTaskState): KanbanTask | null {
+  if (role.stage === 'idle') return null;
+  if (!role.taskId && !role.taskTitle && !role.statusText) return null;
+  const stage = mapRoleTaskStageToKanbanStage(role.stage);
+  const mappedLoopId = ROLE_ID_TO_LOOP_ID[role.roleId];
+  const loopId =
+    mappedLoopId && VALID_LOOP_IDS.has(mappedLoopId)
+      ? mappedLoopId
+      : 'nOMWV1Hacco';
+  const roleName = getRoleDisplayName(role.roleId);
+  const id = role.taskId ?? `ROLE-${role.roleId.toUpperCase()}`;
+  const title = role.taskTitle || role.statusText || `${roleName} · ${role.stageLabel}`;
+
+  return {
+    id,
+    title,
+    description:
+      role.statusText ||
+      `${roleName} 正在推进「${title}」（当前阶段：${role.stageLabel}，进度 ${role.progress}%）。`,
+    stage,
+    priority: inferPriorityFromText(title),
+    altitude: inferAltitudeFromText(title),
+    loopId,
+    insightSummary: role.from
+      ? `由 ${getRoleDisplayName(role.from)} 交接至 ${roleName} · ${role.stageLabel} (${role.progress}%)`
+      : `${roleName} 实时推进 · ${role.stageLabel} (${role.progress}%)`,
+    solutionProposal:
+      role.statusText ||
+      `当前由 ${roleName} 负责，处于「${role.stageLabel}」阶段。`,
+    progress: role.progress,
+    updatedAt: formatRelativeTime(role.updatedAt),
+  };
+}
+
 function mapPullRequestToTask(
   pr: GitHubPullRequest,
   workflowRuns: GitHubWorkflowRun[],
+  matchedRole?: RoleTaskState,
 ): KanbanTask {
   const combinedText = `${pr.title} ${pr.branch}`;
   const stage: KanbanStage =
@@ -189,6 +254,16 @@ function mapPullRequestToTask(
           ? 'failed'
           : 'completed';
 
+  const syncedLoopId = matchedRole ? ROLE_ID_TO_LOOP_ID[matchedRole.roleId] : undefined;
+  const resolvedLoopId =
+    syncedLoopId && VALID_LOOP_IDS.has(syncedLoopId)
+      ? syncedLoopId
+      : inferLoopIdFromText(combinedText);
+  const resolvedProgress =
+    matchedRole && matchedRole.stage !== 'idle'
+      ? matchedRole.progress
+      : getStageProgress(stage);
+
   return {
     id: `PR-${pr.number}`,
     title: pr.title,
@@ -196,13 +271,16 @@ function mapPullRequestToTask(
     stage,
     priority: inferPriorityFromText(combinedText),
     altitude: inferAltitudeFromText(combinedText),
-    loopId: inferLoopIdFromText(combinedText),
-    insightSummary: `GitHub 实时 PR #${pr.number} · 分支 ${pr.branch} · 由 @${pr.author} 维护。`,
+    loopId: resolvedLoopId,
+    insightSummary: matchedRole
+      ? `${getRoleDisplayName(matchedRole.roleId)} · ${matchedRole.stageLabel} (${matchedRole.progress}%) · GitHub PR #${pr.number}`
+      : `GitHub 实时 PR #${pr.number} · 分支 ${pr.branch} · 由 @${pr.author} 维护。`,
     solutionProposal:
       pr.state === 'MERGED'
         ? `PR #${pr.number} 已合入主分支，相关变更已纳入当前交付闭环。`
-        : `PR #${pr.number} 正在 ${pr.isDraft ? '草稿开发' : '代码审查与 CI 验证'} 阶段。`,
-    progress: getStageProgress(stage),
+        : matchedRole?.statusText ||
+          `PR #${pr.number} 正在 ${pr.isDraft ? '草稿开发' : '代码审查与 CI 验证'} 阶段。`,
+    progress: resolvedProgress,
     updatedAt: formatRelativeTime(pr.updatedAt),
     pipeline: {
       codingTaskId: `GH-PR-${pr.number}`,
@@ -311,6 +389,17 @@ export function deriveLiveTasksFromGitHubAndWorkflow({
   const tasks: KanbanTask[] = [];
   const seenIds = new Set<string>();
 
+  const activeRoles = Object.values(workflow?.roles ?? {}).filter(
+    (role): role is RoleTaskState =>
+      isRoleStateFresh(role) && role.stage !== 'idle',
+  );
+  const roleByPrNumber = new Map<number, RoleTaskState>();
+  for (const role of activeRoles) {
+    if (typeof role.prNumber === 'number' && !roleByPrNumber.has(role.prNumber)) {
+      roleByPrNumber.set(role.prNumber, role);
+    }
+  }
+
   if (workflow) {
     const signalTask = mapWorkflowSignalToTask(workflow);
     if (signalTask) {
@@ -319,10 +408,26 @@ export function deriveLiveTasksFromGitHubAndWorkflow({
     }
   }
 
+  const pullNumberSet = new Set(githubSnapshot.pulls.map((pr) => pr.number));
+  for (const role of activeRoles) {
+    if (typeof role.prNumber === 'number' && pullNumberSet.has(role.prNumber)) {
+      continue;
+    }
+    const roleTask = mapRoleStateToTask(role);
+    if (roleTask && !seenIds.has(roleTask.id)) {
+      tasks.push(roleTask);
+      seenIds.add(roleTask.id);
+    }
+  }
+
   const prBranches = new Set<string>();
   for (const pr of githubSnapshot.pulls) {
     prBranches.add(pr.branch);
-    const prTask = mapPullRequestToTask(pr, githubSnapshot.workflowRuns);
+    const prTask = mapPullRequestToTask(
+      pr,
+      githubSnapshot.workflowRuns,
+      roleByPrNumber.get(pr.number),
+    );
     if (!seenIds.has(prTask.id)) {
       tasks.push(prTask);
       seenIds.add(prTask.id);

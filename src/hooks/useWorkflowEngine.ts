@@ -53,6 +53,19 @@ const CLARA_SYNC_PULSE_MS = 1800;
 export const WORKFLOW_POLL_INTERVAL_MS = 180_000;
 
 function getWorkflowSnapshotSignature(snapshot: WorkflowStateSnapshot): string {
+  const rolesSig = snapshot.roles
+    ? Object.keys(snapshot.roles)
+        .sort()
+        .map((k) => {
+          const r = snapshot.roles?.[k];
+          return r ? `${k}:${r.stage}:${r.progress}:${r.updatedAt}:${r.prNumber ?? ''}` : k;
+        })
+        .join(',')
+    : '';
+  const handoffSig = snapshot.lastHandoff
+    ? `${snapshot.lastHandoff.from}->${snapshot.lastHandoff.to}:${snapshot.lastHandoff.updatedAt}`
+    : '';
+  const gatewaySig = snapshot.gateway ? JSON.stringify(snapshot.gateway) : '';
   return [
     snapshot.stage,
     snapshot.requirementId,
@@ -63,6 +76,9 @@ function getWorkflowSnapshotSignature(snapshot: WorkflowStateSnapshot): string {
     snapshot.ciStatus ?? '',
     snapshot.broadcast,
     snapshot.source ?? '',
+    rolesSig,
+    handoffSig,
+    gatewaySig,
   ].join('|');
 }
 
@@ -242,6 +258,9 @@ export function useWorkflowEngine({
         runId: liveDerived.runId,
         ciStatus: liveDerived.ciStatus,
         recentCommit: liveDerived.recentCommit,
+        roles: liveDerived.roles,
+        lastHandoff: liveDerived.lastHandoff,
+        gateway: liveDerived.gateway,
         mode: 'replay',
       };
     }
@@ -271,6 +290,9 @@ export function useWorkflowEngine({
         runId: liveDerived.runId,
         ciStatus: liveDerived.ciStatus,
         recentCommit: liveDerived.recentCommit,
+        roles: liveDerived.roles,
+        lastHandoff: liveDerived.lastHandoff,
+        gateway: liveDerived.gateway,
         mode: drivenTask ? 'task_driven' : liveDerived.mode,
       };
     }
@@ -300,6 +322,9 @@ export function useWorkflowEngine({
         runId: null,
         ciStatus: 'running',
         recentCommit: liveDerived.recentCommit,
+        roles: liveDerived.roles,
+        lastHandoff: liveDerived.lastHandoff,
+        gateway: liveDerived.gateway,
         mode: 'task_driven',
       };
     }

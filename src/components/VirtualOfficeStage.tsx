@@ -1,10 +1,12 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowRightLeft,
   ArrowUpRight,
   Box,
   Briefcase,
   Check,
+  Clock,
   Coffee,
   Diamond,
   FileCode2,
@@ -21,6 +23,12 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { formatRelativeTime } from '../services/github';
+import {
+  formatRoleOverheadBubble,
+  getRoleDisplayName,
+  resolveRoleStateForCharacter,
+} from '../services/workflowState';
 import {
   CLARA_DEPARTMENT_RESPONSES,
   CLARA_LOOP_ID,
@@ -263,6 +271,7 @@ interface CharacterSpriteProps {
   isSyncPulsing: boolean;
   positionOverride?: CharacterCoordinate;
   bubbleOverride?: string;
+  isWorkingRole?: boolean;
   claraMode?: 'patrolling' | 'responding';
   claraTargetLoopId?: string | null;
   isClaraWalkingOverride?: boolean;
@@ -281,6 +290,7 @@ function CharacterSprite({
   isSyncPulsing,
   positionOverride,
   bubbleOverride,
+  isWorkingRole = false,
   claraMode,
   claraTargetLoopId,
   isClaraWalkingOverride,
@@ -291,7 +301,7 @@ function CharacterSprite({
   const pos = positionOverride ?? character.stagePositions[stage];
   const bubbleText = bubbleOverride ?? character.stageBubbles[stage];
   const isGateRole = character.zone === 'gates';
-  const showBubble = isClaraCoordinator || isSelected;
+  const showBubble = isClaraCoordinator || isSelected || isWorkingRole;
 
   const initialFacing: 'left' | 'right' =
     character.roleKey === 'perf' || character.roleKey === 'sec'
@@ -797,8 +807,15 @@ export function VirtualOfficeStage({
         isBreakMode,
         summonedDepartmentId,
         isIssueAlert,
+        lastHandoff: workflow.lastHandoff,
       }),
-    [workflow.stage, isBreakMode, summonedDepartmentId, isIssueAlert],
+    [
+      workflow.stage,
+      workflow.lastHandoff,
+      isBreakMode,
+      summonedDepartmentId,
+      isIssueAlert,
+    ],
   );
 
   const [activeBeatBubbles, setActiveBeatBubbles] = useState<
@@ -857,10 +874,16 @@ export function VirtualOfficeStage({
         PERMANENT_STATIONS_3D[CLARA_LOOP_ID].intake_translate;
       let bubble = isClara ? claraMotion.bubble : character.stageBubbles[workflow.stage];
       let isSpeaking = false;
+      let isWorkingRole = false;
       let speechBeatRole: ActiveSpeechBubble['role'] | undefined;
       let hasCoffeeCup = false;
       const isSeatedStation =
         station.pose === 'sit_type' || station.pose === 'sip_coffee';
+      const roleState = resolveRoleStateForCharacter(
+        workflow.roles,
+        loop.id,
+        character.roleKey,
+      );
 
       if (isBreakMode) {
         const breakState = computeBreakCharacterState(loop.id, breakTick);
@@ -888,6 +911,18 @@ export function VirtualOfficeStage({
         station = strolls[(strollTick + offset) % strolls.length];
       }
 
+      if (!isBreakMode && !isReleaseBeat) {
+        const formattedRoleBubble = formatRoleOverheadBubble(
+          roleState,
+          bubble,
+          isBreakMode,
+        );
+        if (formattedRoleBubble.isWorking) {
+          bubble = formattedRoleBubble.text;
+          isWorkingRole = true;
+        }
+      }
+
       // Apply transient sequential Q&A handoff bubble when active for this character
       const beatBubble = !isBreakMode ? activeBeatBubbles[loop.id] : undefined;
       if (beatBubble) {
@@ -906,6 +941,7 @@ export function VirtualOfficeStage({
         bubble,
         isSelected: selectedLoopId === loop.id,
         isSpeaking,
+        isWorkingRole,
         speechBeatRole,
         hasCoffeeCup,
         isSeatedStation: !isBreakMode && isSeatedStation,
@@ -929,10 +965,16 @@ export function VirtualOfficeStage({
         ? (collab.stageBubbles[workflow.stage] ?? collab.statusBubble)
         : undefined;
       let isSpeaking = false;
+      let isWorkingRole = false;
       let speechBeatRole: ActiveSpeechBubble['role'] | undefined;
       let hasCoffeeCup = false;
       const isSeatedStation =
         cfg.ambient.pose === 'sit_type' || station.pose === 'sit_type';
+      const roleState = resolveRoleStateForCharacter(
+        workflow.roles,
+        collab.id,
+        collab.roleKey,
+      );
 
       if (isBreakMode) {
         const breakState = computeBreakCharacterState(collab.id, breakTick);
@@ -946,6 +988,18 @@ export function VirtualOfficeStage({
         station = { ...station, pose: 'celebrate' };
         bubble = RELEASE_CELEBRATION_BUBBLES[collab.id] ?? bubble;
         isSpeaking = collab.id === 'temp-ops-engineer';
+      }
+
+      if (!isBreakMode && !isReleaseBeat) {
+        const formattedRoleBubble = formatRoleOverheadBubble(
+          roleState,
+          bubble ?? '',
+          isBreakMode,
+        );
+        if (formattedRoleBubble.isWorking) {
+          bubble = formattedRoleBubble.text;
+          isWorkingRole = true;
+        }
       }
 
       const beatBubble = !isBreakMode ? activeBeatBubbles[collab.id] : undefined;
@@ -965,6 +1019,7 @@ export function VirtualOfficeStage({
         bubble,
         isSelected: isActiveTemp && selectedCollaboratorId === collab.id,
         isSpeaking,
+        isWorkingRole,
         speechBeatRole,
         hasCoffeeCup,
         isSeatedStation: !isBreakMode && isSeatedStation,
@@ -976,6 +1031,7 @@ export function VirtualOfficeStage({
   }, [
     loopById,
     workflow.stage,
+    workflow.roles,
     stageDef.activeTempIds,
     claraMotion.targetLoopId,
     claraMotion.bubble,
@@ -1003,6 +1059,29 @@ export function VirtualOfficeStage({
     if (!focusedCharacterId) return null;
     const collab = activeTempCollaborators.find((c) => c.id === focusedCharacterId);
     if (collab) {
+      const roleState = resolveRoleStateForCharacter(
+        workflow.roles,
+        collab.id,
+        collab.roleKey,
+      );
+      const progress = roleState ? roleState.progress : 50;
+      const stageLabel = roleState ? roleState.stageLabel : '执行中';
+      const taskLabel = roleState?.taskTitle
+        ? roleState.taskId
+          ? `${roleState.taskId} · ${roleState.taskTitle}`
+          : roleState.taskTitle
+        : `${collab.taskId} · ${collab.subtaskTitle}`;
+      const statusSummary =
+        roleState?.statusText ||
+        collab.stageBubbles[workflow.stage] ||
+        collab.statusBubble;
+      const handoffFromName = roleState?.from
+        ? getRoleDisplayName(roleState.from)
+        : collab.dispatchedByName;
+      const updatedTime = formatRelativeTime(
+        roleState?.updatedAt ?? workflow.updatedAt,
+      );
+
       return {
         id: collab.id,
         roleKey: collab.roleKey,
@@ -1010,11 +1089,22 @@ export function VirtualOfficeStage({
         roleTitle: collab.roleTitle,
         stationLabel: collab.stationLabel,
         accent: collab.accent,
-        bubble: collab.stageBubbles[workflow.stage] ?? collab.statusBubble,
+        bubble:
+          roleState && roleState.stage !== 'idle'
+            ? `${stageLabel} · ${progress}%`
+            : (collab.stageBubbles[workflow.stage] ?? collab.statusBubble),
         description: `临时支援子任务：${collab.subtaskTitle}（派发自 ${collab.dispatchedByName}）`,
+        progress,
+        stageLabel,
+        isIdle: roleState ? roleState.stage === 'idle' : false,
+        taskLabel,
+        handoffFromName,
+        statusSummary,
+        updatedTime,
+        prNumber: roleState?.prNumber ?? null,
         metrics: [
-          { label: '协作状态', value: '执行中' },
-          { label: '关联任务', value: collab.taskId },
+          { label: '协作状态', value: stageLabel },
+          { label: '关联任务', value: roleState?.taskId ?? collab.taskId },
         ],
       };
     }
@@ -1022,6 +1112,33 @@ export function VirtualOfficeStage({
     const character = PERMANENT_OFFICE_CHARACTERS[focusedCharacterId];
     if (!loop || !character) return null;
     const isClara = loop.id === CLARA_LOOP_ID;
+    const roleState = resolveRoleStateForCharacter(
+      workflow.roles,
+      loop.id,
+      character.roleKey,
+    );
+    const isIdle = !roleState || roleState.stage === 'idle';
+    const progress = roleState ? roleState.progress : 0;
+    const stageLabel = roleState ? roleState.stageLabel : '待命';
+    const taskLabel = roleState?.taskTitle
+      ? roleState.taskId
+        ? `${roleState.taskId} · ${roleState.taskTitle}`
+        : roleState.taskTitle
+      : roleState?.taskId
+        ? roleState.taskId
+        : !isIdle && workflow.requirementTitle
+          ? `${workflow.requirementId} · ${workflow.requirementTitle}`
+          : '暂无进行中任务';
+    const statusSummary =
+      roleState?.statusText ||
+      (isClara ? claraMotion.bubble : character.stageBubbles[workflow.stage]);
+    const handoffFromName = roleState?.from
+      ? getRoleDisplayName(roleState.from)
+      : null;
+    const updatedTime = formatRelativeTime(
+      roleState?.updatedAt ?? workflow.updatedAt,
+    );
+
     return {
       id: loop.id,
       roleKey: character.roleKey,
@@ -1029,8 +1146,21 @@ export function VirtualOfficeStage({
       roleTitle: character.roleTitle,
       stationLabel: character.stationLabel,
       accent: character.accent,
-      bubble: isClara ? claraMotion.bubble : character.stageBubbles[workflow.stage],
+      bubble:
+        !isIdle && roleState
+          ? `${stageLabel} · ${progress}%`
+          : isClara
+            ? claraMotion.bubble
+            : character.stageBubbles[workflow.stage],
       description: loop.responsibility,
+      progress,
+      stageLabel,
+      isIdle,
+      taskLabel,
+      handoffFromName,
+      statusSummary,
+      updatedTime,
+      prNumber: roleState?.prNumber ?? null,
       metrics: loop.metrics.slice(0, 3),
     };
   }, [
@@ -1038,6 +1168,10 @@ export function VirtualOfficeStage({
     activeTempCollaborators,
     loopById,
     workflow.stage,
+    workflow.roles,
+    workflow.updatedAt,
+    workflow.requirementId,
+    workflow.requirementTitle,
     claraMotion.bubble,
   ]);
 
@@ -1505,84 +1639,150 @@ export function VirtualOfficeStage({
             </Suspense>
 
             {/* 3A: Frosted-glass Right-Hand Character Detail Drawer on Focus */}
-            {focusedDetail && (
-              <aside
-                className={`office-3d-detail-drawer accent-${focusedDetail.accent}`}
-                data-testid="office-character-drawer"
-                role="region"
-                aria-labelledby="office-drawer-title"
-              >
-                <div className="office-drawer-header">
-                  <div className="office-drawer-identity">
-                    <CharacterAvatarBadge
-                      roleKey={focusedDetail.roleKey}
-                      accent={focusedDetail.accent}
-                      label={`${focusedDetail.name} 角色徽章`}
-                      className="office-drawer-avatar"
-                    />
-                    <div className="office-drawer-titles">
-                      <strong id="office-drawer-title" className="office-drawer-name">
-                        {focusedDetail.name}
-                      </strong>
-                      <span className="office-drawer-role">{focusedDetail.roleTitle}</span>
-                    </div>
-                  </div>
-                  <button
-                    ref={drawerCloseBtnRef}
-                    type="button"
-                    className="office-drawer-close"
-                    data-testid="office-drawer-close-btn"
-                    onClick={onClearSelection}
-                    aria-label="关闭详情并复位全景视角 (Esc)"
-                    title="关闭并复位全景 (Esc)"
-                  >
-                    <X size={14} aria-hidden="true" />
-                  </button>
-                </div>
-
-                <div className="office-drawer-station-row">
-                  <span className={`node-status-dot accent-${focusedDetail.accent}`} />
-                  <span className="office-drawer-station">{focusedDetail.stationLabel}</span>
-                </div>
-
-                <p className="office-drawer-bubble">“{focusedDetail.bubble}”</p>
-                <p className="office-drawer-desc">{focusedDetail.description}</p>
-
-                <div className="office-drawer-metrics">
-                  {focusedDetail.metrics.map((m) => (
-                    <div key={m.label} className="office-drawer-metric">
-                      <span className="office-drawer-metric-label">{m.label}</span>
-                      <span className="office-drawer-metric-val mono-value">{m.value}</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="office-drawer-actions">
-                  {onOpenInspectedTask && inspectedTaskId && (
-                    <button
-                      type="button"
-                      className="office-drawer-primary-btn"
-                      onClick={onOpenInspectedTask}
-                    >
-                      <span>查看 {inspectedTaskId} 详情</span>
-                      <ArrowUpRight size={12} aria-hidden="true" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="office-drawer-reset-btn"
-                    onClick={onClearSelection}
-                  >
-                    <RotateCcw size={11} aria-hidden="true" />
-                    <span>复位全景</span>
-                  </button>
-                </div>
-              </aside>
-            )}
           </>
         ) : (
           /* Graceful Non-WebGL Fallback (lazy-loaded only when !webglReady) */
           <OfficeDioramaFallback stage={workflow.stage} />
+        )}
+
+        {focusedDetail && (
+          <aside
+            className={`office-3d-detail-drawer accent-${focusedDetail.accent}`}
+            data-testid="office-character-drawer"
+            role="region"
+            aria-labelledby="office-drawer-title"
+          >
+            <div className="office-drawer-header">
+              <div className="office-drawer-identity">
+                <CharacterAvatarBadge
+                  roleKey={focusedDetail.roleKey}
+                  accent={focusedDetail.accent}
+                  label={`${focusedDetail.name} 角色徽章`}
+                  className="office-drawer-avatar"
+                />
+                <div className="office-drawer-titles">
+                  <strong id="office-drawer-title" className="office-drawer-name">
+                    {focusedDetail.name}
+                  </strong>
+                  <span className="office-drawer-role">{focusedDetail.roleTitle}</span>
+                </div>
+              </div>
+              <button
+                ref={drawerCloseBtnRef}
+                type="button"
+                className="office-drawer-close"
+                data-testid="office-drawer-close-btn"
+                onClick={onClearSelection}
+                aria-label="关闭详情并复位全景视角 (Esc)"
+                title="关闭并复位全景 (Esc)"
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="office-drawer-station-row">
+              <span className={`node-status-dot accent-${focusedDetail.accent}`} />
+              <span className="office-drawer-station">{focusedDetail.stationLabel}</span>
+            </div>
+
+            {/* Single Continuous Real-Time Task Progress Card (Deterministic, Zero Fake Timers) */}
+            <div className="office-drawer-progress-card">
+              <div className="office-drawer-progress-top">
+                <span
+                  className={`office-drawer-stage-pill${focusedDetail.isIdle ? ' is-idle' : ''}`}
+                  data-testid="drawer-stage-label"
+                >
+                  {focusedDetail.stageLabel}
+                </span>
+                <span
+                  className="office-drawer-progress-pct mono-value"
+                  data-testid="drawer-progress-pct"
+                >
+                  {focusedDetail.progress}%
+                </span>
+              </div>
+
+              <div
+                className="office-drawer-progress-track"
+                role="progressbar"
+                data-testid="drawer-progress-bar"
+                aria-label={`${focusedDetail.name} 当前任务推进进度`}
+                aria-valuenow={focusedDetail.progress}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className={`office-drawer-progress-fill accent-${focusedDetail.accent}`}
+                  style={{ width: `${focusedDetail.progress}%` }}
+                />
+              </div>
+
+              <div
+                className="office-drawer-task-info"
+                data-testid="drawer-task-info"
+                title={focusedDetail.taskLabel}
+              >
+                {focusedDetail.taskLabel}
+              </div>
+
+              {focusedDetail.handoffFromName && (
+                <div
+                  className="office-drawer-handoff-badge"
+                  data-testid="drawer-handoff-from"
+                >
+                  <ArrowRightLeft size={11} aria-hidden="true" />
+                  <span>交接自 {focusedDetail.handoffFromName}</span>
+                </div>
+              )}
+
+              <p
+                className="office-drawer-status-summary"
+                data-testid="drawer-status-summary"
+              >
+                {focusedDetail.statusSummary}
+              </p>
+
+              <div
+                className="office-drawer-updated-time"
+                data-testid="drawer-updated-time"
+              >
+                <Clock size={11} aria-hidden="true" />
+                <span>最近更新 · {focusedDetail.updatedTime}</span>
+              </div>
+            </div>
+
+            <p className="office-drawer-desc">{focusedDetail.description}</p>
+
+            <div className="office-drawer-metrics">
+              {focusedDetail.metrics.map((m) => (
+                <div key={m.label} className="office-drawer-metric">
+                  <span className="office-drawer-metric-label">{m.label}</span>
+                  <span className="office-drawer-metric-val mono-value">{m.value}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="office-drawer-actions">
+              {onOpenInspectedTask && inspectedTaskId && (
+                <button
+                  type="button"
+                  className="office-drawer-primary-btn"
+                  onClick={onOpenInspectedTask}
+                >
+                  <span>查看 {inspectedTaskId} 详情</span>
+                  <ArrowUpRight size={12} aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                className="office-drawer-reset-btn"
+                onClick={onClearSelection}
+              >
+                <RotateCcw size={11} aria-hidden="true" />
+                <span>复位全景</span>
+              </button>
+            </div>
+          </aside>
         )}
 
         {/* Subtle Architectural HUD Badges */}
@@ -1788,6 +1988,20 @@ export function VirtualOfficeStage({
                 ];
             }
 
+            const roleState2D = resolveRoleStateForCharacter(
+              workflow.roles,
+              loop.id,
+              character.roleKey,
+            );
+            const baseBubble2D = isClara
+              ? claraMotion.bubble
+              : character.stageBubbles[workflow.stage];
+            const formatted2D = formatRoleOverheadBubble(
+              roleState2D,
+              baseBubble2D,
+              isBreakMode,
+            );
+
             return (
               <CharacterSprite
                 key={loop.id}
@@ -1801,7 +2015,14 @@ export function VirtualOfficeStage({
                 positionOverride={
                   isClara ? claraMotion.position : ambientPosOverride
                 }
-                bubbleOverride={isClara ? claraMotion.bubble : undefined}
+                bubbleOverride={
+                  formatted2D.isWorking
+                    ? formatted2D.text
+                    : isClara
+                      ? claraMotion.bubble
+                      : undefined
+                }
+                isWorkingRole={formatted2D.isWorking}
                 claraMode={isClara ? claraMotion.mode : undefined}
                 claraTargetLoopId={
                   isClara ? claraMotion.targetLoopId : undefined

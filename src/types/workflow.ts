@@ -54,6 +54,90 @@ export interface WorkflowSignalMeta {
   expiresAt: string;
 }
 
+export type CanonicalRoleId =
+  | 'clara'
+  | 'pm'
+  | 'dev-lead'
+  | 'qa-lead'
+  | 'artist'
+  | 'a11y'
+  | 'perf'
+  | 'security'
+  | 'dev-eng'
+  | 'qa-eng'
+  | 'ops';
+
+export type RoleTaskStage =
+  | 'idle'
+  | 'accepted'
+  | 'received'
+  | 'working'
+  | 'developing'
+  | 'designing'
+  | 'testing'
+  | 'analyzing'
+  | 'review'
+  | 'ci'
+  | 'handed_off'
+  | 'done';
+
+export interface RoleTaskState {
+  roleId: CanonicalRoleId;
+  loopId?: string;
+  taskId?: string;
+  taskTitle?: string;
+  stage: RoleTaskStage;
+  stageLabel: string;
+  progress: number;
+  statusText: string;
+  from?: CanonicalRoleId | null;
+  prNumber?: number | null;
+  updatedAt: string;
+  ttlMinutes: number;
+  expiresAt: string;
+}
+
+export interface WorkflowHandoffEvent {
+  from: CanonicalRoleId;
+  to: CanonicalRoleId;
+  taskId?: string;
+  taskTitle?: string;
+  prNumber?: number | null;
+  statusText?: string;
+  updatedAt: string;
+}
+
+export type GatewayCheckStatus = 'pass' | 'warn' | 'fail' | 'pending';
+
+export interface WorkflowGatewayWcag {
+  status: GatewayCheckStatus;
+  complianceRate?: number;
+  summary?: string;
+  updatedAt?: string;
+}
+
+export interface WorkflowGatewaySecurity {
+  status: GatewayCheckStatus;
+  highVulnCount?: number;
+  criticalVulnCount?: number;
+  blockingAlerts?: number;
+  summary?: string;
+  updatedAt?: string;
+}
+
+export interface WorkflowGatewayLoopStatus {
+  status: GatewayCheckStatus;
+  value: string;
+  updatedAt?: string;
+}
+
+export interface WorkflowGatewayTelemetry {
+  wcag?: WorkflowGatewayWcag;
+  security?: WorkflowGatewaySecurity;
+  loops?: Record<string, WorkflowGatewayLoopStatus>;
+  updatedAt: string;
+}
+
 export interface WorkflowStateSnapshot {
   requirementId: string;
   requirementTitle: string;
@@ -73,6 +157,9 @@ export interface WorkflowStateSnapshot {
   source?: 'live_github' | 'edge_asset' | 'default_fallback';
   recentCommit?: WorkflowCommitSummary | null;
   signalMeta?: WorkflowSignalMeta | null;
+  roles?: Record<string, RoleTaskState>;
+  lastHandoff?: WorkflowHandoffEvent | null;
+  gateway?: WorkflowGatewayTelemetry | null;
 }
 
 export interface ResolvedWorkflowState extends WorkflowStateSnapshot {

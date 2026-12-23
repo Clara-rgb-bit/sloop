@@ -1,4 +1,12 @@
-import type { WorkflowStageId } from '../types/workflow';
+import {
+  getRoleDisplayName,
+  ROLE_ID_TO_LOOP_ID,
+} from '../services/workflowState';
+import type {
+  CanonicalRoleId,
+  WorkflowHandoffEvent,
+  WorkflowStageId,
+} from '../types/workflow';
 
 export type SpeechBeatRole = 'sender' | 'receiver';
 
@@ -116,11 +124,22 @@ const DEPARTMENT_SUMMON_SCRIPTS: Record<
   },
 };
 
+const TEMP_ROLE_TO_CHARACTER_ID: Partial<Record<CanonicalRoleId, string>> = {
+  'dev-eng': 'temp-dev-engineer',
+  'qa-eng': 'temp-test-engineer',
+  ops: 'temp-ops-engineer',
+};
+
+function mapCanonicalRoleToCharacterId(roleId: CanonicalRoleId): string | null {
+  return ROLE_ID_TO_LOOP_ID[roleId] ?? TEMP_ROLE_TO_CHARACTER_ID[roleId] ?? null;
+}
+
 export interface HandoffResolutionInput {
   stage: WorkflowStageId;
   isBreakMode: boolean;
   summonedDepartmentId: string | null;
   isIssueAlert: boolean;
+  lastHandoff?: WorkflowHandoffEvent | null;
 }
 
 /**
@@ -155,6 +174,27 @@ export function resolveHandoffDialogueExchange(
       senderLine: 'CI 出现异常告警，请协助协调',
       receiverLine: '收到，马上跟进',
     };
+  }
+
+  if (input.lastHandoff) {
+    const senderId = mapCanonicalRoleToCharacterId(input.lastHandoff.from);
+    const receiverId = mapCanonicalRoleToCharacterId(input.lastHandoff.to);
+    if (senderId && receiverId && senderId !== receiverId) {
+      const receiverName = getRoleDisplayName(input.lastHandoff.to);
+      const rawNote = input.lastHandoff.statusText?.trim();
+      const senderLine = rawNote
+        ? rawNote.slice(0, 28)
+        : input.lastHandoff.taskTitle
+          ? `已交接：${input.lastHandoff.taskTitle.slice(0, 14)}`
+          : `任务已交接给${receiverName}`;
+      return {
+        key: `handoff:${input.lastHandoff.from}->${input.lastHandoff.to}:${input.lastHandoff.updatedAt}`,
+        senderId,
+        receiverId,
+        senderLine,
+        receiverLine: '收到，马上接手推进',
+      };
+    }
   }
 
   const stageScript = STAGE_HANDOFF_SCRIPTS[input.stage];

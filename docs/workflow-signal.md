@@ -93,6 +93,119 @@ curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \
 
 - `201 Created`: Created a new open `workflow-signal` issue.
 - `200 OK`: Updated or closed the existing `workflow-signal` issue (or `noop` when clearing with no open issue). Also invalidates the edge cache for `GET /api/workflow`.
-- `400 Bad Request`: Invalid JSON body, disallowed `stage`, invalid `ttlMinutes`, or invalid/PII `requestedBy`.
+- `400 Bad Request`: Invalid JSON body, disallowed `stage`, invalid `ttlMinutes`, invalid `roles`/`handoff`/`gateway`, or invalid/PII `requestedBy`.
 - `401 Unauthorized`: Missing or invalid `Authorization: Bearer <secret>` header.
 - `503 Service Unavailable`: `WORKFLOW_SIGNAL_SECRET` or `GITHUB_TOKEN` is not configured.
+
+---
+
+## 4. Per-Role Task Sync (`roles`), Handoff Protocol (`handoff`) & Gateway Telemetry (`gateway`)
+
+All status labels and progress percentages are computed **strictly deterministically** in `functions/api/workflow.ts` (zero LLM calls at runtime). All new fields are optional and preserve 100% backward compatibility with the top-level `/api/workflow` contract.
+
+### Canonical Role IDs
+
+| Canonical Role ID | Mapped Loop ID | Display Name | Accepted Input Aliases |
+| --- | --- | --- | --- |
+| `clara` | `nOMWV1Hacco` | Clara | `nOMWV1Hacco` |
+| `pm` | `yEfP99g5IZw` | 产品经理 | `yEfP99g5IZw` |
+| `dev-lead` | `bJ12_be9kYk` | 研发主管 | `dev`, `dev_lead`, `bJ12_be9kYk` |
+| `qa-lead` | `KLtMgzvhtP8` | 测试主管 | `qa`, `qa_lead`, `KLtMgzvhtP8` |
+| `artist` | — | 美术设计 | `artist` |
+| `a11y` | `Up1trh_F8Hw` | 无障碍体验官 | `accessibility`, `Up1trh_F8Hw` |
+| `perf` | `6q03Q_Kh-H4` | 性能专项 | `performance`, `6q03Q_Kh-H4` |
+| `security` | `Z5RnqIOqgY4` | 安全门禁 | `sec`, `Z5RnqIOqgY4` |
+| `dev-eng` | — | 研发工程师 | `temp-dev-engineer` |
+| `qa-eng` | — | 测试工程师 | `temp-test-engineer` |
+| `ops` | — | 运维工程师 | `temp-ops-engineer` |
+
+### Deterministic Stage-to-Percentage Mapping
+
+When explicit `progress` (integer `0`–`100`) is omitted from a role signal, `/api/workflow` maps `stage` deterministically:
+
+| Role Stage | Default Progress | Example Role-Specific Chinese Labels |
+| --- | --- | --- |
+| `idle` | `0%` | `待命` |
+| `accepted` / `received` | `15%` | `已接单` |
+| `working` / `developing` / `designing` / `testing` / `analyzing` | `50%` | Dev: `开发中`, QA: `测试中`, PM: `需求分析`, Clara: `派活调度`, Artist: `美术打磨`, Security: `安全巡检`, A11y: `无障碍审计`, Perf: `性能优化` |
+| `review` / `ci` | `75%` | Dev: `PR 审查` / `CI 验证`, QA: `回归验证`, PM: `规格评审`, Security: `漏洞复核`, A11y: `WCAG 复核`, Perf: `性能压测` |
+| `handed_off` / `done` | `100%` | `已交接` / `已交付` / `验收通过` / `安全放行` / `合规放行` |
+
+### Per-Role Task Sync Example (`POST /api/workflow/signal`)
+
+```bash
+curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \
+  -H "Authorization: Bearer ${WORKFLOW_SIGNAL_SECRET}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "roles": {
+      "dev-lead": {
+        "taskId": "SL-512",
+        "taskTitle": "实现按角色任务同步与交接进度条",
+        "stage": "developing",
+        "statusText": "正在编写 Worker 协议与单测",
+        "prNumber": 142,
+        "ttlMinutes": 45
+      }
+    }
+  }'
+```
+
+### Atomic Handoff Event (`handoff`)
+
+Posting a `handoff` object atomically transitions `from` back to `idle` (`0%`) and activates `to` at `15%` (`accepted`) with `from` set to the sender role ID (carrying `taskId`, `taskTitle`, and `prNumber` if provided or inherited from the sender):
+
+```bash
+curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \
+  -H "Authorization: Bearer ${WORKFLOW_SIGNAL_SECRET}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "handoff": {
+      "from": "pm",
+      "to": "dev-lead",
+      "taskId": "SL-512",
+      "taskTitle": "实现按角色任务同步与交接进度条",
+      "statusText": "需求规格已确认，转交研发主管实现"
+    }
+  }'
+```
+
+### GitHub PR / CI Auto-Fallback Rules
+
+- Each role entry expires automatically after `ttlMinutes` (`now > expiresAt`) so stale roles never stay stuck.
+- If a role has a linked `prNumber` (or an active open PR exists on GitHub):
+  - **Open non-draft PR**: advances progress to at least `75%` (`review` / `PR 审查`).
+  - **Passing CI checks on open PR**: advances progress to at least `95%`.
+  - **Merged PR**: advances to `100%` (`done`) during the 15-minute release window, then settles cleanly to `idle` (`0%`).
+
+### Gateway / Specialized Loop Telemetry (`gateway`)
+
+Security (`保安`) and Accessibility (`无障碍体验官`) loops or CI jobs can push real gateway telemetry without overwriting active role states:
+
+```bash
+curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \
+  -H "Authorization: Bearer ${WORKFLOW_SIGNAL_SECRET}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "gateway": {
+      "wcag": {
+        "status": "pass",
+        "complianceRate": 99.2,
+        "summary": "WCAG 2.2 AA 全部通过"
+      },
+      "security": {
+        "status": "pass",
+        "highVulnCount": 0,
+        "criticalVulnCount": 0,
+        "blockingAlerts": 0,
+        "summary": "0 高危漏洞 · 安全放行"
+      },
+      "loops": {
+        "a11y": { "status": "pass", "value": "99.2% 通过" },
+        "perf": { "status": "pass", "value": "LCP 0.8s" },
+        "security": { "status": "pass", "value": "0 高危" }
+      }
+    }
+  }'
+```
+

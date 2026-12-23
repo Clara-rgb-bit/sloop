@@ -573,6 +573,7 @@ export function App() {
             prTasks={prTasks}
             activePrTask={activePrTask}
             loopMap={loopMap}
+            workflowRoles={workflowEngine.workflow.roles}
             githubPulls={githubSnapshot.pulls}
             githubSource={githubSource}
             githubLoading={githubLoading}
@@ -590,6 +591,7 @@ export function App() {
             filters={filters}
             loopMap={loopMap}
             activePrTaskId={activePrTask?.id ?? null}
+            workflowRoles={workflowEngine.workflow.roles}
             githubSource={githubSource}
             highlighted={activeSection === 'active-sprint'}
             onChangeFilters={setFilters}
@@ -615,6 +617,7 @@ export function App() {
           <SecurityGatewayCard
             specializedLoops={specializedLoops}
             selectedLoopId={filters.loopId}
+            gateway={workflowEngine.workflow.gateway}
             workflowRuns={githubSnapshot.workflowRuns}
             githubSource={githubSource}
             githubLoading={githubLoading}
