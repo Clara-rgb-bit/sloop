@@ -19,6 +19,10 @@ import {
   WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
 } from '../../functions/api/workflow';
 import { onRequestPost as workflowSignalOnRequestPost } from '../../functions/api/workflow/signal';
+import {
+  onRequestGet as mcpOnRequestGet,
+  onRequestPost as mcpOnRequestPost,
+} from '../../functions/api/mcp';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -278,5 +282,85 @@ describe('Cloudflare Pages Function Middleware: functions/api/_middleware.ts', (
     expect(customRes.headers.get('X-Content-Type-Options')).toBe(
       API_SECURITY_HEADERS['X-Content-Type-Options'],
     );
+  });
+
+  it('attaches all 5 defensive security headers to /api/mcp 200, 202, 400, 401, 405, and 503 responses', async () => {
+    const env = {
+      WORKFLOW_SIGNAL_SECRET: 'mcp-secret-value',
+      GITHUB_TOKEN: 'ghp_token',
+    };
+    const authHeaders = {
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer mcp-secret-value',
+    };
+
+    const okReq = new Request('https://sloop-4tt.pages.dev/api/mcp', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+    const okRes = await runWithMiddleware(okReq, () =>
+      mcpOnRequestPost({ request: okReq, env, waitUntil: vi.fn() }),
+    );
+    expect(okRes.status).toBe(200);
+    expect(okRes.headers.get('Cache-Control')).toBe('no-store');
+    expectAllApiSecurityHeaders(okRes);
+
+    const notifReq = new Request('https://sloop-4tt.pages.dev/api/mcp', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        method: 'notifications/initialized',
+      }),
+    });
+    const notifRes = await runWithMiddleware(notifReq, () =>
+      mcpOnRequestPost({ request: notifReq, env, waitUntil: vi.fn() }),
+    );
+    expect(notifRes.status).toBe(202);
+    expectAllApiSecurityHeaders(notifRes);
+
+    const badReq = new Request('https://sloop-4tt.pages.dev/api/mcp', {
+      method: 'POST',
+      headers: authHeaders,
+      body: '{invalid',
+    });
+    const badRes = await runWithMiddleware(badReq, () =>
+      mcpOnRequestPost({ request: badReq, env, waitUntil: vi.fn() }),
+    );
+    expect(badRes.status).toBe(400);
+    expectAllApiSecurityHeaders(badRes);
+
+    const unauthReq = new Request('https://sloop-4tt.pages.dev/api/mcp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+    const unauthRes = await runWithMiddleware(unauthReq, () =>
+      mcpOnRequestPost({ request: unauthReq, env, waitUntil: vi.fn() }),
+    );
+    expect(unauthRes.status).toBe(401);
+    expectAllApiSecurityHeaders(unauthRes);
+
+    const getReq = new Request('https://sloop-4tt.pages.dev/api/mcp', {
+      method: 'GET',
+      headers: { Authorization: 'Bearer mcp-secret-value' },
+    });
+    const getRes = await runWithMiddleware(getReq, () =>
+      mcpOnRequestGet({ request: getReq, env, waitUntil: vi.fn() }),
+    );
+    expect(getRes.status).toBe(405);
+    expectAllApiSecurityHeaders(getRes);
+
+    const unconfReq = new Request('https://sloop-4tt.pages.dev/api/mcp', {
+      method: 'POST',
+      headers: authHeaders,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+    });
+    const unconfRes = await runWithMiddleware(unconfReq, () =>
+      mcpOnRequestPost({ request: unconfReq, env: {}, waitUntil: vi.fn() }),
+    );
+    expect(unconfRes.status).toBe(503);
+    expectAllApiSecurityHeaders(unconfRes);
   });
 });

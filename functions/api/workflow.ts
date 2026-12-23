@@ -2351,7 +2351,7 @@ export function timingSafeEqualString(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function extractBearerToken(headerValue: string | null): string | null {
+export function extractBearerToken(headerValue: string | null): string | null {
   if (!headerValue) return null;
   const match = /^Bearer\s+(.+)$/i.exec(headerValue.trim());
   const token = match?.[1]?.trim();
