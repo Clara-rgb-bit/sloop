@@ -209,3 +209,55 @@ curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \
   }'
 ```
 
+---
+
+## 5. Remote MCP Endpoint (`/api/mcp`)
+
+`functions/api/mcp.ts` exposes a standard **Remote MCP (JSON-RPC 2.0 over HTTP)** endpoint so Custom MCP integrations (e.g. Stitch / Clara) can call workflow tools directly without storing secrets in conversation or memory.
+
+- **Server URL**: `https://sloop-4tt.pages.dev/api/mcp`
+- **Authentication**: `Authorization: Bearer <WORKFLOW_SIGNAL_SECRET>` (constant-time verified; returns `401` if missing/invalid, `503` if `WORKFLOW_SIGNAL_SECRET` is not configured). Write tools (`push_workflow_signal`, `handoff_role`) also require `GITHUB_TOKEN` to be configured on Cloudflare Pages.
+- **HTTP Methods**:
+  - `POST /api/mcp`: JSON-RPC 2.0 requests and notifications (`200` for responses, `202` for `notifications/initialized`, `400` for invalid JSON / invalid JSON-RPC envelope).
+  - `GET /api/mcp`: Authenticated probe returns `405 Method Not Allowed` (`Allow: POST, OPTIONS`), signaling JSON-RPC over POST without SSE streams.
+  - `OPTIONS /api/mcp`: Returns `204 No Content` (`Allow: POST, OPTIONS`).
+- **Supported JSON-RPC Methods**:
+  - `initialize` → returns `protocolVersion`, `capabilities: { tools: {} }`, and `serverInfo: { name: "sloop-workflow-mcp", version: "1.0.0" }`.
+  - `notifications/initialized` → returns `202 Accepted`.
+  - `ping` → returns `{}`.
+  - `tools/list` → returns JSON Schema definitions for all tools below.
+  - `tools/call` → executes a tool and returns `{ content: [{ type: "text", text: "..." }], isError }`.
+
+### Available MCP Tools
+
+| Tool Name | Purpose | Underlying Endpoint |
+| --- | --- | --- |
+| `push_workflow_signal` | Push pre-PR `stage` (`intake_translate`, `pm_analysis`, `dev_dispatch`, `idle`), `task`, `summary`, `ttlMinutes`, `requestedBy`, `roles`, `handoff`, and/or `gateway` telemetry. | `POST /api/workflow/signal` |
+| `handoff_role` | Atomically hand off a task from `from` role to `to` role (`taskId`, `taskTitle`, `statusText`, `prNumber`, `ttlMinutes`, plus optional `stage`/`summary`). | `POST /api/workflow/signal` |
+| `get_workflow_status` | Read live `/api/workflow` state (overall stage, active owners, per-role task states, last handoff, and gateway telemetry). | `GET /api/workflow` |
+
+### Example `tools/call` Request
+
+```bash
+curl -X POST https://sloop-4tt.pages.dev/api/mcp \
+  -H "Authorization: Bearer ${WORKFLOW_SIGNAL_SECRET}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "tools/call",
+    "params": {
+      "name": "handoff_role",
+      "arguments": {
+        "from": "pm",
+        "to": "dev-lead",
+        "taskId": "SL-512",
+        "taskTitle": "Add remote MCP endpoint",
+        "statusText": "Spec ready for implementation",
+        "ttlMinutes": 45
+      }
+    }
+  }'
+```
+
+
