@@ -80,15 +80,20 @@ export function App() {
     drivenTask,
   });
 
+  const { refreshWorkflow } = workflowEngine;
+
   const handleManualRefreshGitHub = useCallback(async () => {
-    setAnnouncement('正在强制刷新 GitHub 仓库实时数据...');
-    const nextSource = await refreshGitHub(true);
+    setAnnouncement('正在拉取 Clara 最新工作流信号与 GitHub 实时数据...');
+    const [nextSource] = await Promise.all([
+      refreshGitHub(true),
+      refreshWorkflow(),
+    ]);
     setAnnouncement(
       nextSource === 'live'
-        ? '已成功同步 GitHub 仓库实时 PR、CI 与最新提交'
+        ? '已同步 Clara 推送的工作流信号与 GitHub 实时 PR、CI 状态'
         : 'GitHub API 暂不可用，已优雅回退至本地演示模式',
     );
-  }, [refreshGitHub]);
+  }, [refreshGitHub, refreshWorkflow]);
 
   useEffect(() => {
     saveTasksToStorage(offlineTasks);
@@ -372,8 +377,8 @@ export function App() {
       setFilters(INITIAL_FILTERS);
       setSelectedTaskId(null);
       setActivePrTaskId(null);
-      setAnnouncement('已清空本地任务并恢复 GitHub 实时数据视图');
-      void refreshGitHub(true);
+      setAnnouncement('已清空本地任务并恢复 Clara & GitHub 实时数据视图');
+      void Promise.all([refreshGitHub(true), refreshWorkflow()]);
       return;
     }
     clearTasksStorage();
@@ -383,7 +388,7 @@ export function App() {
     setSelectedTaskId(null);
     setActivePrTaskId(null);
     setAnnouncement('已重置为初始 7-Loop 演示数据');
-  }, [githubSource, refreshGitHub]);
+  }, [githubSource, refreshGitHub, refreshWorkflow]);
 
   const handleSelectTaskRow = useCallback((task: KanbanTask) => {
     setSelectedTaskId(task.id);
@@ -445,9 +450,9 @@ export function App() {
                   }`}
                   title={
                     githubLoading
-                      ? '正在从 GitHub REST API 拉取最新公开数据'
+                      ? '正在拉取 Clara 工作流信号与 GitHub 公开数据'
                       : githubSource === 'live'
-                        ? '已直连 GitHub 公开 API 并启用客户端 TTL 缓存'
+                        ? '由各部门同步至 Clara 后更新推送（页面聚焦时自动校验，支持手动刷新）'
                         : githubErrorMessage ??
                           '未获取到实时接口数据，已自动回退至本地演示模式'
                   }
@@ -479,7 +484,7 @@ export function App() {
                   onClick={() => void handleManualRefreshGitHub()}
                   disabled={githubLoading}
                   aria-label="刷新 GitHub 实时数据"
-                  title="强制绕过缓存重新拉取 GitHub 公开数据"
+                  title="立即拉取 Clara 推送的最新工作流信号与 GitHub 实时数据"
                 >
                   <RefreshCw
                     size={12}

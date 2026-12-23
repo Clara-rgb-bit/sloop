@@ -92,6 +92,8 @@ function createLiveGitHubFetchMock(options?: {
     },
   ];
 
+  const stableNowIso = new Date().toISOString();
+
   return vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
     if (url === GITHUB_PULLS_URL) {
@@ -107,7 +109,7 @@ function createLiveGitHubFetchMock(options?: {
           default_branch: 'main',
           stargazers_count: 28,
           open_issues_count: 2,
-          pushed_at: new Date().toISOString(),
+          pushed_at: stableNowIso,
           html_url: 'https://github.com/Clara-rgb-bit/sloop',
         }),
       );
@@ -324,11 +326,11 @@ describe('Live GitHub & Workflow Dashboard Data + Task Title + Calm Cadence', ()
     expect(screen.getByTestId('sprint-task-SL-408')).toBeInTheDocument();
   });
 
-  it('uses a calm 90s visibility-aware polling cadence without loading flicker', async () => {
-    expect(WORKFLOW_POLL_INTERVAL_MS).toBeGreaterThanOrEqual(60_000);
-    expect(WORKFLOW_POLL_INTERVAL_MS).toBeLessThanOrEqual(120_000);
-    expect(GITHUB_POLL_INTERVAL_MS).toBeGreaterThanOrEqual(60_000);
-    expect(GITHUB_POLL_INTERVAL_MS).toBeLessThanOrEqual(120_000);
+  it('uses minimal passive refresh (3m fallback + focus when stale) without loading flicker or redundant state churn', async () => {
+    expect(WORKFLOW_POLL_INTERVAL_MS).toBeGreaterThanOrEqual(120_000);
+    expect(WORKFLOW_POLL_INTERVAL_MS).toBeLessThanOrEqual(300_000);
+    expect(GITHUB_POLL_INTERVAL_MS).toBeGreaterThanOrEqual(120_000);
+    expect(GITHUB_POLL_INTERVAL_MS).toBeLessThanOrEqual(300_000);
 
     vi.useFakeTimers();
     const fetchMock = createLiveGitHubFetchMock();
@@ -345,28 +347,37 @@ describe('Live GitHub & Workflow Dashboard Data + Task Title + Calm Cadence', ()
     });
     expect(result.current.source).toBe('live');
     expect(result.current.loading).toBe(false);
+    const initialDataRef = result.current.data;
+    const initialSyncedAt = result.current.lastSyncedAt;
     const initialCalls = fetchMock.mock.calls.length;
     expect(initialCalls).toBe(4);
 
-    // Advance 60s (< 90s) -> no extra poll yet
+    // Advance 2 minutes (< 3m passive fallback) -> no frequent timer polling
+    await act(async () => {
+      vi.advanceTimersByTime(120_000);
+      await Promise.resolve();
+    });
+    expect(fetchMock.mock.calls.length).toBe(initialCalls);
+
+    // Window focus while still fresh (< 3m) -> no extra fetch
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      await Promise.resolve();
+    });
+    expect(fetchMock.mock.calls.length).toBe(initialCalls);
+
+    // Hide document and advance another 60s (total 3m) -> skipped because tab is hidden
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      get: () => true,
+    });
     await act(async () => {
       vi.advanceTimersByTime(60_000);
       await Promise.resolve();
     });
     expect(fetchMock.mock.calls.length).toBe(initialCalls);
 
-    // Hide document and advance another 30s (total 90s) -> skipped because tab is hidden
-    Object.defineProperty(document, 'hidden', {
-      configurable: true,
-      get: () => true,
-    });
-    await act(async () => {
-      vi.advanceTimersByTime(30_000);
-      await Promise.resolve();
-    });
-    expect(fetchMock.mock.calls.length).toBe(initialCalls);
-
-    // Restore visibility -> triggers one calm background poll without flashing loading=true
+    // Restore visibility when stale -> triggers one silent check without loading flicker or redundant data/lastSyncedAt churn
     Object.defineProperty(document, 'hidden', {
       configurable: true,
       get: () => false,
@@ -378,7 +389,36 @@ describe('Live GitHub & Workflow Dashboard Data + Task Title + Calm Cadence', ()
     });
     expect(result.current.loading).toBe(false);
     expect(fetchMock.mock.calls.length).toBe(initialCalls + 4);
+    expect(result.current.data).toBe(initialDataRef);
+    expect(result.current.lastSyncedAt).toBe(initialSyncedAt);
 
     unmount();
+  });
+
+  it('refreshes live GitHub data when clicking the manual refresh button', async () => {
+    const user = userEvent.setup();
+    const fetchMock = createLiveGitHubFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('github-data-source-badge')).toHaveTextContent(
+        'GitHub 实时同步',
+      );
+    });
+
+    const githubCallsBefore = fetchMock.mock.calls.filter(([url]) =>
+      String(url).startsWith('https://api.github.com/'),
+    ).length;
+
+    await user.click(screen.getByTestId('github-refresh-btn'));
+
+    await waitFor(() => {
+      const githubCallsAfter = fetchMock.mock.calls.filter(([url]) =>
+        String(url).startsWith('https://api.github.com/'),
+      ).length;
+      expect(githubCallsAfter).toBeGreaterThan(githubCallsBefore);
+    });
   });
 });
