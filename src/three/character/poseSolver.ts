@@ -98,7 +98,14 @@ export function updateArticulatedHumanPose(
   rig.walkWeight = expDamp(rig.walkWeight, targetWalkWeight, 11, dt);
   const isWalking = rig.walkWeight > 0.06;
   const targetSitWeight =
-    !isWalking && (pose === 'sit_type' || pose === 'sip_coffee' || (pose === 'celebrate' && keepSeated))
+    !isWalking &&
+    (pose === 'sit_type' ||
+      pose === 'sip_coffee' ||
+      (keepSeated &&
+        (pose === 'chat_talk' ||
+          pose === 'chat_listen' ||
+          pose === 'celebrate' ||
+          pose === 'idle')))
       ? 1
       : 0;
   rig.sitWeight = expDamp(rig.sitWeight, targetSitWeight, 8.5, dt);
@@ -252,7 +259,16 @@ export function updateArticulatedHumanPose(
   } else if (pose === 'chat_talk') {
     // Expressive conversational speaking with alternating hand gestures, head tilts & torso sway
     const breathe = Math.sin(t * 1.9 + phase) * 0.008;
-    pelvisY = rig.standingPelvisY + breathe;
+    if (keepSeated) {
+      pelvisY = 0.515 + breathe;
+      pelvisZ = 0.12;
+      lHip = -1.48;
+      rHip = -1.48;
+      lKnee = 1.48;
+      rKnee = 1.48;
+    } else {
+      pelvisY = rig.standingPelvisY + breathe;
+    }
     spinePitch = 0.025 + Math.sin(t * 1.1 + phase) * 0.018;
     spineRoll = Math.sin(t * 0.75 + phase) * 0.035;
 
@@ -282,7 +298,16 @@ export function updateArticulatedHumanPose(
   } else if (pose === 'chat_listen') {
     // Engaged listener: relaxed weight shift, periodic listening nods, optional coffee mug sip
     const breathe = Math.sin(t * 1.7 + phase) * 0.007;
-    pelvisY = rig.standingPelvisY + breathe;
+    if (keepSeated) {
+      pelvisY = 0.515 + breathe;
+      pelvisZ = 0.12;
+      lHip = -1.48;
+      rHip = -1.48;
+      lKnee = 1.48;
+      rKnee = 1.48;
+    } else {
+      pelvisY = rig.standingPelvisY + breathe;
+    }
     spineRoll = Math.sin(t * 0.55 + phase) * 0.03;
     spinePitch = 0.015;
 
@@ -411,9 +436,18 @@ export function updateArticulatedHumanPose(
     }
     showCoffeeMug = false;
   } else {
-    // Relaxed natural idle breathing + subtle weight shift
+    // Relaxed natural idle breathing + subtle weight shift (supports seated lounge idle)
     const breathe = Math.sin(t * 1.75 + phase) * 0.008;
-    pelvisY = rig.standingPelvisY + breathe;
+    if (keepSeated) {
+      pelvisY = 0.515 + breathe;
+      pelvisZ = 0.12;
+      lHip = -1.48;
+      rHip = -1.48;
+      lKnee = 1.48;
+      rKnee = 1.48;
+    } else {
+      pelvisY = rig.standingPelvisY + breathe;
+    }
     spineRoll = Math.sin(t * 0.5 + phase) * 0.026;
     lShoulder = 0.03 + Math.sin(t * 0.9 + phase) * 0.025;
     rShoulder = -0.03 - Math.sin(t * 0.9 + phase) * 0.025;

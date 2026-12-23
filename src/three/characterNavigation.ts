@@ -3,6 +3,7 @@ import {
   clampPointOutsideObstacles,
   computeCorridorPath,
   CORRIDOR_NODES,
+  isStationSeated,
   pointIntersectsFurniture,
   segmentIntersectsObstacles,
   type CharacterPoseType,
@@ -113,14 +114,6 @@ function setStepResult(
   }
 }
 
-function isSeatedPose(pose: CharacterPoseType): boolean {
-  return pose === 'sit_type' || pose === 'sip_coffee';
-}
-
-/**
- * Deterministic numeric priority rank from character ID so passing preferences
- * are 100% consistent across frames (zero symmetric oscillation).
- */
 export function computeDeterministicPriority(id: string): number {
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) {
@@ -143,7 +136,7 @@ export function createNavAgentState(
     waypoints: [],
     targetStation: station,
     priorityRank: computeDeterministicPriority(id),
-    isSeated: isSeatedPose(station.pose),
+    isSeated: isStationSeated(station),
     isStandingUp: false,
     progressTimer: 0,
     lastCheckX: station.x,
@@ -217,17 +210,17 @@ export function deconflictTargetStations(
   const result = new Map<string, CharacterStation3D>();
   const reserved: Array<{ id: string; x: number; z: number }> = [];
 
-  // Seated stations reserve their exact chair coordinates first
+  // Seated stations reserve their exact chair/sofa coordinates first
   const ordered = [...entries].sort((a, b) => {
-    const aSeat = isSeatedPose(a.station.pose) ? 0 : 1;
-    const bSeat = isSeatedPose(b.station.pose) ? 0 : 1;
+    const aSeat = isStationSeated(a.station) ? 0 : 1;
+    const bSeat = isStationSeated(b.station) ? 0 : 1;
     if (aSeat !== bSeat) return aSeat - bSeat;
     return a.id.localeCompare(b.id);
   });
 
   for (const entry of ordered) {
     const st = entry.station;
-    if (isSeatedPose(st.pose)) {
+    if (isStationSeated(st)) {
       result.set(entry.id, st);
       reserved.push({ id: entry.id, x: st.x, z: st.z });
       continue;
@@ -394,7 +387,7 @@ export function stepCharacterNavigation(
     }
 
     if (agent.waypoints.length === 0) {
-      agent.isSeated = isSeatedPose(agent.targetStation.pose);
+      agent.isSeated = isStationSeated(agent.targetStation);
       agent.stuckCount = 0;
       agent.progressTimer = 0;
       agent.sidestepTimer = 0;
@@ -457,7 +450,7 @@ export function stepCharacterNavigation(
         _navCurPos,
         nextWp,
         0.16,
-        isSeatedPose(agent.targetStation.pose) ? CHAIR_AABB_IDS : undefined,
+        isStationSeated(agent.targetStation) ? CHAIR_AABB_IDS : undefined,
       );
       if (dWp <= NAV_CONSTANTS.intermediateWpRadius && canSeeNext) {
         agent.waypoints.shift();
@@ -504,7 +497,7 @@ export function stepCharacterNavigation(
       agent.waypoints.shift();
       if (agent.waypoints.length === 0) {
         agent.currentSpeed = expDampScalar(agent.currentSpeed, 0, 11.0, clampedDt);
-        agent.isSeated = isSeatedPose(agent.targetStation.pose);
+        agent.isSeated = isStationSeated(agent.targetStation);
         agent.stuckCount = 0;
         agent.progressTimer = 0;
         agent.sidestepTimer = 0;
@@ -543,7 +536,7 @@ export function stepCharacterNavigation(
     _navCurPos.x = agent.x;
     _navCurPos.z = agent.z;
     const allowChairs =
-      (isSeatedPose(agent.targetStation.pose) && distToGoal < 1.1) ||
+      (isStationSeated(agent.targetStation) && distToGoal < 1.1) ||
       (pointIntersectsFurniture(_navCurPos, 0.16) &&
         !pointIntersectsFurniture(_navCurPos, 0.16, CHAIR_AABB_IDS));
 
@@ -775,7 +768,7 @@ export function stepCharacterNavigation(
       }
 
       if (shareA > 0) {
-        const allowChairA = isSeatedPose(a.targetStation.pose);
+        const allowChairA = isStationSeated(a.targetStation);
         _navCurPos.x = a.x;
         _navCurPos.z = a.z;
         clampToStudioInto(a.x - nx * overlap * shareA, a.z - nz * overlap * shareA, _navSepCand);
@@ -786,7 +779,7 @@ export function stepCharacterNavigation(
         }
       }
       if (shareB > 0) {
-        const allowChairB = isSeatedPose(b.targetStation.pose);
+        const allowChairB = isStationSeated(b.targetStation);
         _navCurPos.x = b.x;
         _navCurPos.z = b.z;
         clampToStudioInto(b.x + nx * overlap * shareB, b.z + nz * overlap * shareB, _navSepCand);

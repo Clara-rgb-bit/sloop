@@ -1038,4 +1038,40 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
       }
     }
   });
+
+  it('plays Sitting_Talking_Loop and Sitting_Idle_Loop on flagship GLB rigs when seated in the lounge', () => {
+    expect(selectOfficeAnimClip('chat_talk', 'female', 0, true)).toBe('Sitting_Talking_Loop');
+    expect(selectOfficeAnimClip('chat_talk', 'male', 0, true)).toBe('Sitting_Talking_Loop');
+    expect(selectOfficeAnimClip('chat_listen', 'female', 0, true)).toBe('Sitting_Idle_Loop');
+    expect(selectOfficeAnimClip('chat_listen', 'male', 0, true)).toBe('Sitting_Idle_Loop');
+    // Walking to or from the lounge always overrides seated clip selection
+    expect(selectOfficeAnimClip('chat_talk', 'female', 1.1, true)).toBe('Walk_Formal_Loop');
+    expect(selectOfficeAnimClip('chat_listen', 'male', 1.1, true)).toBe('Walk_Loop');
+
+    const { scene } = createMockMixamoCharacter();
+    const adapter = new GlbSkinnedRigAdapter(
+      '5lVbOYZ1IK4',
+      'permanent',
+      FLAGSHIP_CHARACTER_CONFIGS.artist!,
+      scene,
+    );
+
+    // Seated speaker in lounge plays Sitting_Talking_Loop and raises sitWeight toward 1
+    for (let i = 0; i < 20; i++) {
+      adapter.updatePose('chat_talk', 0, i * 0.05, 0.05, false, false, { isSeated: true });
+    }
+    expect(adapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+    expect(adapter.sitWeight).toBeGreaterThan(0.95);
+
+    // Seated listener in lounge switches to Sitting_Idle_Loop while remaining seated
+    adapter.updatePose('chat_listen', 0, 1.05, 0.05, false, false, { isSeated: true });
+    expect(adapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    expect(adapter.sitWeight).toBeGreaterThan(0.95);
+
+    // Standing up to walk switches cleanly to Walk_Formal_Loop
+    adapter.updatePose('walk', 1.12, 1.1, 0.05, false, false, { isSeated: false });
+    expect(adapter.getActiveClipName()).toBe('Walk_Formal_Loop');
+
+    adapter.dispose();
+  });
 });

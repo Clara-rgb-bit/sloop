@@ -121,12 +121,16 @@ export interface SocialZoneSlot {
   x: number;
   z: number;
   hasCoffeeCup: boolean;
+  /** True when this slot seats the character on a sofa or lounge chair */
+  isSeated?: boolean;
 }
 
 export interface SocialBreakZone {
   id: SocialBreakCluster['id'];
   label: string;
-  /** Up to 3 collision-free standing/chat slots (>= 1.5m pairwise clearance) */
+  /** Optional fixed social focal point (e.g. lounge coffee table center) so seated characters face naturally forward */
+  focalCenter?: Vec2XZ;
+  /** Up to 3 collision-free standing or seated chat slots (>= 1.25m pairwise clearance) */
   slots: [SocialZoneSlot, SocialZoneSlot, SocialZoneSlot];
   conversations: SocialConversation[];
 }
@@ -149,11 +153,14 @@ export const SOCIAL_BREAK_ZONES: SocialBreakZone[] = [
   {
     id: 'lounge_coffee',
     label: '左侧沙发咖啡区',
+    focalCenter: { x: -7.85, z: 1.0 },
     conversations: LOUNGE_COFFEE_CONVERSATIONS,
     slots: [
-      { x: -7.8, z: -0.45, hasCoffeeCup: true },
-      { x: -8.15, z: 2.35, hasCoffeeCup: false },
-      { x: -6.35, z: 0.75, hasCoffeeCup: true },
+      // North & south velvet sofa seats (1.28m spacing, facing coffee table & each other with clean backrest/legroom clearance)
+      { x: -9.28, z: 0.36, hasCoffeeCup: true, isSeated: true },
+      { x: -9.28, z: 1.64, hasCoffeeCup: false, isSeated: true },
+      // East lounge accent chair facing -X across the coffee table toward the sofa
+      { x: -6.75, z: 1.0, hasCoffeeCup: true, isSeated: true },
     ],
   },
   {
@@ -197,20 +204,20 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
   {
     id: 'lounge_coffee',
     label: '左侧沙发咖啡区',
-    center: { x: -7.95, z: 0.95 },
+    center: { x: -7.85, z: 1.0 },
     conversations: LOUNGE_COFFEE_CONVERSATIONS,
     members: [
       {
         id: 'nOMWV1Hacco', // Clara
-        x: -7.8,
-        z: -0.45,
+        x: -9.28,
+        z: 0.36,
         hasCoffeeCup: true,
         lines: LOUNGE_COFFEE_CONVERSATIONS.map((c) => c.lines[0]),
       },
       {
         id: 'temp-dev-engineer', // Dev Engineer
-        x: -8.15,
-        z: 2.35,
+        x: -9.28,
+        z: 1.64,
         hasCoffeeCup: false,
         lines: LOUNGE_COFFEE_CONVERSATIONS.map((c) => c.lines[1]),
       },
@@ -429,6 +436,7 @@ export interface ActiveBreakClusterMember {
   x: number;
   z: number;
   hasCoffeeCup: boolean;
+  isSeated?: boolean;
 }
 
 export interface ActiveBreakCluster {
@@ -604,6 +612,7 @@ function buildCandidateFormation(
         x: slot.x,
         z: slot.z,
         hasCoffeeCup: slot.hasCoffeeCup,
+        ...(slot.isSeated ? { isSeated: true } : {}),
       });
       sumX += slot.x;
       sumZ += slot.z;
@@ -612,7 +621,7 @@ function buildCandidateFormation(
     clusters.push({
       id: zone.id,
       label: zone.label,
-      center: {
+      center: zone.focalCenter ?? {
         x: sumX / members.length,
         z: sumZ / members.length,
       },
@@ -761,6 +770,7 @@ export function computeBreakCharacterState(
           z: member.z,
           facingY,
           pose,
+          ...(member.isSeated ? { isSeated: true } : {}),
         },
         bubble,
         isSpeaking: isSpeaker && clusterShowsBubble,
@@ -836,16 +846,19 @@ export function getAllBreakZoneSlots(): Array<{
   const slots: Array<{ label: string; station: CharacterStation3D }> = [];
 
   for (const zone of SOCIAL_BREAK_ZONES) {
-    const cx = (zone.slots[0].x + zone.slots[1].x + zone.slots[2].x) / 3;
-    const cz = (zone.slots[0].z + zone.slots[1].z + zone.slots[2].z) / 3;
+    const center = zone.focalCenter ?? {
+      x: (zone.slots[0].x + zone.slots[1].x + zone.slots[2].x) / 3,
+      z: (zone.slots[0].z + zone.slots[1].z + zone.slots[2].z) / 3,
+    };
     zone.slots.forEach((slot, idx) => {
       slots.push({
         label: `${zone.id}:slot-${idx}`,
         station: {
           x: slot.x,
           z: slot.z,
-          facingY: computeFacingAngle(slot, { x: cx, z: cz }),
+          facingY: computeFacingAngle(slot, center),
           pose: 'chat_listen',
+          ...(slot.isSeated ? { isSeated: true } : {}),
         },
       });
     });

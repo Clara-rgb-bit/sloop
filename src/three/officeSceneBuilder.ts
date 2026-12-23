@@ -467,21 +467,21 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   wbFace.rotation.y = Math.PI / 2;
   root.add(wbFace);
 
-  // Low-contrast woven lounge area rug grounding sofa + coffee table (X ∈ [-10.45, -7.05], Z ∈ [-0.70, 2.80])
+  // Low-contrast woven lounge area rug grounding sofa + coffee table + lounge chair (X ∈ [-10.45, -6.38], Z ∈ [-0.70, 2.80])
   const loungeAreaRug = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(3.4, 0.01, 3.5)),
+    trackGeo(new THREE.BoxGeometry(4.07, 0.01, 3.5)),
     loungeRugMat,
   );
   loungeAreaRug.name = 'lounge-area-rug';
-  loungeAreaRug.position.set(-8.75, 0.006, 1.05);
+  loungeAreaRug.position.set(-8.415, 0.006, 1.05);
   loungeAreaRug.receiveShadow = true;
   root.add(loungeAreaRug);
 
   // Curved / L-style modern teal sofa (AABB: X ∈ [-10.4, -8.8], Z ∈ [-0.5, 2.5]) — grouped for progressive GLB swap
   const proceduralSofaGroup = new THREE.Group();
   proceduralSofaGroup.name = 'procedural-lounge-sofa';
-  const sofaBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.78, 0.42, 2.32)), sofaTealMat);
-  sofaBase.position.set(-9.57, 0.21, 1.0);
+  const sofaBase = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.78, 0.46, 2.32)), sofaTealMat);
+  sofaBase.position.set(-9.57, 0.23, 1.0);
   sofaBase.castShadow = true;
   sofaBase.receiveShadow = true;
   proceduralSofaGroup.add(sofaBase);
@@ -504,7 +504,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     trackGeo(new THREE.BoxGeometry(0.18, 0.34, 0.34)),
     trackMat(new THREE.MeshStandardMaterial({ color: 0xd9a05b, roughness: 0.9 })),
   );
-  pillow.position.set(-9.8, 0.54, 1.75);
+  pillow.position.set(-9.8, 0.58, 1.75);
   pillow.rotation.z = -0.2;
   proceduralSofaGroup.add(pillow);
   root.add(proceduralSofaGroup);
@@ -524,6 +524,9 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   );
   coffeeLeg.position.set(-7.85, 0.2, 1.0);
   root.add(coffeeLeg);
+
+  // Lounge accent chair across the coffee table facing -X toward the velvet sofa (auto-upgraded to instanced SheenChair GLB)
+  addOfficeChair(-6.75, 1.0, -Math.PI / 2, true);
 
   // Warm 2700K architectural floor reading lamp tucked behind the lounge sofa (matches reference render)
   const lampBase = new THREE.Mesh(

@@ -421,21 +421,25 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
   });
 
   it('enforces zero furniture clipping, >= 1.25m inter-character spacing, face-to-face angles, and valid corridor paths for Social/Break Mode', () => {
-    const chairIds = new Set(['a11y-chair', 'artist-chair']);
     const anchors = getAllBreakModeAnchors();
     expect(anchors.length).toBe(11);
 
-    // 1. All 18 candidate zone slots & stroll waypoints strictly outside furniture AABBs
+    // 1. All 18 candidate zone slots & stroll waypoints stay clear of non-seat obstacles
+    //    (seated lounge sofa/chair slots ignore CHAIR_AABB_IDS just like seated desk chairs)
     for (const anchor of anchors) {
-      const ignore = anchor.station.pose === 'sip_coffee' ? chairIds : undefined;
+      const ignore =
+        anchor.station.isSeated || anchor.station.pose === 'sip_coffee'
+          ? CHAIR_AABB_IDS
+          : undefined;
       expect(
         pointIntersectsFurniture(anchor.station, 0.12, ignore),
         `Break anchor for "${anchor.id}" (${anchor.station.x}, ${anchor.station.z}) clips furniture`,
       ).toBe(false);
     }
     for (const slot of getAllBreakZoneSlots()) {
+      const ignore = slot.station.isSeated ? CHAIR_AABB_IDS : undefined;
       expect(
-        pointIntersectsFurniture(slot.station, 0.12),
+        pointIntersectsFurniture(slot.station, 0.12, ignore),
         `Break zone slot "${slot.label}" (${slot.station.x}, ${slot.station.z}) clips furniture`,
       ).toBe(false);
     }
@@ -503,6 +507,95 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
         expect(pointIntersectsFurniture(wp, 0.12)).toBe(false);
       }
     }
+  });
+
+  it('seats lounge_coffee break-mode characters cleanly on the velvet sofa & lounge chair facing the coffee table', () => {
+    const sofaBox = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa')!;
+    const loungeChairBox = FURNITURE_AABBS.find((b) => b.id === 'lounge-chair')!;
+    const coffeeTableBox = FURNITURE_AABBS.find((b) => b.id === 'lounge-coffee-table')!;
+    expect(sofaBox).toBeDefined();
+    expect(loungeChairBox).toBeDefined();
+    expect(coffeeTableBox).toBeDefined();
+    expect(CHAIR_AABB_IDS.has('lounge-sofa')).toBe(true);
+    expect(CHAIR_AABB_IDS.has('lounge-chair')).toBe(true);
+
+    const loungeSlots = getAllBreakZoneSlots().filter((s) =>
+      s.label.startsWith('lounge_coffee:'),
+    );
+    expect(loungeSlots).toHaveLength(3);
+
+    // Every lounge slot is seated, inside either the sofa or lounge chair, clear of the coffee table,
+    // and faces forward toward the coffee table center (-7.85, 1.0)
+    const tableCenter = { x: -7.85, z: 1.0 };
+    let sofaSeatCount = 0;
+    let chairSeatCount = 0;
+    for (const { label, station } of loungeSlots) {
+      expect(station.isSeated, `${label} must be seated`).toBe(true);
+      expect(
+        pointIntersectsFurniture(station, 0.12, CHAIR_AABB_IDS),
+        `${label} must not clip coffee table, planter, or walls`,
+      ).toBe(false);
+
+      const inSofa =
+        station.x >= sofaBox.minX + 0.45 &&
+        station.x <= sofaBox.maxX - 0.15 &&
+        station.z >= sofaBox.minZ + 0.5 &&
+        station.z <= sofaBox.maxZ - 0.5;
+      const inChair =
+        station.x >= loungeChairBox.minX &&
+        station.x <= loungeChairBox.maxX &&
+        station.z >= loungeChairBox.minZ &&
+        station.z <= loungeChairBox.maxZ;
+      expect(inSofa || inChair, `${label} must align cleanly on sofa or lounge chair`).toBe(true);
+      if (inSofa) {
+        sofaSeatCount++;
+        // Sofa seats must face generally +X toward the coffee table (sin(facingY) > 0.7), never sideways into backrest
+        expect(Math.sin(station.facingY)).toBeGreaterThan(0.7);
+      }
+      if (inChair) {
+        chairSeatCount++;
+        // Lounge accent chair faces -X across the coffee table toward the sofa
+        expect(Math.sin(station.facingY)).toBeLessThan(-0.9);
+      }
+      expect(station.facingY).toBeCloseTo(computeFacingAngle(station, tableCenter), 5);
+    }
+    expect(sofaSeatCount).toBe(2);
+    expect(chairSeatCount).toBe(1);
+
+    // Verify active formations propagate isSeated=true and deconflictTargetStations preserves exact seat coords
+    const formation = resolveBreakFormation(0, 7);
+    const loungeCluster = formation.clusters.find((c) => c.id === 'lounge_coffee')!;
+    expect(loungeCluster.members.length).toBeGreaterThanOrEqual(2);
+    const entries = loungeCluster.members.map((m) => ({
+      id: m.id,
+      station: computeBreakCharacterState(m.id, 0, 7)!.station,
+    }));
+    const resolved = deconflictTargetStations(entries);
+    for (const { id, station } of entries) {
+      expect(station.isSeated).toBe(true);
+      expect(resolved.get(id)!.x).toBeCloseTo(station.x, 5);
+      expect(resolved.get(id)!.z).toBeCloseTo(station.z, 5);
+      const agent = createNavAgentState(id, station);
+      expect(agent.isSeated).toBe(true);
+    }
+
+    // Verify procedural human rigs sit cleanly during seated chat_talk and chat_listen within joint limits
+    const rig = buildArticulatedHuman('lounge-proc-test', 'permanent', 'pm');
+    for (const pose of ['chat_talk', 'chat_listen'] as const) {
+      for (let step = 0; step < 30; step++) {
+        updateArticulatedHumanPose(rig, pose, 0, step * 0.08, 0.04, false, false, {
+          isSeated: true,
+          hasCoffeeCup: pose === 'chat_listen',
+        });
+      }
+      expect(rig.sitWeight).toBeGreaterThan(0.95);
+      expect(rig.pelvis.position.y).toBeGreaterThan(0.49);
+      expect(rig.pelvis.position.y).toBeLessThan(0.55);
+      expect(rig.leftHip.rotation.x).toBeLessThan(-1.35);
+      expect(rig.leftKnee.rotation.x).toBeGreaterThan(1.35);
+      expect(rig.leftKnee.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.kneePitchMax + 1e-6);
+    }
+    rig.dispose();
   });
 
   it('resolves autonomous Break Mode state machine transitions cleanly', () => {
