@@ -312,4 +312,66 @@ describe('Cloudflare Pages Function: functions/api/github.ts', () => {
     expect(body.commits[0].commit.author).not.toHaveProperty('email');
     expect(body.commits[0].commit.author.name).toBe('Clara');
   });
+
+  it('distinguishes non-rate-limit HTTP 403 (X-RateLimit-Remaining > 0) from rate-limited HTTP 403 (X-RateLimit-Remaining: 0 or Retry-After)', async () => {
+    vi.stubGlobal('caches', undefined);
+
+    // 1. Non-rate-limit 403 (e.g., SAML/SSO/bad-token) with X-RateLimit-Remaining: 4999 -> HTTP 502 upstream_error
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ message: 'Resource not accessible by integration' }), {
+            status: 403,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-RateLimit-Remaining': '4999',
+            },
+          }),
+        ),
+      ),
+    );
+    const nonRateLimitRes = await onRequestGet(createContext().context);
+    expect(nonRateLimitRes.status).toBe(502);
+    const nonRateLimitBody = (await nonRateLimitRes.json()) as { error: string };
+    expect(nonRateLimitBody.error).toBe('upstream_error');
+
+    // 2. Rate-limited 403 with X-RateLimit-Remaining: 0 -> HTTP 429 rate_limited
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ message: 'Forbidden' }), {
+            status: 403,
+            headers: {
+              'Content-Type': 'application/json',
+              'X-RateLimit-Remaining': '0',
+            },
+          }),
+        ),
+      ),
+    );
+    const zeroRemainingRes = await onRequestGet(createContext().context);
+    expect(zeroRemainingRes.status).toBe(429);
+    const zeroRemainingBody = (await zeroRemainingRes.json()) as { error: string };
+    expect(zeroRemainingBody.error).toBe('rate_limited');
+
+    // 3. Secondary rate-limit 403 with Retry-After -> HTTP 429 rate_limited
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ message: 'Secondary rate limit' }), {
+            status: 403,
+            headers: {
+              'Content-Type': 'application/json',
+              'Retry-After': '60',
+            },
+          }),
+        ),
+      ),
+    );
+    const retryAfterRes = await onRequestGet(createContext().context);
+    expect(retryAfterRes.status).toBe(429);
+  });
 });

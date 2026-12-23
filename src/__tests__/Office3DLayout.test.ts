@@ -756,44 +756,42 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     expect(Math.hypot(westbound.x - -5.8, westbound.z - 0.35)).toBeLessThan(0.15);
     expect(minPassingDist).toBeGreaterThan(0.75);
 
-    // 3. Full 11-character concurrent simulation across Intake -> Dispatch -> Working -> Release -> Break -> Intake
+    // 3. Full 11-character concurrent simulation across all 7 workflow stages + Break + Break -> PM Analysis
     const allIds = [
       ...Object.keys(PERMANENT_STATIONS_3D),
       ...Object.keys(COLLABORATOR_STATIONS_3D),
     ];
     expect(allIds).toHaveLength(11);
 
-    const getStationsForPhase = (phase: 'intake' | 'dispatch' | 'working' | 'release' | 'break') => {
-      const stageMap: Record<'intake' | 'dispatch' | 'working' | 'release', WorkflowStageId> = {
-        intake: 'intake_translate',
-        dispatch: 'dev_dispatch',
-        working: 'pr_review',
-        release: 'deploy_release',
-      };
-      return deconflictTargetStations(
+    type SimPhase = WorkflowStageId | 'break';
+
+    const getStationsForPhase = (phase: SimPhase) =>
+      deconflictTargetStations(
         allIds.map((id) => {
           if (phase === 'break') {
             return { id, station: computeBreakCharacterState(id, 0)!.station };
           }
-          const stId = stageMap[phase];
           const station =
-            PERMANENT_STATIONS_3D[id]?.[stId] ??
-            COLLABORATOR_STATIONS_3D[id]?.stages[stId] ??
+            PERMANENT_STATIONS_3D[id]?.[phase] ??
+            COLLABORATOR_STATIONS_3D[id]?.stages[phase] ??
             COLLABORATOR_STATIONS_3D[id].ambient;
           return { id, station };
         }),
       );
-    };
 
-    const initTargets = getStationsForPhase('intake');
+    const initTargets = getStationsForPhase('intake_translate');
     const agents = allIds.map((id) => createNavAgentState(id, initTargets.get(id)!));
 
-    const phaseSequence: Array<'dispatch' | 'working' | 'release' | 'break' | 'intake'> = [
-      'dispatch',
-      'working',
-      'release',
+    const phaseSequence: SimPhase[] = [
+      'pm_analysis',
+      'dev_dispatch',
+      'pr_review',
+      'qa_ci',
+      'gate_audit',
+      'deploy_release',
       'break',
-      'intake',
+      'pm_analysis',
+      'intake_translate',
     ];
 
     for (const nextPhase of phaseSequence) {
@@ -812,7 +810,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
             : [];
       }
 
-      // Simulate up to 24 seconds at 30Hz (720 steps) — all 10 must converge cleanly
+      // Simulate up to 24 seconds at 30Hz (720 steps) — all 11 must converge cleanly
       const speed = nextPhase === 'break' ? 1.38 : 1.85;
       for (let step = 0; step < 720; step++) {
         stepCharacterNavigation(agents, 1 / 30, speed);
@@ -828,7 +826,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
         expect(err, `Phase "${nextPhase}": character "${ag.id}" missed target by ${err.toFixed(2)}m`).toBeLessThan(0.25);
       }
 
-      // Check final pairwise safe separation across all 10 arrived characters
+      // Check final pairwise safe separation across all 11 arrived characters
       for (let i = 0; i < agents.length; i++) {
         for (let j = i + 1; j < agents.length; j++) {
           const d = Math.hypot(agents[i].x - agents[j].x, agents[i].z - agents[j].z);
@@ -839,6 +837,79 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
         }
       }
     }
+  });
+
+  it('settles blocked return-to-home, caps Level-2 stuck reroutes, and preserves heading at near-zero velocity', () => {
+    // 1. Blocked return-to-home must not walk in place forever when an obstacle sits between agent and targetStation
+    const blockedHomeStation = {
+      x: 1.0,
+      z: -2.8, // Inside the meeting room table AABB so return step toward it is blocked
+      facingY: 1.25,
+      pose: 'present_discuss' as const,
+    };
+    const blockedAgent = createNavAgentState('blocked-home', {
+      ...blockedHomeStation,
+      x: 1.0,
+      z: -1.1,
+    });
+    blockedAgent.targetStation = blockedHomeStation;
+    blockedAgent.waypoints = [];
+    blockedAgent.currentSpeed = 1.0;
+
+    // Position right next to the meeting table edge (maxZ = -2.3, margin = 0.14 -> -2.16) so cand lands inside the AABB
+    blockedAgent.x = 1.0;
+    blockedAgent.z = -2.15;
+    const blockedRes = stepCharacterNavigation([blockedAgent], 1 / 30, 1.8);
+    const blockedStep = blockedRes.get('blocked-home')!;
+    expect(blockedStep.pose).toBe('present_discuss');
+    expect(blockedStep.desiredHeading).toBeCloseTo(1.25, 3);
+    expect(blockedAgent.currentSpeed).toBeLessThan(1.0);
+
+    // 2. Level-2 stuck recovery settles cleanly once stuckCount exceeds maxStuckReroutes
+    const stuckStation = {
+      x: 1.0,
+      z: -2.8,
+      facingY: -0.75,
+      pose: 'present_discuss' as const,
+    };
+    const stuckAgent = createNavAgentState('stuck-cap', {
+      ...stuckStation,
+      x: 1.0,
+      z: -1.78,
+    });
+    stuckAgent.targetStation = stuckStation;
+    stuckAgent.waypoints = [{ x: 1.0, z: -2.8 }];
+    stuckAgent.stuckCount = NAV_CONSTANTS.maxStuckReroutes;
+    stuckAgent.progressTimer = NAV_CONSTANTS.stuckCheckWindowSec;
+    stuckAgent.lastCheckX = stuckAgent.x;
+    stuckAgent.lastCheckZ = stuckAgent.z;
+
+    const stuckRes = stepCharacterNavigation([stuckAgent], 1 / 30, 1.8);
+    expect(stuckAgent.waypoints).toHaveLength(0);
+    expect(stuckAgent.stuckCount).toBe(0);
+    expect(stuckRes.get('stuck-cap')?.pose).toBe('present_discuss');
+    expect(stuckRes.get('stuck-cap')?.desiredHeading).toBeCloseTo(-0.75, 3);
+
+    // 3. Near-zero velocity preserves current facingY instead of snapping to atan2(0, 0) === 0
+    const headingAgent = createNavAgentState('heading-stable', {
+      x: 0.0,
+      z: 0.35,
+      facingY: 2.35,
+      pose: 'idle',
+    });
+    headingAgent.facingY = 2.35;
+    headingAgent.waypoints = [{ x: 2.0, z: 0.35 }];
+    // Place a blocker directly ahead so avoidance cancels forward velocity
+    const blocker = createNavAgentState('blocker', {
+      x: 0.5,
+      z: 0.35,
+      facingY: 0,
+      pose: 'sit_type',
+    });
+    const headingRes = stepCharacterNavigation([headingAgent, blocker], 1 / 30, 0);
+    const headingStep = headingRes.get('heading-stable')!;
+    expect(headingStep.pose).toBe('walk');
+    expect(headingStep.desiredHeading).toBeCloseTo(2.35, 3);
   });
 
   it('constructs all 10 upgraded procedural 3D character rigs with rich multi-part silhouettes, grounded proportions, and clean disposal', () => {

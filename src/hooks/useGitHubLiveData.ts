@@ -68,6 +68,9 @@ export function useGitHubLiveData(
 
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+  const sourceRef = useRef<GitHubDataSource>(initialCached ? 'live' : 'demo');
+  const nextRequestIdRef = useRef<number>(0);
+  const activeManualRequestIdRef = useRef<number | null>(null);
   const lastPollAtRef = useRef<number>(initialCached ? initialCached.fetchedAt : 0);
   const lastSignatureRef = useRef<string>(
     getGitHubSnapshotSignature(initialCached ?? DEMO_GITHUB_SNAPSHOT),
@@ -78,11 +81,24 @@ export function useGitHubLiveData(
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      const requestId = ++nextRequestIdRef.current;
       lastPollAtRef.current = Date.now();
 
       if (!silent) {
+        activeManualRequestIdRef.current = requestId;
         setLoading(true);
       }
+
+      const releaseManualLoadingIfOwner = () => {
+        if (
+          !silent &&
+          mountedRef.current &&
+          activeManualRequestIdRef.current === requestId
+        ) {
+          activeManualRequestIdRef.current = null;
+          setLoading(false);
+        }
+      };
 
       try {
         const result = await fetchGitHubLiveSnapshot({
@@ -91,11 +107,18 @@ export function useGitHubLiveData(
         });
 
         if (!mountedRef.current || controller.signal.aborted) {
+          releaseManualLoadingIfOwner();
           return result.source;
+        }
+
+        // Preserve existing live data when a silent background poll degrades to demo fallback
+        if (silent && result.source === 'demo' && sourceRef.current === 'live') {
+          return sourceRef.current;
         }
 
         const nextSig = getGitHubSnapshotSignature(result.data);
         const hasChanged = nextSig !== lastSignatureRef.current;
+        sourceRef.current = result.source;
         setSource(result.source);
         setFallbackReason(result.reason);
         setErrorMessage(result.errorMessage);
@@ -108,23 +131,23 @@ export function useGitHubLiveData(
         } else if (result.source === 'live') {
           setLastSyncedAt((prev) => prev ?? result.data.fetchedAt);
         }
-        if (!silent) {
-          setLoading(false);
-        }
+        releaseManualLoadingIfOwner();
         return result.source;
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') {
-          return 'demo';
+          releaseManualLoadingIfOwner();
+          return sourceRef.current;
         }
         if (mountedRef.current) {
           if (!silent) {
+            sourceRef.current = 'demo';
             setSource('demo');
             setData(DEMO_GITHUB_SNAPSHOT);
             setFallbackReason('network_error');
-            setLoading(false);
+            releaseManualLoadingIfOwner();
           }
         }
-        return 'demo';
+        return sourceRef.current;
       }
     },
     [],

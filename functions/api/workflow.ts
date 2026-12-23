@@ -4,6 +4,11 @@ import {
   ROSTER_ROLE_ID_ALIASES,
   ROSTER_ROLE_TO_LOOP_ID,
 } from '../../shared/loopRoster';
+import {
+  deriveCoreWorkflowFromGitHub,
+  type SharedPullRequestInput,
+  type SharedWorkflowRunInput,
+} from '../../shared/workflowEngine';
 import { API_SECURITY_HEADERS } from './_middleware';
 import { getSharedGitHubSnapshot } from './_githubSnapshot';
 
@@ -962,31 +967,6 @@ export function isTrustedSignalAuthor(
   return false;
 }
 
-function selectSignalIssue(
-  issues: RawGitHubIssue[] | null,
-  requireTitlePrefix = false,
-): RawGitHubIssue | null {
-  if (!Array.isArray(issues)) return null;
-  for (const issue of issues) {
-    if (
-      typeof issue.number !== 'number' ||
-      issue.state !== 'open' ||
-      issue.pull_request !== undefined ||
-      !isTrustedSignalAuthor(issue)
-    ) {
-      continue;
-    }
-    if (requireTitlePrefix) {
-      if (hasSignalLabel(issue) || hasSignalTitlePrefix(issue)) {
-        return issue;
-      }
-    } else {
-      return issue;
-    }
-  }
-  return null;
-}
-
 function cleanIssueTitle(title: unknown): string {
   if (typeof title !== 'string') return '';
   const stripped = title
@@ -1400,6 +1380,19 @@ function selectPrioritizedSignalIssue(
   return titlePrefixFallback;
 }
 
+function hasValidTrustedSignalComment(
+  comments: RawGitHubIssueComment[] | null,
+): boolean {
+  if (!Array.isArray(comments) || comments.length === 0) return false;
+  for (const comment of comments) {
+    if (!isTrustedSignalAuthor(comment)) continue;
+    if (extractSignalFromMarkdown(comment?.body) !== null) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function fetchLatestPrePrSignal(
   headers: Record<string, string>,
   nowMs: number = Date.now(),
@@ -1425,6 +1418,16 @@ async function fetchLatestPrePrSignal(
       commentsUrl,
       headers,
     );
+    if (!hasValidTrustedSignalComment(comments) && page > 1) {
+      const prevCommentsUrl = `${GITHUB_API_BASE}/issues/${matchedIssue.number}/comments?per_page=30&page=${page - 1}`;
+      const prevComments = await fetchJsonSafe<RawGitHubIssueComment[]>(
+        prevCommentsUrl,
+        headers,
+      );
+      if (Array.isArray(prevComments) && prevComments.length > 0) {
+        comments = prevComments;
+      }
+    }
   }
 
   return resolveSignalFromIssueAndComments(matchedIssue, comments, nowMs);
@@ -1704,21 +1707,6 @@ export function applyGitHubRoleFallback(
   return roles;
 }
 
-function isDeployWorkflowName(name: string): boolean {
-  const lower = name.toLowerCase();
-  return (
-    lower.includes('cloudflare pages') ||
-    (lower.includes('deploy') && lower.includes('pages')) ||
-    lower.includes('auto merge')
-  );
-}
-
-function isRecentIso(iso: string, maxAgeMs: number): boolean {
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return false;
-  return Date.now() - ts <= maxAgeMs;
-}
-
 function parseLatestCommit(rawCommits: RawGitHubCommit[] | null): EdgeWorkflowCommit | null {
   if (!Array.isArray(rawCommits) || rawCommits.length === 0) return null;
   const first = rawCommits[0];
@@ -1757,6 +1745,53 @@ function attachExtendedTelemetry(
   };
 }
 
+function normalizePullsForEngine(
+  pulls: RawGitHubPull[],
+  fallbackIso: string,
+): SharedPullRequestInput[] {
+  const normalized: SharedPullRequestInput[] = [];
+  for (const pr of pulls) {
+    if (typeof pr.number !== 'number' || typeof pr.title !== 'string') {
+      continue;
+    }
+    const mergedAt = typeof pr.merged_at === 'string' ? pr.merged_at : null;
+    const state: SharedPullRequestInput['state'] = mergedAt
+      ? 'MERGED'
+      : pr.state === 'open'
+        ? 'OPEN'
+        : 'CLOSED';
+    normalized.push({
+      number: pr.number,
+      title: pr.title,
+      state,
+      isDraft: Boolean(pr.draft),
+      branch: typeof pr.head?.ref === 'string' ? pr.head.ref : '',
+      updatedAt: typeof pr.updated_at === 'string' ? pr.updated_at : fallbackIso,
+      mergedAt,
+    });
+  }
+  return normalized;
+}
+
+function normalizeRunsForEngine(
+  runs: RawGitHubRun[],
+  fallbackIso: string,
+): SharedWorkflowRunInput[] {
+  const normalized: SharedWorkflowRunInput[] = [];
+  for (const run of runs) {
+    if (typeof run.id !== 'number') continue;
+    normalized.push({
+      id: run.id,
+      name: typeof run.name === 'string' ? run.name : 'CI',
+      status: typeof run.status === 'string' ? run.status : '',
+      conclusion: typeof run.conclusion === 'string' ? run.conclusion : '',
+      branch: typeof run.head_branch === 'string' ? run.head_branch : '',
+      updatedAt: typeof run.updated_at === 'string' ? run.updated_at : fallbackIso,
+    });
+  }
+  return normalized;
+}
+
 function deriveEdgeWorkflowFromGitHub(
   pulls: RawGitHubPull[],
   runs: RawGitHubRun[],
@@ -1773,273 +1808,38 @@ function deriveEdgeWorkflowFromGitHub(
     syncedAtIso,
   );
 
-  const openPull = pulls.find(
-    (pr) =>
-      typeof pr.number === 'number' &&
-      typeof pr.title === 'string' &&
-      pr.state === 'open' &&
-      !pr.merged_at,
-  );
-
-  const runningRun = runs.find(
-    (run) =>
-      typeof run.id === 'number' &&
-      (run.status === 'in_progress' || run.status === 'queued'),
-  );
-
-  if (openPull && typeof openPull.number === 'number' && typeof openPull.title === 'string') {
-    const prBranch = typeof openPull.head?.ref === 'string' ? openPull.head.ref : '';
-    const updatedAt =
-      typeof openPull.updated_at === 'string' ? openPull.updated_at : syncedAtIso;
-    const branchRun = runs.find(
-      (run) =>
-        typeof run.id === 'number' &&
-        (prBranch ? run.head_branch === prBranch : true),
-    );
-    const activeCiRun =
-      (branchRun && (branchRun.status === 'in_progress' || branchRun.status === 'queued')
-        ? branchRun
-        : runningRun) ?? null;
-
-    if (Boolean(openPull.draft) && !activeCiRun) {
-      const roles = ['bJ12_be9kYk', 'nOMWV1Hacco'];
-      return attachExtendedTelemetry(
-        {
-          requirementId: `PR #${openPull.number}`,
-          requirementTitle: openPull.title,
-          stage: 'dev_dispatch',
-          lifecyclePhase: 'dispatch',
-          stageLabel: STAGE_METADATA.dev_dispatch.label,
-          activeDepartment: '研发工程部',
-          activeRoles: roles,
-          activeOwners: resolveOwners(roles),
-          activeTaskSummary: `Draft PR #${openPull.number} · ${openPull.title}`,
-          broadcast: `Clara 已同步 Draft PR #${openPull.number}（${openPull.title}）· 研发主管正在派发与协同编码`,
-          updatedAt,
-          lastSyncedAt: syncedAtIso,
-          prNumber: openPull.number,
-          runId: typeof branchRun?.id === 'number' ? branchRun.id : null,
-          ciStatus: 'idle',
-          source: 'live_github',
-          recentCommit,
-        },
-        resolvedRoles,
-        prePrSignal,
-      );
-    }
-
-    if (activeCiRun && typeof activeCiRun.id === 'number') {
-      const runName =
-        typeof activeCiRun.name === 'string' ? activeCiRun.name : 'CI';
-      const roles = ['KLtMgzvhtP8', 'bJ12_be9kYk'];
-      return attachExtendedTelemetry(
-        {
-          requirementId: `PR #${openPull.number}`,
-          requirementTitle: openPull.title,
-          stage: 'qa_ci',
-          lifecyclePhase: 'working',
-          stageLabel: STAGE_METADATA.qa_ci.label,
-          activeDepartment: '质量保障部',
-          activeRoles: roles,
-          activeOwners: resolveOwners(roles),
-          activeTaskSummary: `PR #${openPull.number} · ${runName} 运行中`,
-          broadcast: `Clara 已同步实时 CI (${runName}) 运行中 · 测试主管与测试工程师正在验证 PR #${openPull.number}`,
-          updatedAt:
-            typeof activeCiRun.updated_at === 'string'
-              ? activeCiRun.updated_at
-              : updatedAt,
-          lastSyncedAt: syncedAtIso,
-          prNumber: openPull.number,
-          runId: activeCiRun.id,
-          ciStatus: 'running',
-          source: 'live_github',
-          recentCommit,
-        },
-        resolvedRoles,
-        prePrSignal,
-      );
-    }
-
-    if (branchRun && branchRun.conclusion === 'failure' && typeof branchRun.id === 'number') {
-      const runName =
-        typeof branchRun.name === 'string' ? branchRun.name : 'CI';
-      const roles = ['KLtMgzvhtP8', 'bJ12_be9kYk'];
-      return attachExtendedTelemetry(
-        {
-          requirementId: `PR #${openPull.number}`,
-          requirementTitle: openPull.title,
-          stage: 'qa_ci',
-          lifecyclePhase: 'working',
-          stageLabel: STAGE_METADATA.qa_ci.label,
-          activeDepartment: '质量保障部 · 研发工程部',
-          activeRoles: roles,
-          activeOwners: resolveOwners(roles),
-          activeTaskSummary: `PR #${openPull.number} · ${runName} 待修复`,
-          broadcast: `Clara 捕获到 PR #${openPull.number} 的 ${runName} 告警 · 测试主管与研发主管正在联调排查`,
-          updatedAt:
-            typeof branchRun.updated_at === 'string'
-              ? branchRun.updated_at
-              : updatedAt,
-          lastSyncedAt: syncedAtIso,
-          prNumber: openPull.number,
-          runId: branchRun.id,
-          ciStatus: 'failing',
-          source: 'live_github',
-          recentCommit,
-        },
-        resolvedRoles,
-        prePrSignal,
-      );
-    }
-
-    const roles = ['bJ12_be9kYk', 'KLtMgzvhtP8'];
-    return attachExtendedTelemetry(
-      {
-        requirementId: `PR #${openPull.number}`,
-        requirementTitle: openPull.title,
-        stage: 'pr_review',
-        lifecyclePhase: 'working',
-        stageLabel: STAGE_METADATA.pr_review.label,
-        activeDepartment: '研发工程部 · 质量保障部',
-        activeRoles: roles,
-        activeOwners: resolveOwners(roles),
-        activeTaskSummary: `PR #${openPull.number} · ${openPull.title}`,
-        broadcast: `Clara 已同步 PR #${openPull.number}（${openPull.title}）· 研发主管正移交测试主管进行代码审查`,
-        updatedAt,
-        lastSyncedAt: syncedAtIso,
-        prNumber: openPull.number,
-        runId: typeof branchRun?.id === 'number' ? branchRun.id : null,
-        ciStatus: branchRun?.conclusion === 'success' ? 'passing' : 'idle',
-        source: 'live_github',
-        recentCommit,
-      },
-      resolvedRoles,
-      prePrSignal,
-    );
-  }
-
-  // Any in-progress/queued CI run on a non-main branch also takes precedence over pre-PR signals
-  if (
-    runningRun &&
-    typeof runningRun.id === 'number' &&
-    runningRun.head_branch !== 'main'
-  ) {
-    const runName = typeof runningRun.name === 'string' ? runningRun.name : 'CI';
-    const roles = ['KLtMgzvhtP8', 'bJ12_be9kYk'];
-    return attachExtendedTelemetry(
-      {
-        requirementId: `RUN #${runningRun.id}`,
-        requirementTitle: runName,
-        stage: 'qa_ci',
-        lifecyclePhase: 'working',
-        stageLabel: STAGE_METADATA.qa_ci.label,
-        activeDepartment: '质量保障部',
-        activeRoles: roles,
-        activeOwners: resolveOwners(roles),
-        activeTaskSummary: `RUN #${runningRun.id} · ${runName} 运行中`,
-        broadcast: `Clara 已同步实时 CI (${runName}) 运行中 · 测试主管与测试工程师正在验证流水线`,
-        updatedAt:
-          typeof runningRun.updated_at === 'string'
-            ? runningRun.updated_at
-            : syncedAtIso,
-        lastSyncedAt: syncedAtIso,
-        prNumber: null,
-        runId: runningRun.id,
-        ciStatus: 'running',
-        source: 'live_github',
-        recentCommit,
-      },
-      resolvedRoles,
-      prePrSignal,
-    );
-  }
-
-  const latestMainRun = runs.find(
-    (run) => typeof run.id === 'number' && run.head_branch === 'main',
-  );
-  const latestMergedPr = pulls.find(
-    (pr) => typeof pr.number === 'number' && Boolean(pr.merged_at),
-  );
-  const latestMergedAtMs =
-    typeof latestMergedPr?.merged_at === 'string'
-      ? Date.parse(latestMergedPr.merged_at)
-      : Number.NaN;
   const freshPrePrSignal = isSignalFresh(prePrSignal, nowMs) ? prePrSignal : null;
+  const coreResult = deriveCoreWorkflowFromGitHub({
+    pulls: normalizePullsForEngine(pulls, syncedAtIso),
+    runs: normalizeRunsForEngine(runs, syncedAtIso),
+    recentCommit,
+    syncedAtIso,
+    nowMs,
+    prePrSignal: freshPrePrSignal
+      ? {
+          stage: freshPrePrSignal.stage,
+          updatedAt: freshPrePrSignal.updatedAt,
+          updatedAtMs: freshPrePrSignal.updatedAtMs,
+          isFresh: true,
+        }
+      : null,
+  });
 
-  if (latestMainRun && typeof latestMainRun.id === 'number') {
-    const runName =
-      typeof latestMainRun.name === 'string' ? latestMainRun.name : 'CI';
-    const updatedAt =
-      typeof latestMainRun.updated_at === 'string'
-        ? latestMainRun.updated_at
-        : syncedAtIso;
-    const isRunning =
-      latestMainRun.status === 'in_progress' || latestMainRun.status === 'queued';
-    const isSuccess = latestMainRun.conclusion === 'success';
+  if (coreResult.kind === 'use_pre_pr_signal' && freshPrePrSignal) {
+    return buildPrePrSignalPayload(
+      freshPrePrSignal,
+      recentCommit,
+      syncedAtIso,
+      resolvedRoles,
+    );
+  }
 
-    if (
-      isRunning ||
-      (isSuccess &&
-        (isDeployWorkflowName(runName) ||
-          isRecentIso(updatedAt, 72 * 60 * 60 * 1000)))
-    ) {
-      const settledIntoIdle = !isRunning && !isRecentIso(updatedAt, 15 * 60 * 1000);
-
-      // When not actively running CI, a fresh pre-PR signal takes precedence over idle,
-      // and over deploy_release if the signal timestamp is newer than the latest merged PR's merged_at.
-      if (
-        !isRunning &&
-        freshPrePrSignal &&
-        (settledIntoIdle ||
-          Number.isNaN(latestMergedAtMs) ||
-          freshPrePrSignal.updatedAtMs > latestMergedAtMs)
-      ) {
-        return buildPrePrSignalPayload(
-          freshPrePrSignal,
-          recentCommit,
-          syncedAtIso,
-          resolvedRoles,
-        );
-      }
-
-      const roles = ['bJ12_be9kYk', 'nOMWV1Hacco'];
-      const prNum =
-        typeof latestMergedPr?.number === 'number' ? latestMergedPr.number : null;
-      return attachExtendedTelemetry(
-        {
-          requirementId: prNum ? `PR #${prNum}` : `RUN #${latestMainRun.id}`,
-          requirementTitle:
-            typeof latestMergedPr?.title === 'string'
-              ? latestMergedPr.title
-              : runName,
-          stage: 'deploy_release',
-          lifecyclePhase: settledIntoIdle ? 'idle' : 'release',
-          stageLabel: STAGE_METADATA.deploy_release.label,
-          activeDepartment: settledIntoIdle
-            ? '全员茶歇待机'
-            : '运维发布部 · 总控统筹',
-          activeRoles: roles,
-          activeOwners: resolveOwners(roles),
-          activeTaskSummary: isRunning
-            ? `${runName} 部署执行中`
-            : recentCommit
-              ? `${recentCommit.shortSha} · ${recentCommit.message}`
-              : `${runName} 已绿灯上线`,
-          broadcast: isRunning
-            ? `Clara 已同步部署流水线 · 研发主管与运维工程师正在执行 ${runName}`
-            : `Clara 核验 ${runName} 绿灯上线，全员收尾并逐步切入茶歇社交待机`,
-          updatedAt,
-          lastSyncedAt: syncedAtIso,
-          prNumber: prNum,
-          runId: latestMainRun.id,
-          ciStatus: isRunning ? 'running' : 'passing',
-          source: 'live_github',
-          recentCommit,
-        },
-        resolvedRoles,
-        prePrSignal,
-      );
-    }
+  if (coreResult.kind === 'derived') {
+    return attachExtendedTelemetry(
+      coreResult.payload,
+      resolvedRoles,
+      prePrSignal,
+    );
   }
 
   if (freshPrePrSignal) {
@@ -2533,26 +2333,119 @@ function buildPreservedSignalLabels(issue: RawGitHubIssue): string[] {
   return labels;
 }
 
-async function findOpenSignalIssue(
+type StrictFetchResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: 502 | 503; message: string };
+
+async function fetchJsonStrict<T>(
+  url: string,
   headers: Record<string, string>,
-): Promise<RawGitHubIssue | null> {
-  const labeled = await fetchJsonSafe<RawGitHubIssue[]>(
+): Promise<StrictFetchResult<T>> {
+  try {
+    const signal = createAbortSignal(8000);
+    const res = await fetch(url, signal ? { headers, signal } : { headers });
+    if (!res.ok) {
+      const status: 502 | 503 =
+        res.status === 429 || res.status === 503 ? 503 : 502;
+      return {
+        ok: false,
+        status,
+        message: `GitHub API returned HTTP ${res.status} while querying workflow-signal issues.`,
+      };
+    }
+    try {
+      const data = (await res.json()) as T;
+      return { ok: true, data };
+    } catch {
+      return {
+        ok: false,
+        status: 502,
+        message: 'Failed to parse GitHub API JSON response for workflow-signal issues.',
+      };
+    }
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      message: 'Network error querying workflow-signal GitHub issues.',
+    };
+  }
+}
+
+type SignalIssueLookupResult =
+  | { ok: true; issues: RawGitHubIssue[] }
+  | { ok: false; status: 502 | 503; message: string };
+
+function collectTrustedSignalIssues(
+  issues: RawGitHubIssue[],
+  requireTitlePrefix: boolean,
+): RawGitHubIssue[] {
+  const matched: RawGitHubIssue[] = [];
+  const seen = new Set<number>();
+  for (const issue of issues) {
+    if (
+      typeof issue.number !== 'number' ||
+      seen.has(issue.number) ||
+      issue.state !== 'open' ||
+      issue.pull_request !== undefined ||
+      !isTrustedSignalAuthor(issue)
+    ) {
+      continue;
+    }
+    const matches = requireTitlePrefix
+      ? hasSignalLabel(issue) || hasSignalTitlePrefix(issue)
+      : hasSignalLabel(issue);
+    if (matches) {
+      seen.add(issue.number);
+      matched.push(issue);
+    }
+  }
+  return matched;
+}
+
+async function findOpenSignalIssues(
+  headers: Record<string, string>,
+): Promise<SignalIssueLookupResult> {
+  const labeledRes = await fetchJsonStrict<RawGitHubIssue[]>(
     WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
     headers,
   );
-  const matched = selectSignalIssue(labeled, false);
-  if (matched && hasSignalLabel(matched)) return matched;
-  if (Array.isArray(labeled) && labeled.length === 0) {
-    const fallback = await fetchJsonSafe<RawGitHubIssue[]>(
+  if (!labeledRes.ok) {
+    return labeledRes;
+  }
+  if (!Array.isArray(labeledRes.data)) {
+    return {
+      ok: false,
+      status: 502,
+      message: 'Unexpected non-array response querying workflow-signal issues.',
+    };
+  }
+
+  const labeledMatches = collectTrustedSignalIssues(labeledRes.data, false);
+  if (labeledMatches.length > 0) {
+    return { ok: true, issues: labeledMatches };
+  }
+
+  if (labeledRes.data.length === 0) {
+    const fallbackRes = await fetchJsonStrict<RawGitHubIssue[]>(
       WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
       headers,
     );
-    const fallbackMatched = selectSignalIssue(fallback, true);
-    if (fallbackMatched && hasSignalLabel(fallbackMatched)) {
-      return fallbackMatched;
+    if (!fallbackRes.ok) {
+      return fallbackRes;
     }
+    if (!Array.isArray(fallbackRes.data)) {
+      return {
+        ok: false,
+        status: 502,
+        message: 'Unexpected non-array response querying fallback open issues.',
+      };
+    }
+    const fallbackMatches = collectTrustedSignalIssues(fallbackRes.data, true);
+    return { ok: true, issues: fallbackMatches };
   }
-  return null;
+
+  return { ok: true, issues: [] };
 }
 
 export async function onRequestPost(
@@ -2616,15 +2509,31 @@ export async function onRequestPost(
     'Content-Type': 'application/json',
   };
 
-  const existingIssue = await findOpenSignalIssue(ghHeaders);
+  const lookupResult = await findOpenSignalIssues(ghHeaders);
+  if (!lookupResult.ok) {
+    return noStoreJson(
+      {
+        error:
+          lookupResult.status === 503
+            ? 'service_unavailable'
+            : 'upstream_error',
+        message: lookupResult.message,
+      },
+      lookupResult.status,
+    );
+  }
+  const openSignalIssues = lookupResult.issues;
+  const existingIssue =
+    openSignalIssues.find((issue) => hasSignalLabel(issue)) ?? null;
+
   const cache = getDefaultEdgeCache();
   const cacheKey = buildCanonicalCacheKey(context.request.url);
-  const invalidateCache = () => {
+  const invalidateCache = async (): Promise<void> => {
     if (!cache || typeof cache.delete !== 'function') return;
     try {
-      context.waitUntil(cache.delete(cacheKey));
+      await cache.delete(cacheKey);
     } catch {
-      // Ignore cache invalidation errors
+      // Ignore cache invalidation errors so successful GitHub writes still return 200/201
     }
   };
 
@@ -2634,53 +2543,63 @@ export async function onRequestPost(
     !payload.handoff &&
     !payload.gateway
   ) {
-    if (!existingIssue || typeof existingIssue.number !== 'number') {
-      invalidateCache();
+    const issuesToClose = openSignalIssues.filter(
+      (issue): issue is RawGitHubIssue & { number: number } =>
+        typeof issue.number === 'number',
+    );
+    if (issuesToClose.length === 0) {
+      await invalidateCache();
       return noStoreJson(
         {
           ok: true,
           action: 'noop',
           stage: 'idle',
           issueNumber: null,
+          closedIssueNumbers: [],
         },
         200,
       );
     }
 
     try {
-      const signal = createAbortSignal(8000);
-      const patchRes = await fetch(
-        `${GITHUB_API_BASE}/issues/${existingIssue.number}`,
-        {
-          method: 'PATCH',
-          headers: ghHeaders,
-          body: JSON.stringify({
-            state: 'closed',
-            labels: buildPreservedSignalLabels(existingIssue),
-            body: buildSignalIssueBody({
-              stage: 'idle',
-              updatedAt: nowIso,
-            }),
-          }),
-          ...(signal ? { signal } : {}),
-        },
-      );
-      if (!patchRes.ok) {
-        return noStoreJson(
+      const closedIssueNumbers: number[] = [];
+      for (const issue of issuesToClose) {
+        const signal = createAbortSignal(8000);
+        const patchRes = await fetch(
+          `${GITHUB_API_BASE}/issues/${issue.number}`,
           {
-            error: 'upstream_error',
-            message: 'Failed to close workflow-signal GitHub issue.',
+            method: 'PATCH',
+            headers: ghHeaders,
+            body: JSON.stringify({
+              state: 'closed',
+              labels: buildPreservedSignalLabels(issue),
+              body: buildSignalIssueBody({
+                stage: 'idle',
+                updatedAt: nowIso,
+              }),
+            }),
+            ...(signal ? { signal } : {}),
           },
-          502,
         );
+        if (!patchRes.ok) {
+          return noStoreJson(
+            {
+              error: 'upstream_error',
+              message: `Failed to close workflow-signal GitHub issue #${issue.number}.`,
+            },
+            502,
+          );
+        }
+        closedIssueNumbers.push(issue.number);
       }
-      invalidateCache();
+      await invalidateCache();
       return noStoreJson(
         {
           ok: true,
           action: 'closed',
           stage: 'idle',
-          issueNumber: existingIssue.number,
+          issueNumber: closedIssueNumbers[0] ?? null,
+          closedIssueNumbers,
         },
         200,
       );
@@ -2795,7 +2714,7 @@ export async function onRequestPost(
           502,
         );
       }
-      invalidateCache();
+      await invalidateCache();
       return noStoreJson(
         {
           ok: true,
@@ -2827,7 +2746,7 @@ export async function onRequestPost(
       );
     }
     const created = (await createRes.json()) as RawGitHubIssue;
-    invalidateCache();
+    await invalidateCache();
     return noStoreJson(
       {
         ok: true,

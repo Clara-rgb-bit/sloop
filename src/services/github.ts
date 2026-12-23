@@ -250,6 +250,7 @@ function normalizePullRequest(raw: RawGitHubPull): GitHubPullRequest | null {
       typeof raw.updated_at === 'string'
         ? raw.updated_at
         : new Date().toISOString(),
+    mergedAt: typeof raw.merged_at === 'string' ? raw.merged_at : null,
     url: safeUrl(
       raw.html_url,
       `https://github.com/${GITHUB_REPO}/pull/${raw.number}`,
@@ -395,7 +396,17 @@ interface RawGitHubProxyPayload {
   actions?: { workflow_runs?: RawGitHubWorkflowRun[] };
   commits?: RawGitHubCommit[];
   fetchedAt?: unknown;
+  partial?: unknown;
 }
+
+type EdgeProxyFetchResult =
+  | { kind: 'ok'; snapshot: GitHubLiveSnapshot; partial: boolean }
+  | {
+      kind: 'error';
+      reason: Exclude<GitHubFallbackReason, null>;
+      message: string;
+    }
+  | { kind: 'fallback' };
 
 const LOCAL_HOSTNAMES = new Set([
   'localhost',
@@ -471,7 +482,7 @@ function isValidProxyPayload(
 
 async function fetchSnapshotFromEdgeProxy(
   signal?: AbortSignal,
-): Promise<GitHubLiveSnapshot | null> {
+): Promise<EdgeProxyFetchResult> {
   try {
     const response = await fetch(GITHUB_PROXY_URL, {
       headers: {
@@ -480,21 +491,37 @@ async function fetchSnapshotFromEdgeProxy(
       signal,
     });
 
+    if (response.status === 429) {
+      return {
+        kind: 'error',
+        reason: 'rate_limited',
+        message: 'GitHub 边缘代理触发限流 (HTTP 429)',
+      };
+    }
+
+    if (response.status >= 500) {
+      return {
+        kind: 'error',
+        reason: 'http_error',
+        message: `GitHub 边缘代理暂不可用 (HTTP ${response.status})`,
+      };
+    }
+
     if (!response.ok) {
-      return null;
+      return { kind: 'fallback' };
     }
 
     const contentType = response.headers.get('content-type') ?? '';
     if (contentType && !contentType.toLowerCase().includes('application/json')) {
-      return null;
+      return { kind: 'fallback' };
     }
 
     const payload: unknown = await response.json();
     if (!isValidProxyPayload(payload)) {
-      return null;
+      return { kind: 'fallback' };
     }
 
-    return buildLiveSnapshotFromRaw({
+    const snapshot = buildLiveSnapshotFromRaw({
       pullsRaw: payload.pulls,
       actionsRaw: payload.actions,
       repoRaw: payload.repo,
@@ -502,11 +529,16 @@ async function fetchSnapshotFromEdgeProxy(
       fetchedAt:
         typeof payload.fetchedAt === 'number' ? payload.fetchedAt : Date.now(),
     });
+    return {
+      kind: 'ok',
+      snapshot,
+      partial: payload.partial === true,
+    };
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       throw error;
     }
-    return null;
+    return { kind: 'fallback' };
   }
 }
 
@@ -528,14 +560,25 @@ export async function fetchGitHubLiveSnapshot(
   }
 
   if (shouldUseGitHubProxy()) {
-    const proxySnapshot = await fetchSnapshotFromEdgeProxy(signal);
-    if (proxySnapshot) {
-      writeGitHubCache(proxySnapshot);
+    const proxyResult = await fetchSnapshotFromEdgeProxy(signal);
+    if (proxyResult.kind === 'ok') {
+      if (!proxyResult.partial) {
+        writeGitHubCache(proxyResult.snapshot);
+      }
       return {
         source: 'live',
-        data: proxySnapshot,
+        data: proxyResult.snapshot,
         fromCache: false,
         reason: null,
+      };
+    }
+    if (proxyResult.kind === 'error') {
+      return {
+        source: 'demo',
+        data: DEMO_GITHUB_SNAPSHOT,
+        fromCache: false,
+        reason: proxyResult.reason,
+        errorMessage: proxyResult.message,
       };
     }
   }

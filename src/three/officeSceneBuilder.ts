@@ -2498,6 +2498,10 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     dispose() {
       isDisposed = true;
       disposeObject3DResources(glbUpgradeRoot);
+      slatInstanced.dispose();
+      canopyInstanced.dispose();
+      claraFlutes.dispose();
+      serverLeds.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       ownedTextures.forEach((t) => t.dispose());

@@ -1006,8 +1006,8 @@ describe('Cloudflare Pages Function: POST /api/workflow & /api/workflow/signal',
     expect(createJson.action).toBe('created');
     expect(createJson.issueNumber).toBe(801);
     expect((createJson.signal as Record<string, unknown>).ttlMinutes).toBe(120);
-    expect(waitUntilMock).toHaveBeenCalledTimes(1);
     expect(deleteMock).toHaveBeenCalledTimes(1);
+    expect(waitUntilMock).not.toHaveBeenCalled();
 
     // 2. Close existing issue when stage === 'idle'
     const closeFetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -1841,6 +1841,318 @@ describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback
     expect(putMock).toHaveBeenCalledTimes(1);
     const body3 = (await res3.json()) as { source: string };
     expect(body3.source).toBe('edge_asset');
+  });
+
+  it('awaits edge cache deletion before POST /api/workflow resolves', async () => {
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'top-secret-signal-key',
+      GITHUB_TOKEN: 'ghp_secret_token',
+    };
+    const authHeader = 'Bearer top-secret-signal-key';
+
+    let cacheDeleteSettled = false;
+    let resolveDelete!: (value: boolean) => void;
+    const deletePromise = new Promise<boolean>((resolve) => {
+      resolveDelete = resolve;
+    }).then((val) => {
+      cacheDeleteSettled = true;
+      return val;
+    });
+    const deleteMock = vi.fn(() => deletePromise);
+    vi.stubGlobal('caches', {
+      default: { match: vi.fn(), put: vi.fn(), delete: deleteMock },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (
+          url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL ||
+          url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL
+        ) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.endsWith('/issues') && init?.method === 'POST') {
+          return Promise.resolve(jsonResponse({ number: 808 }, 201));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const { context } = createPostContext(
+      { stage: 'intake_translate', task: 'Await cache delete' },
+      { env, authHeader },
+    );
+
+    let postResolved = false;
+    const postPromise = onRequestPost(context).then((res) => {
+      postResolved = true;
+      return res;
+    });
+
+    // Allow upstream GitHub fetches to complete so POST is blocked on cache.delete
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(deleteMock).toHaveBeenCalledTimes(1);
+    expect(postResolved).toBe(false);
+
+    resolveDelete(true);
+    const res = await postPromise;
+    expect(cacheDeleteSettled).toBe(true);
+    expect(res.status).toBe(201);
+  });
+
+  it('returns HTTP 502/503 on GitHub lookup failures during POST instead of 200 noop or duplicate issue creation', async () => {
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'top-secret-signal-key',
+      GITHUB_TOKEN: 'ghp_secret_token',
+    };
+    const authHeader = 'Bearer top-secret-signal-key';
+    vi.stubGlobal('caches', undefined);
+
+    // 1. Upstream HTTP 500 on issue lookup -> 502 for both idle and active stages, never creates an issue
+    const serverErrFetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        return Promise.resolve(jsonResponse({ message: 'Internal Error' }, 500));
+      }
+      if (url.endsWith('/issues') && init?.method === 'POST') {
+        throw new Error('Should not create duplicate issue when lookup fails');
+      }
+      return Promise.resolve(jsonResponse([], 200));
+    });
+    vi.stubGlobal('fetch', serverErrFetch);
+
+    const idleErrRes = await onRequestPost(
+      createPostContext({ stage: 'idle' }, { env, authHeader }).context,
+    );
+    expect(idleErrRes.status).toBe(502);
+    const idleErrBody = (await idleErrRes.json()) as { error: string };
+    expect(idleErrBody.error).toBe('upstream_error');
+
+    const activeErrRes = await onRequestPost(
+      createPostContext({ stage: 'pm_analysis', task: 'Spec' }, { env, authHeader }).context,
+    );
+    expect(activeErrRes.status).toBe(502);
+
+    // 2. Upstream HTTP 429 rate-limit on lookup -> 503
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse({ message: 'Rate limited' }, 429))),
+    );
+    const rateLimitedRes = await onRequestPost(
+      createPostContext({ stage: 'idle' }, { env, authHeader }).context,
+    );
+    expect(rateLimitedRes.status).toBe(503);
+
+    // 3. Network failure on lookup -> 502
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new TypeError('network down'))),
+    );
+    const networkErrRes = await onRequestPost(
+      createPostContext({ stage: 'intake_translate', task: 'T' }, { env, authHeader }).context,
+    );
+    expect(networkErrRes.status).toBe(502);
+  });
+
+  it('closes all trusted open workflow-signal issues on stage=idle and returns 502 if any PATCH fails', async () => {
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'top-secret-signal-key',
+      GITHUB_TOKEN: 'ghp_secret_token',
+    };
+    const authHeader = 'Bearer top-secret-signal-key';
+    vi.stubGlobal('caches', undefined);
+
+    const patchedIssues: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 901,
+                state: 'open',
+                title: '[workflow-signal] First',
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+              },
+              {
+                number: 902,
+                state: 'open',
+                title: '[workflow-signal] External untrusted',
+                author_association: 'NONE',
+                user: { login: 'random-user' },
+                labels: [{ name: 'workflow-signal' }],
+              },
+              {
+                number: 903,
+                state: 'open',
+                title: '[workflow-signal] Duplicate',
+                author_association: 'COLLABORATOR',
+                user: { login: 'bot' },
+                labels: [{ name: 'workflow-signal' }],
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (init?.method === 'PATCH' && url.includes('/issues/')) {
+          const match = url.match(/\/issues\/(\d+)$/);
+          if (match) patchedIssues.push(Number(match[1]));
+          return Promise.resolve(jsonResponse({ state: 'closed' }));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const closeRes = await onRequestPost(
+      createPostContext({ stage: 'idle' }, { env, authHeader }).context,
+    );
+    expect(closeRes.status).toBe(200);
+    const closeJson = (await closeRes.json()) as {
+      action: string;
+      issueNumber: number;
+      closedIssueNumbers: number[];
+    };
+    expect(closeJson.action).toBe('closed');
+    expect(closeJson.issueNumber).toBe(901);
+    expect(closeJson.closedIssueNumbers).toEqual([901, 903]);
+    expect(patchedIssues).toEqual([901, 903]);
+
+    // When a PATCH fails while closing, return 502
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 910,
+                state: 'open',
+                title: '[workflow-signal] Failing close',
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (init?.method === 'PATCH') {
+          return Promise.resolve(jsonResponse({ message: 'Forbidden' }, 500));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+    const failCloseRes = await onRequestPost(
+      createPostContext({ stage: 'idle' }, { env, authHeader }).context,
+    );
+    expect(failCloseRes.status).toBe(502);
+  });
+
+  it('falls back to page - 1 when the last comment page on a signal issue contains only non-signal or untrusted comments', async () => {
+    vi.stubGlobal('caches', undefined);
+    const nowIso = new Date().toISOString();
+    const validSignalComment = [
+      '```json',
+      JSON.stringify({
+        stage: 'pm_analysis',
+        task: 'From page 1',
+        summary: 'Valid signal on previous page',
+        updatedAt: nowIso,
+        ttlMinutes: 60,
+      }),
+      '```',
+    ].join('\n');
+
+    const requestedCommentPages: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (
+          url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL ||
+          url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL
+        ) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 777,
+                state: 'open',
+                title: '[workflow-signal] Multi-page',
+                body: 'No signal in body',
+                updated_at: nowIso,
+                comments: 45, // lastPage = 2 (per_page=30)
+                comments_url: 'https://api.github.com/repos/Clara-rgb-bit/sloop/issues/777/comments',
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/777/comments')) {
+          const parsed = new URL(url);
+          const page = Number(parsed.searchParams.get('page') ?? '1');
+          requestedCommentPages.push(page);
+          if (page === 2) {
+            return Promise.resolve(
+              jsonResponse([
+                {
+                  id: 201,
+                  body: 'Random human chatter without signal block',
+                  updated_at: nowIso,
+                  author_association: 'OWNER',
+                  user: { login: 'Clara-rgb-bit' },
+                },
+                {
+                  id: 202,
+                  body: validSignalComment,
+                  updated_at: nowIso,
+                  author_association: 'NONE', // Untrusted!
+                  user: { login: 'outsider' },
+                },
+              ]),
+            );
+          }
+          if (page === 1) {
+            return Promise.resolve(
+              jsonResponse([
+                {
+                  id: 101,
+                  body: validSignalComment,
+                  updated_at: nowIso,
+                  author_association: 'OWNER',
+                  user: { login: 'Clara-rgb-bit' },
+                },
+              ]),
+            );
+          }
+        }
+        if (url.includes('/pulls')) return Promise.resolve(jsonResponse([]));
+        if (url.includes('/actions/runs')) return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        if (url.includes('/commits')) return Promise.resolve(jsonResponse([]));
+        return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+      }),
+    );
+
+    const { context } = createGetContext({}, 'https://sloop-4tt.pages.dev/api/workflow');
+    const res = await onRequestGet(context);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { stage: string; requirementTitle: string; source: string };
+    expect(requestedCommentPages).toEqual([2, 1]);
+    expect(body.source).toBe('live_github');
+    expect(body.stage).toBe('pm_analysis');
+    expect(body.requirementTitle).toBe('From page 1');
   });
 });
 

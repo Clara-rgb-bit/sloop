@@ -473,5 +473,67 @@ describe('GitHub REST API service (fetch, cache & graceful fallback)', () => {
       expect(errResult.source).toBe('live');
       expect(networkErrorProxyMock).toHaveBeenCalledTimes(5);
     });
+
+    it('does NOT fall back to direct api.github.com on HTTP 429 or HTTP 502 from /api/github', async () => {
+      vi.stubGlobal('location', new URL('https://sloop.example.com/'));
+
+      // 1. Proxy HTTP 429 -> returns demo rate_limited without hitting api.github.com
+      const proxy429Mock = vi.fn((input: RequestInfo | URL) => {
+        expect(String(input)).toBe(GITHUB_PROXY_URL);
+        return Promise.resolve(
+          createJsonResponse({ error: 'rate_limited' }, 429),
+        );
+      });
+      vi.stubGlobal('fetch', proxy429Mock);
+
+      const res429 = await fetchGitHubLiveSnapshot();
+      expect(res429.source).toBe('demo');
+      expect(res429.reason).toBe('rate_limited');
+      expect(proxy429Mock).toHaveBeenCalledTimes(1);
+
+      clearGitHubCache();
+
+      // 2. Proxy HTTP 502 -> returns demo http_error without hitting api.github.com
+      const proxy502Mock = vi.fn((input: RequestInfo | URL) => {
+        expect(String(input)).toBe(GITHUB_PROXY_URL);
+        return Promise.resolve(
+          createJsonResponse({ error: 'upstream_error' }, 502),
+        );
+      });
+      vi.stubGlobal('fetch', proxy502Mock);
+
+      const res502 = await fetchGitHubLiveSnapshot();
+      expect(res502.source).toBe('demo');
+      expect(res502.reason).toBe('http_error');
+      expect(proxy502Mock).toHaveBeenCalledTimes(1);
+    });
+
+    it('skips localStorage caching when /api/github returns partial: true', async () => {
+      vi.stubGlobal('location', new URL('https://sloop.example.com/'));
+      clearGitHubCache();
+
+      const partialProxyMock = vi.fn(() =>
+        Promise.resolve(
+          createJsonResponse({
+            repo: {
+              full_name: 'Clara-rgb-bit/sloop',
+              default_branch: 'main',
+              html_url: 'https://github.com/Clara-rgb-bit/sloop',
+            },
+            pulls: [],
+            workflowRuns: [],
+            commits: [],
+            partial: true,
+            failedEndpoints: ['actions'],
+          }),
+        ),
+      );
+      vi.stubGlobal('fetch', partialProxyMock);
+
+      const result = await fetchGitHubLiveSnapshot();
+      expect(result.source).toBe('live');
+      expect(result.fromCache).toBe(false);
+      expect(window.localStorage.getItem(GITHUB_CACHE_KEY)).toBeNull();
+    });
   });
 });

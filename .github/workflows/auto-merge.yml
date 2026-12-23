@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 concurrency:
   group: auto-merge-${{ github.event.workflow_run.head_sha }}
@@ -54,6 +55,86 @@ jobs:
             echo "No pull requests found for head SHA ${HEAD_SHA} — nothing to auto-merge."
             exit 0
           fi
+
+          close_stale_workflow_signal_issues() {
+            local pr_num="$1"
+            local merged_at="$2"
+            local now_epoch
+            now_epoch=$(date -u +%s)
+            local merged_epoch
+            merged_epoch=$(date -u -d "${merged_at}" +%s 2>/dev/null || echo "${now_epoch}")
+
+            echo "Checking open workflow-signal issues for post-merge cleanup after PR #${pr_num} (merged_at=${merged_at})..."
+            local issues_json
+            if ! issues_json=$(gh api "repos/${REPO}/issues?state=open&per_page=100" 2>&1); then
+              echo "::warning::Failed to list open issues for workflow-signal cleanup after PR #${pr_num}: ${issues_json}"
+              return 0
+            fi
+
+            local candidates
+            candidates=$(
+              jq -c '
+                .[]
+                | select(.pull_request == null)
+                | select(
+                    ((.labels // []) | any((.name // "" | ascii_downcase) == "workflow-signal"))
+                    or ((.title // "" | ascii_downcase) | startswith("[workflow-signal]"))
+                  )
+                | {
+                    number: .number,
+                    updated_at: (.updated_at // .created_at // ""),
+                    body: (.body // "")
+                  }
+              ' <<< "${issues_json}" 2>/dev/null || true
+            )
+
+            if [[ -z "${candidates}" ]]; then
+              echo "No open workflow-signal issues found."
+              return 0
+            fi
+
+            while IFS= read -r item; do
+              [[ -z "${item}" ]] && continue
+              local issue_num updated_at body updated_epoch ttl_minutes expires_epoch should_close reason
+              issue_num=$(jq -r '.number' <<< "${item}")
+              updated_at=$(jq -r '.updated_at' <<< "${item}")
+              body=$(jq -r '.body' <<< "${item}")
+              updated_epoch=$(date -u -d "${updated_at}" +%s 2>/dev/null || echo "0")
+
+              ttl_minutes=$(
+                printf '%s' "${body}" \
+                  | grep -oE '"ttlMinutes"[[:space:]]*:[[:space:]]*[0-9]+' \
+                  | tail -n 1 \
+                  | grep -oE '[0-9]+' || true
+              )
+              if [[ -z "${ttl_minutes}" || "${ttl_minutes}" -le 0 ]]; then
+                ttl_minutes=60
+              fi
+              expires_epoch=$((updated_epoch + ttl_minutes * 60))
+
+              should_close="false"
+              reason=""
+              if [[ "${updated_epoch}" -gt 0 && "${now_epoch}" -ge "${expires_epoch}" ]]; then
+                should_close="true"
+                reason="TTL expired (${ttl_minutes}m)"
+              elif [[ "${updated_epoch}" -gt 0 && "${updated_epoch}" -le "${merged_epoch}" ]]; then
+                should_close="true"
+                reason="updated before PR #${pr_num} merge"
+              fi
+
+              if [[ "${should_close}" != "true" ]]; then
+                echo "Keeping newer workflow-signal issue #${issue_num} (updated_at=${updated_at} > merged_at=${merged_at})."
+                continue
+              fi
+
+              echo "Closing stale workflow-signal issue #${issue_num} (${reason})..."
+              if ! gh api -X PATCH "repos/${REPO}/issues/${issue_num}" \
+                -f state=closed \
+                -f state_reason=completed >/dev/null 2>&1; then
+                echo "::warning::Failed to close workflow-signal issue #${issue_num} after PR #${pr_num} merge."
+              fi
+            done <<< "${candidates}"
+          }
 
           while IFS= read -r PR_NUMBER; do
             echo "Checking PR #${PR_NUMBER}..."
@@ -126,6 +207,14 @@ jobs:
 
             if [[ "${MERGE_STATUS}" -eq 0 ]]; then
               echo "Successfully squash-merged PR #${PR_NUMBER}."
+              MERGED_AT=$(
+                gh api "repos/${REPO}/pulls/${PR_NUMBER}" 2>/dev/null \
+                  | jq -r '.merged_at // empty' || true
+              )
+              if [[ -z "${MERGED_AT}" ]]; then
+                MERGED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+              fi
+              close_stale_workflow_signal_issues "${PR_NUMBER}" "${MERGED_AT}"
               continue
             fi
 
@@ -139,9 +228,14 @@ jobs:
             AFTER_MERGEABLE_STATE=$(jq -r '.mergeable_state // ""' <<< "${AFTER_JSON}")
 
             if [[ "${AFTER_MERGED}" == "true" ]]; then
+              AFTER_MERGED_AT=$(jq -r '.merged_at // empty' <<< "${AFTER_JSON}")
+              if [[ -z "${AFTER_MERGED_AT}" ]]; then
+                AFTER_MERGED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+              fi
               if [[ "${AFTER_MERGED_BY}" == "github-actions[bot]" ]] \
                 && ! grep -qiE "already merged|is not open" <<< "${MERGE_OUTPUT}"; then
                 echo "::notice::PR #${PR_NUMBER} was merged by github-actions[bot] (branch cleanup reported a non-fatal notice)."
+                close_stale_workflow_signal_issues "${PR_NUMBER}" "${AFTER_MERGED_AT}"
               else
                 echo "::notice::PR #${PR_NUMBER} was already merged (merged_by=${AFTER_MERGED_BY}) — skipping."
               fi
