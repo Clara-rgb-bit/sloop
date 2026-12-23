@@ -1,3 +1,4 @@
+import { useRef, type KeyboardEvent } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -49,7 +50,33 @@ export function LivePrStreamCard({
   onMergePr,
   onInspectTask,
 }: LivePrStreamCardProps) {
+  const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const pipeline = activePrTask?.pipeline;
+  const activeTabId = activePrTask ? `pr-tab-${activePrTask.id}` : undefined;
+
+  const handleTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    currentIndex: number,
+  ) => {
+    if (prTasks.length <= 1) return;
+    let nextIndex = currentIndex;
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + 1) % prTasks.length;
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex - 1 + prTasks.length) % prTasks.length;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = prTasks.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const nextTask = prTasks[nextIndex];
+    if (!nextTask) return;
+    onSelectPrTask(nextTask.id);
+    tabRefs.current.get(nextTask.id)?.focus();
+  };
   const ownerLoop = activePrTask ? loopMap.get(activePrTask.loopId) : undefined;
   const ciStatus = pipeline
     ? getPipelineOverallCiStatus(pipeline.checks)
@@ -158,7 +185,7 @@ export function LivePrStreamCard({
           role="tablist"
           aria-label="切换活跃 PR 代码流"
         >
-          {prTasks.map((task) => {
+          {prTasks.map((task, index) => {
             const isSelected = task.id === activePrTask?.id;
             const merged = task.pipeline?.prStatus === 'merged';
             const tabRoles =
@@ -168,11 +195,22 @@ export function LivePrStreamCard({
             return (
               <button
                 key={task.id}
+                ref={(el) => {
+                  if (el) {
+                    tabRefs.current.set(task.id, el);
+                  } else {
+                    tabRefs.current.delete(task.id);
+                  }
+                }}
+                id={`pr-tab-${task.id}`}
                 type="button"
                 role="tab"
                 aria-selected={isSelected}
+                aria-controls="pr-stream-tabpanel"
+                tabIndex={isSelected ? 0 : -1}
                 className={`pr-tab-pill${isSelected ? ' is-active' : ''}${merged ? ' is-merged' : ''}${tabRoles.length > 0 ? ' is-role-referenced' : ''}`}
                 onClick={() => onSelectPrTask(task.id)}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
               >
                 <GitPullRequest size={12} aria-hidden="true" />
                 <span className="mono-value">
@@ -189,7 +227,13 @@ export function LivePrStreamCard({
       )}
 
       {activePrTask && pipeline ? (
-        <>
+        <div
+          id="pr-stream-tabpanel"
+          role="tabpanel"
+          aria-labelledby={activeTabId}
+          tabIndex={0}
+          className="pr-tabpanel-body"
+        >
           <div className="pr-meta-strip">
             <span className="pr-meta-title" title={pipeline.prTitle}>
               {pipeline.prTitle ?? activePrTask.title}
@@ -241,6 +285,12 @@ export function LivePrStreamCard({
               {diffPreview.lines.map((line, idx) => {
                 const prefix =
                   line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' ';
+                const srDiffType =
+                  line.type === 'add'
+                    ? '新增行 '
+                    : line.type === 'remove'
+                      ? '删除行 '
+                      : null;
                 return (
                   <div
                     key={`${line.type}-${line.lineNumber}-${idx}`}
@@ -249,6 +299,7 @@ export function LivePrStreamCard({
                     <span className="diff-prefix" aria-hidden="true">
                       {prefix}
                     </span>
+                    {srDiffType && <span className="sr-only">{srDiffType}</span>}
                     <span className="diff-lineno">{line.lineNumber}</span>
                     <span className="diff-sep" aria-hidden="true">
                       |
@@ -262,15 +313,53 @@ export function LivePrStreamCard({
 
           {/* Checks Mini Bar */}
           <div className="pr-checks-strip">
-            {pipeline.checks.map((check) => (
-              <span
-                key={check.name}
-                className={`check-pill check-${check.status}`}
-              >
-                <span className="check-pill-dot" aria-hidden="true" />
-                <span className="mono-value">{check.name}</span>
-              </span>
-            ))}
+            {pipeline.checks.map((check) => {
+              const checkStatusLabel =
+                check.status === 'passed'
+                  ? '已通过'
+                  : check.status === 'running'
+                    ? '运行中'
+                    : check.status === 'failed'
+                      ? '失败'
+                      : '等待中';
+              return (
+                <span
+                  key={check.name}
+                  className={`check-pill check-${check.status}`}
+                >
+                  {check.status === 'passed' && (
+                    <CheckCircle2
+                      size={11}
+                      className="check-pill-icon"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {check.status === 'running' && (
+                    <Loader2
+                      size={11}
+                      className="check-pill-icon spin-icon"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {check.status === 'failed' && (
+                    <XCircle
+                      size={11}
+                      className="check-pill-icon"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {check.status === 'pending' && (
+                    <Clock
+                      size={11}
+                      className="check-pill-icon"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="mono-value">{check.name}</span>
+                  <span className="sr-only">：{checkStatusLabel}</span>
+                </span>
+              );
+            })}
           </div>
 
           {/* Action Footer */}
@@ -313,7 +402,7 @@ export function LivePrStreamCard({
               </button>
             </div>
           </div>
-        </>
+        </div>
       ) : (
         <div className="empty-bento-state">
           当前筛选条件下暂无关联 PR 代码流。点击「+ 新建研发任务」并勾选 PR 流水线即可预览。

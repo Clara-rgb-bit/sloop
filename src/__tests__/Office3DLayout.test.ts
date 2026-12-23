@@ -1138,4 +1138,61 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     built.dispose();
     textures.dispose();
   });
+
+  it('guarantees zero 24x24px bounding-box overlap for all 10 compact 3D tags on desktop (1280x800) and mobile (390x844) (SC 2.5.8)', () => {
+    const makeClusteredCompact = (width: number, height: number): ProjectedOverlayItem[] =>
+      Array.from({ length: 10 }, (_, idx) => ({
+        id: `compact-${idx}`,
+        kind: 'permanent',
+        displayName: idx === 0 ? 'Clara' : `角色${idx}`,
+        accent: idx % 2 === 0 ? 'cyan' : 'emerald',
+        isExpanded: false,
+        showBubble: false,
+        isSelected: false,
+        isHovered: false,
+        isSpeaking: false,
+        isClara: idx === 0,
+        // Tightly clustered coordinates to stress 26x26 collision boxes & 28px offset search
+        screenX: Math.round(width * 0.5 + (idx % 3) * 8),
+        screenY: Math.round(height * 0.45 + Math.floor(idx / 3) * 8),
+        visible: true,
+      }));
+
+    const targetSize = 24;
+    for (const [w, h] of [
+      [1280, 800],
+      [390, 844],
+    ] as const) {
+      const laidOut = layoutProjectedOverlays(makeClusteredCompact(w, h), w, h, false);
+      expect(laidOut).toHaveLength(10);
+
+      for (let i = 0; i < laidOut.length; i++) {
+        const a = laidOut[i];
+        expect(a.screenX).toBeGreaterThanOrEqual(targetSize / 2);
+        expect(a.screenX).toBeLessThanOrEqual(w - targetSize / 2);
+        expect(a.screenY).toBeGreaterThanOrEqual(targetSize);
+        expect(a.screenY).toBeLessThanOrEqual(h);
+
+        for (let j = i + 1; j < laidOut.length; j++) {
+          const b = laidOut[j];
+          const aLeft = a.screenX - targetSize / 2;
+          const aRight = a.screenX + targetSize / 2;
+          const aTop = a.screenY - targetSize;
+          const aBottom = a.screenY;
+
+          const bLeft = b.screenX - targetSize / 2;
+          const bRight = b.screenX + targetSize / 2;
+          const bTop = b.screenY - targetSize;
+          const bBottom = b.screenY;
+
+          const overlaps24 =
+            aLeft < bRight && aRight > bLeft && aTop < bBottom && aBottom > bTop;
+          expect(
+            overlaps24,
+            `Viewport ${w}x${h}: compact tags "${a.id}" (${a.screenX},${a.screenY}) and "${b.id}" (${b.screenX},${b.screenY}) overlap at 24x24px target size`,
+          ).toBe(false);
+        }
+      }
+    }
+  });
 });

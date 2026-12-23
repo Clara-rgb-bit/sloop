@@ -207,6 +207,9 @@ export function CreateTaskModal({
                   type="text"
                   className="dark-input"
                   placeholder="例如：为暗黑 Bento 展示台补充快捷键引导"
+                  aria-required="true"
+                  aria-invalid={error ? 'true' : undefined}
+                  aria-describedby={error ? 'new-task-title-error' : undefined}
                   value={title}
                   onChange={(e) => {
                     setTitle(e.target.value);
@@ -214,7 +217,11 @@ export function CreateTaskModal({
                   }}
                 />
                 {error && (
-                  <p className="form-error" role="alert">
+                  <p
+                    id="new-task-title-error"
+                    className="form-error"
+                    role="alert"
+                  >
                     {error}
                   </p>
                 )}

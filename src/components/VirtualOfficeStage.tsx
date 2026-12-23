@@ -12,6 +12,7 @@ import {
   FileCode2,
   GitPullRequest,
   Keyboard,
+  Pause,
   Play,
   Radio,
   Rocket,
@@ -85,6 +86,10 @@ import {
   playStageSwitch,
   saveSoundPreference,
 } from '../utils/soundEffects';
+import {
+  loadMotionPausePreference,
+  saveMotionPausePreference,
+} from '../utils/motionPreference';
 import { CharacterAvatarBadge } from './CharacterAvatarBadge';
 import type { HumanPosture } from './HumanCharacter3D';
 import {
@@ -609,6 +614,14 @@ export function VirtualOfficeStage({
     }
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
+  const [isMotionPaused, setIsMotionPaused] = useState<boolean>(() => {
+    const saved = loadMotionPausePreference();
+    if (saved !== null) return saved;
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    }
+    return false;
+  });
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -617,6 +630,9 @@ export function VirtualOfficeStage({
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     const handleChange = (event: MediaQueryListEvent) => {
       setPrefersReducedMotion(event.matches);
+      if (loadMotionPausePreference() === null) {
+        setIsMotionPaused(event.matches);
+      }
     };
     setPrefersReducedMotion(mq.matches);
     mq.addEventListener?.('change', handleChange);
@@ -707,29 +723,29 @@ export function VirtualOfficeStage({
 
   // Rotate casual break-mode conversations & leisurely corridor strolling
   useEffect(() => {
-    if (!isBreakMode || prefersReducedMotion) return;
+    if (!isBreakMode || isMotionPaused || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
       setBreakTick((prev) => prev + 1);
     }, BREAK_CHAT_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [isBreakMode, prefersReducedMotion]);
+  }, [isBreakMode, isMotionPaused, prefersReducedMotion]);
 
   useEffect(() => {
-    if (!isAmbientIdlePatrol || prefersReducedMotion) return;
+    if (!isAmbientIdlePatrol || isMotionPaused || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
       setPatrolIndex((prev) => (prev + 1) % CLARA_PATROL_LOOP.length);
     }, CLARA_PATROL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [isAmbientIdlePatrol, prefersReducedMotion]);
+  }, [isAmbientIdlePatrol, isMotionPaused, prefersReducedMotion]);
 
   // Ambient strolling for Dev Lead & Test Lead during routine office mode
   useEffect(() => {
-    if (!isAmbientIdlePatrol || prefersReducedMotion) return;
+    if (!isAmbientIdlePatrol || isMotionPaused || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
       setStrollTick((prev) => prev + 1);
     }, AMBIENT_STROLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [isAmbientIdlePatrol, prefersReducedMotion]);
+  }, [isAmbientIdlePatrol, isMotionPaused, prefersReducedMotion]);
 
   const claraMotion = useMemo(() => {
     if (summonedDepartmentId) {
@@ -1310,6 +1326,17 @@ export function VirtualOfficeStage({
     });
   };
 
+  const handleToggleMotionPause = () => {
+    setIsMotionPaused((prev) => {
+      const next = !prev;
+      saveMotionPausePreference(next);
+      setStageAnnouncement(
+        next ? '已暂停 3D 虚拟办公室动画' : '已恢复 3D 虚拟办公室动画',
+      );
+      return next;
+    });
+  };
+
   // Micro-sound triggers (only active when user explicitly unmutes)
   const prevStageForSoundRef = useRef<WorkflowStageId>(workflow.stage);
   useEffect(() => {
@@ -1459,6 +1486,19 @@ export function VirtualOfficeStage({
           saveSoundPreference(next);
           setStageAnnouncement(next ? '已开启办公室轻柔提示音' : '已静音办公室提示音');
           if (next) playBubblePop(true);
+          return next;
+        });
+        return;
+      }
+
+      if (lower === 'p') {
+        event.preventDefault();
+        setIsMotionPaused((prev) => {
+          const next = !prev;
+          saveMotionPausePreference(next);
+          setStageAnnouncement(
+            next ? '已暂停 3D 虚拟办公室动画' : '已恢复 3D 虚拟办公室动画',
+          );
           return next;
         });
         return;
@@ -1639,6 +1679,37 @@ export function VirtualOfficeStage({
             {singleKeyShortcutsEnabled ? '，快捷键 M' : ''}
           </span>
 
+          <button
+            type="button"
+            data-testid="office-motion-toggle"
+            className={`office-subtle-btn office-icon-toggle${isMotionPaused ? ' is-active' : ''}`}
+            aria-pressed={isMotionPaused}
+            aria-describedby="office-motion-toggle-hint"
+            title={
+              isMotionPaused
+                ? singleKeyShortcutsEnabled
+                  ? '动画已暂停 · 按 P 恢复动画'
+                  : '动画已暂停 · 点击恢复动画'
+                : singleKeyShortcutsEnabled
+                  ? '暂停办公室持续动画 · 快捷键 P'
+                  : '暂停办公室持续动画'
+            }
+            onClick={handleToggleMotionPause}
+          >
+            {isMotionPaused ? (
+              <Play size={11} aria-hidden="true" />
+            ) : (
+              <Pause size={11} aria-hidden="true" />
+            )}
+            <span>{isMotionPaused ? '恢复动画' : '暂停动画'}</span>
+          </button>
+          <span id="office-motion-toggle-hint" className="sr-only">
+            {isMotionPaused
+              ? '恢复 3D 虚拟办公室角色巡逻与环境动画'
+              : '暂停 3D 虚拟办公室角色巡逻与环境动画'}
+            {singleKeyShortcutsEnabled ? '，快捷键 P' : ''}
+          </span>
+
           <div className="office-shortcuts-anchor">
             <button
               type="button"
@@ -1734,6 +1805,13 @@ export function VirtualOfficeStage({
                       {!singleKeyShortcutsEnabled && '（已停用）'}
                     </span>
                   </li>
+                  <li className={singleKeyShortcutsEnabled ? undefined : 'is-inactive'}>
+                    <kbd className="inline-kbd">P</kbd>
+                    <span>
+                      暂停 / 恢复办公室动画
+                      {!singleKeyShortcutsEnabled && '（已停用）'}
+                    </span>
+                  </li>
                   <li>
                     <kbd className="inline-kbd">⌘K</kbd>
                     <span>快速命令面板（始终可用）</span>
@@ -1784,13 +1862,14 @@ export function VirtualOfficeStage({
           webglReady ? ' is-webgl-3d' : ''
         }${isBreakMode ? ' is-break-mode' : ''}${
           isReleaseBeat ? ' is-release-beat' : ''
-        }`}
+        }${isMotionPaused ? ' is-motion-paused' : ''}`}
         data-testid="virtual-office-stage"
         data-stage={workflow.stage}
         data-office-mode={officeActivityMode}
         data-lifecycle-phase={lifecyclePhase}
         data-renderer={webglReady ? 'threejs-webgl' : 'svg-fallback'}
         data-render-mode={webglReady ? 'webgl3d' : 'fallback2d'}
+        data-motion-paused={isMotionPaused ? 'true' : 'false'}
         role="region"
         aria-label="需求全流程驱动的 Three.js 3D 虚拟办公室主舞台"
       >
@@ -1808,6 +1887,7 @@ export function VirtualOfficeStage({
                 cameraResetNonce={cameraResetNonce}
                 hasRightDrawerOpen={Boolean(focusedDetail)}
                 reducedMotion={prefersReducedMotion}
+                isPaused={isMotionPaused}
                 onSelectCharacter={(id, kind, dispatchedByLoopId) => {
                   if (kind === 'permanent') {
                     onSelectLoop(id);
@@ -2142,14 +2222,9 @@ export function VirtualOfficeStage({
           </span>
         </button>
 
-        {/* Layer 2: Accessible Keyboard/Screen-Reader Controls & Non-WebGL Character Sprites */}
-        <div
-          className={
-            webglReady
-              ? 'office-characters-layer sr-only'
-              : 'office-characters-layer'
-          }
-        >
+        {/* Layer 2: Non-WebGL 2D Fallback Character Sprites (skipped in WebGL mode to avoid duplicate tab stops) */}
+        {!webglReady && (
+        <div className="office-characters-layer">
           {PERMANENT_ORDER.map((loopId) => {
             const loop = loopById.get(loopId);
             const character = PERMANENT_OFFICE_CHARACTERS[loopId];
@@ -2293,6 +2368,7 @@ export function VirtualOfficeStage({
             );
           })}
         </div>
+        )}
       </div>
 
       {/* 5-Stage Lifecycle Choreography + 7-Stage Requirement Workflow Progress Bar */}

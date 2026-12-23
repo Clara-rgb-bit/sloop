@@ -10,8 +10,10 @@
   --bg-surface-elevated: #18181b;
   --bg-surface-lowest: #0c0c0f;
   --border-subtle: rgba(255, 255, 255, 0.08);
-  --border-hover: rgba(255, 255, 255, 0.16);
+  --border-control: rgba(255, 255, 255, 0.38);
+  --border-hover: rgba(255, 255, 255, 0.48);
   --border-strong: rgba(255, 255, 255, 0.24);
+  --a11y-target-min: 24px;
 
   --text-primary: #fafafa;
   --text-secondary: #a1a1aa;
@@ -343,7 +345,7 @@ textarea:focus-visible {
   padding: 7px 13px;
   border-radius: var(--radius-full);
   background: var(--bg-surface-lowest);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   color: var(--text-secondary);
   font-size: 0.8rem;
   font-weight: 500;
@@ -1089,11 +1091,24 @@ textarea:focus-visible {
   padding: 5px 10px;
   border-radius: 8px;
   background: var(--bg-surface-lowest);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   color: var(--text-secondary);
   font-size: 0.73rem;
   white-space: nowrap;
   transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.pr-tabpanel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 1;
+}
+
+.pr-tabpanel-body:focus-visible {
+  outline: 2px solid var(--accent-cyan-bright);
+  outline-offset: 2px;
+  border-radius: 8px;
 }
 
 .pr-tab-pill:hover {
@@ -1275,6 +1290,10 @@ textarea:focus-visible {
   border-radius: 9999px;
 }
 
+.check-pill-icon {
+  flex-shrink: 0;
+}
+
 .check-pill.check-passed .check-pill-dot {
   background: var(--accent-emerald-bright);
 }
@@ -1286,6 +1305,19 @@ textarea:focus-visible {
 }
 .check-pill.check-pending .check-pill-dot {
   background: var(--accent-amber-bright);
+}
+
+.check-pill.check-passed .check-pill-icon {
+  color: var(--accent-emerald-bright);
+}
+.check-pill.check-running .check-pill-icon {
+  color: var(--accent-cyan-bright);
+}
+.check-pill.check-failed .check-pill-icon {
+  color: var(--accent-red-bright);
+}
+.check-pill.check-pending .check-pill-icon {
+  color: var(--accent-amber-bright);
 }
 
 .pr-action-footer {
@@ -1423,7 +1455,7 @@ textarea:focus-visible {
   padding: 4px 9px;
   border-radius: 7px;
   background: var(--bg-surface-lowest);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   color: var(--text-secondary);
   font-size: 0.72rem;
   font-weight: 500;
@@ -1455,10 +1487,15 @@ textarea:focus-visible {
 }
 
 .priority-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
   padding: 3px 7px;
   border-radius: 6px;
   background: var(--bg-surface-lowest);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-control);
   color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: 0.68rem;
@@ -2051,8 +2088,10 @@ textarea:focus-visible {
 }
 
 .command-search-row:focus-within {
-  border-bottom-color: rgba(76, 215, 246, 0.55);
-  box-shadow: inset 0 -1px 0 rgba(76, 215, 246, 0.45);
+  border-bottom-color: var(--accent-cyan-bright);
+  box-shadow: inset 0 0 0 2px var(--accent-cyan-bright);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
 }
 
 .command-search-input {
@@ -2065,7 +2104,7 @@ textarea:focus-visible {
 }
 
 .command-search-input:focus-visible {
-  outline: none;
+  outline: 2px solid transparent;
 }
 
 .command-search-input::placeholder {
@@ -2497,7 +2536,7 @@ textarea:focus-visible {
   padding: 9px 12px;
   border-radius: 9px;
   background: var(--bg-surface-lowest);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--border-control);
   color: var(--text-primary);
   font-size: 0.85rem;
 }
@@ -2791,6 +2830,9 @@ textarea:focus-visible {
 .latest-commit-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
   color: var(--text-secondary);
   text-decoration: none;
   padding: 2px;
@@ -2911,6 +2953,8 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
   color: var(--text-secondary);
   padding: 3px;
   border-radius: 5px;
@@ -3058,6 +3102,9 @@ textarea:focus-visible {
 .gateway-ci-link {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
   color: var(--text-secondary);
   padding: 2px;
   border-radius: 4px;
@@ -3268,6 +3315,7 @@ textarea:focus-visible {
   align-items: center;
   gap: 7px;
   min-width: 0;
+  overflow: hidden;
   flex: 1 1 38%;
 }
 
@@ -3885,6 +3933,9 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
   gap: 2px;
   padding: 0;
   border: none;
@@ -4339,6 +4390,8 @@ textarea:focus-visible {
 
 .office-sprite.is-ambient-resident {
   opacity: 0.94;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
 }
 
 .sprite-nameplate {
@@ -4735,15 +4788,17 @@ textarea:focus-visible {
   font-size: 0.62rem;
   font-weight: 700;
   background: rgba(255, 255, 255, 0.06);
-  color: inherit;
+  color: var(--text-primary);
 }
 
 .workflow-step-item.is-completed .workflow-step-node {
   background: rgba(16, 185, 129, 0.22);
+  color: var(--text-primary);
 }
 
 .workflow-step-item.is-current .workflow-step-node {
   background: rgba(6, 182, 212, 0.3);
+  color: var(--text-primary);
 }
 
 .workflow-step-label {
@@ -4797,9 +4852,60 @@ textarea:focus-visible {
   .office-sprite-img,
   .office-sprite.is-walking .office-sprite-img,
   .office-sprite.is-walking .sprite-floor-glow,
-  .walk-step-dot {
+  .walk-step-dot,
+  .human-3d-svg .human-3d-body,
+  .office-sprite.is-walking .human-3d-svg .human-3d-body,
+  .office-sprite.is-clara-coordinator.is-clara-walking .human-3d-svg .human-3d-body,
+  .office-sprite.is-walking .human-leg-left,
+  .office-sprite.is-clara-coordinator.is-clara-walking .human-leg-left,
+  .office-sprite.is-walking .human-leg-right,
+  .office-sprite.is-clara-coordinator.is-clara-walking .human-leg-right,
+  .office-sprite.is-walking .human-arm-back,
+  .office-sprite.is-clara-coordinator.is-clara-walking .human-arm-back,
+  .office-sprite.is-walking .human-arm-front,
+  .office-sprite.is-clara-coordinator.is-clara-walking .human-arm-front,
+  .human-arm-front.is-typing,
+  .human-arm-front.is-gesturing,
+  .server-led-blink,
+  .diorama-node-pulse,
+  .diorama-bar-pulse {
     animation: none !important;
   }
+}
+
+.virtual-office-stage.is-motion-paused .office-sprite,
+.virtual-office-stage.is-motion-paused .office-sprite.is-clara-coordinator {
+  transition-duration: 0.01ms !important;
+}
+
+.virtual-office-stage.is-motion-paused .office-sprite-img,
+.virtual-office-stage.is-motion-paused .office-sprite.is-walking .office-sprite-img,
+.virtual-office-stage.is-motion-paused .office-sprite.is-walking .sprite-floor-glow,
+.virtual-office-stage.is-motion-paused .walk-step-dot,
+.virtual-office-stage.is-motion-paused .human-3d-svg .human-3d-body,
+.virtual-office-stage.is-motion-paused .office-sprite.is-walking .human-3d-svg .human-3d-body,
+.virtual-office-stage.is-motion-paused .office-sprite.is-clara-coordinator.is-clara-walking .human-3d-svg .human-3d-body,
+.virtual-office-stage.is-motion-paused .office-sprite.is-walking .human-leg-left,
+.virtual-office-stage.is-motion-paused .office-sprite.is-clara-coordinator.is-clara-walking .human-leg-left,
+.virtual-office-stage.is-motion-paused .office-sprite.is-walking .human-leg-right,
+.virtual-office-stage.is-motion-paused .office-sprite.is-clara-coordinator.is-clara-walking .human-leg-right,
+.virtual-office-stage.is-motion-paused .office-sprite.is-walking .human-arm-back,
+.virtual-office-stage.is-motion-paused .office-sprite.is-clara-coordinator.is-clara-walking .human-arm-back,
+.virtual-office-stage.is-motion-paused .office-sprite.is-walking .human-arm-front,
+.virtual-office-stage.is-motion-paused .office-sprite.is-clara-coordinator.is-clara-walking .human-arm-front,
+.virtual-office-stage.is-motion-paused .human-arm-front.is-typing,
+.virtual-office-stage.is-motion-paused .human-arm-front.is-gesturing,
+.virtual-office-stage.is-motion-paused .server-led-blink,
+.virtual-office-stage.is-motion-paused .diorama-node-pulse,
+.virtual-office-stage.is-motion-paused .diorama-bar-pulse,
+.virtual-office-stage.is-motion-paused .clara-sync-pulse-ring,
+.virtual-office-stage.is-motion-paused .pr-energy-arc-path,
+.virtual-office-stage.is-motion-paused .clara-tether-path,
+.virtual-office-stage.is-motion-paused .room-pr-cube-beacon,
+.virtual-office-stage.is-motion-paused .room-handoff-artifact,
+.virtual-office-stage.is-motion-paused .office-3d-bubble,
+.virtual-office-stage.is-motion-paused .office-3d-pill {
+  animation: none !important;
 }
 
 @media (max-width: 1024px) {
@@ -5074,6 +5180,7 @@ textarea:focus-visible {
   background: transparent;
   cursor: pointer;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
   will-change: transform;
   transition: opacity 160ms ease, filter 160ms ease;
@@ -5081,6 +5188,9 @@ textarea:focus-visible {
 
 .office-3d-tag.is-compact {
   z-index: 5;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
+  justify-content: center;
 }
 
 .office-3d-tag.is-expanded {
@@ -5092,21 +5202,48 @@ textarea:focus-visible {
   z-index: 14;
 }
 
-/* 1A: Minimal compact role dot/badge at default overview zoom */
+/* 1A: Minimal compact role dot/badge at default overview zoom (with non-color role initial glyph) */
 .office-3d-dot-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 999px;
-  background: rgba(8, 12, 20, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(8, 12, 20, 0.88);
+  border: 1.5px solid rgba(148, 163, 184, 0.52);
   backdrop-filter: blur(8px);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
   transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
     border-color 160ms ease,
     box-shadow 160ms ease;
+}
+
+.office-3d-dot-badge.accent-cyan {
+  border-color: var(--accent-cyan-bright);
+  background: rgba(6, 48, 64, 0.9);
+}
+
+.office-3d-dot-badge.accent-violet {
+  border-color: var(--accent-violet-bright);
+  background: rgba(46, 26, 86, 0.9);
+}
+
+.office-3d-dot-badge.accent-emerald {
+  border-color: var(--accent-emerald-bright);
+  background: rgba(6, 60, 44, 0.9);
+}
+
+.office-3d-dot-badge.accent-amber {
+  border-color: var(--accent-amber-bright);
+  background: rgba(68, 42, 8, 0.9);
+}
+
+.office-3d-dot-glyph {
+  font-size: 0.62rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-primary);
 }
 
 .office-3d-tag.is-compact:hover .office-3d-dot-badge,
@@ -5234,6 +5371,8 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
   gap: 4px;
   padding: 4px 9px;
   border-radius: 999px;
@@ -5514,8 +5653,8 @@ textarea:focus-visible {
     right: 8px;
     bottom: 10px;
     justify-content: center;
-    flex-wrap: nowrap;
-    gap: 3px;
+    flex-wrap: wrap;
+    gap: 4px;
     padding: 4px 6px;
   }
 
@@ -5524,6 +5663,8 @@ textarea:focus-visible {
   }
 
   .office-camera-btn {
+    min-width: var(--a11y-target-min);
+    min-height: var(--a11y-target-min);
     padding: 3px 7px;
     font-size: 0.64rem;
     white-space: nowrap;
@@ -5542,8 +5683,8 @@ textarea:focus-visible {
   }
 
   .office-3d-dot-badge {
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
   }
 
   .office-3d-bubble {
@@ -5623,8 +5764,10 @@ textarea:focus-visible {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
+  width: var(--a11y-target-min);
+  height: var(--a11y-target-min);
   border-radius: 6px;
   border: 1px solid rgba(148, 163, 184, 0.25);
   background: rgba(30, 41, 59, 0.65);

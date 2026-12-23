@@ -1,0 +1,314 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
+import { clearGitHubCache } from '../services/github';
+import {
+  matchesLabelInName,
+  normalizeAccessibleText,
+} from '../utils/accessibleName';
+import {
+  loadMotionPausePreference,
+  MOTION_PAUSE_STORAGE_KEY,
+  saveMotionPausePreference,
+} from '../utils/motionPreference';
+import { SINGLE_KEY_SHORTCUTS_STORAGE_KEY } from '../utils/shortcutPreference';
+
+function getComputedAccessibleName(el: HTMLElement): string {
+  const ariaLabel = el.getAttribute('aria-label');
+  if (ariaLabel && ariaLabel.trim()) {
+    return normalizeAccessibleText(ariaLabel);
+  }
+  return normalizeAccessibleText(el.textContent ?? '');
+}
+
+function getVisibleTextExcludingAriaHidden(el: HTMLElement): string {
+  const clone = el.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('[aria-hidden="true"], .sr-only').forEach((n) => n.remove());
+  return normalizeAccessibleText(clone.textContent ?? '');
+}
+
+describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    clearGitHubCache();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new Error('offline in unit test'))),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearGitHubCache();
+  });
+
+  describe('2. SC 1.4.11 / 1.4.1 / 1.4.3 / 1.3.1 — Semantic status cues & diff annotations', () => {
+    it('renders distinct Lucide icons and sr-only status labels on CI check pills and sr-only diff line labels', () => {
+      render(<App />);
+
+      const prSection = document.getElementById('pr-stream') as HTMLElement;
+      expect(prSection).not.toBeNull();
+
+      // CI check pills must render SVG icons (aria-hidden) + sr-only status text instead of color-only dots
+      const checkPills = prSection.querySelectorAll('.check-pill');
+      expect(checkPills.length).toBeGreaterThan(0);
+      for (const pill of checkPills) {
+        const icon = pill.querySelector('svg.check-pill-icon');
+        expect(icon).not.toBeNull();
+        expect(icon).toHaveAttribute('aria-hidden', 'true');
+        const srStatus = pill.querySelector('.sr-only');
+        expect(srStatus).not.toBeNull();
+        expect(srStatus?.textContent).toMatch(/已通过|运行中|失败|等待中/);
+      }
+
+      // Diff lines keep visual +/- prefixes aria-hidden while exposing sr-only 新增行 / 删除行
+      const addedLines = prSection.querySelectorAll('.diff-line.diff-add');
+      expect(addedLines.length).toBeGreaterThan(0);
+      for (const line of addedLines) {
+        expect(line.querySelector('.diff-prefix')).toHaveAttribute(
+          'aria-hidden',
+          'true',
+        );
+        expect(line.querySelector('.sr-only')?.textContent).toContain('新增行');
+      }
+
+      const removedLines = prSection.querySelectorAll('.diff-line.diff-remove');
+      for (const line of removedLines) {
+        expect(line.querySelector('.diff-prefix')).toHaveAttribute(
+          'aria-hidden',
+          'true',
+        );
+        expect(line.querySelector('.sr-only')?.textContent).toContain('删除行');
+      }
+    });
+  });
+
+  describe('4. SC 4.1.2 / 1.3.1 / 3.3.1 / 2.4.7 — WAI-ARIA widgets and form semantics', () => {
+    it('implements complete WAI-ARIA Tabs semantics with roving tabIndex and keyboard navigation in LivePrStreamCard', async () => {
+      render(<App />);
+
+      const tablist = screen.getByRole('tablist', { name: '切换活跃 PR 代码流' });
+      const tabs = within(tablist).getAllByRole('tab');
+      expect(tabs.length).toBeGreaterThanOrEqual(2);
+
+      // Selected tab has tabIndex=0, others have tabIndex=-1, all reference pr-stream-tabpanel
+      const initiallySelectedIdx = tabs.findIndex(
+        (t) => t.getAttribute('aria-selected') === 'true',
+      );
+      expect(initiallySelectedIdx).toBeGreaterThanOrEqual(0);
+      tabs.forEach((tab, idx) => {
+        expect(tab.id).toMatch(/^pr-tab-/);
+        expect(tab).toHaveAttribute('aria-controls', 'pr-stream-tabpanel');
+        expect(tab.tabIndex).toBe(idx === initiallySelectedIdx ? 0 : -1);
+      });
+
+      const tabpanel = document.getElementById('pr-stream-tabpanel');
+      expect(tabpanel).not.toBeNull();
+      expect(tabpanel).toHaveAttribute('role', 'tabpanel');
+      expect(tabpanel).toHaveAttribute('aria-labelledby', tabs[initiallySelectedIdx].id);
+      expect(tabpanel?.tabIndex).toBe(0);
+
+      // ArrowRight moves selection and focus to next tab
+      tabs[initiallySelectedIdx].focus();
+      fireEvent.keyDown(tabs[initiallySelectedIdx], { key: 'ArrowRight' });
+      const nextIdx = (initiallySelectedIdx + 1) % tabs.length;
+      expect(tabs[nextIdx]).toHaveAttribute('aria-selected', 'true');
+      expect(tabs[nextIdx].tabIndex).toBe(0);
+      expect(document.activeElement).toBe(tabs[nextIdx]);
+      expect(tabpanel).toHaveAttribute('aria-labelledby', tabs[nextIdx].id);
+
+      // End moves to last tab, Home moves to first tab
+      fireEvent.keyDown(tabs[nextIdx], { key: 'End' });
+      const lastIdx = tabs.length - 1;
+      expect(tabs[lastIdx]).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(tabs[lastIdx]);
+
+      fireEvent.keyDown(tabs[lastIdx], { key: 'Home' });
+      expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(tabs[0]);
+
+      // ArrowLeft wraps to last tab
+      fireEvent.keyDown(tabs[0], { key: 'ArrowLeft' });
+      expect(tabs[lastIdx]).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(tabs[lastIdx]);
+    });
+
+    it('implements proper combobox/listbox group hierarchy, non-tabbable options, scrollIntoView, and empty-state ARIA in CommandPalette', async () => {
+      const user = userEvent.setup();
+      const scrollSpy = vi.fn();
+      Element.prototype.scrollIntoView = scrollSpy;
+
+      render(<App />);
+
+      await user.click(screen.getByTestId('cmd-trigger-pill'));
+      const dialog = screen.getByRole('dialog', { name: '快速命令面板' });
+      const combobox = within(dialog).getByRole('combobox');
+      const listbox = within(dialog).getByRole('listbox', { name: '命令结果' });
+
+      expect(combobox).toHaveAttribute('aria-expanded', 'true');
+      const initialActiveId = combobox.getAttribute('aria-activedescendant');
+      expect(initialActiveId).toBeTruthy();
+      expect(document.getElementById(initialActiveId!)).not.toBeNull();
+
+      // Every .command-group has role="group" + aria-labelledby pointing to presentation title
+      const groups = listbox.querySelectorAll('.command-group');
+      expect(groups.length).toBeGreaterThan(0);
+      for (const group of groups) {
+        expect(group).toHaveAttribute('role', 'group');
+        const labelId = group.getAttribute('aria-labelledby');
+        expect(labelId).toBeTruthy();
+        const titleEl = document.getElementById(labelId!);
+        expect(titleEl).not.toBeNull();
+        expect(titleEl).toHaveAttribute('role', 'presentation');
+      }
+
+      // Every role="option" has tabIndex=-1 so Tab skips listbox options
+      const options = within(listbox).getAllByRole('option');
+      expect(options.length).toBeGreaterThan(0);
+      for (const opt of options) {
+        expect(opt.tabIndex).toBe(-1);
+      }
+
+      // ArrowDown updates aria-activedescendant and calls scrollIntoView
+      fireEvent.keyDown(window, { key: 'ArrowDown' });
+      const nextActiveId = combobox.getAttribute('aria-activedescendant');
+      expect(nextActiveId).toBeTruthy();
+      expect(nextActiveId).not.toBe(initialActiveId);
+      expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' });
+
+      // Empty search collapses aria-expanded and clears aria-activedescendant
+      await user.type(combobox, 'zzzz-no-match-99999');
+      expect(combobox).toHaveAttribute('aria-expanded', 'false');
+      expect(combobox).not.toHaveAttribute('aria-activedescendant');
+    });
+
+    it('binds aria-required, aria-invalid, and aria-describedby on #new-task-title in CreateTaskModal', async () => {
+      const user = userEvent.setup();
+      render(<App />);
+
+      await user.click(screen.getByRole('button', { name: /\+ 新建研发任务/ }));
+      const dialog = screen.getByRole('dialog', { name: '新建研发任务' });
+      const titleInput = within(dialog).getByLabelText('任务标题 *');
+
+      expect(titleInput).toHaveAttribute('aria-required', 'true');
+      expect(titleInput).not.toHaveAttribute('aria-invalid');
+      expect(titleInput).not.toHaveAttribute('aria-describedby');
+
+      // Submitting empty title sets aria-invalid="true" and links to alert error message
+      await user.click(within(dialog).getByRole('button', { name: '创建任务' }));
+      expect(titleInput).toHaveAttribute('aria-invalid', 'true');
+      expect(titleInput).toHaveAttribute('aria-describedby', 'new-task-title-error');
+      const alertEl = document.getElementById('new-task-title-error');
+      expect(alertEl).not.toBeNull();
+      expect(alertEl).toHaveAttribute('role', 'alert');
+      expect(alertEl?.textContent).toContain('请填写任务标题');
+
+      // Typing clears error and removes aria-invalid / aria-describedby
+      await user.type(titleInput, 'A');
+      expect(titleInput).not.toHaveAttribute('aria-invalid');
+      expect(titleInput).not.toHaveAttribute('aria-describedby');
+      expect(document.getElementById('new-task-title-error')).toBeNull();
+    });
+
+    it('adds role="status" on TopNavbar health pill and role="list"/role="listitem" on PerformanceRadarCard breakdown', () => {
+      render(<App />);
+
+      const healthPill = screen.getByTestId('navbar-health-pill');
+      expect(healthPill).toHaveAttribute('role', 'status');
+
+      const radarList = screen.getByRole('list', { name: '效能维度拆解' });
+      const items = within(radarList).getAllByRole('listitem');
+      expect(items).toHaveLength(3);
+    });
+  });
+
+  describe('5. SC 2.2.2 Pause, Stop, Hide — Persisted motion pause toggle & shortcut P', () => {
+    it('persists motion pause preference safely in localStorage', () => {
+      expect(loadMotionPausePreference()).toBeNull();
+      saveMotionPausePreference(true);
+      expect(window.localStorage.getItem(MOTION_PAUSE_STORAGE_KEY)).toBe('true');
+      expect(loadMotionPausePreference()).toBe(true);
+      saveMotionPausePreference(false);
+      expect(loadMotionPausePreference()).toBe(false);
+    });
+
+    it('toggles motion pause via button and P shortcut, updates aria-pressed, .is-motion-paused, localStorage, and live region', async () => {
+      const user = userEvent.setup();
+      render(<App />);
+
+      const motionBtn = screen.getByTestId('office-motion-toggle');
+      const stage = screen.getByTestId('virtual-office-stage');
+      const liveRegion = screen.getByTestId('office-a11y-announcer');
+
+      // SC 2.5.3 Label in Name compliance
+      expect(
+        matchesLabelInName(
+          getVisibleTextExcludingAriaHidden(motionBtn),
+          getComputedAccessibleName(motionBtn),
+        ),
+      ).toBe(true);
+
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(motionBtn).toHaveTextContent('暂停动画');
+      expect(stage).not.toHaveClass('is-motion-paused');
+      expect(stage).toHaveAttribute('data-motion-paused', 'false');
+
+      // Click to pause
+      await user.click(motionBtn);
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(motionBtn).toHaveTextContent('恢复动画');
+      expect(stage).toHaveClass('is-motion-paused');
+      expect(stage).toHaveAttribute('data-motion-paused', 'true');
+      expect(window.localStorage.getItem(MOTION_PAUSE_STORAGE_KEY)).toBe('true');
+      expect(liveRegion.textContent).toContain('已暂停');
+
+      // Shortcut P resumes when singleKeyShortcutsEnabled is true
+      fireEvent.keyDown(window, { key: 'p' });
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(motionBtn).toHaveTextContent('暂停动画');
+      expect(stage).not.toHaveClass('is-motion-paused');
+      expect(window.localStorage.getItem(MOTION_PAUSE_STORAGE_KEY)).toBe('false');
+      expect(liveRegion.textContent).toContain('已恢复');
+
+      // Shortcuts popover documents P
+      await user.click(screen.getByTestId('office-shortcuts-toggle'));
+      const popover = screen.getByTestId('office-shortcuts-popover');
+      expect(within(popover).getByText('P')).toBeInTheDocument();
+      expect(within(popover).getByText(/暂停 \/ 恢复办公室动画/)).toBeInTheDocument();
+    });
+
+    it('gates shortcut P when single-key shortcuts are disabled', () => {
+      window.localStorage.setItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY, 'false');
+      render(<App />);
+
+      const motionBtn = screen.getByTestId('office-motion-toggle');
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'false');
+
+      fireEvent.keyDown(window, { key: 'p' });
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'false');
+    });
+
+    it('initializes paused when prefers-reduced-motion: reduce matches and no saved override exists', () => {
+      vi.stubGlobal(
+        'matchMedia',
+        vi.fn().mockImplementation((query: string) => ({
+          matches: query === '(prefers-reduced-motion: reduce)',
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })),
+      );
+
+      render(<App />);
+      const motionBtn = screen.getByTestId('office-motion-toggle');
+      const stage = screen.getByTestId('virtual-office-stage');
+      expect(motionBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(stage).toHaveClass('is-motion-paused');
+    });
+  });
+});

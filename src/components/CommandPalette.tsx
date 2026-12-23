@@ -279,6 +279,19 @@ export function CommandPalette({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, items, activeIndex]);
 
+  const safeActiveIndex =
+    items.length > 0 ? Math.min(activeIndex, items.length - 1) : -1;
+  const activeOptionId =
+    safeActiveIndex >= 0 && items[safeActiveIndex]
+      ? `command-option-${items[safeActiveIndex].id}`
+      : undefined;
+
+  useEffect(() => {
+    if (!isOpen || !activeOptionId) return;
+    const activeEl = document.getElementById(activeOptionId);
+    activeEl?.scrollIntoView?.({ block: 'nearest' });
+  }, [isOpen, activeOptionId]);
+
   if (!isOpen) return null;
 
   const grouped = new Map<PaletteItem['group'], PaletteItem[]>();
@@ -289,10 +302,6 @@ export function CommandPalette({
   }
 
   let runningIndex = -1;
-
-  const activeOptionId = items[activeIndex]
-    ? `command-option-${items[activeIndex].id}`
-    : undefined;
 
   return (
     <div
@@ -318,10 +327,10 @@ export function CommandPalette({
             ref={inputRef}
             type="text"
             role="combobox"
-            aria-expanded="true"
+            aria-expanded={items.length > 0}
             aria-autocomplete="list"
             aria-controls="command-palette-listbox"
-            aria-activedescendant={activeOptionId}
+            aria-activedescendant={items.length > 0 ? activeOptionId : undefined}
             className="command-search-input"
             placeholder="搜索任务编号、PR、7 个 Loop 或输入快捷命令..."
             aria-label="搜索命令、任务或 Loop"
@@ -353,13 +362,26 @@ export function CommandPalette({
               未找到匹配「{query}」的任务、Loop 或快捷命令
             </div>
           ) : (
-            Array.from(grouped.entries()).map(([groupName, groupItems]) => (
-              <div key={groupName} className="command-group">
-                <div className="command-group-title">{groupName}</div>
+            Array.from(grouped.entries()).map(([groupName, groupItems], groupIdx) => {
+              const groupTitleId = `command-group-title-${groupIdx}`;
+              return (
+              <div
+                key={groupName}
+                className="command-group"
+                role="group"
+                aria-labelledby={groupTitleId}
+              >
+                <div
+                  id={groupTitleId}
+                  className="command-group-title"
+                  role="presentation"
+                >
+                  {groupName}
+                </div>
                 {groupItems.map((item) => {
                   runningIndex += 1;
                   const idx = runningIndex;
-                  const isActive = idx === activeIndex;
+                  const isActive = idx === safeActiveIndex;
                   const itemIcon =
                     item.id === 'action-create-task' ? (
                       <Plus size={15} />
@@ -386,6 +408,7 @@ export function CommandPalette({
                         target="_blank"
                         rel="noopener noreferrer"
                         role="option"
+                        tabIndex={-1}
                         aria-selected={isActive}
                         className={`command-item-btn command-item-link${isActive ? ' is-active' : ''}`}
                         onMouseEnter={() => setActiveIndex(idx)}
@@ -415,6 +438,7 @@ export function CommandPalette({
                       id={`command-option-${item.id}`}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={isActive}
                       className={`command-item-btn${isActive ? ' is-active' : ''}`}
                       onMouseEnter={() => setActiveIndex(idx)}
@@ -436,7 +460,8 @@ export function CommandPalette({
                   );
                 })}
               </div>
-            ))
+              );
+            })
           )}
         </div>
 
