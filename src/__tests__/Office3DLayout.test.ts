@@ -1,11 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
-import {
-  layoutProjectedOverlays,
-  OFFICE_RENDER_STABILITY,
-  type ProjectedOverlayItem,
-} from '../components/Office3DCanvas';
+import { OFFICE_RENDER_STABILITY } from '../components/Office3DCanvas';
 import {
   buildArticulatedHuman,
   expDamp,
@@ -300,59 +296,6 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
         );
         expect(dist).toBeGreaterThanOrEqual(4.2);
         expect(dist).toBeLessThanOrEqual(12);
-      }
-    }
-  });
-
-  it('guarantees zero overlaps and zero clipping for 1A minimal overview badges and expanded bubbles on desktop (1440x900) and mobile (390x844)', () => {
-    const makeTenItems = (
-      width: number,
-      height: number,
-      expandedIndex: number | null,
-    ): ProjectedOverlayItem[] =>
-      Array.from({ length: 10 }, (_, idx) => ({
-        id: `char-${idx}`,
-        kind: 'permanent',
-        displayName: idx === 0 ? 'Clara' : `成员${idx}`,
-        accent: idx % 2 === 0 ? 'cyan' : 'violet',
-        bubble: '正在同步最新进展与门禁状态',
-        isExpanded: expandedIndex === idx,
-        showBubble: expandedIndex === idx,
-        isSelected: expandedIndex === idx,
-        isHovered: false,
-        isSpeaking: false,
-        isClara: idx === 0,
-        taskCount: 2,
-        // Intentionally cluster several coordinates close together to stress collision solver
-        screenX: Math.round(width * (0.12 + (idx % 5) * 0.16)),
-        screenY: Math.round(height * (0.28 + Math.floor(idx / 5) * 0.22)),
-        visible: true,
-      }));
-
-    for (const [w, h, drawerOpen] of [
-      [1440, 900, false],
-      [1440, 900, true],
-      [390, 844, false],
-    ] as const) {
-      // Overview: all 10 minimal badges fit with zero overlaps and zero clipping
-      const overview = layoutProjectedOverlays(makeTenItems(w, h, null), w, h, false);
-      expect(overview).toHaveLength(10);
-      for (const it of overview) {
-        expect(it.isExpanded).toBe(false);
-        expect(it.screenX).toBeGreaterThanOrEqual(10);
-        expect(it.screenX).toBeLessThanOrEqual(w - 10);
-        expect(it.screenY).toBeGreaterThanOrEqual(56);
-        expect(it.screenY).toBeLessThanOrEqual(h - 50);
-      }
-
-      // Expanded selected character + right-hand drawer safe-area check on desktop
-      const expanded = layoutProjectedOverlays(makeTenItems(w, h, 0), w, h, drawerOpen);
-      const selected = expanded.find((it) => it.id === 'char-0');
-      expect(selected).toBeDefined();
-      expect(selected!.isExpanded).toBe(true);
-      expect(selected!.showBubble).toBe(true);
-      if (drawerOpen && w >= 560) {
-        expect(selected!.screenX).toBeLessThanOrEqual(w - 316);
       }
     }
   });
@@ -1406,63 +1349,6 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
           breakState!.station,
           stageMap[s],
         );
-      }
-    }
-  });
-
-  it('guarantees zero 24x24px bounding-box overlap for all 11 compact 3D tags on desktop (1280x800) and mobile (390x844) (SC 2.5.8)', () => {
-    const makeClusteredCompact = (width: number, height: number): ProjectedOverlayItem[] =>
-      Array.from({ length: 11 }, (_, idx) => ({
-        id: `compact-${idx}`,
-        kind: 'permanent',
-        displayName: idx === 0 ? 'Clara' : `角色${idx}`,
-        accent: idx % 2 === 0 ? 'cyan' : 'emerald',
-        isExpanded: false,
-        showBubble: false,
-        isSelected: false,
-        isHovered: false,
-        isSpeaking: false,
-        isClara: idx === 0,
-        // Tightly clustered coordinates to stress 26x26 collision boxes & 28px offset search
-        screenX: Math.round(width * 0.5 + (idx % 3) * 8),
-        screenY: Math.round(height * 0.45 + Math.floor(idx / 3) * 8),
-        visible: true,
-      }));
-
-    const targetSize = 24;
-    for (const [w, h] of [
-      [1280, 800],
-      [390, 844],
-    ] as const) {
-      const laidOut = layoutProjectedOverlays(makeClusteredCompact(w, h), w, h, false);
-      expect(laidOut).toHaveLength(11);
-
-      for (let i = 0; i < laidOut.length; i++) {
-        const a = laidOut[i];
-        expect(a.screenX).toBeGreaterThanOrEqual(targetSize / 2);
-        expect(a.screenX).toBeLessThanOrEqual(w - targetSize / 2);
-        expect(a.screenY).toBeGreaterThanOrEqual(targetSize);
-        expect(a.screenY).toBeLessThanOrEqual(h);
-
-        for (let j = i + 1; j < laidOut.length; j++) {
-          const b = laidOut[j];
-          const aLeft = a.screenX - targetSize / 2;
-          const aRight = a.screenX + targetSize / 2;
-          const aTop = a.screenY - targetSize;
-          const aBottom = a.screenY;
-
-          const bLeft = b.screenX - targetSize / 2;
-          const bRight = b.screenX + targetSize / 2;
-          const bTop = b.screenY - targetSize;
-          const bBottom = b.screenY;
-
-          const overlaps24 =
-            aLeft < bRight && aRight > bLeft && aTop < bBottom && aBottom > bTop;
-          expect(
-            overlaps24,
-            `Viewport ${w}x${h}: compact tags "${a.id}" (${a.screenX},${a.screenY}) and "${b.id}" (${b.screenX},${b.screenY}) overlap at 24x24px target size`,
-          ).toBe(false);
-        }
       }
     }
   });

@@ -12,6 +12,10 @@ import {
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { createOfficeScreenTextures } from '../three/screenTextures';
 import { VirtualOfficeStage } from '../components/VirtualOfficeStage';
+import {
+  Office3DCanvas,
+  type Office3DCharacterInput,
+} from '../components/Office3DCanvas';
 import { DEMO_GITHUB_SNAPSHOT } from '../services/github';
 import {
   DEFAULT_WORKFLOW_STATE,
@@ -153,5 +157,61 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
       },
       { timeout: 5000 },
     );
+  });
+
+  it('renders zero floating overhead letters, badges, nameplates, or speech bubbles in Office3DCanvas across all states', () => {
+    // Silence expected jsdom WebGLRenderer constructor error log in test stderr
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const characters: Office3DCharacterInput[] = [
+      {
+        id: 'nOMWV1Hacco',
+        kind: 'permanent',
+        roleKey: 'clara',
+        displayName: 'Clara',
+        accent: 'violet',
+        station: { x: 0, z: 0, facingY: 0, pose: 'idle' },
+        bubble: '正在巡检',
+        isSelected: true,
+        isSpeaking: true,
+        isWorkingRole: true,
+        isClara: true,
+        taskCount: 3,
+      },
+      {
+        id: 'yEfP99g5IZw',
+        kind: 'permanent',
+        roleKey: 'pm',
+        displayName: '产品经理',
+        accent: 'cyan',
+        station: { x: 2, z: -1, facingY: 0, pose: 'sit_type' },
+        bubble: '需求评审中',
+        isSelected: false,
+        isSpeaking: false,
+        isWorkingRole: false,
+        taskCount: 2,
+      },
+    ];
+
+    const { container } = render(
+      <Office3DCanvas
+        characters={characters}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId="nOMWV1Hacco"
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    expect(container.querySelector('[data-testid="office-3d-canvas"]')).not.toBeNull();
+    expect(container.querySelector('.office-3d-overlay-layer')).toBeNull();
+    expect(container.querySelectorAll('[data-testid^="office-3d-tag-"]')).toHaveLength(0);
+    expect(container.querySelectorAll('.office-3d-dot-badge')).toHaveLength(0);
+    expect(container.querySelectorAll('.office-3d-dot-glyph')).toHaveLength(0);
+    expect(container.querySelectorAll('.office-3d-bubble')).toHaveLength(0);
+    expect(container.querySelectorAll('.office-3d-pill')).toHaveLength(0);
   });
 });
