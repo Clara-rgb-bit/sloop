@@ -92,7 +92,7 @@ describe('Cloudflare Pages Function Middleware: functions/api/_middleware.ts', (
     expect(okResponse.status).toBe(200);
     expect(okResponse.headers.get('Content-Type')).toContain('application/json');
     expect(okResponse.headers.get('Cache-Control')).toBe(
-      'public, max-age=60, s-maxage=120',
+      'public, max-age=60, s-maxage=120, stale-while-revalidate=120',
     );
     expectAllApiSecurityHeaders(okResponse);
     const okBody = (await okResponse.json()) as Record<string, unknown>;

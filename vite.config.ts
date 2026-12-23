@@ -1,5 +1,26 @@
-import { defineConfig } from 'vitest/config';
+import { defineConfig, type Plugin } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+
+const STANDALONE_DRACO_URL_RE =
+  /new URL\(\s*['"]\.\.\/libs\/draco\/draco_(?:decoder\.wasm|wasm_wrapper\.js|decoder\.js)['"]\s*,\s*import\.meta\.url\s*\)\.toString\(\)/g;
+
+function stripStandaloneDracoUrlsPlugin(): Plugin {
+  return {
+    name: 'strip-standalone-draco-urls',
+    enforce: 'pre',
+    transform(code, id) {
+      const normalizedId = id.split('?')[0].replace(/\\/g, '/');
+      if (!normalizedId.endsWith('three/examples/jsm/loaders/DRACOLoader.js')) {
+        return null;
+      }
+      const transformed = code.replace(STANDALONE_DRACO_URL_RE, "''");
+      if (transformed === code) {
+        return null;
+      }
+      return { code: transformed, map: null };
+    },
+  };
+}
 
 function getProcessEnv(): Record<string, string | undefined> {
   return (
@@ -16,14 +37,13 @@ function resolveBasePath(): string {
 
 export default defineConfig({
   base: resolveBasePath(),
-  plugins: [react()],
+  plugins: [stripStandaloneDracoUrlsPlugin(), react()],
   build: {
     chunkSizeWarningLimit: 650,
     rollupOptions: {
       output: {
         manualChunks: {
           three: ['three'],
-          'three-vrm': ['@pixiv/three-vrm'],
         },
       },
     },

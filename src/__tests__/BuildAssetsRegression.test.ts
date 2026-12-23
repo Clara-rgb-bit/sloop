@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+
+interface MinimalFs {
+  existsSync(path: string): boolean;
+  readdirSync(path: string): string[];
+  readFileSync(path: string, encoding: string): string;
+}
+
+interface MinimalPath {
+  resolve(...paths: string[]): string;
+}
+
+async function loadNodeFsAndPath(): Promise<{
+  fs: MinimalFs;
+  path: MinimalPath;
+  cwd: string;
+}> {
+  const fsSpecifier = 'node:fs';
+  const pathSpecifier = 'node:path';
+  const [fs, path] = (await Promise.all([
+    import(/* @vite-ignore */ fsSpecifier),
+    import(/* @vite-ignore */ pathSpecifier),
+  ])) as [MinimalFs, MinimalPath];
+  const proc = (globalThis as { process?: { cwd?: () => string } }).process;
+  const cwd = proc?.cwd?.() ?? '.';
+  return { fs, path, cwd };
+}
+
+describe('Build & static asset slimming regression checks', () => {
+  it('removes vendored public/draco/ and unreachable public/models/animations/office-anims.glb', async () => {
+    const { fs, path, cwd } = await loadNodeFsAndPath();
+    expect(fs.existsSync(path.resolve(cwd, 'public/draco'))).toBe(false);
+    expect(
+      fs.existsSync(path.resolve(cwd, 'public/models/animations/office-anims.glb')),
+    ).toBe(false);
+  });
+
+  it('verifies production dist/ output emits only the 2 glTF Draco decoder files and no three-vrm chunk when built', async () => {
+    const { fs, path, cwd } = await loadNodeFsAndPath();
+    const distDir = path.resolve(cwd, 'dist');
+    const distAssetsDir = path.resolve(distDir, 'assets');
+    if (!fs.existsSync(distAssetsDir)) {
+      return;
+    }
+
+    expect(fs.existsSync(path.resolve(distDir, 'draco'))).toBe(false);
+    expect(
+      fs.existsSync(path.resolve(distDir, 'models/animations/office-anims.glb')),
+    ).toBe(false);
+
+    const assets = fs.readdirSync(distAssetsDir);
+    const dracoFiles = assets.filter((name) => name.startsWith('draco_')).sort();
+    expect(dracoFiles).toHaveLength(2);
+    expect(dracoFiles.some((name) => /^draco_decoder-.*\.wasm$/.test(name))).toBe(
+      true,
+    );
+    expect(
+      dracoFiles.some((name) => /^draco_wasm_wrapper-.*\.js$/.test(name)),
+    ).toBe(true);
+
+    // No unused three-vrm chunk emitted
+    expect(assets.some((name) => name.startsWith('three-vrm-'))).toBe(false);
+
+    // Office3DCanvas chunk should not reference standalone libs/draco asset URLs
+    const officeChunk = assets.find((name) =>
+      /^Office3DCanvas-.*\.js$/.test(name),
+    );
+    if (officeChunk) {
+      const content = fs.readFileSync(
+        path.resolve(distAssetsDir, officeChunk),
+        'utf8',
+      );
+      expect(content).not.toMatch(/new URL\([^)]*libs\/draco\/draco_/);
+      expect(content).not.toMatch(/draco_decoder-[^"']*\.js/);
+    }
+  });
+});

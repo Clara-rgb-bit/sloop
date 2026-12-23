@@ -14,7 +14,8 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@pixiv/three-vrm": "^3.7.0",
+    "@fontsource/geist": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
     "lucide-react": "^0.487.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

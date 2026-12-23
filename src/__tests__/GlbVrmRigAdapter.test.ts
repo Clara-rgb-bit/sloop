@@ -1,11 +1,9 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { MToonMaterial } from '@pixiv/three-vrm';
 import {
   fitGlbToAABB,
   normalizeCharacterPbrMaterials,
   normalizeGlbMaterials,
-  normalizeVrmMaterials,
   resolvePublicAssetUrl,
 } from '../three/glbAssetLoader';
 import {
@@ -355,30 +353,6 @@ describe('GLB Asset Loader, PBR Normalization & fitGlbToAABB', () => {
     expect(sharedPbr.color.r).toBeCloseTo(0.92, 3);
     expect(sharedPbr.envMapIntensity).toBeLessThanOrEqual(0.85);
     expect(sharedPbr.emissiveIntensity).toBeLessThanOrEqual(0.5);
-  });
-
-  it('normalizes legacy VRM MToonMaterial without double-scaling shared materials', () => {
-    const sharedMtoon = new MToonMaterial({
-      color: new THREE.Color(1, 1, 1),
-      shadeColorFactor: new THREE.Color(1, 1, 1),
-      shadingToonyFactor: 0.95,
-      giEqualizationFactor: 0.1,
-      outlineWidthFactor: 0.008,
-      emissiveIntensity: 1.5,
-    });
-
-    const group = new THREE.Group();
-    group.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), sharedMtoon));
-    group.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), sharedMtoon));
-
-    normalizeVrmMaterials(group);
-
-    expect(sharedMtoon.color.r).toBeCloseTo(0.62, 3);
-    expect(sharedMtoon.shadeColorFactor.r).toBeCloseTo(0.78, 3);
-    expect(sharedMtoon.shadingToonyFactor).toBeCloseTo(0.72, 3);
-    expect(sharedMtoon.giEqualizationFactor).toBeCloseTo(0.35, 3);
-    expect(sharedMtoon.outlineWidthFactor).toBeCloseTo(0.0022, 4);
-    expect(sharedMtoon.emissiveIntensity).toBeLessThanOrEqual(0.5);
   });
 });
 

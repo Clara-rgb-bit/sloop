@@ -18,6 +18,10 @@ import {
 } from '../../functions/api/workflow';
 import { onRequestPost as signalRouteOnRequestPost } from '../../functions/api/workflow/signal';
 import {
+  GITHUB_API_BASE as PROXY_GITHUB_API_BASE,
+  onRequestGet as githubProxyOnRequestGet,
+} from '../../functions/api/github';
+import {
   DEFAULT_WORKFLOW_STATE,
   deriveLiveWorkflowState,
 } from '../services/workflowState';
@@ -190,7 +194,7 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
         if (url === WORKFLOW_GITHUB_COMMITS_URL) {
           return Promise.resolve(jsonResponse([]));
         }
-        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
           return Promise.resolve(
             jsonResponse([
               {
@@ -417,7 +421,7 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
         if (url === WORKFLOW_GITHUB_COMMITS_URL) {
           return Promise.resolve(jsonResponse([]));
         }
-        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
           return Promise.resolve(
             jsonResponse([
               {
@@ -592,7 +596,7 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
           return Promise.resolve(jsonResponse({ workflow_runs: [] }));
         }
         if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
-        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
           return Promise.resolve(
             jsonResponse([
               {
@@ -730,7 +734,7 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
           return Promise.resolve(jsonResponse({ workflow_runs: [] }));
         }
         if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
-        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
           return Promise.resolve(
             jsonResponse([
               {
@@ -861,7 +865,7 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
           return Promise.resolve(jsonResponse({ workflow_runs: [] }));
         }
         if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
-        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
           return Promise.resolve(
             jsonResponse([
               {
@@ -1283,7 +1287,7 @@ describe('Per-Role Task Sync, Handoff Protocol & Gateway Telemetry', () => {
             ]),
           );
         }
-        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
           return Promise.resolve(
             jsonResponse([
               {
@@ -1391,7 +1395,7 @@ describe('Per-Role Task Sync, Handoff Protocol & Gateway Telemetry', () => {
             ]),
           );
         }
-        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
           return Promise.resolve(
             jsonResponse([
               {
@@ -1612,6 +1616,231 @@ describe('Per-Role Task Sync, Handoff Protocol & Gateway Telemetry', () => {
     });
     expect(body.signal?.gateway?.wcag?.complianceRate).toBe(99);
     expect(postedBodies.length).toBe(1);
+  });
+});
+
+describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback Edge Caching', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('coalesces concurrent cold /api/github and /api/workflow calls into at most 5 upstream GitHub requests', async () => {
+    const nowIso = new Date().toISOString();
+    const cacheStore = new Map<string, Response>();
+    const matchMock = vi.fn(async (req: Request) => {
+      const hit = cacheStore.get(req.url);
+      return hit ? hit.clone() : undefined;
+    });
+    const putMock = vi.fn(async (req: Request, res: Response) => {
+      cacheStore.set(req.url, res.clone());
+    });
+    vi.stubGlobal('caches', {
+      default: { match: matchMock, put: putMock },
+    });
+
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === WORKFLOW_GITHUB_PULLS_URL) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              number: 99,
+              title: 'perf: shared edge snapshot',
+              state: 'open',
+              draft: false,
+              updated_at: nowIso,
+              head: { ref: 'perf/edge-snapshot' },
+              user: { login: 'Clara-rgb-bit' },
+            },
+          ]),
+        );
+      }
+      if (url === WORKFLOW_GITHUB_RUNS_URL) {
+        return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+      }
+      if (url === PROXY_GITHUB_API_BASE) {
+        return Promise.resolve(
+          jsonResponse({ full_name: 'Clara-rgb-bit/sloop', stargazers_count: 50 }),
+        );
+      }
+      if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              sha: 'abcdef1234567890',
+              commit: { message: 'perf: coalesce fetches', author: { name: 'Clara', date: nowIso } },
+            },
+          ]),
+        );
+      }
+      if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ghCtx = {
+      request: new Request('https://sloop-4tt.pages.dev/api/github', { method: 'GET' }),
+      env: {},
+      waitUntil: vi.fn((p: Promise<unknown>) => p),
+    };
+    const wfCtx = createGetContext({}, 'https://sloop-4tt.pages.dev/api/workflow');
+
+    // Cold concurrent pair (mirrors App.tsx mounting both hooks simultaneously)
+    const [ghRes, wfRes] = await Promise.all([
+      githubProxyOnRequestGet(ghCtx),
+      onRequestGet(wfCtx.context),
+    ]);
+
+    expect(ghRes.status).toBe(200);
+    expect(wfRes.status).toBe(200);
+    expect(WORKFLOW_GITHUB_COMMITS_URL).toContain('per_page=1');
+
+    // 4 shared snapshot requests (pulls, runs, repo, commits) + 1 open-issues request = 5 total
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls.filter((u) => u === WORKFLOW_GITHUB_PULLS_URL)).toHaveLength(1);
+    expect(urls.filter((u) => u === WORKFLOW_GITHUB_RUNS_URL)).toHaveLength(1);
+    expect(urls.filter((u) => u === WORKFLOW_GITHUB_COMMITS_URL)).toHaveLength(1);
+    expect(urls.filter((u) => u === PROXY_GITHUB_API_BASE)).toHaveLength(1);
+    expect(
+      urls.filter((u) => u === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL),
+    ).toHaveLength(1);
+
+    const ghBody = (await ghRes.json()) as { pulls: Array<{ number: number }> };
+    const wfBody = (await wfRes.json()) as { stage: string; requirementId: string };
+    expect(ghBody.pulls[0].number).toBe(99);
+    expect(wfBody.requirementId).toBe('PR #99');
+  });
+
+  it('issues exactly 1 open-issues query and prioritizes workflow-signal labeled issues over [workflow-signal] title-prefix issues', async () => {
+    const nowIso = new Date().toISOString();
+    vi.stubGlobal('caches', undefined);
+
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+      if (url === WORKFLOW_GITHUB_RUNS_URL) {
+        return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+      }
+      if (url === PROXY_GITHUB_API_BASE) {
+        return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+      }
+      if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+      if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              number: 701,
+              title: '[workflow-signal] Title prefix only (newer)',
+              state: 'open',
+              comments: 0,
+              updated_at: nowIso,
+              author_association: 'OWNER',
+              user: { login: 'Clara-rgb-bit' },
+              labels: [],
+              body: JSON.stringify({
+                stage: 'intake_translate',
+                task: 'Title Prefix Task',
+                updatedAt: nowIso,
+              }),
+            },
+            {
+              number: 702,
+              title: 'Labeled signal issue',
+              state: 'open',
+              comments: 0,
+              updated_at: nowIso,
+              author_association: 'OWNER',
+              user: { login: 'Clara-rgb-bit' },
+              labels: [{ name: 'workflow-signal' }],
+              body: JSON.stringify({
+                stage: 'pm_analysis',
+                task: 'Labeled Priority Task',
+                updatedAt: nowIso,
+              }),
+            },
+          ]),
+        );
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await onRequestGet(createGetContext().context);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as { stage: string; requirementId: string };
+    expect(data.stage).toBe('pm_analysis');
+    expect(data.requirementId).toBe('ISSUE #702');
+
+    const issueCalls = fetchMock.mock.calls
+      .map(([u]) => String(u))
+      .filter((u) => u.includes('/issues?'));
+    expect(issueCalls).toEqual([WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL]);
+  });
+
+  it('caches both edge_asset and default_fallback responses with API_SECURITY_HEADERS so outages do not hammer GitHub', async () => {
+    const cacheStore = new Map<string, Response>();
+    const matchMock = vi.fn(async (req: Request) => {
+      const hit = cacheStore.get(req.url);
+      return hit ? hit.clone() : undefined;
+    });
+    const putMock = vi.fn(async (req: Request, res: Response) => {
+      cacheStore.set(req.url, res.clone());
+    });
+    vi.stubGlobal('caches', {
+      default: { match: matchMock, put: putMock },
+    });
+
+    const failingFetch = vi.fn(() =>
+      Promise.resolve(jsonResponse({ message: 'API rate limit exceeded' }, 429)),
+    );
+    vi.stubGlobal('fetch', failingFetch);
+
+    // 1. default_fallback branch caches response with security headers
+    const ctx1 = createGetContext({}, 'https://sloop-4tt.pages.dev/api/workflow');
+    const res1 = await onRequestGet(ctx1.context);
+    expect(res1.status).toBe(200);
+    expect(res1.headers.get('Cache-Control')).toBe('public, max-age=15, s-maxage=30');
+    expect(res1.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(ctx1.waitUntilMock).toHaveBeenCalledTimes(1);
+    expect(putMock).toHaveBeenCalledTimes(1);
+    const body1 = (await res1.json()) as { source: string };
+    expect(body1.source).toBe('default_fallback');
+
+    const callsAfterFirst = failingFetch.mock.calls.length;
+
+    // 2. Subsequent request hits edge cache without calling GitHub again
+    const ctx2 = createGetContext({}, 'https://sloop-4tt.pages.dev/api/workflow');
+    const res2 = await onRequestGet(ctx2.context);
+    expect(res2.status).toBe(200);
+    expect(failingFetch.mock.calls.length).toBe(callsAfterFirst);
+
+    // 3. edge_asset branch also caches response with security headers
+    cacheStore.clear();
+    putMock.mockClear();
+    const assetsFetch = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse({
+          requirementId: 'SL-ASSET',
+          requirementTitle: 'Static Asset Snapshot',
+          stage: 'dev_dispatch',
+        }),
+      ),
+    );
+    const ctx3 = createGetContext(
+      { ASSETS: { fetch: assetsFetch } },
+      'https://sloop-4tt.pages.dev/api/workflow',
+    );
+    const res3 = await onRequestGet(ctx3.context);
+    expect(res3.status).toBe(200);
+    expect(res3.headers.get('Cache-Control')).toBe('public, max-age=15, s-maxage=30');
+    expect(res3.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(ctx3.waitUntilMock).toHaveBeenCalledTimes(1);
+    expect(putMock).toHaveBeenCalledTimes(1);
+    const body3 = (await res3.json()) as { source: string };
+    expect(body3.source).toBe('edge_asset');
   });
 });
 

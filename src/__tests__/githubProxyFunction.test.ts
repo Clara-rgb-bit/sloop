@@ -82,7 +82,7 @@ describe('Cloudflare Pages Function: functions/api/github.ts', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('Content-Type')).toContain('application/json');
     expect(response.headers.get('Cache-Control')).toBe(
-      'public, max-age=60, s-maxage=120',
+      'public, max-age=60, s-maxage=120, stale-while-revalidate=120',
     );
 
     expect(fetchMock).toHaveBeenCalledTimes(4);

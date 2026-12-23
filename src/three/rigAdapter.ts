@@ -9,7 +9,6 @@ import type { CharacterPoseType } from './officeLayout';
 import {
   disposeObject3DResources,
   loadCharacterGlb,
-  loadSharedOfficeAnimations,
   type SharedAnimationLibrary,
 } from './glbAssetLoader';
 import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from './claraAnimations';
@@ -779,9 +778,8 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
 }
 
 /**
- * Asynchronously loads a flagship Mixamo GLB character rig (Clara or Dev Lead) paired with the
- * shared CC0 humanoid animation library. Throws on load failure so callers can seamlessly
- * keep the ProceduralRigAdapter fallback active.
+ * Asynchronously loads a flagship Mixamo GLB character rig (Clara or Dev Lead).
+ * Throws on load failure so callers can seamlessly keep the ProceduralRigAdapter fallback active.
  */
 export async function loadFlagshipCharacterRigAdapter(
   characterId: string,
@@ -791,15 +789,6 @@ export async function loadFlagshipCharacterRigAdapter(
   const config = FLAGSHIP_CHARACTER_CONFIGS[role];
   if (!config) return null;
 
-  if (role === 'clara' || role === 'dev-lead') {
-    const modelScene = await loadCharacterGlb(config.modelPath);
-    return new GlbSkinnedRigAdapter(characterId, kind, config, modelScene);
-  }
-
-  const [modelScene, animLib] = await Promise.all([
-    loadCharacterGlb(config.modelPath),
-    loadSharedOfficeAnimations(),
-  ]);
-
-  return new GlbSkinnedRigAdapter(characterId, kind, config, modelScene, animLib);
+  const modelScene = await loadCharacterGlb(config.modelPath);
+  return new GlbSkinnedRigAdapter(characterId, kind, config, modelScene);
 }
