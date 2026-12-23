@@ -66,6 +66,90 @@ export interface EdgeWorkflowSignalMeta {
   expiresAt: string;
 }
 
+export type EdgeCanonicalRoleId =
+  | 'clara'
+  | 'pm'
+  | 'dev-lead'
+  | 'qa-lead'
+  | 'artist'
+  | 'a11y'
+  | 'perf'
+  | 'security'
+  | 'dev-eng'
+  | 'qa-eng'
+  | 'ops';
+
+export type EdgeRoleTaskStage =
+  | 'idle'
+  | 'accepted'
+  | 'received'
+  | 'working'
+  | 'developing'
+  | 'designing'
+  | 'testing'
+  | 'analyzing'
+  | 'review'
+  | 'ci'
+  | 'handed_off'
+  | 'done';
+
+export interface EdgeRoleTaskState {
+  roleId: EdgeCanonicalRoleId;
+  loopId?: string;
+  taskId?: string;
+  taskTitle?: string;
+  stage: EdgeRoleTaskStage;
+  stageLabel: string;
+  progress: number;
+  statusText: string;
+  from?: EdgeCanonicalRoleId | null;
+  prNumber?: number | null;
+  updatedAt: string;
+  ttlMinutes: number;
+  expiresAt: string;
+}
+
+export interface EdgeWorkflowHandoffEvent {
+  from: EdgeCanonicalRoleId;
+  to: EdgeCanonicalRoleId;
+  taskId?: string;
+  taskTitle?: string;
+  prNumber?: number | null;
+  statusText?: string;
+  updatedAt: string;
+}
+
+export type EdgeGatewayCheckStatus = 'pass' | 'warn' | 'fail' | 'pending';
+
+export interface EdgeGatewayWcag {
+  status: EdgeGatewayCheckStatus;
+  complianceRate?: number;
+  summary?: string;
+  updatedAt?: string;
+}
+
+export interface EdgeGatewaySecurity {
+  status: EdgeGatewayCheckStatus;
+  highVulnCount?: number;
+  criticalVulnCount?: number;
+  blockingAlerts?: number;
+  summary?: string;
+  updatedAt?: string;
+}
+
+export interface EdgeGatewayLoopStatus {
+  status: EdgeGatewayCheckStatus;
+  value: string;
+  updatedAt?: string;
+}
+
+export interface EdgeGatewayTelemetry {
+  wcag?: EdgeGatewayWcag;
+  security?: EdgeGatewaySecurity;
+  loops?: Record<string, EdgeGatewayLoopStatus>;
+  updatedAt: string;
+}
+
 export interface EdgeWorkflowStatePayload {
   requirementId: string;
   requirementTitle: string;
@@ -85,6 +169,9 @@ export interface EdgeWorkflowStatePayload {
   source: 'live_github' | 'edge_asset' | 'default_fallback';
   recentCommit: EdgeWorkflowCommit | null;
   signalMeta?: EdgeWorkflowSignalMeta | null;
+  roles?: Record<string, EdgeRoleTaskState>;
+  lastHandoff?: EdgeWorkflowHandoffEvent | null;
+  gateway?: EdgeGatewayTelemetry | null;
 }
 
 export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
@@ -117,6 +204,180 @@ const PRE_PR_STAGE_ALLOWLIST: ReadonlySet<string> = new Set<PrePrWorkflowStageId
 ]);
 const GITHUB_HANDLE_PATTERN =
   /^@?[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
+const MERGED_PR_COMPLETION_WINDOW_MS = 15 * 60_000;
+
+const ROLE_ID_ALIASES: Record<string, EdgeCanonicalRoleId> = {
+  clara: 'clara',
+  nomwv1hacco: 'clara',
+  pm: 'pm',
+  yefp99g5izw: 'pm',
+  'dev-lead': 'dev-lead',
+  dev_lead: 'dev-lead',
+  dev: 'dev-lead',
+  bj12_be9kyk: 'dev-lead',
+  'qa-lead': 'qa-lead',
+  qa_lead: 'qa-lead',
+  qa: 'qa-lead',
+  kltmgzvhtp8: 'qa-lead',
+  artist: 'artist',
+  a11y: 'a11y',
+  accessibility: 'a11y',
+  up1trh_f8hw: 'a11y',
+  perf: 'perf',
+  performance: 'perf',
+  '6q03q_kh-h4': 'perf',
+  security: 'security',
+  sec: 'security',
+  z5rnqioqgy4: 'security',
+  'dev-eng': 'dev-eng',
+  'temp-dev-engineer': 'dev-eng',
+  'qa-eng': 'qa-eng',
+  'temp-test-engineer': 'qa-eng',
+  ops: 'ops',
+  'temp-ops-engineer': 'ops',
+};
+
+const ROLE_TO_LOOP_ID: Partial<Record<EdgeCanonicalRoleId, string>> = {
+  clara: 'nOMWV1Hacco',
+  pm: 'yEfP99g5IZw',
+  'dev-lead': 'bJ12_be9kYk',
+  'qa-lead': 'KLtMgzvhtP8',
+  a11y: 'Up1trh_F8Hw',
+  perf: '6q03Q_Kh-H4',
+  security: 'Z5RnqIOqgY4',
+};
+
+const ROLE_DISPLAY_NAMES: Record<EdgeCanonicalRoleId, string> = {
+  clara: 'Clara',
+  pm: '产品经理',
+  'dev-lead': '研发主管',
+  'qa-lead': '测试主管',
+  artist: '美术设计',
+  a11y: '无障碍体验官',
+  perf: '性能专项',
+  security: '安全门禁',
+  'dev-eng': '研发工程师',
+  'qa-eng': '测试工程师',
+  ops: '运维工程师',
+};
+
+const VALID_ROLE_STAGES: ReadonlySet<string> = new Set<EdgeRoleTaskStage>([
+  'idle',
+  'accepted',
+  'received',
+  'working',
+  'developing',
+  'designing',
+  'testing',
+  'analyzing',
+  'review',
+  'ci',
+  'handed_off',
+  'done',
+]);
+
+const VALID_GATEWAY_STATUSES: ReadonlySet<string> = new Set<EdgeGatewayCheckStatus>([
+  'pass',
+  'warn',
+  'fail',
+  'pending',
+]);
+
+export function normalizeRoleId(value: unknown): EdgeCanonicalRoleId | undefined {
+  if (typeof value !== 'string') return undefined;
+  const key = value.trim().toLowerCase();
+  if (!key) return undefined;
+  return ROLE_ID_ALIASES[key];
+}
+
+export function normalizeRoleTaskStage(value: unknown): EdgeRoleTaskStage | undefined {
+  if (typeof value !== 'string') return undefined;
+  const key = value.trim().toLowerCase();
+  return VALID_ROLE_STAGES.has(key) ? (key as EdgeRoleTaskStage) : undefined;
+}
+
+export function getDefaultRoleStageProgress(stage: EdgeRoleTaskStage): number {
+  switch (stage) {
+    case 'idle':
+      return 0;
+    case 'accepted':
+    case 'received':
+      return 15;
+    case 'working':
+    case 'developing':
+    case 'designing':
+    case 'testing':
+    case 'analyzing':
+      return 50;
+    case 'review':
+    case 'ci':
+      return 75;
+    case 'handed_off':
+    case 'done':
+      return 100;
+  }
+}
+
+export function normalizeRoleProgress(
+  progress: unknown,
+  stage: EdgeRoleTaskStage,
+): number {
+  if (typeof progress === 'number' && Number.isFinite(progress)) {
+    return Math.min(100, Math.max(0, Math.round(progress)));
+  }
+  return getDefaultRoleStageProgress(stage);
+}
+
+export function getRoleStageLabel(
+  roleId: EdgeCanonicalRoleId,
+  stage: EdgeRoleTaskStage,
+): string {
+  if (stage === 'idle') return '待命';
+  if (stage === 'accepted' || stage === 'received') return '已接单';
+  if (stage === 'handed_off') return '已交接';
+
+  switch (roleId) {
+    case 'clara':
+      if (stage === 'review' || stage === 'ci') return '进度巡检';
+      if (stage === 'done') return '已同步完成';
+      return '派活调度';
+    case 'pm':
+      if (stage === 'review' || stage === 'ci') return '规格评审';
+      if (stage === 'done') return '拆解完成';
+      return '需求分析';
+    case 'dev-lead':
+    case 'dev-eng':
+      if (stage === 'review') return 'PR 审查';
+      if (stage === 'ci') return 'CI 验证';
+      if (stage === 'done') return '已交付';
+      return '开发中';
+    case 'qa-lead':
+    case 'qa-eng':
+      if (stage === 'review' || stage === 'ci') return '回归验证';
+      if (stage === 'done') return '验收通过';
+      return '测试中';
+    case 'artist':
+      if (stage === 'review' || stage === 'ci') return '视觉评审';
+      if (stage === 'done') return '打磨完成';
+      return '美术打磨';
+    case 'security':
+      if (stage === 'review' || stage === 'ci') return '漏洞复核';
+      if (stage === 'done') return '安全放行';
+      return '安全巡检';
+    case 'a11y':
+      if (stage === 'review' || stage === 'ci') return 'WCAG 复核';
+      if (stage === 'done') return '合规放行';
+      return '无障碍审计';
+    case 'perf':
+      if (stage === 'review' || stage === 'ci') return '性能压测';
+      if (stage === 'done') return '指标达标';
+      return '性能优化';
+    case 'ops':
+      if (stage === 'review' || stage === 'ci') return '发布验证';
+      if (stage === 'done') return '发布完成';
+      return '部署运维';
+  }
+}
 
 const USER_AGENT =
   'sloop-workflow-edge/1.0 (+https://github.com/Clara-rgb-bit/sloop)';
@@ -299,7 +560,7 @@ interface RawGitHubIssueComment {
 export interface ParsedWorkflowSignal {
   issueNumber: number;
   issueTitle: string;
-  stage: PrePrWorkflowStageId;
+  stage?: PrePrWorkflowStageId;
   summary?: string;
   task?: string;
   requestedBy?: string;
@@ -307,15 +568,45 @@ export interface ParsedWorkflowSignal {
   updatedAtMs: number;
   ttlMinutes: number;
   expiresAt: string;
+  roles?: Record<string, EdgeRoleTaskState>;
+  lastHandoff?: EdgeWorkflowHandoffEvent | null;
+  gateway?: EdgeGatewayTelemetry | null;
+}
+
+interface ExtractedRawRoleInput {
+  roleId: EdgeCanonicalRoleId;
+  taskId?: string;
+  taskTitle?: string;
+  stage: EdgeRoleTaskStage;
+  progress?: number;
+  statusText?: string;
+  from?: EdgeCanonicalRoleId | null;
+  prNumber?: number | null;
+  updatedAt?: string;
+  ttlMinutes?: number;
+}
+
+interface ExtractedRawHandoffInput {
+  from: EdgeCanonicalRoleId;
+  to: EdgeCanonicalRoleId;
+  taskId?: string;
+  taskTitle?: string;
+  statusText?: string;
+  prNumber?: number | null;
+  updatedAt?: string;
+  ttlMinutes?: number;
 }
 
 interface ExtractedRawSignal {
-  stage: string;
+  stage?: string;
   summary?: string;
   task?: string;
   requestedBy?: string;
   updatedAt?: string;
   ttlMinutes?: number;
+  roles?: Record<string, ExtractedRawRoleInput>;
+  handoff?: ExtractedRawHandoffInput;
+  gateway?: EdgeGatewayTelemetry;
 }
 
 function getDefaultEdgeCache(): Cache | null {
@@ -412,6 +703,191 @@ function parseIsoTimestamp(value: unknown): string | undefined {
   return new Date(ms).toISOString();
 }
 
+function parsePositiveInt(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  return Math.round(value);
+}
+
+function parseNonNegativeInt(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  return Math.round(value);
+}
+
+function parseGatewayStatus(value: unknown): EdgeGatewayCheckStatus | undefined {
+  if (typeof value !== 'string') return undefined;
+  const key = value.trim().toLowerCase();
+  return VALID_GATEWAY_STATUSES.has(key)
+    ? (key as EdgeGatewayCheckStatus)
+    : undefined;
+}
+
+function parseRawRoleEntry(
+  roleKey: string,
+  raw: unknown,
+): ExtractedRawRoleInput | null {
+  const roleId = normalizeRoleId(
+    raw && typeof raw === 'object' && !Array.isArray(raw) && typeof (raw as Record<string, unknown>).roleId === 'string'
+      ? (raw as Record<string, unknown>).roleId
+      : roleKey,
+  );
+  if (!roleId || !raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const stage = normalizeRoleTaskStage(obj.stage ?? obj.roleStage);
+  if (!stage) return null;
+
+  const progress =
+    typeof obj.progress === 'number' && Number.isFinite(obj.progress)
+      ? Math.min(100, Math.max(0, Math.round(obj.progress)))
+      : undefined;
+
+  return {
+    roleId,
+    taskId: sanitizeShortText(obj.taskId, 48),
+    taskTitle: sanitizeShortText(obj.taskTitle ?? obj.task, MAX_TASK_LENGTH),
+    stage,
+    progress,
+    statusText: sanitizeShortText(obj.statusText ?? obj.summary, MAX_SUMMARY_LENGTH),
+    from:
+      obj.from === null
+        ? null
+        : obj.from !== undefined
+          ? (normalizeRoleId(obj.from) ?? null)
+          : undefined,
+    prNumber:
+      obj.prNumber === null ? null : parsePositiveInt(obj.prNumber),
+    updatedAt: parseIsoTimestamp(obj.updatedAt),
+    ttlMinutes:
+      typeof obj.ttlMinutes === 'number' &&
+      Number.isFinite(obj.ttlMinutes) &&
+      obj.ttlMinutes > 0
+        ? normalizeSignalTtlMinutes(obj.ttlMinutes)
+        : undefined,
+  };
+}
+
+function parseRawHandoff(raw: unknown): ExtractedRawHandoffInput | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const from = normalizeRoleId(obj.from);
+  const to = normalizeRoleId(obj.to);
+  if (!from || !to || from === to) return undefined;
+
+  return {
+    from,
+    to,
+    taskId: sanitizeShortText(obj.taskId, 48),
+    taskTitle: sanitizeShortText(obj.taskTitle ?? obj.task, MAX_TASK_LENGTH),
+    statusText: sanitizeShortText(obj.statusText ?? obj.summary, MAX_SUMMARY_LENGTH),
+    prNumber: obj.prNumber === null ? null : parsePositiveInt(obj.prNumber),
+    updatedAt: parseIsoTimestamp(obj.updatedAt),
+    ttlMinutes:
+      typeof obj.ttlMinutes === 'number' &&
+      Number.isFinite(obj.ttlMinutes) &&
+      obj.ttlMinutes > 0
+        ? normalizeSignalTtlMinutes(obj.ttlMinutes)
+        : undefined,
+  };
+}
+
+function parseRawGateway(
+  raw: unknown,
+  fallbackIso?: string,
+): EdgeGatewayTelemetry | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+
+  let wcag: EdgeGatewayWcag | undefined;
+  if (obj.wcag && typeof obj.wcag === 'object' && !Array.isArray(obj.wcag)) {
+    const w = obj.wcag as Record<string, unknown>;
+    const status = parseGatewayStatus(w.status);
+    if (status) {
+      const rate =
+        typeof w.complianceRate === 'number' && Number.isFinite(w.complianceRate)
+          ? Math.min(100, Math.max(0, Math.round(w.complianceRate * 10) / 10))
+          : undefined;
+      wcag = {
+        status,
+        ...(rate !== undefined ? { complianceRate: rate } : {}),
+        ...(sanitizeShortText(w.summary, 80)
+          ? { summary: sanitizeShortText(w.summary, 80) }
+          : {}),
+        ...(parseIsoTimestamp(w.updatedAt)
+          ? { updatedAt: parseIsoTimestamp(w.updatedAt) }
+          : {}),
+      };
+    }
+  }
+
+  let security: EdgeGatewaySecurity | undefined;
+  if (
+    obj.security &&
+    typeof obj.security === 'object' &&
+    !Array.isArray(obj.security)
+  ) {
+    const s = obj.security as Record<string, unknown>;
+    const status = parseGatewayStatus(s.status);
+    if (status) {
+      const highVulnCount = parseNonNegativeInt(s.highVulnCount);
+      const criticalVulnCount = parseNonNegativeInt(s.criticalVulnCount);
+      const blockingAlerts = parseNonNegativeInt(s.blockingAlerts);
+      security = {
+        status,
+        ...(highVulnCount !== undefined ? { highVulnCount } : {}),
+        ...(criticalVulnCount !== undefined ? { criticalVulnCount } : {}),
+        ...(blockingAlerts !== undefined ? { blockingAlerts } : {}),
+        ...(sanitizeShortText(s.summary, 80)
+          ? { summary: sanitizeShortText(s.summary, 80) }
+          : {}),
+        ...(parseIsoTimestamp(s.updatedAt)
+          ? { updatedAt: parseIsoTimestamp(s.updatedAt) }
+          : {}),
+      };
+    }
+  }
+
+  let loops: Record<string, EdgeGatewayLoopStatus> | undefined;
+  if (obj.loops && typeof obj.loops === 'object' && !Array.isArray(obj.loops)) {
+    const parsedLoops: Record<string, EdgeGatewayLoopStatus> = {};
+    for (const [k, v] of Object.entries(obj.loops as Record<string, unknown>)) {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+      const item = v as Record<string, unknown>;
+      const status = parseGatewayStatus(item.status) ?? 'pending';
+      const val = sanitizeShortText(item.value, 48);
+      if (!val) continue;
+      const canonicalKey = normalizeRoleId(k) ?? sanitizeShortText(k, 32);
+      if (!canonicalKey) continue;
+      parsedLoops[canonicalKey] = {
+        status,
+        value: val,
+        ...(parseIsoTimestamp(item.updatedAt)
+          ? { updatedAt: parseIsoTimestamp(item.updatedAt) }
+          : {}),
+      };
+    }
+    if (Object.keys(parsedLoops).length > 0) {
+      loops = parsedLoops;
+    }
+  }
+
+  if (!wcag && !security && !loops) return undefined;
+
+  return {
+    ...(wcag ? { wcag } : {}),
+    ...(security ? { security } : {}),
+    ...(loops ? { loops } : {}),
+    updatedAt:
+      parseIsoTimestamp(obj.updatedAt) ??
+      fallbackIso ??
+      new Date().toISOString(),
+  };
+}
+
 function tryParseSignalObject(rawJson: string): ExtractedRawSignal | null {
   try {
     const parsed: unknown = JSON.parse(rawJson);
@@ -419,24 +895,63 @@ function tryParseSignalObject(rawJson: string): ExtractedRawSignal | null {
       return null;
     }
     const obj = parsed as Record<string, unknown>;
-    if (typeof obj.stage !== 'string') {
+    const stage =
+      typeof obj.stage === 'string' && obj.stage.trim()
+        ? obj.stage.trim()
+        : undefined;
+
+    let roles: Record<string, ExtractedRawRoleInput> | undefined;
+    if (obj.roles && typeof obj.roles === 'object' && !Array.isArray(obj.roles)) {
+      const parsedRoles: Record<string, ExtractedRawRoleInput> = {};
+      for (const [key, val] of Object.entries(
+        obj.roles as Record<string, unknown>,
+      )) {
+        const entry = parseRawRoleEntry(key, val);
+        if (entry) {
+          parsedRoles[entry.roleId] = entry;
+        }
+      }
+      if (Object.keys(parsedRoles).length > 0) {
+        roles = parsedRoles;
+      }
+    }
+
+    // Single-role shorthand: { roleId: "dev-lead", roleStage: "developing", progress: 50, ... }
+    if (typeof obj.roleId === 'string') {
+      const single = parseRawRoleEntry(obj.roleId, obj);
+      if (single) {
+        roles = { ...(roles ?? {}), [single.roleId]: single };
+      }
+    }
+
+    const handoff =
+      parseRawHandoff(obj.handoff) ??
+      (obj.from !== undefined && obj.to !== undefined
+        ? parseRawHandoff(obj)
+        : undefined);
+
+    const updatedAt = parseIsoTimestamp(obj.updatedAt);
+    const gateway = parseRawGateway(obj.gateway, updatedAt);
+
+    if (!stage && !roles && !handoff && !gateway) {
       return null;
     }
-    const stage = obj.stage.trim();
-    if (!stage) return null;
 
     return {
-      stage,
+      ...(stage ? { stage } : {}),
       summary: sanitizeShortText(obj.summary, MAX_SUMMARY_LENGTH),
       task: sanitizeShortText(obj.task, MAX_TASK_LENGTH),
       requestedBy: sanitizeGitHubHandle(obj.requestedBy),
-      updatedAt: parseIsoTimestamp(obj.updatedAt),
+      updatedAt,
       ttlMinutes:
         typeof obj.ttlMinutes === 'number' &&
         Number.isFinite(obj.ttlMinutes) &&
         obj.ttlMinutes > 0
           ? normalizeSignalTtlMinutes(obj.ttlMinutes)
           : undefined,
+      ...(roles ? { roles } : {}),
+      ...(handoff ? { handoff } : {}),
+      ...(gateway ? { gateway } : {}),
     };
   } catch {
     return null;
@@ -597,6 +1112,163 @@ function resolveBoundedSignalTimestamp(
   };
 }
 
+function buildRoleTaskState(
+  input: ExtractedRawRoleInput,
+  effectiveIso: string,
+  effectiveMs: number,
+  defaultTtlMinutes: number,
+): EdgeRoleTaskState {
+  const ttlMinutes = normalizeSignalTtlMinutes(
+    input.ttlMinutes ?? defaultTtlMinutes,
+  );
+  const progress = normalizeRoleProgress(input.progress, input.stage);
+  const stageLabel = getRoleStageLabel(input.roleId, input.stage);
+  const loopId = ROLE_TO_LOOP_ID[input.roleId];
+  const statusText =
+    input.statusText ||
+    (input.taskTitle
+      ? `${stageLabel} · ${input.taskTitle}`
+      : stageLabel);
+
+  return {
+    roleId: input.roleId,
+    ...(loopId ? { loopId } : {}),
+    ...(input.taskId ? { taskId: input.taskId } : {}),
+    ...(input.taskTitle ? { taskTitle: input.taskTitle } : {}),
+    stage: input.stage,
+    stageLabel,
+    progress,
+    statusText,
+    ...(input.from !== undefined ? { from: input.from } : {}),
+    ...(input.prNumber !== undefined ? { prNumber: input.prNumber } : {}),
+    updatedAt: effectiveIso,
+    ttlMinutes,
+    expiresAt: new Date(effectiveMs + ttlMinutes * 60_000).toISOString(),
+  };
+}
+
+export function applyHandoffTransition(
+  roles: Record<string, EdgeRoleTaskState>,
+  handoff: {
+    from: EdgeCanonicalRoleId;
+    to: EdgeCanonicalRoleId;
+    taskId?: string;
+    taskTitle?: string;
+    statusText?: string;
+    prNumber?: number | null;
+  },
+  effectiveIso: string,
+  ttlMinutes: number = DEFAULT_SIGNAL_TTL_MINUTES,
+): {
+  roles: Record<string, EdgeRoleTaskState>;
+  handoffEvent: EdgeWorkflowHandoffEvent;
+} {
+  const next: Record<string, EdgeRoleTaskState> = { ...roles };
+  const effectiveMs = Date.parse(effectiveIso) || Date.now();
+  const normalizedTtl = normalizeSignalTtlMinutes(ttlMinutes);
+  const expiresAt = new Date(effectiveMs + normalizedTtl * 60_000).toISOString();
+
+  const prevSender = next[handoff.from];
+  const carriedTaskId = handoff.taskId ?? prevSender?.taskId;
+  const carriedTaskTitle = handoff.taskTitle ?? prevSender?.taskTitle;
+  const carriedPrNumber =
+    handoff.prNumber !== undefined ? handoff.prNumber : (prevSender?.prNumber ?? null);
+
+  const senderLoopId = ROLE_TO_LOOP_ID[handoff.from];
+  const receiverLoopId = ROLE_TO_LOOP_ID[handoff.to];
+  const senderDisplay = ROLE_DISPLAY_NAMES[handoff.from];
+  const receiverDisplay = ROLE_DISPLAY_NAMES[handoff.to];
+
+  next[handoff.from] = {
+    roleId: handoff.from,
+    ...(senderLoopId ? { loopId: senderLoopId } : {}),
+    stage: 'idle',
+    stageLabel: getRoleStageLabel(handoff.from, 'idle'),
+    progress: 0,
+    statusText: `已交接给 ${receiverDisplay}`,
+    from: null,
+    prNumber: null,
+    updatedAt: effectiveIso,
+    ttlMinutes: normalizedTtl,
+    expiresAt,
+  };
+
+  const receiverStageLabel = getRoleStageLabel(handoff.to, 'accepted');
+  next[handoff.to] = {
+    roleId: handoff.to,
+    ...(receiverLoopId ? { loopId: receiverLoopId } : {}),
+    ...(carriedTaskId ? { taskId: carriedTaskId } : {}),
+    ...(carriedTaskTitle ? { taskTitle: carriedTaskTitle } : {}),
+    stage: 'accepted',
+    stageLabel: receiverStageLabel,
+    progress: getDefaultRoleStageProgress('accepted'),
+    statusText:
+      handoff.statusText ??
+      (carriedTaskTitle
+        ? `已接单 · ${carriedTaskTitle}`
+        : `已接单 · 来自 ${senderDisplay}`),
+    from: handoff.from,
+    ...(carriedPrNumber !== null ? { prNumber: carriedPrNumber } : {}),
+    updatedAt: effectiveIso,
+    ttlMinutes: normalizedTtl,
+    expiresAt,
+  };
+
+  return {
+    roles: next,
+    handoffEvent: {
+      from: handoff.from,
+      to: handoff.to,
+      ...(carriedTaskId ? { taskId: carriedTaskId } : {}),
+      ...(carriedTaskTitle ? { taskTitle: carriedTaskTitle } : {}),
+      ...(carriedPrNumber !== null ? { prNumber: carriedPrNumber } : {}),
+      ...(handoff.statusText ? { statusText: handoff.statusText } : {}),
+      updatedAt: effectiveIso,
+    },
+  };
+}
+
+function mergeGatewayTelemetry(
+  base: EdgeGatewayTelemetry | null,
+  incoming: EdgeGatewayTelemetry,
+  effectiveIso: string,
+): EdgeGatewayTelemetry {
+  return {
+    ...(base?.wcag ? { wcag: base.wcag } : {}),
+    ...(incoming.wcag ? { wcag: { ...incoming.wcag, updatedAt: incoming.wcag.updatedAt ?? effectiveIso } } : {}),
+    ...(base?.security ? { security: base.security } : {}),
+    ...(incoming.security ? { security: { ...incoming.security, updatedAt: incoming.security.updatedAt ?? effectiveIso } } : {}),
+    ...(base?.loops || incoming.loops
+      ? {
+          loops: {
+            ...(base?.loops ?? {}),
+            ...(incoming.loops ?? {}),
+          },
+        }
+      : {}),
+    updatedAt: effectiveIso,
+  };
+}
+
+function pruneExpiredRoles(
+  roles: Record<string, EdgeRoleTaskState>,
+  nowMs: number,
+): Record<string, EdgeRoleTaskState> {
+  const active: Record<string, EdgeRoleTaskState> = {};
+  for (const [key, role] of Object.entries(roles)) {
+    const expiresMs = Date.parse(role.expiresAt);
+    const updatedMs = Date.parse(role.updatedAt);
+    if (
+      !Number.isNaN(expiresMs) &&
+      nowMs <= expiresMs &&
+      (Number.isNaN(updatedMs) || nowMs - updatedMs >= -MAX_CLOCK_SKEW_MS)
+    ) {
+      active[key] = role;
+    }
+  }
+  return active;
+}
+
 function resolveSignalFromIssueAndComments(
   issue: RawGitHubIssue,
   comments: RawGitHubIssueComment[] | null,
@@ -615,15 +1287,77 @@ function resolveSignalFromIssueAndComments(
     nowMs,
   );
 
-  let latestCommentSignal: {
+  let latestCommentStageSignal: {
     signal: ExtractedRawSignal;
     effectiveIso: string;
     effectiveMs: number;
   } | null = null;
 
+  // Fold roles, handoff, and gateway chronologically (body first, then trusted comments)
+  let mergedRoles: Record<string, EdgeRoleTaskState> = {};
+  let lastHandoff: EdgeWorkflowHandoffEvent | null = null;
+  let mergedGateway: EdgeGatewayTelemetry | null = null;
+  let latestMetaIso: string | undefined = bodyBoundedTimestamp?.iso;
+  let latestMetaMs: number = bodyBoundedTimestamp?.ms ?? Number.NaN;
+
+  const applyExtendedFields = (
+    sig: ExtractedRawSignal,
+    effectiveIso: string,
+    effectiveMs: number,
+  ) => {
+    const sigTtl = normalizeSignalTtlMinutes(sig.ttlMinutes);
+    if (sig.roles) {
+      for (const roleInput of Object.values(sig.roles)) {
+        const roleBounded = resolveBoundedSignalTimestamp(
+          roleInput.updatedAt,
+          effectiveIso,
+          nowMs,
+        );
+        const rIso = roleBounded?.iso ?? effectiveIso;
+        const rMs = roleBounded?.ms ?? effectiveMs;
+        mergedRoles[roleInput.roleId] = buildRoleTaskState(
+          roleInput,
+          rIso,
+          rMs,
+          sigTtl,
+        );
+      }
+    }
+    if (sig.handoff) {
+      const hBounded = resolveBoundedSignalTimestamp(
+        sig.handoff.updatedAt,
+        effectiveIso,
+        nowMs,
+      );
+      const hIso = hBounded?.iso ?? effectiveIso;
+      const result = applyHandoffTransition(
+        mergedRoles,
+        sig.handoff,
+        hIso,
+        sig.handoff.ttlMinutes ?? sigTtl,
+      );
+      mergedRoles = result.roles;
+      lastHandoff = result.handoffEvent;
+    }
+    if (sig.gateway) {
+      mergedGateway = mergeGatewayTelemetry(mergedGateway, sig.gateway, effectiveIso);
+    }
+    if (Number.isNaN(latestMetaMs) || effectiveMs >= latestMetaMs) {
+      latestMetaIso = effectiveIso;
+      latestMetaMs = effectiveMs;
+    }
+  };
+
+  if (bodySignal && bodyBoundedTimestamp) {
+    applyExtendedFields(
+      bodySignal,
+      bodyBoundedTimestamp.iso,
+      bodyBoundedTimestamp.ms,
+    );
+  }
+
   if (Array.isArray(comments) && comments.length > 0) {
-    for (let i = comments.length - 1; i >= 0; i -= 1) {
-      const comment = comments[i];
+    for (const comment of comments) {
       if (!isTrustedSignalAuthor(comment)) continue;
       const extracted = extractSignalFromMarkdown(comment?.body);
       if (!extracted) continue;
@@ -637,60 +1371,85 @@ function resolveSignalFromIssueAndComments(
         nowMs,
       );
       if (!boundedCommentTimestamp) continue;
-      latestCommentSignal = {
-        signal: extracted,
-        effectiveIso: boundedCommentTimestamp.iso,
-        effectiveMs: boundedCommentTimestamp.ms,
-      };
-      break;
+
+      applyExtendedFields(
+        extracted,
+        boundedCommentTimestamp.iso,
+        boundedCommentTimestamp.ms,
+      );
+
+      if (extracted.stage) {
+        latestCommentStageSignal = {
+          signal: extracted,
+          effectiveIso: boundedCommentTimestamp.iso,
+          effectiveMs: boundedCommentTimestamp.ms,
+        };
+      }
     }
   }
 
-  let chosenSignal: ExtractedRawSignal | null = bodySignal;
-  let chosenUpdatedAt: string | undefined = bodyBoundedTimestamp?.iso;
+  let chosenStageSignal: ExtractedRawSignal | null = bodySignal?.stage
+    ? bodySignal
+    : null;
+  let chosenStageUpdatedAt: string | undefined = bodySignal?.stage
+    ? bodyBoundedTimestamp?.iso
+    : undefined;
 
-  if (latestCommentSignal) {
+  if (latestCommentStageSignal) {
     const bodyExplicitMs =
-      bodySignal?.updatedAt && bodyBoundedTimestamp
+      bodySignal?.stage && bodySignal?.updatedAt && bodyBoundedTimestamp
         ? bodyBoundedTimestamp.ms
         : Number.NaN;
     if (
       Number.isNaN(bodyExplicitMs) ||
-      latestCommentSignal.effectiveMs >= bodyExplicitMs
+      latestCommentStageSignal.effectiveMs >= bodyExplicitMs
     ) {
-      chosenSignal = latestCommentSignal.signal;
-      chosenUpdatedAt = latestCommentSignal.effectiveIso;
+      chosenStageSignal = latestCommentStageSignal.signal;
+      chosenStageUpdatedAt = latestCommentStageSignal.effectiveIso;
     }
   }
 
-  if (!chosenSignal || !chosenUpdatedAt) {
+  const freshRoles = pruneExpiredRoles(mergedRoles, nowMs);
+  const hasRoles = Object.keys(freshRoles).length > 0;
+  const hasExtended = hasRoles || Boolean(mergedGateway) || Boolean(lastHandoff);
+
+  const validStage =
+    chosenStageSignal?.stage && PRE_PR_STAGE_ALLOWLIST.has(chosenStageSignal.stage)
+      ? (chosenStageSignal.stage as PrePrWorkflowStageId)
+      : undefined;
+
+  if (!validStage && !hasExtended) {
     return null;
   }
 
-  // Strictly allowlist pre-PR stages; 'idle' or unknown stages cleanly fall back
-  if (!PRE_PR_STAGE_ALLOWLIST.has(chosenSignal.stage)) {
+  const effectiveUpdatedAt = chosenStageUpdatedAt ?? latestMetaIso;
+  if (!effectiveUpdatedAt) {
     return null;
   }
-
-  const updatedAtMs = Date.parse(chosenUpdatedAt);
+  const updatedAtMs = Date.parse(effectiveUpdatedAt);
   if (Number.isNaN(updatedAtMs)) {
     return null;
   }
 
-  const ttlMinutes = normalizeSignalTtlMinutes(chosenSignal.ttlMinutes);
+  const ttlMinutes = normalizeSignalTtlMinutes(
+    chosenStageSignal?.ttlMinutes ?? bodySignal?.ttlMinutes,
+  );
   const expiresAt = new Date(updatedAtMs + ttlMinutes * 60_000).toISOString();
 
   return {
     issueNumber: issue.number,
     issueTitle: cleanIssueTitle(issue.title),
-    stage: chosenSignal.stage as PrePrWorkflowStageId,
-    summary: chosenSignal.summary,
-    task: chosenSignal.task,
-    requestedBy: chosenSignal.requestedBy,
-    updatedAt: chosenUpdatedAt,
+    ...(validStage ? { stage: validStage } : {}),
+    summary: chosenStageSignal?.summary ?? bodySignal?.summary,
+    task: chosenStageSignal?.task ?? bodySignal?.task,
+    requestedBy: chosenStageSignal?.requestedBy ?? bodySignal?.requestedBy,
+    updatedAt: effectiveUpdatedAt,
     updatedAtMs,
     ttlMinutes,
     expiresAt,
+    ...(hasRoles ? { roles: freshRoles } : {}),
+    ...(lastHandoff ? { lastHandoff } : {}),
+    ...(mergedGateway ? { gateway: mergedGateway } : {}),
   };
 }
 
@@ -734,9 +1493,10 @@ async function fetchLatestPrePrSignal(
 }
 
 function buildPrePrSignalPayload(
-  signal: ParsedWorkflowSignal,
+  signal: ParsedWorkflowSignal & { stage: PrePrWorkflowStageId },
   recentCommit: EdgeWorkflowCommit | null,
   syncedAtIso: string,
+  roles?: Record<string, EdgeRoleTaskState>,
 ): EdgeWorkflowStatePayload {
   const meta = STAGE_METADATA[signal.stage];
   const rolesByStage: Record<PrePrWorkflowStageId, string[]> = {
@@ -783,16 +1543,227 @@ function buildPrePrSignalPayload(
       ttlMinutes: signal.ttlMinutes,
       expiresAt: signal.expiresAt,
     },
+    ...(roles && Object.keys(roles).length > 0 ? { roles } : {}),
+    ...(signal.lastHandoff ? { lastHandoff: signal.lastHandoff } : {}),
+    ...(signal.gateway ? { gateway: signal.gateway } : {}),
   };
 }
 
 function isSignalFresh(
   signal: ParsedWorkflowSignal | null,
   nowMs: number,
-): signal is ParsedWorkflowSignal {
-  if (!signal) return false;
+): signal is ParsedWorkflowSignal & { stage: PrePrWorkflowStageId } {
+  if (!signal || !signal.stage) return false;
   const ageMs = nowMs - signal.updatedAtMs;
   return ageMs >= -MAX_CLOCK_SKEW_MS && ageMs <= signal.ttlMinutes * 60_000;
+}
+
+export function applyGitHubRoleFallback(
+  explicitRoles: Record<string, EdgeRoleTaskState> | undefined,
+  pulls: RawGitHubPull[],
+  runs: RawGitHubRun[],
+  nowMs: number,
+  syncedAtIso: string,
+): Record<string, EdgeRoleTaskState> {
+  const roles: Record<string, EdgeRoleTaskState> = explicitRoles
+    ? pruneExpiredRoles(explicitRoles, nowMs)
+    : {};
+
+  const pullByNumber = new Map<number, RawGitHubPull>();
+  for (const pr of pulls) {
+    if (typeof pr.number === 'number') {
+      pullByNumber.set(pr.number, pr);
+    }
+  }
+
+  const findBranchRun = (branch: string): RawGitHubRun | undefined =>
+    runs.find(
+      (run) =>
+        typeof run.id === 'number' &&
+        (branch ? run.head_branch === branch : true),
+    );
+
+  // 1. Advance explicit roles linked to a prNumber using live GitHub PR & CI status
+  for (const [roleKey, role] of Object.entries(roles)) {
+    if (typeof role.prNumber !== 'number') continue;
+    const pr = pullByNumber.get(role.prNumber);
+    if (!pr) continue;
+
+    if (pr.merged_at && typeof pr.merged_at === 'string') {
+      const mergedMs = Date.parse(pr.merged_at);
+      const withinWindow =
+        !Number.isNaN(mergedMs) &&
+        nowMs - mergedMs <= MERGED_PR_COMPLETION_WINDOW_MS;
+      if (withinWindow) {
+        roles[roleKey] = {
+          ...role,
+          stage: 'done',
+          stageLabel: getRoleStageLabel(role.roleId, 'done'),
+          progress: 100,
+          statusText: `PR #${role.prNumber} 已合入主分支`,
+          updatedAt: pr.merged_at,
+        };
+      } else {
+        roles[roleKey] = {
+          ...role,
+          stage: 'idle',
+          stageLabel: getRoleStageLabel(role.roleId, 'idle'),
+          progress: 0,
+          statusText: `PR #${role.prNumber} 已完成交付`,
+          updatedAt: pr.merged_at,
+        };
+      }
+      continue;
+    }
+
+    if (pr.state === 'open') {
+      const prBranch = typeof pr.head?.ref === 'string' ? pr.head.ref : '';
+      const branchRun = findBranchRun(prBranch);
+      const ciPassing = branchRun?.conclusion === 'success';
+      const ciRunning =
+        branchRun?.status === 'in_progress' || branchRun?.status === 'queued';
+
+      if (!pr.draft) {
+        if (ciPassing) {
+          const nextStage: EdgeRoleTaskStage = 'review';
+          roles[roleKey] = {
+            ...role,
+            stage: nextStage,
+            stageLabel: getRoleStageLabel(role.roleId, nextStage),
+            progress: Math.max(role.progress, 95),
+            statusText: `PR #${role.prNumber} CI 已通过 · 待合入`,
+          };
+        } else if (ciRunning) {
+          const nextStage: EdgeRoleTaskStage = 'ci';
+          roles[roleKey] = {
+            ...role,
+            stage: nextStage,
+            stageLabel: getRoleStageLabel(role.roleId, nextStage),
+            progress: Math.max(role.progress, 75),
+            statusText: `PR #${role.prNumber} CI 运行验证中`,
+          };
+        } else {
+          const nextStage: EdgeRoleTaskStage = 'review';
+          roles[roleKey] = {
+            ...role,
+            stage: nextStage,
+            stageLabel: getRoleStageLabel(role.roleId, nextStage),
+            progress: Math.max(role.progress, 75),
+            statusText: role.statusText || `PR #${role.prNumber} 审查中`,
+          };
+        }
+      }
+    }
+  }
+
+  // 2. Auto-populate dev-lead / qa-lead from active open PR if not explicitly set
+  const openPull = pulls.find(
+    (pr) =>
+      typeof pr.number === 'number' &&
+      typeof pr.title === 'string' &&
+      pr.state === 'open' &&
+      !pr.merged_at,
+  );
+
+  if (openPull && typeof openPull.number === 'number' && typeof openPull.title === 'string') {
+    const prBranch = typeof openPull.head?.ref === 'string' ? openPull.head.ref : '';
+    const branchRun = findBranchRun(prBranch);
+    const prUpdatedIso =
+      typeof openPull.updated_at === 'string' ? openPull.updated_at : syncedAtIso;
+    const expiresAt = new Date(
+      nowMs + DEFAULT_SIGNAL_TTL_MINUTES * 60_000,
+    ).toISOString();
+    const ciPassing = branchRun?.conclusion === 'success';
+    const ciRunning =
+      branchRun?.status === 'in_progress' || branchRun?.status === 'queued';
+
+    const existingDev = roles['dev-lead'];
+    if (!existingDev || existingDev.stage === 'idle') {
+      const devStage: EdgeRoleTaskStage = openPull.draft
+        ? 'developing'
+        : ciRunning
+          ? 'ci'
+          : 'review';
+      const devProgress = openPull.draft ? 50 : ciPassing ? 95 : 75;
+      roles['dev-lead'] = {
+        roleId: 'dev-lead',
+        loopId: ROLE_TO_LOOP_ID['dev-lead'],
+        taskId: `PR-${openPull.number}`,
+        taskTitle: openPull.title,
+        stage: devStage,
+        stageLabel: getRoleStageLabel('dev-lead', devStage),
+        progress: devProgress,
+        statusText: openPull.draft
+          ? `Draft PR #${openPull.number} 开发中`
+          : ciPassing
+            ? `PR #${openPull.number} CI 已通过 · 待合入`
+            : `PR #${openPull.number} 审查中`,
+        prNumber: openPull.number,
+        updatedAt: prUpdatedIso,
+        ttlMinutes: DEFAULT_SIGNAL_TTL_MINUTES,
+        expiresAt,
+      };
+    }
+
+    const existingQa = roles['qa-lead'];
+    if (!openPull.draft && (!existingQa || existingQa.stage === 'idle')) {
+      const qaStage: EdgeRoleTaskStage = ciRunning ? 'ci' : 'review';
+      const qaProgress = ciPassing ? 95 : 75;
+      roles['qa-lead'] = {
+        roleId: 'qa-lead',
+        loopId: ROLE_TO_LOOP_ID['qa-lead'],
+        taskId: `PR-${openPull.number}`,
+        taskTitle: openPull.title,
+        stage: qaStage,
+        stageLabel: getRoleStageLabel('qa-lead', qaStage),
+        progress: qaProgress,
+        statusText: ciRunning
+          ? `PR #${openPull.number} CI 回归验证中`
+          : ciPassing
+            ? `PR #${openPull.number} 回归检查已通过`
+            : `PR #${openPull.number} 代码审查中`,
+        prNumber: openPull.number,
+        updatedAt: prUpdatedIso,
+        ttlMinutes: DEFAULT_SIGNAL_TTL_MINUTES,
+        expiresAt,
+      };
+    }
+  } else {
+    // Recently merged PR completion window fallback when no open PR exists
+    const latestMergedPr = pulls.find(
+      (pr) =>
+        typeof pr.number === 'number' &&
+        typeof pr.title === 'string' &&
+        typeof pr.merged_at === 'string',
+    );
+    if (latestMergedPr && typeof latestMergedPr.number === 'number' && typeof latestMergedPr.merged_at === 'string') {
+      const mergedMs = Date.parse(latestMergedPr.merged_at);
+      if (
+        !Number.isNaN(mergedMs) &&
+        nowMs - mergedMs <= MERGED_PR_COMPLETION_WINDOW_MS &&
+        (!roles['dev-lead'] || roles['dev-lead'].stage === 'idle')
+      ) {
+        roles['dev-lead'] = {
+          roleId: 'dev-lead',
+          loopId: ROLE_TO_LOOP_ID['dev-lead'],
+          taskId: `PR-${latestMergedPr.number}`,
+          taskTitle: typeof latestMergedPr.title === 'string' ? latestMergedPr.title : undefined,
+          stage: 'done',
+          stageLabel: getRoleStageLabel('dev-lead', 'done'),
+          progress: 100,
+          statusText: `PR #${latestMergedPr.number} 已合入发布`,
+          prNumber: latestMergedPr.number,
+          updatedAt: latestMergedPr.merged_at,
+          ttlMinutes: DEFAULT_SIGNAL_TTL_MINUTES,
+          expiresAt: new Date(
+            mergedMs + MERGED_PR_COMPLETION_WINDOW_MS,
+          ).toISOString(),
+        };
+      }
+    }
+  }
+
+  return roles;
 }
 
 function isDeployWorkflowName(name: string): boolean {
@@ -835,6 +1806,19 @@ function parseLatestCommit(rawCommits: RawGitHubCommit[] | null): EdgeWorkflowCo
   };
 }
 
+function attachExtendedTelemetry(
+  payload: EdgeWorkflowStatePayload,
+  roles: Record<string, EdgeRoleTaskState>,
+  prePrSignal: ParsedWorkflowSignal | null,
+): EdgeWorkflowStatePayload {
+  return {
+    ...payload,
+    ...(Object.keys(roles).length > 0 ? { roles } : {}),
+    ...(prePrSignal?.lastHandoff ? { lastHandoff: prePrSignal.lastHandoff } : {}),
+    ...(prePrSignal?.gateway ? { gateway: prePrSignal.gateway } : {}),
+  };
+}
+
 function deriveEdgeWorkflowFromGitHub(
   pulls: RawGitHubPull[],
   runs: RawGitHubRun[],
@@ -843,6 +1827,14 @@ function deriveEdgeWorkflowFromGitHub(
   prePrSignal: ParsedWorkflowSignal | null = null,
   nowMs: number = Date.now(),
 ): EdgeWorkflowStatePayload | null {
+  const resolvedRoles = applyGitHubRoleFallback(
+    prePrSignal?.roles,
+    pulls,
+    runs,
+    nowMs,
+    syncedAtIso,
+  );
+
   const openPull = pulls.find(
     (pr) =>
       typeof pr.number === 'number' &&
@@ -873,103 +1865,119 @@ function deriveEdgeWorkflowFromGitHub(
 
     if (Boolean(openPull.draft) && !activeCiRun) {
       const roles = ['bJ12_be9kYk', 'nOMWV1Hacco'];
-      return {
-        requirementId: `PR #${openPull.number}`,
-        requirementTitle: openPull.title,
-        stage: 'dev_dispatch',
-        lifecyclePhase: 'dispatch',
-        stageLabel: STAGE_METADATA.dev_dispatch.label,
-        activeDepartment: '研发工程部',
-        activeRoles: roles,
-        activeOwners: resolveOwners(roles),
-        activeTaskSummary: `Draft PR #${openPull.number} · ${openPull.title}`,
-        broadcast: `Clara 已同步 Draft PR #${openPull.number}（${openPull.title}）· 研发主管正在派发与协同编码`,
-        updatedAt,
-        lastSyncedAt: syncedAtIso,
-        prNumber: openPull.number,
-        runId: typeof branchRun?.id === 'number' ? branchRun.id : null,
-        ciStatus: 'idle',
-        source: 'live_github',
-        recentCommit,
-      };
+      return attachExtendedTelemetry(
+        {
+          requirementId: `PR #${openPull.number}`,
+          requirementTitle: openPull.title,
+          stage: 'dev_dispatch',
+          lifecyclePhase: 'dispatch',
+          stageLabel: STAGE_METADATA.dev_dispatch.label,
+          activeDepartment: '研发工程部',
+          activeRoles: roles,
+          activeOwners: resolveOwners(roles),
+          activeTaskSummary: `Draft PR #${openPull.number} · ${openPull.title}`,
+          broadcast: `Clara 已同步 Draft PR #${openPull.number}（${openPull.title}）· 研发主管正在派发与协同编码`,
+          updatedAt,
+          lastSyncedAt: syncedAtIso,
+          prNumber: openPull.number,
+          runId: typeof branchRun?.id === 'number' ? branchRun.id : null,
+          ciStatus: 'idle',
+          source: 'live_github',
+          recentCommit,
+        },
+        resolvedRoles,
+        prePrSignal,
+      );
     }
 
     if (activeCiRun && typeof activeCiRun.id === 'number') {
       const runName =
         typeof activeCiRun.name === 'string' ? activeCiRun.name : 'CI';
       const roles = ['KLtMgzvhtP8', 'bJ12_be9kYk'];
-      return {
-        requirementId: `PR #${openPull.number}`,
-        requirementTitle: openPull.title,
-        stage: 'qa_ci',
-        lifecyclePhase: 'working',
-        stageLabel: STAGE_METADATA.qa_ci.label,
-        activeDepartment: '质量保障部',
-        activeRoles: roles,
-        activeOwners: resolveOwners(roles),
-        activeTaskSummary: `PR #${openPull.number} · ${runName} 运行中`,
-        broadcast: `Clara 已同步实时 CI (${runName}) 运行中 · 测试主管与测试工程师正在验证 PR #${openPull.number}`,
-        updatedAt:
-          typeof activeCiRun.updated_at === 'string'
-            ? activeCiRun.updated_at
-            : updatedAt,
-        lastSyncedAt: syncedAtIso,
-        prNumber: openPull.number,
-        runId: activeCiRun.id,
-        ciStatus: 'running',
-        source: 'live_github',
-        recentCommit,
-      };
+      return attachExtendedTelemetry(
+        {
+          requirementId: `PR #${openPull.number}`,
+          requirementTitle: openPull.title,
+          stage: 'qa_ci',
+          lifecyclePhase: 'working',
+          stageLabel: STAGE_METADATA.qa_ci.label,
+          activeDepartment: '质量保障部',
+          activeRoles: roles,
+          activeOwners: resolveOwners(roles),
+          activeTaskSummary: `PR #${openPull.number} · ${runName} 运行中`,
+          broadcast: `Clara 已同步实时 CI (${runName}) 运行中 · 测试主管与测试工程师正在验证 PR #${openPull.number}`,
+          updatedAt:
+            typeof activeCiRun.updated_at === 'string'
+              ? activeCiRun.updated_at
+              : updatedAt,
+          lastSyncedAt: syncedAtIso,
+          prNumber: openPull.number,
+          runId: activeCiRun.id,
+          ciStatus: 'running',
+          source: 'live_github',
+          recentCommit,
+        },
+        resolvedRoles,
+        prePrSignal,
+      );
     }
 
     if (branchRun && branchRun.conclusion === 'failure' && typeof branchRun.id === 'number') {
       const runName =
         typeof branchRun.name === 'string' ? branchRun.name : 'CI';
       const roles = ['KLtMgzvhtP8', 'bJ12_be9kYk'];
-      return {
-        requirementId: `PR #${openPull.number}`,
-        requirementTitle: openPull.title,
-        stage: 'qa_ci',
-        lifecyclePhase: 'working',
-        stageLabel: STAGE_METADATA.qa_ci.label,
-        activeDepartment: '质量保障部 · 研发工程部',
-        activeRoles: roles,
-        activeOwners: resolveOwners(roles),
-        activeTaskSummary: `PR #${openPull.number} · ${runName} 待修复`,
-        broadcast: `Clara 捕获到 PR #${openPull.number} 的 ${runName} 告警 · 测试主管与研发主管正在联调排查`,
-        updatedAt:
-          typeof branchRun.updated_at === 'string'
-            ? branchRun.updated_at
-            : updatedAt,
-        lastSyncedAt: syncedAtIso,
-        prNumber: openPull.number,
-        runId: branchRun.id,
-        ciStatus: 'failing',
-        source: 'live_github',
-        recentCommit,
-      };
+      return attachExtendedTelemetry(
+        {
+          requirementId: `PR #${openPull.number}`,
+          requirementTitle: openPull.title,
+          stage: 'qa_ci',
+          lifecyclePhase: 'working',
+          stageLabel: STAGE_METADATA.qa_ci.label,
+          activeDepartment: '质量保障部 · 研发工程部',
+          activeRoles: roles,
+          activeOwners: resolveOwners(roles),
+          activeTaskSummary: `PR #${openPull.number} · ${runName} 待修复`,
+          broadcast: `Clara 捕获到 PR #${openPull.number} 的 ${runName} 告警 · 测试主管与研发主管正在联调排查`,
+          updatedAt:
+            typeof branchRun.updated_at === 'string'
+              ? branchRun.updated_at
+              : updatedAt,
+          lastSyncedAt: syncedAtIso,
+          prNumber: openPull.number,
+          runId: branchRun.id,
+          ciStatus: 'failing',
+          source: 'live_github',
+          recentCommit,
+        },
+        resolvedRoles,
+        prePrSignal,
+      );
     }
 
     const roles = ['bJ12_be9kYk', 'KLtMgzvhtP8'];
-    return {
-      requirementId: `PR #${openPull.number}`,
-      requirementTitle: openPull.title,
-      stage: 'pr_review',
-      lifecyclePhase: 'working',
-      stageLabel: STAGE_METADATA.pr_review.label,
-      activeDepartment: '研发工程部 · 质量保障部',
-      activeRoles: roles,
-      activeOwners: resolveOwners(roles),
-      activeTaskSummary: `PR #${openPull.number} · ${openPull.title}`,
-      broadcast: `Clara 已同步 PR #${openPull.number}（${openPull.title}）· 研发主管正移交测试主管进行代码审查`,
-      updatedAt,
-      lastSyncedAt: syncedAtIso,
-      prNumber: openPull.number,
-      runId: typeof branchRun?.id === 'number' ? branchRun.id : null,
-      ciStatus: branchRun?.conclusion === 'success' ? 'passing' : 'idle',
-      source: 'live_github',
-      recentCommit,
-    };
+    return attachExtendedTelemetry(
+      {
+        requirementId: `PR #${openPull.number}`,
+        requirementTitle: openPull.title,
+        stage: 'pr_review',
+        lifecyclePhase: 'working',
+        stageLabel: STAGE_METADATA.pr_review.label,
+        activeDepartment: '研发工程部 · 质量保障部',
+        activeRoles: roles,
+        activeOwners: resolveOwners(roles),
+        activeTaskSummary: `PR #${openPull.number} · ${openPull.title}`,
+        broadcast: `Clara 已同步 PR #${openPull.number}（${openPull.title}）· 研发主管正移交测试主管进行代码审查`,
+        updatedAt,
+        lastSyncedAt: syncedAtIso,
+        prNumber: openPull.number,
+        runId: typeof branchRun?.id === 'number' ? branchRun.id : null,
+        ciStatus: branchRun?.conclusion === 'success' ? 'passing' : 'idle',
+        source: 'live_github',
+        recentCommit,
+      },
+      resolvedRoles,
+      prePrSignal,
+    );
   }
 
   // Any in-progress/queued CI run on a non-main branch also takes precedence over pre-PR signals
@@ -980,28 +1988,32 @@ function deriveEdgeWorkflowFromGitHub(
   ) {
     const runName = typeof runningRun.name === 'string' ? runningRun.name : 'CI';
     const roles = ['KLtMgzvhtP8', 'bJ12_be9kYk'];
-    return {
-      requirementId: `RUN #${runningRun.id}`,
-      requirementTitle: runName,
-      stage: 'qa_ci',
-      lifecyclePhase: 'working',
-      stageLabel: STAGE_METADATA.qa_ci.label,
-      activeDepartment: '质量保障部',
-      activeRoles: roles,
-      activeOwners: resolveOwners(roles),
-      activeTaskSummary: `RUN #${runningRun.id} · ${runName} 运行中`,
-      broadcast: `Clara 已同步实时 CI (${runName}) 运行中 · 测试主管与测试工程师正在验证流水线`,
-      updatedAt:
-        typeof runningRun.updated_at === 'string'
-          ? runningRun.updated_at
-          : syncedAtIso,
-      lastSyncedAt: syncedAtIso,
-      prNumber: null,
-      runId: runningRun.id,
-      ciStatus: 'running',
-      source: 'live_github',
-      recentCommit,
-    };
+    return attachExtendedTelemetry(
+      {
+        requirementId: `RUN #${runningRun.id}`,
+        requirementTitle: runName,
+        stage: 'qa_ci',
+        lifecyclePhase: 'working',
+        stageLabel: STAGE_METADATA.qa_ci.label,
+        activeDepartment: '质量保障部',
+        activeRoles: roles,
+        activeOwners: resolveOwners(roles),
+        activeTaskSummary: `RUN #${runningRun.id} · ${runName} 运行中`,
+        broadcast: `Clara 已同步实时 CI (${runName}) 运行中 · 测试主管与测试工程师正在验证流水线`,
+        updatedAt:
+          typeof runningRun.updated_at === 'string'
+            ? runningRun.updated_at
+            : syncedAtIso,
+        lastSyncedAt: syncedAtIso,
+        prNumber: null,
+        runId: runningRun.id,
+        ciStatus: 'running',
+        source: 'live_github',
+        recentCommit,
+      },
+      resolvedRoles,
+      prePrSignal,
+    );
   }
 
   const latestMainRun = runs.find(
@@ -1044,47 +2056,104 @@ function deriveEdgeWorkflowFromGitHub(
           Number.isNaN(latestMergedAtMs) ||
           freshPrePrSignal.updatedAtMs > latestMergedAtMs)
       ) {
-        return buildPrePrSignalPayload(freshPrePrSignal, recentCommit, syncedAtIso);
+        return buildPrePrSignalPayload(
+          freshPrePrSignal,
+          recentCommit,
+          syncedAtIso,
+          resolvedRoles,
+        );
       }
 
       const roles = ['bJ12_be9kYk', 'nOMWV1Hacco'];
       const prNum =
         typeof latestMergedPr?.number === 'number' ? latestMergedPr.number : null;
-      return {
-        requirementId: prNum ? `PR #${prNum}` : `RUN #${latestMainRun.id}`,
-        requirementTitle:
-          typeof latestMergedPr?.title === 'string'
-            ? latestMergedPr.title
-            : runName,
-        stage: 'deploy_release',
-        lifecyclePhase: settledIntoIdle ? 'idle' : 'release',
-        stageLabel: STAGE_METADATA.deploy_release.label,
-        activeDepartment: settledIntoIdle
-          ? '全员茶歇待机'
-          : '运维发布部 · 总控统筹',
-        activeRoles: roles,
-        activeOwners: resolveOwners(roles),
-        activeTaskSummary: isRunning
-          ? `${runName} 部署执行中`
-          : recentCommit
-            ? `${recentCommit.shortSha} · ${recentCommit.message}`
-            : `${runName} 已绿灯上线`,
-        broadcast: isRunning
-          ? `Clara 已同步部署流水线 · 研发主管与运维工程师正在执行 ${runName}`
-          : `Clara 核验 ${runName} 绿灯上线，全员收尾并逐步切入茶歇社交待机`,
-        updatedAt,
-        lastSyncedAt: syncedAtIso,
-        prNumber: prNum,
-        runId: latestMainRun.id,
-        ciStatus: isRunning ? 'running' : 'passing',
-        source: 'live_github',
-        recentCommit,
-      };
+      return attachExtendedTelemetry(
+        {
+          requirementId: prNum ? `PR #${prNum}` : `RUN #${latestMainRun.id}`,
+          requirementTitle:
+            typeof latestMergedPr?.title === 'string'
+              ? latestMergedPr.title
+              : runName,
+          stage: 'deploy_release',
+          lifecyclePhase: settledIntoIdle ? 'idle' : 'release',
+          stageLabel: STAGE_METADATA.deploy_release.label,
+          activeDepartment: settledIntoIdle
+            ? '全员茶歇待机'
+            : '运维发布部 · 总控统筹',
+          activeRoles: roles,
+          activeOwners: resolveOwners(roles),
+          activeTaskSummary: isRunning
+            ? `${runName} 部署执行中`
+            : recentCommit
+              ? `${recentCommit.shortSha} · ${recentCommit.message}`
+              : `${runName} 已绿灯上线`,
+          broadcast: isRunning
+            ? `Clara 已同步部署流水线 · 研发主管与运维工程师正在执行 ${runName}`
+            : `Clara 核验 ${runName} 绿灯上线，全员收尾并逐步切入茶歇社交待机`,
+          updatedAt,
+          lastSyncedAt: syncedAtIso,
+          prNumber: prNum,
+          runId: latestMainRun.id,
+          ciStatus: isRunning ? 'running' : 'passing',
+          source: 'live_github',
+          recentCommit,
+        },
+        resolvedRoles,
+        prePrSignal,
+      );
     }
   }
 
   if (freshPrePrSignal) {
-    return buildPrePrSignalPayload(freshPrePrSignal, recentCommit, syncedAtIso);
+    return buildPrePrSignalPayload(
+      freshPrePrSignal,
+      recentCommit,
+      syncedAtIso,
+      resolvedRoles,
+    );
+  }
+
+  if (
+    Object.keys(resolvedRoles).length > 0 ||
+    prePrSignal?.gateway ||
+    prePrSignal?.lastHandoff
+  ) {
+    const activeRoleStates = Object.values(resolvedRoles).filter(
+      (r) => r.stage !== 'idle',
+    );
+    const activeLoopIds = activeRoleStates
+      .map((r) => r.loopId)
+      .filter((id): id is string => Boolean(id));
+    const leadRole = activeRoleStates[0];
+    return attachExtendedTelemetry(
+      {
+        requirementId: leadRole?.taskId ?? (prePrSignal ? `ISSUE #${prePrSignal.issueNumber}` : DEFAULT_EDGE_WORKFLOW_STATE.requirementId),
+        requirementTitle:
+          leadRole?.taskTitle ??
+          prePrSignal?.task ??
+          prePrSignal?.issueTitle ??
+          DEFAULT_EDGE_WORKFLOW_STATE.requirementTitle,
+        stage: leadRole?.stage === 'review' ? 'pr_review' : leadRole?.stage === 'ci' ? 'qa_ci' : 'dev_dispatch',
+        lifecyclePhase: activeRoleStates.length > 0 ? 'working' : 'idle',
+        stageLabel: leadRole?.stageLabel ?? STAGE_METADATA.dev_dispatch.label,
+        activeDepartment: activeRoleStates.length > 0 ? '多角色协同执行中' : '全员茶歇待机',
+        activeRoles: activeLoopIds.length > 0 ? activeLoopIds : DEFAULT_EDGE_WORKFLOW_STATE.activeRoles,
+        activeOwners: resolveOwners(activeLoopIds.length > 0 ? activeLoopIds : DEFAULT_EDGE_WORKFLOW_STATE.activeRoles),
+        activeTaskSummary: leadRole?.statusText ?? '实时角色与门禁状态已同步',
+        broadcast: leadRole
+          ? `${ROLE_DISPLAY_NAMES[leadRole.roleId]} · ${leadRole.statusText}（${leadRole.progress}%）`
+          : 'Clara 已同步最新门禁与团队状态',
+        updatedAt: prePrSignal?.updatedAt ?? syncedAtIso,
+        lastSyncedAt: syncedAtIso,
+        prNumber: leadRole?.prNumber ?? null,
+        runId: null,
+        ciStatus: 'idle',
+        source: 'live_github',
+        recentCommit,
+      },
+      resolvedRoles,
+      prePrSignal,
+    );
   }
 
   return null;
@@ -1290,11 +2359,14 @@ function extractBearerToken(headerValue: string | null): string | null {
 }
 
 interface ValidatedWritePayload {
-  stage: WorkflowSignalWriteStageId;
+  stage?: WorkflowSignalWriteStageId;
   summary?: string;
   task?: string;
   requestedBy?: string;
   ttlMinutes: number;
+  roles?: Record<string, ExtractedRawRoleInput>;
+  handoff?: ExtractedRawHandoffInput;
+  gateway?: EdgeGatewayTelemetry;
 }
 
 function validateWritePayload(
@@ -1304,15 +2376,20 @@ function validateWritePayload(
     return { ok: false, error: 'Request body must be a JSON object.' };
   }
   const obj = raw as Record<string, unknown>;
-  if (
-    typeof obj.stage !== 'string' ||
-    (obj.stage !== 'idle' && !PRE_PR_STAGE_ALLOWLIST.has(obj.stage))
-  ) {
-    return {
-      ok: false,
-      error:
-        "Invalid 'stage'. Expected one of: intake_translate, pm_analysis, dev_dispatch, idle.",
-    };
+
+  let stage: WorkflowSignalWriteStageId | undefined;
+  if (obj.stage !== undefined && obj.stage !== null) {
+    if (
+      typeof obj.stage !== 'string' ||
+      (obj.stage !== 'idle' && !PRE_PR_STAGE_ALLOWLIST.has(obj.stage))
+    ) {
+      return {
+        ok: false,
+        error:
+          "Invalid 'stage'. Expected one of: intake_translate, pm_analysis, dev_dispatch, idle.",
+      };
+    }
+    stage = obj.stage as WorkflowSignalWriteStageId;
   }
 
   let summary: string | undefined;
@@ -1362,14 +2439,90 @@ function validateWritePayload(
     ttlMinutes = normalizeSignalTtlMinutes(obj.ttlMinutes);
   }
 
+  let roles: Record<string, ExtractedRawRoleInput> | undefined;
+  if (obj.roles !== undefined && obj.roles !== null) {
+    if (typeof obj.roles !== 'object' || Array.isArray(obj.roles)) {
+      return { ok: false, error: "'roles' must be a JSON object keyed by role ID." };
+    }
+    const parsedRoles: Record<string, ExtractedRawRoleInput> = {};
+    for (const [key, val] of Object.entries(obj.roles as Record<string, unknown>)) {
+      const entry = parseRawRoleEntry(key, val);
+      if (!entry) {
+        return {
+          ok: false,
+          error: `Invalid role entry for '${key}'. Expected valid roleId and stage.`,
+        };
+      }
+      parsedRoles[entry.roleId] = entry;
+    }
+    if (Object.keys(parsedRoles).length > 0) {
+      roles = parsedRoles;
+    }
+  }
+
+  if (obj.roleId !== undefined && obj.roleId !== null) {
+    if (typeof obj.roleId !== 'string') {
+      return { ok: false, error: "'roleId' must be a string." };
+    }
+    const single = parseRawRoleEntry(obj.roleId, obj);
+    if (!single) {
+      return {
+        ok: false,
+        error: "Invalid single-role payload. Expected valid 'roleId' and 'roleStage'/'stage'.",
+      };
+    }
+    roles = { ...(roles ?? {}), [single.roleId]: single };
+  }
+
+  let handoff: ExtractedRawHandoffInput | undefined;
+  if (obj.handoff !== undefined && obj.handoff !== null) {
+    handoff = parseRawHandoff(obj.handoff);
+    if (!handoff) {
+      return {
+        ok: false,
+        error: "Invalid 'handoff'. Expected distinct valid 'from' and 'to' role IDs.",
+      };
+    }
+  } else if (obj.from !== undefined && obj.to !== undefined) {
+    handoff = parseRawHandoff(obj);
+    if (!handoff) {
+      return {
+        ok: false,
+        error: "Invalid handoff 'from'/'to'. Expected distinct valid role IDs.",
+      };
+    }
+  }
+
+  let gateway: EdgeGatewayTelemetry | undefined;
+  if (obj.gateway !== undefined && obj.gateway !== null) {
+    gateway = parseRawGateway(obj.gateway);
+    if (!gateway) {
+      return {
+        ok: false,
+        error: "Invalid 'gateway'. Expected wcag, security, and/or loops telemetry.",
+      };
+    }
+  }
+
+  if (!stage && !roles && !handoff && !gateway) {
+    return {
+      ok: false,
+      error:
+        "Payload must specify 'stage', 'roles'/'roleId', 'handoff', or 'gateway'.",
+    };
+  }
+
   return {
     ok: true,
     value: {
-      stage: obj.stage as WorkflowSignalWriteStageId,
+      ...(stage ? { stage } : {}),
       summary,
       task,
       requestedBy,
       ttlMinutes,
+      ...(roles ? { roles } : {}),
+      ...(handoff ? { handoff } : {}),
+      ...(gateway ? { gateway } : {}),
     },
   };
 }
@@ -1504,7 +2657,12 @@ export async function onRequestPost(
     }
   };
 
-  if (payload.stage === 'idle') {
+  if (
+    payload.stage === 'idle' &&
+    !payload.roles &&
+    !payload.handoff &&
+    !payload.gateway
+  ) {
     if (!existingIssue || typeof existingIssue.number !== 'number') {
       invalidateCache();
       return noStoreJson(
@@ -1566,15 +2724,78 @@ export async function onRequestPost(
     }
   }
 
+  const nowMs = Date.parse(nowIso) || Date.now();
+  const existingParsed = existingIssue
+    ? resolveSignalFromIssueAndComments(existingIssue, null, nowMs)
+    : null;
+
+  let mergedRoles: Record<string, EdgeRoleTaskState> = {
+    ...(existingParsed?.roles ?? {}),
+  };
+
+  if (payload.roles) {
+    for (const roleInput of Object.values(payload.roles)) {
+      mergedRoles[roleInput.roleId] = buildRoleTaskState(
+        roleInput,
+        nowIso,
+        nowMs,
+        payload.ttlMinutes,
+      );
+    }
+  }
+
+  let handoffEvent: EdgeWorkflowHandoffEvent | undefined;
+  if (payload.handoff) {
+    const transitioned = applyHandoffTransition(
+      mergedRoles,
+      payload.handoff,
+      nowIso,
+      payload.handoff.ttlMinutes ?? payload.ttlMinutes,
+    );
+    mergedRoles = transitioned.roles;
+    handoffEvent = transitioned.handoffEvent;
+  }
+
+  const mergedGateway = payload.gateway
+    ? mergeGatewayTelemetry(existingParsed?.gateway ?? null, payload.gateway, nowIso)
+    : existingParsed?.gateway ?? undefined;
+
+  const effectiveStage =
+    payload.stage && payload.stage !== 'idle'
+      ? payload.stage
+      : existingParsed?.stage;
+
   const signalRecord: Record<string, unknown> = {
-    stage: payload.stage,
-    ...(payload.summary ? { summary: payload.summary } : {}),
-    ...(payload.task ? { task: payload.task } : {}),
-    ...(payload.requestedBy ? { requestedBy: payload.requestedBy } : {}),
+    ...(effectiveStage ? { stage: effectiveStage } : {}),
+    ...(payload.summary
+      ? { summary: payload.summary }
+      : existingParsed?.summary
+        ? { summary: existingParsed.summary }
+        : {}),
+    ...(payload.task
+      ? { task: payload.task }
+      : existingParsed?.task
+        ? { task: existingParsed.task }
+        : {}),
+    ...(payload.requestedBy
+      ? { requestedBy: payload.requestedBy }
+      : existingParsed?.requestedBy
+        ? { requestedBy: existingParsed.requestedBy }
+        : {}),
     updatedAt: nowIso,
     ttlMinutes: payload.ttlMinutes,
+    ...(Object.keys(mergedRoles).length > 0 ? { roles: mergedRoles } : {}),
+    ...(handoffEvent ? { handoff: handoffEvent } : {}),
+    ...(mergedGateway ? { gateway: mergedGateway } : {}),
   };
-  const issueTitle = `${WORKFLOW_SIGNAL_TITLE_PREFIX} ${payload.task || payload.summary || STAGE_METADATA[payload.stage].label}`;
+  const fallbackTitleSegment = effectiveStage
+    ? STAGE_METADATA[effectiveStage].label
+    : handoffEvent
+      ? `${ROLE_DISPLAY_NAMES[handoffEvent.from]} → ${ROLE_DISPLAY_NAMES[handoffEvent.to]}`
+      : mergedGateway
+        ? 'Gateway Telemetry Sync'
+        : 'Role Task Sync';
+  const issueTitle = `${WORKFLOW_SIGNAL_TITLE_PREFIX} ${payload.task || payload.summary || fallbackTitleSegment}`;
   const issueBody = buildSignalIssueBody(signalRecord);
 
   try {

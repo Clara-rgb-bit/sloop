@@ -5,8 +5,14 @@ import type {
   GitHubWorkflowRun,
 } from '../types/github';
 import type {
+  CanonicalRoleId,
+  GatewayCheckStatus,
   ResolvedWorkflowState,
+  RoleTaskStage,
+  RoleTaskState,
   WorkflowCiStatus,
+  WorkflowGatewayTelemetry,
+  WorkflowHandoffEvent,
   WorkflowLifecyclePhase,
   WorkflowOwnerSummary,
   WorkflowStageId,
@@ -112,6 +118,148 @@ const OWNER_LOOKUP: Record<string, WorkflowOwnerSummary> = {
     roleTitle: '安全门禁哨位',
   },
 };
+
+export const LOOP_ID_TO_ROLE_ID: Record<string, CanonicalRoleId> = {
+  nOMWV1Hacco: 'clara',
+  yEfP99g5IZw: 'pm',
+  bJ12_be9kYk: 'dev-lead',
+  KLtMgzvhtP8: 'qa-lead',
+  Up1trh_F8Hw: 'a11y',
+  '6q03Q_Kh-H4': 'perf',
+  Z5RnqIOqgY4: 'security',
+  'temp-dev-engineer': 'dev-eng',
+  'temp-test-engineer': 'qa-eng',
+  'temp-ops-engineer': 'ops',
+};
+
+export const ROLE_ID_TO_LOOP_ID: Partial<Record<CanonicalRoleId, string>> = {
+  clara: 'nOMWV1Hacco',
+  pm: 'yEfP99g5IZw',
+  'dev-lead': 'bJ12_be9kYk',
+  'qa-lead': 'KLtMgzvhtP8',
+  a11y: 'Up1trh_F8Hw',
+  perf: '6q03Q_Kh-H4',
+  security: 'Z5RnqIOqgY4',
+};
+
+export const ROLE_DISPLAY_NAMES: Record<CanonicalRoleId, string> = {
+  clara: 'Clara',
+  pm: '产品经理',
+  'dev-lead': '研发主管',
+  'qa-lead': '测试主管',
+  artist: '美术设计',
+  a11y: '无障碍体验官',
+  perf: '性能专项',
+  security: '安全门禁',
+  'dev-eng': '研发工程师',
+  'qa-eng': '测试工程师',
+  ops: '运维工程师',
+};
+
+const ROLE_KEY_ALIASES: Record<string, CanonicalRoleId> = {
+  clara: 'clara',
+  pm: 'pm',
+  'dev-lead': 'dev-lead',
+  'qa-lead': 'qa-lead',
+  artist: 'artist',
+  a11y: 'a11y',
+  perf: 'perf',
+  sec: 'security',
+  security: 'security',
+  'dev-eng': 'dev-eng',
+  'qa-eng': 'qa-eng',
+  ops: 'ops',
+};
+
+const VALID_ROLE_TASK_STAGES: ReadonlySet<string> = new Set<RoleTaskStage>([
+  'idle',
+  'accepted',
+  'received',
+  'working',
+  'developing',
+  'designing',
+  'testing',
+  'analyzing',
+  'review',
+  'ci',
+  'handed_off',
+  'done',
+]);
+
+const VALID_GATEWAY_STATUSES: ReadonlySet<string> = new Set<GatewayCheckStatus>([
+  'pass',
+  'warn',
+  'fail',
+  'pending',
+]);
+
+export function normalizeFrontendRoleId(value: unknown): CanonicalRoleId | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (LOOP_ID_TO_ROLE_ID[trimmed]) return LOOP_ID_TO_ROLE_ID[trimmed];
+  return ROLE_KEY_ALIASES[trimmed.toLowerCase()];
+}
+
+export function getRoleDisplayName(roleId: string): string {
+  const canonical = normalizeFrontendRoleId(roleId);
+  if (canonical) return ROLE_DISPLAY_NAMES[canonical];
+  return OWNER_LOOKUP[roleId]?.name ?? roleId;
+}
+
+export function isRoleStateFresh(
+  role: RoleTaskState | null | undefined,
+  nowMs: number = Date.now(),
+): role is RoleTaskState {
+  if (!role) return false;
+  if (!role.expiresAt) return true;
+  const expiresMs = Date.parse(role.expiresAt);
+  if (Number.isNaN(expiresMs)) return true;
+  return nowMs <= expiresMs;
+}
+
+export function resolveRoleStateForCharacter(
+  roles: Record<string, RoleTaskState> | undefined,
+  characterId: string,
+  roleKey?: string,
+  nowMs: number = Date.now(),
+): RoleTaskState | null {
+  if (!roles) return null;
+  const canonical =
+    LOOP_ID_TO_ROLE_ID[characterId] ??
+    (roleKey ? ROLE_KEY_ALIASES[roleKey.toLowerCase()] : undefined) ??
+    normalizeFrontendRoleId(characterId);
+  const candidate =
+    (canonical ? roles[canonical] : undefined) ?? roles[characterId] ?? null;
+  return isRoleStateFresh(candidate, nowMs) ? candidate : null;
+}
+
+/**
+ * Formats a concise overhead bubble for 3D/2D office characters:
+ * - Working roles with synced progress show `${stageLabel} · ${progress}%` (e.g. `开发中 · 50%`).
+ * - Idle roles (or break mode) stay clean without noisy `0%` percentages.
+ */
+export function formatRoleOverheadBubble(
+  roleState: RoleTaskState | null | undefined,
+  fallbackBubble: string,
+  isBreakMode = false,
+): { text: string; isWorking: boolean } {
+  if (
+    !isBreakMode &&
+    roleState &&
+    roleState.stage !== 'idle' &&
+    roleState.progress > 0
+  ) {
+    return {
+      text: `${roleState.stageLabel} · ${roleState.progress}%`,
+      isWorking: true,
+    };
+  }
+  return {
+    text: fallbackBubble,
+    isWorking: false,
+  };
+}
 
 export function resolveWorkflowOwners(roleIds: readonly string[]): WorkflowOwnerSummary[] {
   const owners: WorkflowOwnerSummary[] = [];
@@ -261,6 +409,207 @@ function parseWorkflowSnapshot(raw: unknown): WorkflowStateSnapshot | null {
         ? (obj.recentCommit as WorkflowStateSnapshot['recentCommit'])
         : null,
     signalMeta: parseSignalMeta(obj.signalMeta),
+    roles: parseRolesMap(obj.roles),
+    lastHandoff: parseLastHandoff(obj.lastHandoff),
+    gateway: parseGatewayTelemetry(obj.gateway),
+  };
+}
+
+function parseRolesMap(raw: unknown): Record<string, RoleTaskState> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const result: Record<string, RoleTaskState> = {};
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const item = val as Record<string, unknown>;
+    const roleId = normalizeFrontendRoleId(item.roleId ?? key);
+    if (!roleId) continue;
+    const stage =
+      typeof item.stage === 'string' && VALID_ROLE_TASK_STAGES.has(item.stage)
+        ? (item.stage as RoleTaskStage)
+        : undefined;
+    if (!stage) continue;
+    const progress =
+      typeof item.progress === 'number' && Number.isFinite(item.progress)
+        ? Math.min(100, Math.max(0, Math.round(item.progress)))
+        : 0;
+    const updatedAt =
+      typeof item.updatedAt === 'string' && item.updatedAt.trim()
+        ? item.updatedAt.trim()
+        : new Date().toISOString();
+    const ttlMinutes =
+      typeof item.ttlMinutes === 'number' && Number.isFinite(item.ttlMinutes)
+        ? Math.max(1, Math.round(item.ttlMinutes))
+        : 30;
+    const expiresAt =
+      typeof item.expiresAt === 'string' && item.expiresAt.trim()
+        ? item.expiresAt.trim()
+        : new Date(Date.parse(updatedAt) + ttlMinutes * 60_000).toISOString();
+    const fromRole =
+      item.from === null
+        ? null
+        : item.from !== undefined
+          ? (normalizeFrontendRoleId(item.from) ?? null)
+          : undefined;
+
+    result[roleId] = {
+      roleId,
+      ...(typeof item.loopId === 'string'
+        ? { loopId: item.loopId }
+        : ROLE_ID_TO_LOOP_ID[roleId]
+          ? { loopId: ROLE_ID_TO_LOOP_ID[roleId] }
+          : {}),
+      ...(typeof item.taskId === 'string' && item.taskId.trim()
+        ? { taskId: item.taskId.trim() }
+        : {}),
+      ...(typeof item.taskTitle === 'string' && item.taskTitle.trim()
+        ? { taskTitle: item.taskTitle.trim() }
+        : {}),
+      stage,
+      stageLabel:
+        typeof item.stageLabel === 'string' && item.stageLabel.trim()
+          ? item.stageLabel.trim()
+          : stage === 'idle'
+            ? '待命'
+            : '执行中',
+      progress,
+      statusText:
+        typeof item.statusText === 'string' && item.statusText.trim()
+          ? item.statusText.trim()
+          : typeof item.stageLabel === 'string'
+            ? item.stageLabel
+            : '',
+      ...(fromRole !== undefined ? { from: fromRole } : {}),
+      ...(typeof item.prNumber === 'number' && Number.isFinite(item.prNumber)
+        ? { prNumber: Math.round(item.prNumber) }
+        : item.prNumber === null
+          ? { prNumber: null }
+          : {}),
+      updatedAt,
+      ttlMinutes,
+      expiresAt,
+    };
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
+}
+
+function parseLastHandoff(raw: unknown): WorkflowHandoffEvent | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const from = normalizeFrontendRoleId(obj.from);
+  const to = normalizeFrontendRoleId(obj.to);
+  if (!from || !to || from === to) return null;
+  return {
+    from,
+    to,
+    ...(typeof obj.taskId === 'string' && obj.taskId.trim()
+      ? { taskId: obj.taskId.trim() }
+      : {}),
+    ...(typeof obj.taskTitle === 'string' && obj.taskTitle.trim()
+      ? { taskTitle: obj.taskTitle.trim() }
+      : {}),
+    ...(typeof obj.prNumber === 'number' && Number.isFinite(obj.prNumber)
+      ? { prNumber: Math.round(obj.prNumber) }
+      : obj.prNumber === null
+        ? { prNumber: null }
+        : {}),
+    ...(typeof obj.statusText === 'string' && obj.statusText.trim()
+      ? { statusText: obj.statusText.trim() }
+      : {}),
+    updatedAt:
+      typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+        ? obj.updatedAt.trim()
+        : new Date().toISOString(),
+  };
+}
+
+function parseGatewayTelemetry(raw: unknown): WorkflowGatewayTelemetry | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const parseStatus = (v: unknown): GatewayCheckStatus | undefined =>
+    typeof v === 'string' && VALID_GATEWAY_STATUSES.has(v)
+      ? (v as GatewayCheckStatus)
+      : undefined;
+
+  let wcag: WorkflowGatewayTelemetry['wcag'];
+  if (obj.wcag && typeof obj.wcag === 'object' && !Array.isArray(obj.wcag)) {
+    const w = obj.wcag as Record<string, unknown>;
+    const status = parseStatus(w.status);
+    if (status) {
+      wcag = {
+        status,
+        ...(typeof w.complianceRate === 'number' && Number.isFinite(w.complianceRate)
+          ? { complianceRate: w.complianceRate }
+          : {}),
+        ...(typeof w.summary === 'string' && w.summary.trim()
+          ? { summary: w.summary.trim() }
+          : {}),
+        ...(typeof w.updatedAt === 'string' && w.updatedAt.trim()
+          ? { updatedAt: w.updatedAt.trim() }
+          : {}),
+      };
+    }
+  }
+
+  let security: WorkflowGatewayTelemetry['security'];
+  if (
+    obj.security &&
+    typeof obj.security === 'object' &&
+    !Array.isArray(obj.security)
+  ) {
+    const s = obj.security as Record<string, unknown>;
+    const status = parseStatus(s.status);
+    if (status) {
+      security = {
+        status,
+        ...(typeof s.highVulnCount === 'number' && Number.isFinite(s.highVulnCount)
+          ? { highVulnCount: s.highVulnCount }
+          : {}),
+        ...(typeof s.criticalVulnCount === 'number' && Number.isFinite(s.criticalVulnCount)
+          ? { criticalVulnCount: s.criticalVulnCount }
+          : {}),
+        ...(typeof s.blockingAlerts === 'number' && Number.isFinite(s.blockingAlerts)
+          ? { blockingAlerts: s.blockingAlerts }
+          : {}),
+        ...(typeof s.summary === 'string' && s.summary.trim()
+          ? { summary: s.summary.trim() }
+          : {}),
+        ...(typeof s.updatedAt === 'string' && s.updatedAt.trim()
+          ? { updatedAt: s.updatedAt.trim() }
+          : {}),
+      };
+    }
+  }
+
+  let loops: WorkflowGatewayTelemetry['loops'];
+  if (obj.loops && typeof obj.loops === 'object' && !Array.isArray(obj.loops)) {
+    const parsedLoops: Record<string, { status: GatewayCheckStatus; value: string; updatedAt?: string }> = {};
+    for (const [k, v] of Object.entries(obj.loops as Record<string, unknown>)) {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+      const item = v as Record<string, unknown>;
+      if (typeof item.value !== 'string' || !item.value.trim()) continue;
+      parsedLoops[k] = {
+        status: parseStatus(item.status) ?? 'pending',
+        value: item.value.trim(),
+        ...(typeof item.updatedAt === 'string' && item.updatedAt.trim()
+          ? { updatedAt: item.updatedAt.trim() }
+          : {}),
+      };
+    }
+    if (Object.keys(parsedLoops).length > 0) {
+      loops = parsedLoops;
+    }
+  }
+
+  if (!wcag && !security && !loops) return null;
+
+  return {
+    ...(wcag ? { wcag } : {}),
+    ...(security ? { security } : {}),
+    ...(loops ? { loops } : {}),
+    updatedAt:
+      typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+        ? obj.updatedAt.trim()
+        : new Date().toISOString(),
   };
 }
 
@@ -363,6 +712,115 @@ export interface DeriveLiveWorkflowInput {
   fallbackState: WorkflowStateSnapshot;
 }
 
+function deriveRolesWithGitHubFallback(
+  explicitRoles: Record<string, RoleTaskState> | undefined,
+  pulls: GitHubPullRequest[],
+  workflowRuns: GitHubWorkflowRun[],
+  syncedAtIso: string,
+): Record<string, RoleTaskState> | undefined {
+  const nowMs = Date.now();
+  const roles: Record<string, RoleTaskState> = {};
+  if (explicitRoles) {
+    for (const [key, role] of Object.entries(explicitRoles)) {
+      if (isRoleStateFresh(role, nowMs)) {
+        roles[key] = role;
+      }
+    }
+  }
+
+  const pullByNum = new Map(pulls.map((p) => [p.number, p]));
+  for (const [key, role] of Object.entries(roles)) {
+    if (typeof role.prNumber !== 'number') continue;
+    const pr = pullByNum.get(role.prNumber);
+    if (!pr) continue;
+    if (pr.state === 'MERGED') {
+      const mergedMs = Date.parse(pr.updatedAt);
+      const recent = !Number.isNaN(mergedMs) && nowMs - mergedMs <= 15 * 60_000;
+      roles[key] = recent
+        ? {
+            ...role,
+            stage: 'done',
+            stageLabel: '已交付',
+            progress: 100,
+            statusText: `PR #${pr.number} 已合入主分支`,
+          }
+        : {
+            ...role,
+            stage: 'idle',
+            stageLabel: '待命',
+            progress: 0,
+            statusText: `PR #${pr.number} 已完成交付`,
+          };
+      continue;
+    }
+    if (pr.state === 'OPEN' && !pr.isDraft) {
+      const branchRun = workflowRuns.find((r) => r.branch === pr.branch);
+      const ciPassing = branchRun?.conclusion === 'success';
+      const ciRunning =
+        branchRun?.conclusion === 'in_progress' || branchRun?.conclusion === 'queued';
+      roles[key] = {
+        ...role,
+        stage: ciRunning ? 'ci' : 'review',
+        stageLabel: ciRunning ? 'CI 验证' : 'PR 审查',
+        progress: Math.max(role.progress, ciPassing ? 95 : 75),
+      };
+    }
+  }
+
+  const openPr = pulls.find((pr) => pr.state === 'OPEN');
+  if (openPr) {
+    const branchRun = workflowRuns.find((r) => r.branch === openPr.branch);
+    const ciPassing = branchRun?.conclusion === 'success';
+    const ciRunning =
+      branchRun?.conclusion === 'in_progress' || branchRun?.conclusion === 'queued';
+    const expiresAt = new Date(nowMs + 30 * 60_000).toISOString();
+
+    if (!roles['dev-lead'] || roles['dev-lead'].stage === 'idle') {
+      roles['dev-lead'] = {
+        roleId: 'dev-lead',
+        loopId: 'bJ12_be9kYk',
+        taskId: `PR-${openPr.number}`,
+        taskTitle: openPr.title,
+        stage: openPr.isDraft ? 'developing' : ciRunning ? 'ci' : 'review',
+        stageLabel: openPr.isDraft ? '开发中' : ciRunning ? 'CI 验证' : 'PR 审查',
+        progress: openPr.isDraft ? 50 : ciPassing ? 95 : 75,
+        statusText: openPr.isDraft
+          ? `Draft PR #${openPr.number} 开发中`
+          : ciPassing
+            ? `PR #${openPr.number} CI 已通过 · 待合入`
+            : `PR #${openPr.number} 审查中`,
+        prNumber: openPr.number,
+        updatedAt: openPr.updatedAt || syncedAtIso,
+        ttlMinutes: 30,
+        expiresAt,
+      };
+    }
+
+    if (!openPr.isDraft && (!roles['qa-lead'] || roles['qa-lead'].stage === 'idle')) {
+      roles['qa-lead'] = {
+        roleId: 'qa-lead',
+        loopId: 'KLtMgzvhtP8',
+        taskId: `PR-${openPr.number}`,
+        taskTitle: openPr.title,
+        stage: ciRunning ? 'ci' : 'review',
+        stageLabel: '回归验证',
+        progress: ciPassing ? 95 : 75,
+        statusText: ciRunning
+          ? `PR #${openPr.number} CI 回归验证中`
+          : ciPassing
+            ? `PR #${openPr.number} 回归检查已通过`
+            : `PR #${openPr.number} 代码审查中`,
+        prNumber: openPr.number,
+        updatedAt: openPr.updatedAt || syncedAtIso,
+        ttlMinutes: 30,
+        expiresAt,
+      };
+    }
+  }
+
+  return Object.keys(roles).length > 0 ? roles : undefined;
+}
+
 /**
  * Automatically derives the active 7-stage & 5-phase office workflow state from live GitHub PRs,
  * Actions runs, and recent commits, falling back cleanly to `/api/workflow` or `workflow-state.json`.
@@ -383,8 +841,23 @@ export function deriveLiveWorkflowState({
       }
     : fallbackState.recentCommit ?? null;
 
+  const sharedSyncedFields = {
+    ...(fallbackState.lastHandoff ? { lastHandoff: fallbackState.lastHandoff } : {}),
+    ...(fallbackState.gateway ? { gateway: fallbackState.gateway } : {}),
+  };
+
   if (githubSource === 'live') {
     const syncedAt = new Date().toISOString();
+    const resolvedRoles = deriveRolesWithGitHubFallback(
+      fallbackState.roles,
+      pulls,
+      workflowRuns,
+      syncedAt,
+    );
+    const extendedLive = {
+      ...sharedSyncedFields,
+      ...(resolvedRoles ? { roles: resolvedRoles } : {}),
+    };
     const openPr = pulls.find((pr) => pr.state === 'OPEN');
     const activeCiRun = workflowRuns.find(
       (run) => run.conclusion === 'in_progress' || run.conclusion === 'queued',
@@ -416,6 +889,7 @@ export function deriveLiveWorkflowState({
         source: 'live_github',
         recentCommit,
         mode: 'live_github',
+        ...extendedLive,
       };
     }
 
@@ -442,6 +916,7 @@ export function deriveLiveWorkflowState({
         source: 'live_github',
         recentCommit,
         mode: 'live_github',
+        ...extendedLive,
       };
     }
 
@@ -468,6 +943,7 @@ export function deriveLiveWorkflowState({
         source: 'live_github',
         recentCommit,
         mode: 'live_github',
+        ...extendedLive,
       };
     }
 
@@ -494,6 +970,7 @@ export function deriveLiveWorkflowState({
         source: 'live_github',
         recentCommit,
         mode: 'live_github',
+        ...extendedLive,
       };
     }
 
@@ -546,6 +1023,7 @@ export function deriveLiveWorkflowState({
           ciStatus: fallbackState.ciStatus ?? 'idle',
           recentCommit,
           mode: 'live_github',
+          ...extendedLive,
         };
       }
 
@@ -579,6 +1057,7 @@ export function deriveLiveWorkflowState({
         source: 'live_github',
         recentCommit,
         mode: 'live_github',
+        ...extendedLive,
       };
     }
   }

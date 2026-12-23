@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlertTriangle,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -11,18 +12,24 @@ import {
   formatRelativeTime,
   selectFeaturedWorkflowRuns,
 } from '../services/github';
+import { LOOP_ID_TO_ROLE_ID } from '../services/workflowState';
 import type {
   GitHubDataSource,
   GitHubRunConclusion,
   GitHubWorkflowRun,
 } from '../types/github';
 import type { LoopAgent } from '../types/stitch';
+import type {
+  GatewayCheckStatus,
+  WorkflowGatewayTelemetry,
+} from '../types/workflow';
 import { isSafeHttpUrl } from '../utils/storage';
 import { BentoCard } from './BentoCard';
 
 interface SecurityGatewayCardProps {
   specializedLoops: LoopAgent[];
   selectedLoopId: string | 'ALL';
+  gateway?: WorkflowGatewayTelemetry | null;
   workflowRuns?: GitHubWorkflowRun[];
   githubSource?: GitHubDataSource;
   githubLoading?: boolean;
@@ -58,9 +65,64 @@ function RunConclusionIcon({ conclusion }: { conclusion: GitHubRunConclusion }) 
   }
 }
 
+function GatewayStatusIcon({
+  status,
+  passTone,
+}: {
+  status: GatewayCheckStatus;
+  passTone: 'emerald' | 'cyan';
+}) {
+  switch (status) {
+    case 'pass':
+      return (
+        <CheckCircle2
+          size={14}
+          className={passTone === 'emerald' ? 'text-emerald' : 'text-cyan'}
+          aria-hidden="true"
+        />
+      );
+    case 'warn':
+      return <AlertTriangle size={14} className="text-amber" aria-hidden="true" />;
+    case 'fail':
+      return <XCircle size={14} className="text-red" aria-hidden="true" />;
+    default:
+      return <Clock size={14} className="text-muted" aria-hidden="true" />;
+  }
+}
+
+function getGatewayToneClass(
+  status: GatewayCheckStatus,
+  passTone: 'emerald' | 'cyan',
+): string {
+  switch (status) {
+    case 'pass':
+      return passTone;
+    case 'warn':
+      return 'amber';
+    case 'fail':
+      return 'red';
+    default:
+      return 'neutral';
+  }
+}
+
+function getGatewayStatusLabel(status: GatewayCheckStatus): string {
+  switch (status) {
+    case 'pass':
+      return '通过';
+    case 'warn':
+      return '告警';
+    case 'fail':
+      return '阻断';
+    default:
+      return '待同步';
+  }
+}
+
 export function SecurityGatewayCard({
   specializedLoops,
   selectedLoopId,
+  gateway = null,
   workflowRuns = [],
   githubSource = 'demo',
   githubLoading = false,
@@ -68,6 +130,31 @@ export function SecurityGatewayCard({
   onSelectLoop,
 }: SecurityGatewayCardProps) {
   const featuredRuns = selectFeaturedWorkflowRuns(workflowRuns);
+
+  const wcagStatus: GatewayCheckStatus = gateway?.wcag?.status ?? 'pending';
+  const wcagDisplay =
+    wcagStatus === 'pending'
+      ? '待同步'
+      : gateway?.wcag?.summary ??
+        (typeof gateway?.wcag?.complianceRate === 'number'
+          ? `${gateway.wcag.complianceRate}% · ${getGatewayStatusLabel(wcagStatus)}`
+          : getGatewayStatusLabel(wcagStatus));
+
+  const secStatus: GatewayCheckStatus = gateway?.security?.status ?? 'pending';
+  const secDisplay =
+    secStatus === 'pending'
+      ? '待同步'
+      : gateway?.security?.summary ??
+        (typeof gateway?.security?.blockingAlerts === 'number'
+          ? `${gateway.security.blockingAlerts} 阻断告警`
+          : getGatewayStatusLabel(secStatus));
+
+  const headingSuffix =
+    secStatus !== 'pending' && typeof gateway?.security?.blockingAlerts === 'number'
+      ? `${gateway.security.blockingAlerts} 阻断告警`
+      : secStatus !== 'pending'
+        ? secDisplay
+        : '待同步';
 
   return (
     <BentoCard
@@ -82,7 +169,7 @@ export function SecurityGatewayCard({
             <span className="text-emerald">GATEWAY &amp; CI TELEMETRY</span>
           </div>
           <h2 id="gateway-card-heading" className="bento-title-sm">
-            安全与无障碍门禁 · 0 阻断告警
+            安全与无障碍门禁 · {headingSuffix}
           </h2>
         </div>
       </div>
@@ -90,21 +177,27 @@ export function SecurityGatewayCard({
       <div className="gateway-checks-stack">
         <div className="gateway-check-row">
           <span className="gateway-check-label">
-            <CheckCircle2 size={14} className="text-emerald" aria-hidden="true" />
+            <GatewayStatusIcon status={wcagStatus} passTone="emerald" />
             WCAG 2.1 AA 合规率
           </span>
-          <span className="gateway-status-tag emerald mono-value">
-            98.5% · 通过
+          <span
+            className={`gateway-status-tag ${getGatewayToneClass(wcagStatus, 'emerald')} mono-value`}
+            data-testid="gateway-wcag-status"
+          >
+            {wcagDisplay}
           </span>
         </div>
 
         <div className="gateway-check-row">
           <span className="gateway-check-label">
-            <CheckCircle2 size={14} className="text-cyan" aria-hidden="true" />
+            <GatewayStatusIcon status={secStatus} passTone="cyan" />
             零高危漏洞扫描
           </span>
-          <span className="gateway-status-tag cyan mono-value">
-            0 阻断告警
+          <span
+            className={`gateway-status-tag ${getGatewayToneClass(secStatus, 'cyan')} mono-value`}
+            data-testid="gateway-security-status"
+          >
+            {secDisplay}
           </span>
         </div>
       </div>
@@ -175,6 +268,22 @@ export function SecurityGatewayCard({
         <div className="gateway-loops-pills">
           {specializedLoops.map((loop) => {
             const isSelected = selectedLoopId === loop.id;
+            const canonicalRole = LOOP_ID_TO_ROLE_ID[loop.id];
+            const loopGatewayEntry =
+              (canonicalRole ? gateway?.loops?.[canonicalRole] : undefined) ??
+              gateway?.loops?.[loop.id];
+            const pillValue =
+              loopGatewayEntry?.value ??
+              (canonicalRole === 'a11y' &&
+              wcagStatus !== 'pending' &&
+              typeof gateway?.wcag?.complianceRate === 'number'
+                ? `${gateway.wcag.complianceRate}%`
+                : canonicalRole === 'security' &&
+                    secStatus !== 'pending' &&
+                    typeof gateway?.security?.blockingAlerts === 'number'
+                  ? `${gateway.security.blockingAlerts} 告警`
+                  : '待同步');
+
             return (
               <button
                 key={loop.id}
@@ -188,8 +297,11 @@ export function SecurityGatewayCard({
                   aria-hidden="true"
                 />
                 <span className="gateway-loop-name">{loop.shortName}</span>
-                <span className="gateway-loop-val mono-value">
-                  {loop.metrics[0]?.value ?? '正常'}
+                <span
+                  className="gateway-loop-val mono-value"
+                  data-testid={`gateway-loop-val-${loop.id}`}
+                >
+                  {pillValue}
                 </span>
               </button>
             );

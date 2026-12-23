@@ -6,6 +6,11 @@ import {
   X,
 } from 'lucide-react';
 import { KANBAN_STAGES, PRIORITY_OPTIONS } from '../data/seedData';
+import {
+  getRoleDisplayName,
+  isRoleStateFresh,
+  ROLE_ID_TO_LOOP_ID,
+} from '../services/workflowState';
 import type { GitHubDataSource } from '../types/github';
 import type {
   KanbanStage,
@@ -14,6 +19,7 @@ import type {
   Priority,
   TaskFilters,
 } from '../types/stitch';
+import type { RoleTaskState } from '../types/workflow';
 import { getStageProgress } from '../utils/metrics';
 import { BentoCard } from './BentoCard';
 
@@ -24,6 +30,7 @@ interface ActiveSprintCardProps {
   filters: TaskFilters;
   loopMap: Map<string, LoopAgent>;
   activePrTaskId: string | null;
+  workflowRoles?: Record<string, RoleTaskState>;
   githubSource?: GitHubDataSource;
   highlighted?: boolean;
   onChangeFilters: (next: TaskFilters) => void;
@@ -40,6 +47,7 @@ export function ActiveSprintCard({
   filters,
   loopMap,
   activePrTaskId,
+  workflowRoles,
   githubSource = 'demo',
   highlighted = false,
   onChangeFilters,
@@ -49,6 +57,10 @@ export function ActiveSprintCard({
   onPreviewPr,
 }: ActiveSprintCardProps) {
   const isLive = githubSource === 'live';
+  const activeSyncedRoles = Object.values(workflowRoles ?? {}).filter(
+    (role): role is RoleTaskState =>
+      isRoleStateFresh(role) && role.stage !== 'idle',
+  );
   const activeLoop =
     filters.loopId !== 'ALL' ? loopMap.get(filters.loopId) : undefined;
   const hasActiveFilter =
@@ -97,6 +109,45 @@ export function ActiveSprintCard({
           style={{ width: `${sprintProgress}%` }}
         />
       </div>
+
+      {/* Synced Per-Role Real-Time Assignment & Progress Strip */}
+      {activeSyncedRoles.length > 0 && (
+        <div
+          className="sprint-active-roles-strip"
+          data-testid="sprint-active-roles-strip"
+          aria-label="实时同步中的角色任务进度"
+        >
+          {activeSyncedRoles.map((role) => {
+            const targetLoopId = ROLE_ID_TO_LOOP_ID[role.roleId];
+            const isSelected = Boolean(
+              targetLoopId && filters.loopId === targetLoopId,
+            );
+            return (
+              <button
+                key={role.roleId}
+                type="button"
+                data-testid={`sprint-role-chip-${role.roleId}`}
+                className={`sprint-role-sync-chip${isSelected ? ' is-active' : ''}`}
+                onClick={() => {
+                  if (!targetLoopId) return;
+                  onChangeFilters({
+                    ...filters,
+                    loopId: isSelected ? 'ALL' : targetLoopId,
+                  });
+                }}
+                title={role.statusText || role.taskTitle || `${getRoleDisplayName(role.roleId)} ${role.stageLabel}`}
+              >
+                <span className="sprint-role-sync-name">
+                  {getRoleDisplayName(role.roleId)}
+                </span>
+                <span className="sprint-role-sync-meta mono-value">
+                  {role.stageLabel} · {role.progress}%
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Compact Filters Row */}
       <div className="sprint-toolbar">
@@ -220,7 +271,15 @@ export function ActiveSprintCard({
           tasks.map((task) => {
             const loop = loopMap.get(task.loopId);
             const stageMeta = KANBAN_STAGES.find((s) => s.id === task.stage);
-            const progress = getStageProgress(task.stage, task.progress);
+            const matchedRole = activeSyncedRoles.find(
+              (r) =>
+                (typeof r.prNumber === 'number' &&
+                  r.prNumber === task.pipeline?.prNumber) ||
+                (r.taskId && r.taskId === task.id),
+            );
+            const progress = matchedRole
+              ? matchedRole.progress
+              : getStageProgress(task.stage, task.progress);
             const isPreviewedPr = task.id === activePrTaskId;
 
             return (
@@ -248,6 +307,14 @@ export function ActiveSprintCard({
                       {loop && (
                         <span className={`loop-chip accent-${loop.accentColor}`}>
                           {loop.shortName}
+                        </span>
+                      )}
+                      {matchedRole && (
+                        <span
+                          className="sprint-task-role-sync-badge mono-value"
+                          data-testid={`sprint-role-sync-badge-${task.id}`}
+                        >
+                          {matchedRole.stageLabel} · {matchedRole.progress}%
                         </span>
                       )}
                     </div>

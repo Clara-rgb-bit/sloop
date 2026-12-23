@@ -45,6 +45,8 @@ export interface Office3DCharacterInput {
   isSelected: boolean;
   /** True only when character is actively speaking or performing a live collaboration action */
   isSpeaking?: boolean;
+  /** True when character has an active synced per-role task with live stage + progress % */
+  isWorkingRole?: boolean;
   /** Sequential Q&A beat role when displaying a transient handoff speech bubble */
   speechBeatRole?: SpeechBeatRole;
   hasCoffeeCup?: boolean;
@@ -95,6 +97,7 @@ export interface ProjectedOverlayItem {
   isSelected: boolean;
   isHovered?: boolean;
   isSpeaking?: boolean;
+  isWorkingRole?: boolean;
   isClara?: boolean;
   taskCount?: number;
   screenX: number;
@@ -154,9 +157,13 @@ export function layoutProjectedOverlays(
     .filter((it) => it.visible)
     .map((it) => ({
       ...it,
-      // On narrow mobile viewports, keep speech bubbles strictly to selected, hovered, or actively speaking
+      // On narrow mobile viewports, keep speech bubbles to selected, hovered, speaking, or active working roles
       showBubble: isCompact
-        ? Boolean(it.showBubble && it.isExpanded && (it.isSelected || it.isHovered || it.isSpeaking))
+        ? Boolean(
+            it.showBubble &&
+              it.isExpanded &&
+              (it.isSelected || it.isHovered || it.isSpeaking || it.isWorkingRole),
+          )
         : Boolean(it.showBubble && it.isExpanded),
     }))
     .sort((a, b) => {
@@ -164,12 +171,14 @@ export function layoutProjectedOverlays(
         (a.isHovered ? 16 : 0) +
         (a.isSelected ? 12 : 0) +
         (a.isSpeaking ? 8 : 0) +
+        (a.isWorkingRole ? 6 : 0) +
         (a.isClara ? 4 : 0) +
         ((a.taskCount ?? 0) > 0 ? 1 : 0);
       const pb =
         (b.isHovered ? 16 : 0) +
         (b.isSelected ? 12 : 0) +
         (b.isSpeaking ? 8 : 0) +
+        (b.isWorkingRole ? 6 : 0) +
         (b.isClara ? 4 : 0) +
         ((b.taskCount ?? 0) > 0 ? 1 : 0);
       if (pb !== pa) return pb - pa;
@@ -355,7 +364,10 @@ export function Office3DCanvas({
     return characters.map((char) => {
       const isHovered = hoveredCharId === char.id;
       const isSpeaking = Boolean(char.isSpeaking);
-      const isExpanded = Boolean(char.isSelected || isHovered || isSpeaking);
+      const isWorkingRole = Boolean(char.isWorkingRole);
+      const isExpanded = Boolean(
+        char.isSelected || isHovered || isSpeaking || isWorkingRole,
+      );
       return {
         id: char.id,
         kind: char.kind,
@@ -368,6 +380,7 @@ export function Office3DCanvas({
         isSelected: char.isSelected,
         isHovered,
         isSpeaking,
+        isWorkingRole,
         speechBeatRole: char.speechBeatRole,
         isClara: char.isClara,
         taskCount: char.taskCount,
@@ -997,7 +1010,10 @@ export function Office3DCanvas({
           const sy = (-projVec.y * 0.5 + 0.5) * h;
           const isHovered = curProps.hoveredCharId === sim.input.id;
           const isSpeaking = Boolean(sim.input.isSpeaking);
-          const isExpanded = Boolean(sim.input.isSelected || isHovered || isSpeaking);
+          const isWorkingRole = Boolean(sim.input.isWorkingRole);
+          const isExpanded = Boolean(
+            sim.input.isSelected || isHovered || isSpeaking || isWorkingRole,
+          );
           rawProjected.push({
             id: sim.input.id,
             kind: sim.input.kind,
@@ -1010,6 +1026,7 @@ export function Office3DCanvas({
             isSelected: sim.input.isSelected,
             isHovered,
             isSpeaking,
+            isWorkingRole,
             isClara: sim.input.isClara,
             taskCount: sim.input.taskCount,
             screenX: sx,
@@ -1151,11 +1168,14 @@ export function Office3DCanvas({
             type="button"
             data-testid={`office-3d-tag-${item.id}`}
             data-expanded={item.isExpanded ? 'true' : 'false'}
+            data-working={item.isWorkingRole ? 'true' : 'false'}
             className={`office-3d-tag accent-${item.accent}${
               item.isExpanded ? ' is-expanded' : ' is-compact'
             }${item.isSelected ? ' is-selected' : ''}${
               item.isHovered ? ' is-hovered' : ''
             }${item.isSpeaking ? ' is-speaking' : ''}${
+              item.isWorkingRole ? ' is-working-role' : ''
+            }${
               item.speechBeatRole === 'sender'
                 ? ' is-beat-sender'
                 : item.speechBeatRole === 'receiver'

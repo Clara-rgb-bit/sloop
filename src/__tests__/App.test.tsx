@@ -40,7 +40,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
       screen.getByRole('heading', { name: '7 Loop 效能雷达' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: '安全与无障碍门禁 · 0 阻断告警' }),
+      screen.getByRole('heading', { name: '安全与无障碍门禁 · 待同步' }),
     ).toBeInTheDocument();
 
     expect(screen.getByTestId('active-loops-ratio')).toHaveTextContent('7/7');

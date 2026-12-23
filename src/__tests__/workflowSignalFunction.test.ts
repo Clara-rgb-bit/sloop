@@ -1256,3 +1256,362 @@ describe('Frontend deriveLiveWorkflowState pre-PR signal integration', () => {
     expect(resolved.stage).toBe('deploy_release');
   });
 });
+
+describe('Per-Role Task Sync, Handoff Protocol & Gateway Telemetry', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('parses per-role updates and gateway telemetry with deterministic stage-to-% mapping and Chinese labels', async () => {
+    const nowIso = new Date().toISOString();
+    const oldIso = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+
+    vi.stubGlobal('caches', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                sha: 'abc1234',
+                commit: { message: 'chore: baseline', author: { name: 'Clara', date: oldIso } },
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 500,
+                title: '[workflow-signal] Multi-role progress',
+                state: 'open',
+                comments: 0,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: `\`\`\`json\n${JSON.stringify({
+                  stage: 'dev_dispatch',
+                  roles: {
+                    'dev-lead': { stage: 'developing', taskTitle: 'Role Sync API' },
+                    artist: { stage: 'designing', taskTitle: 'Icon Polish' },
+                    'qa-lead': { stage: 'testing', prNumber: 77 },
+                    pm: { stage: 'idle' },
+                  },
+                  gateway: {
+                    wcag: { complianceRate: 99.1, status: 'pass' },
+                    security: { blockingAlerts: 0, status: 'pass' },
+                  },
+                  updatedAt: nowIso,
+                  ttlMinutes: 45,
+                })}\n\`\`\``,
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const { context } = createGetContext({ GITHUB_TOKEN: 'ghp_test_token' });
+    const res = await onRequestGet(context);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      roles?: Record<string, Record<string, unknown>>;
+      gateway?: { wcag?: Record<string, unknown>; security?: Record<string, unknown> };
+    };
+
+    expect(data.roles?.['dev-lead']).toMatchObject({
+      roleId: 'dev-lead',
+      stage: 'developing',
+      stageLabel: '开发中',
+      progress: 50,
+      taskTitle: 'Role Sync API',
+    });
+    expect(data.roles?.artist).toMatchObject({
+      roleId: 'artist',
+      stage: 'designing',
+      stageLabel: '美术打磨',
+      progress: 50,
+    });
+    expect(data.roles?.['qa-lead']).toMatchObject({
+      roleId: 'qa-lead',
+      stage: 'testing',
+      stageLabel: '测试中',
+      progress: 50,
+      prNumber: 77,
+    });
+    expect(data.roles?.pm).toMatchObject({
+      roleId: 'pm',
+      stage: 'idle',
+      stageLabel: '待命',
+      progress: 0,
+    });
+    expect(data.gateway?.wcag).toMatchObject({
+      complianceRate: 99.1,
+      status: 'pass',
+    });
+    expect(data.gateway?.security).toMatchObject({
+      blockingAlerts: 0,
+      status: 'pass',
+    });
+  });
+
+  it('folds atomic handoff transitions in GET /api/workflow (resets from->idle 0% and activates to->accepted 15% with from)', async () => {
+    const t1 = new Date(Date.now() - 4 * 60 * 1000).toISOString();
+    const t2 = new Date(Date.now() - 1 * 60 * 1000).toISOString();
+    const oldIso = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+
+    vi.stubGlobal('caches', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                sha: 'abc1234',
+                commit: {
+                  message: 'chore: baseline',
+                  author: { name: 'Clara', date: oldIso },
+                },
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 501,
+                title: '[workflow-signal] Role handoff',
+                state: 'open',
+                comments: 1,
+                updated_at: t2,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'dev_dispatch',
+                  roles: {
+                    pm: {
+                      stage: 'analyzing',
+                      taskId: 'SL-701',
+                      taskTitle: 'Per-Role Sync',
+                    },
+                  },
+                  updatedAt: t1,
+                  ttlMinutes: 45,
+                }),
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/501/comments')) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 8001,
+                updated_at: t2,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                body: JSON.stringify({
+                  handoff: {
+                    from: 'pm',
+                    to: 'dev-lead',
+                    taskId: 'SL-701',
+                    taskTitle: 'Per-Role Sync',
+                    statusText: '规格已拆解完毕，转交研发实现',
+                  },
+                  gateway: {
+                    wcag: { complianceRate: 99.4, status: 'pass', summary: '99.4% · 通过' },
+                    security: { blockingAlerts: 0, status: 'pass' },
+                  },
+                  updatedAt: t2,
+                }),
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const { context } = createGetContext({ GITHUB_TOKEN: 'ghp_test_token' });
+    const res = await onRequestGet(context);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      roles?: Record<string, { stage: string; progress: number; from?: string; taskTitle?: string }>;
+      lastHandoff?: { from: string; to: string; statusText?: string };
+      gateway?: { wcag?: { complianceRate?: number }; security?: { blockingAlerts?: number } };
+    };
+
+    expect(data.roles?.pm?.stage).toBe('idle');
+    expect(data.roles?.pm?.progress).toBe(0);
+    expect(data.roles?.['dev-lead']).toMatchObject({
+      stage: 'accepted',
+      progress: 15,
+      from: 'pm',
+      taskTitle: 'Per-Role Sync',
+    });
+    expect(data.lastHandoff).toMatchObject({
+      from: 'pm',
+      to: 'dev-lead',
+      statusText: '规格已拆解完毕，转交研发实现',
+    });
+    expect(data.gateway?.wcag?.complianceRate).toBe(99.4);
+    expect(data.gateway?.security?.blockingAlerts).toBe(0);
+  });
+
+  it('auto-advances role progress from GitHub PR & CI fallback (open PR >=75%, passing CI 95%)', async () => {
+    const nowIso = new Date().toISOString();
+
+    vi.stubGlobal('caches', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 188,
+                title: 'feat: role progress sync',
+                state: 'open',
+                draft: false,
+                head: { ref: 'feat/role-sync' },
+                updated_at: nowIso,
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9102,
+                  name: 'CI',
+                  status: 'completed',
+                  conclusion: 'success',
+                  head_branch: 'feat/role-sync',
+                  updated_at: nowIso,
+                },
+              ],
+            }),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const { context } = createGetContext({ GITHUB_TOKEN: 'ghp_test_token' });
+    const res = await onRequestGet(context);
+    expect(res.status).toBe(200);
+    const data = (await res.json()) as {
+      roles?: Record<string, { stage: string; progress: number; prNumber?: number }>;
+    };
+
+    expect(data.roles?.['dev-lead']).toMatchObject({
+      stage: 'review',
+      progress: 95,
+      prNumber: 188,
+    });
+  });
+
+  it('accepts POST /api/workflow/signal with per-role handoff & gateway payload', async () => {
+    const postedBodies: string[] = [];
+    vi.stubGlobal('caches', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'GET' && url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (method === 'GET' && url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (method === 'POST' && url.endsWith('/issues')) {
+          if (typeof init?.body === 'string') postedBodies.push(init.body);
+          return Promise.resolve(
+            jsonResponse({ number: 602, html_url: 'https://github.com/Clara-rgb-bit/sloop/issues/602' }, 201),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const { context } = createPostContext(
+      {
+        handoff: {
+          from: 'dev-lead',
+          to: 'qa-lead',
+          taskId: 'SL-701',
+          taskTitle: 'Per-Role Sync',
+          prNumber: 188,
+        },
+        gateway: {
+          wcag: { complianceRate: 99.0, status: 'pass' },
+          security: { blockingAlerts: 0, status: 'pass' },
+        },
+      },
+      {
+        url: 'https://sloop-4tt.pages.dev/api/workflow/signal',
+        authHeader: 'Bearer test-signal-secret',
+        env: {
+          WORKFLOW_SIGNAL_SECRET: 'test-signal-secret',
+          GITHUB_TOKEN: 'ghp_test_token',
+        },
+      },
+    );
+
+    const res = await signalRouteOnRequestPost(context);
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as {
+      ok: boolean;
+      signal?: {
+        roles?: Record<string, { stage: string; progress: number; from?: string }>;
+        handoff?: { from: string; to: string };
+        gateway?: { wcag?: { complianceRate?: number } };
+      };
+    };
+    expect(body.ok).toBe(true);
+    expect(body.signal?.roles?.['dev-lead']?.stage).toBe('idle');
+    expect(body.signal?.roles?.['dev-lead']?.progress).toBe(0);
+    expect(body.signal?.roles?.['qa-lead']).toMatchObject({
+      stage: 'accepted',
+      progress: 15,
+      from: 'dev-lead',
+    });
+    expect(body.signal?.handoff).toMatchObject({
+      from: 'dev-lead',
+      to: 'qa-lead',
+    });
+    expect(body.signal?.gateway?.wcag?.complianceRate).toBe(99);
+    expect(postedBodies.length).toBe(1);
+  });
+});
+

@@ -11,8 +11,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatRelativeTime } from '../services/github';
+import {
+  getRoleDisplayName,
+  isRoleStateFresh,
+} from '../services/workflowState';
 import type { GitHubDataSource, GitHubPullRequest } from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
+import type { RoleTaskState } from '../types/workflow';
 import { getPipelineOverallCiStatus } from '../utils/metrics';
 import { isSafeHttpUrl } from '../utils/storage';
 import { BentoCard } from './BentoCard';
@@ -21,6 +26,7 @@ interface LivePrStreamCardProps {
   prTasks: KanbanTask[];
   activePrTask: KanbanTask | null;
   loopMap: Map<string, LoopAgent>;
+  workflowRoles?: Record<string, RoleTaskState>;
   githubPulls?: GitHubPullRequest[];
   githubSource?: GitHubDataSource;
   githubLoading?: boolean;
@@ -34,6 +40,7 @@ export function LivePrStreamCard({
   prTasks,
   activePrTask,
   loopMap,
+  workflowRoles,
   githubPulls = [],
   githubSource = 'demo',
   githubLoading = false,
@@ -48,6 +55,20 @@ export function LivePrStreamCard({
     ? getPipelineOverallCiStatus(pipeline.checks)
     : 'pending';
   const isMerged = pipeline?.prStatus === 'merged';
+
+  const activeRolesByPr = new Map<number, RoleTaskState[]>();
+  for (const role of Object.values(workflowRoles ?? {})) {
+    if (!isRoleStateFresh(role) || role.stage === 'idle') continue;
+    if (typeof role.prNumber === 'number') {
+      const list = activeRolesByPr.get(role.prNumber) ?? [];
+      list.push(role);
+      activeRolesByPr.set(role.prNumber, list);
+    }
+  }
+  const activePrRoles =
+    typeof pipeline?.prNumber === 'number'
+      ? (activeRolesByPr.get(pipeline.prNumber) ?? [])
+      : [];
 
   const diffPreview = pipeline?.diffPreview ?? {
     filePath: pipeline?.branch ?? `pr/${activePrTask?.id.toLowerCase() ?? 'live'}`,
@@ -140,13 +161,17 @@ export function LivePrStreamCard({
           {prTasks.map((task) => {
             const isSelected = task.id === activePrTask?.id;
             const merged = task.pipeline?.prStatus === 'merged';
+            const tabRoles =
+              typeof task.pipeline?.prNumber === 'number'
+                ? (activeRolesByPr.get(task.pipeline.prNumber) ?? [])
+                : [];
             return (
               <button
                 key={task.id}
                 type="button"
                 role="tab"
                 aria-selected={isSelected}
-                className={`pr-tab-pill${isSelected ? ' is-active' : ''}${merged ? ' is-merged' : ''}`}
+                className={`pr-tab-pill${isSelected ? ' is-active' : ''}${merged ? ' is-merged' : ''}${tabRoles.length > 0 ? ' is-role-referenced' : ''}`}
                 onClick={() => onSelectPrTask(task.id)}
               >
                 <GitPullRequest size={12} aria-hidden="true" />
@@ -154,6 +179,9 @@ export function LivePrStreamCard({
                   #{task.pipeline?.prNumber ?? task.id}
                 </span>
                 <span className="pr-tab-id">{task.id}</span>
+                {tabRoles[0] && (
+                  <span className="pr-tab-role-dot" aria-hidden="true" />
+                )}
               </button>
             );
           })}
@@ -168,6 +196,23 @@ export function LivePrStreamCard({
             </span>
             <code className="pr-branch-tag">{pipeline.branch}</code>
           </div>
+
+          {activePrRoles.length > 0 && pipeline.prNumber && (
+            <div
+              className="pr-active-roles-banner"
+              data-testid={`pr-active-role-badge-${pipeline.prNumber}`}
+            >
+              {activePrRoles.map((role) => (
+                <span key={role.roleId} className="pr-active-role-badge">
+                  <span className="pr-active-role-dot" aria-hidden="true" />
+                  <span>
+                    {getRoleDisplayName(role.roleId)} · {role.stageLabel}{' '}
+                    <span className="mono-value">{role.progress}%</span>
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
 
           {/* Terminal Diff Preview */}
           <div
@@ -305,6 +350,7 @@ export function LivePrStreamCard({
           >
             {githubPulls.slice(0, 5).map((pr) => {
               const safePrUrl = isSafeHttpUrl(pr.url);
+              const prRoles = activeRolesByPr.get(pr.number) ?? [];
               const stateClass =
                 pr.state === 'MERGED'
                   ? 'is-merged'
@@ -315,7 +361,7 @@ export function LivePrStreamCard({
                 <div
                   key={pr.number}
                   role="listitem"
-                  className="github-pr-row"
+                  className={`github-pr-row${prRoles.length > 0 ? ' is-role-referenced' : ''}`}
                 >
                   <div className="github-pr-row-top">
                     <span className="github-pr-number mono-value">
@@ -327,6 +373,14 @@ export function LivePrStreamCard({
                     <span className="github-pr-title" title={pr.title}>
                       {pr.title}
                     </span>
+                    {prRoles[0] && (
+                      <span
+                        className="pr-row-role-badge mono-value"
+                        data-testid={`github-pr-role-badge-${pr.number}`}
+                      >
+                        {getRoleDisplayName(prRoles[0].roleId)} · {prRoles[0].stageLabel}
+                      </span>
+                    )}
                     {safePrUrl && (
                       <a
                         href={pr.url}
