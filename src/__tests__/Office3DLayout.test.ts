@@ -14,15 +14,23 @@ import {
   updateArticulatedHumanPose,
 } from '../three/humanCharacterBuilder';
 import {
+  ALL_OBSTACLE_AABBS,
   CAMERA_PRESETS,
+  CHAIR_AABB_IDS,
   CLARA_PATROL_3D,
   COLLABORATOR_STATIONS_3D,
   computeCharacterFocusCamera,
   computeCorridorPath,
+  CORRIDOR_EDGES,
   CORRIDOR_NODES,
+  findNearestCorridorNode,
   FURNITURE_AABBS,
+  PERIMETER_WALL_AABBS,
   PERMANENT_STATIONS_3D,
   pointIntersectsFurniture,
+  segmentIntersectsAABB,
+  segmentIntersectsAnyObstacle,
+  segmentToAABBDistance,
 } from '../three/officeLayout';
 import {
   BREAK_STROLL_WAYPOINTS,
@@ -1194,5 +1202,180 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     receptionRig.dispose();
     built.dispose();
     textures.dispose();
+  });
+
+  it('guarantees every CORRIDOR_EDGES segment maintains >= 0.45m clearance from every wall, glass partition, perimeter wall, and FURNITURE_AABBS', () => {
+    const nodeMap = new Map(CORRIDOR_NODES.map((n) => [n.id, n]));
+    expect(PERIMETER_WALL_AABBS.length).toBeGreaterThanOrEqual(5);
+    expect(ALL_OBSTACLE_AABBS.length).toBe(FURNITURE_AABBS.length + PERIMETER_WALL_AABBS.length);
+
+    for (const [aId, bId] of CORRIDOR_EDGES) {
+      const a = nodeMap.get(aId);
+      const b = nodeMap.get(bId);
+      expect(a, `Missing corridor node "${aId}"`).toBeDefined();
+      expect(b, `Missing corridor node "${bId}"`).toBeDefined();
+
+      for (const box of ALL_OBSTACLE_AABBS) {
+        const dist = segmentToAABBDistance(a!, b!, box);
+        expect(
+          dist,
+          `Corridor edge "${aId}" -> "${bId}" passes within ${dist.toFixed(3)}m (< 0.45m) of "${box.id}"`,
+        ).toBeGreaterThanOrEqual(0.45 - 1e-6);
+        expect(
+          segmentIntersectsAABB(a!, b!, box, 0),
+          `Corridor edge "${aId}" -> "${bId}" directly intersects "${box.id}"`,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it('guarantees zero segment-vs-AABB intersections across all Clara cross-stage, patrol, meeting-room, break/social, and all-character computeCorridorPath routes', () => {
+    const assertPathObstacleFree = (
+      label: string,
+      from: { x: number; z: number; pose?: string },
+      to: { x: number; z: number; pose?: string },
+    ) => {
+      const path = computeCorridorPath(from, to);
+      expect(path.length, `Empty path for ${label}`).toBeGreaterThanOrEqual(1);
+      const full = [{ x: from.x, z: from.z }, ...path];
+      const fromSeated = from.pose === 'sit_type' || from.pose === 'sip_coffee';
+      const toSeated = to.pose === 'sit_type' || to.pose === 'sip_coffee';
+
+      for (let i = 0; i < full.length - 1; i++) {
+        const p0 = full[i];
+        const p1 = full[i + 1];
+        const isStartSeg = i === 0;
+        const isEndSeg = i === full.length - 2;
+        const allowChairOnSeg = (isStartSeg && fromSeated) || (isEndSeg && toSeated);
+        const minClearance = allowChairOnSeg ? 0.25 : 0.45;
+
+        for (const box of ALL_OBSTACLE_AABBS) {
+          if (allowChairOnSeg && CHAIR_AABB_IDS.has(box.id)) continue;
+          const dist = segmentToAABBDistance(p0, p1, box);
+          expect(
+            segmentIntersectsAABB(p0, p1, box, 0),
+            `${label} seg[${i}] (${p0.x.toFixed(2)},${p0.z.toFixed(2)})->(${p1.x.toFixed(2)},${p1.z.toFixed(2)}) intersects "${box.id}"`,
+          ).toBe(false);
+          expect(
+            dist,
+            `${label} seg[${i}] (${p0.x.toFixed(2)},${p0.z.toFixed(2)})->(${p1.x.toFixed(2)},${p1.z.toFixed(2)}) passes within ${dist.toFixed(3)}m (< ${minClearance}m) of "${box.id}"`,
+          ).toBeGreaterThanOrEqual(minClearance - 1e-6);
+        }
+      }
+    };
+
+    // 1. Clara: every pairwise combination of all 7 workflow stages, all 6 CLARA_PATROL_3D waypoints, and Social Break anchor
+    const breakAnchorMap = new Map(getAllBreakModeAnchors().map((a) => [a.id, a.station]));
+    const claraPoints: Array<{ label: string; pt: { x: number; z: number; pose?: string } }> = [
+      ...Object.entries(PERMANENT_STATIONS_3D.nOMWV1Hacco).map(([stage, st]) => ({
+        label: `clara:stage:${stage}`,
+        pt: st,
+      })),
+      ...Object.entries(CLARA_PATROL_3D).map(([dept, st]) => ({
+        label: `clara:patrol:${dept}`,
+        pt: st,
+      })),
+      { label: 'clara:break', pt: breakAnchorMap.get('nOMWV1Hacco')! },
+    ];
+    const uniqueClaraPoints = claraPoints.filter(
+      (item, idx, arr) =>
+        arr.findIndex((other) => other.pt.x === item.pt.x && other.pt.z === item.pt.z) === idx,
+    );
+
+    for (const from of uniqueClaraPoints) {
+      for (const to of uniqueClaraPoints) {
+        if (from === to) continue;
+        assertPathObstacleFree(`${from.label} -> ${to.label}`, from.pt, to.pt);
+      }
+    }
+
+    // 2. All 7 permanent roles: every cross-stage and break/social route
+    for (const [roleId, stageMap] of Object.entries(PERMANENT_STATIONS_3D)) {
+      const pts: Array<{ label: string; pt: { x: number; z: number; pose?: string } }> =
+        Object.entries(stageMap).map(([stage, st]) => ({
+          label: `${roleId}:${stage}`,
+          pt: st,
+        }));
+      const brk = breakAnchorMap.get(roleId);
+      if (brk) pts.push({ label: `${roleId}:break`, pt: brk });
+      const uniq = pts.filter(
+        (item, idx, arr) =>
+          arr.findIndex((other) => other.pt.x === item.pt.x && other.pt.z === item.pt.z) === idx,
+      );
+      for (const from of uniq) {
+        for (const to of uniq) {
+          if (from === to) continue;
+          assertPathObstacleFree(`${from.label} -> ${to.label}`, from.pt, to.pt);
+        }
+      }
+    }
+
+    // 3. All 3 execution collaborators: entrance, ambient, stages, break, and stroll routes
+    for (const [collabId, cfg] of Object.entries(COLLABORATOR_STATIONS_3D)) {
+      const pts: Array<{ label: string; pt: { x: number; z: number; pose?: string } }> = [
+        { label: `${collabId}:entrance`, pt: cfg.entrance },
+        { label: `${collabId}:ambient`, pt: cfg.ambient },
+      ];
+      const brk = breakAnchorMap.get(collabId);
+      if (brk) pts.push({ label: `${collabId}:break`, pt: brk });
+      if (collabId === 'temp-test-engineer') {
+        BREAK_STROLL_WAYPOINTS.forEach((wp, idx) =>
+          pts.push({ label: `${collabId}:stroll-${idx}`, pt: wp }),
+        );
+      }
+      const uniq = pts.filter(
+        (item, idx, arr) =>
+          arr.findIndex((other) => other.pt.x === item.pt.x && other.pt.z === item.pt.z) === idx,
+      );
+      for (const from of uniq) {
+        for (const to of uniq) {
+          if (from === to) continue;
+          assertPathObstacleFree(`${from.label} -> ${to.label}`, from.pt, to.pt);
+        }
+      }
+    }
+
+    // 4. Nearest-node selection never connects across glass partitions or desks
+    const wallSideProbes = [
+      { label: 'west-of-meeting-wall-left', x: -2.2, z: -2.5 },
+      { label: 'inside-meeting-east-corner', x: 3.5, z: -1.3 },
+      { label: 'south-of-meeting-front-wall', x: 2.5, z: 0.1 },
+      { label: 'east-of-meeting-wall-right', x: 4.9, z: -3.2 },
+      { label: 'east-of-clara-return', x: 3.7, z: 1.3 },
+      { label: 'north-of-security-desk', x: 9.0, z: 2.85 },
+    ];
+    for (const probe of wallSideProbes) {
+      const node = findNearestCorridorNode(probe);
+      expect(
+        segmentIntersectsAnyObstacle(probe, node, 0.05),
+        `Nearest corridor node "${node.id}" for "${probe.label}" crosses an obstacle`,
+      ).toBe(false);
+    }
+
+    // 5. Runtime navigation steering & pairwise separation never push Clara through walls/furniture during patrol & meeting transitions
+    const claraNav = createNavAgentState('nOMWV1Hacco', PERMANENT_STATIONS_3D.nOMWV1Hacco.dev_dispatch);
+    const devLeadNav = createNavAgentState('bJ12_be9kYk', PERMANENT_STATIONS_3D.bJ12_be9kYk.pm_analysis);
+    const pmNav = createNavAgentState('yEfP99g5IZw', PERMANENT_STATIONS_3D.yEfP99g5IZw.pm_analysis);
+    const patrolTargets = [
+      PERMANENT_STATIONS_3D.nOMWV1Hacco.pm_analysis,
+      ...Object.values(CLARA_PATROL_3D),
+      PERMANENT_STATIONS_3D.nOMWV1Hacco.dev_dispatch,
+    ];
+    for (const dst of patrolTargets) {
+      claraNav.targetStation = dst;
+      claraNav.waypoints = computeCorridorPath({ x: claraNav.x, z: claraNav.z }, dst);
+      for (let step = 0; step < 600 && claraNav.waypoints.length > 0; step++) {
+        const prev = { x: claraNav.x, z: claraNav.z };
+        stepCharacterNavigation([claraNav, devLeadNav, pmNav], 1 / 30, 1.85);
+        for (const box of ALL_OBSTACLE_AABBS) {
+          if (CHAIR_AABB_IDS.has(box.id)) continue;
+          expect(
+            segmentIntersectsAABB(prev, { x: claraNav.x, z: claraNav.z }, box, 0),
+            `Runtime nav step clipped Clara into "${box.id}" from (${prev.x.toFixed(2)},${prev.z.toFixed(2)}) to (${claraNav.x.toFixed(2)},${claraNav.z.toFixed(2)})`,
+          ).toBe(false);
+        }
+      }
+      expect(claraNav.waypoints.length).toBe(0);
+    }
   });
 });

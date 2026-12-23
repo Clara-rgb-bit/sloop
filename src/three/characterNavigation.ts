@@ -1,7 +1,9 @@
 import {
+  CHAIR_AABB_IDS,
   computeCorridorPath,
   CORRIDOR_NODES,
   pointIntersectsFurniture,
+  segmentIntersectsAnyObstacle,
   type CharacterPoseType,
   type CharacterStation3D,
   type Vec2XZ,
@@ -14,16 +16,6 @@ const WALK_MIN_X = -10.1;
 const WALK_MAX_X = 10.1;
 const WALK_MIN_Z = -5.6;
 const WALK_MAX_Z = 5.75;
-
-const CHAIR_AABB_IDS = new Set([
-  'chair-dev-eng',
-  'chair-front-right',
-  'chair-back-left',
-  'chair-qa-eng',
-  'a11y-chair',
-  'clara-chair',
-  'reception-chair',
-]);
 
 /**
  * Navigation tuning constants designed for 10 simultaneous characters in a 22m × 13m studio.
@@ -152,6 +144,33 @@ function isWalkablePoint(
 }
 
 /**
+ * Checks whether moving along line segment `from -> to` stays strictly inside
+ * walkable bounds and never clips or tunnels through any wall, glass partition,
+ * or furniture AABB.
+ */
+function isSegmentWalkable(
+  from: Vec2XZ,
+  to: Vec2XZ,
+  allowChairs: boolean,
+  margin: number = NAV_CONSTANTS.furnitureMargin,
+): boolean {
+  if (
+    to.x < WALK_MIN_X ||
+    to.x > WALK_MAX_X ||
+    to.z < WALK_MIN_Z ||
+    to.z > WALK_MAX_Z
+  ) {
+    return false;
+  }
+  return !segmentIntersectsAnyObstacle(
+    from,
+    to,
+    margin,
+    allowChairs ? CHAIR_AABB_IDS : undefined,
+  );
+}
+
+/**
  * De-conflicts target stations across all characters so no two characters ever
  * target the exact same stand/chat coordinate or clip into each other or furniture.
  * Seated chair stations retain their exact coordinates; standing/patrol targets
@@ -226,13 +245,20 @@ function findAlternateCorridorPath(
   goal: Vec2XZ,
   others: NavAgentState[],
 ): Vec2XZ[] {
-  let bestNode = CORRIDOR_NODES[0];
+  const agentPos = { x: agent.x, z: agent.z };
+  const allowChairs =
+    pointIntersectsFurniture(agentPos, 0.16) &&
+    !pointIntersectsFurniture(agentPos, 0.16, CHAIR_AABB_IDS);
+
+  let bestNode: (typeof CORRIDOR_NODES)[number] | null = null;
   let bestScore = Infinity;
 
   for (const node of CORRIDOR_NODES) {
     const distToAgent = Math.hypot(node.x - agent.x, node.z - agent.z);
     const distToGoal = Math.hypot(node.x - goal.x, node.z - goal.z);
     if (distToAgent < 0.4) continue;
+    // Never pick an alternate corridor node across a glass wall or furniture obstacle
+    if (!isSegmentWalkable(agentPos, node, allowChairs, 0.22)) continue;
 
     // Penalize nodes that have other characters nearby
     let crowdPenalty = 0;
@@ -249,6 +275,10 @@ function findAlternateCorridorPath(
       bestScore = score;
       bestNode = node;
     }
+  }
+
+  if (!bestNode) {
+    return computeCorridorPath(agentPos, goal);
   }
 
   const tail = computeCorridorPath({ x: bestNode.x, z: bestNode.z }, goal);
@@ -333,7 +363,7 @@ export function stepCharacterNavigation(
               x: agent.x + (homeDx / homeDist) * step,
               z: agent.z + (homeDz / homeDist) * step,
             });
-            if (isWalkablePoint(cand, false, 0.14)) {
+            if (isSegmentWalkable({ x: agent.x, z: agent.z }, cand, false, 0.2)) {
               agent.x = cand.x;
               agent.z = cand.z;
             }
@@ -354,16 +384,32 @@ export function stepCharacterNavigation(
     agent.isSeated = false;
 
     // Pop any intermediate waypoints already within pass-through radius, OR bypassed
-    // because another character is standing on top of that corridor junction.
+    // because another character is standing on top of that corridor junction —
+    // ONLY if the resulting shortcut to the next waypoint has unobstructed line-of-sight.
+    const preAllowChairs =
+      pointIntersectsFurniture({ x: agent.x, z: agent.z }, 0.16) &&
+      !pointIntersectsFurniture({ x: agent.x, z: agent.z }, 0.16, CHAIR_AABB_IDS);
     while (agent.waypoints.length > 1) {
       const wp = agent.waypoints[0];
+      const nextWp = agent.waypoints[1];
       const dWp = Math.hypot(wp.x - agent.x, wp.z - agent.z);
-      if (dWp <= NAV_CONSTANTS.intermediateWpRadius) {
+      if (dWp <= 0.12) {
+        agent.waypoints.shift();
+        continue;
+      }
+      const nextClear = isSegmentWalkable(
+        { x: agent.x, z: agent.z },
+        nextWp,
+        preAllowChairs,
+        0.22,
+      );
+      if (dWp <= NAV_CONSTANTS.intermediateWpRadius && nextClear) {
         agent.waypoints.shift();
         continue;
       }
       const wpOccupied =
         dWp < 1.5 &&
+        nextClear &&
         agents.some(
           (o) =>
             o !== agent &&
@@ -538,27 +584,28 @@ export function stepCharacterNavigation(
     const moveX = (vx / normV) * stepDist;
     const moveZ = (vz / normV) * stepDist;
 
-    // 3. Furniture-safe movement clamping with axis-sliding fallback
+    // 3. Furniture-safe movement clamping with segment verification & axis-sliding fallback
+    const prevPos = { x: agent.x, z: agent.z };
     const candFull = clampToStudio({ x: agent.x + moveX, z: agent.z + moveZ });
-    if (isWalkablePoint(candFull, allowChairs)) {
+    if (isSegmentWalkable(prevPos, candFull, allowChairs)) {
       agent.x = candFull.x;
       agent.z = candFull.z;
     } else {
       const candX = clampToStudio({ x: agent.x + moveX, z: agent.z });
       const candZ = clampToStudio({ x: agent.x, z: agent.z + moveZ });
-      const xOk = isWalkablePoint(candX, allowChairs);
-      const zOk = isWalkablePoint(candZ, allowChairs);
+      const xOk = isSegmentWalkable(prevPos, candX, allowChairs);
+      const zOk = isSegmentWalkable(prevPos, candZ, allowChairs);
       if (xOk && (!zOk || Math.abs(moveX) >= Math.abs(moveZ))) {
         agent.x = candX.x;
       } else if (zOk) {
         agent.z = candZ.z;
       } else {
-        // Fallback: gently step directly toward active waypoint if already on a corridor edge
+        // Fallback: gently step directly toward active waypoint only if segment stays clear
         const directCand = clampToStudio({
           x: agent.x + dirX * stepDist * 0.6,
           z: agent.z + dirZ * stepDist * 0.6,
         });
-        if (isWalkablePoint(directCand, allowChairs, 0.1)) {
+        if (isSegmentWalkable(prevPos, directCand, allowChairs, 0.16)) {
           agent.x = directCand.x;
           agent.z = directCand.z;
         }
@@ -646,21 +693,33 @@ export function stepCharacterNavigation(
       }
 
       if (shareA > 0) {
+        const prevA = { x: a.x, z: a.z };
         const na = clampToStudio({
           x: a.x - nx * overlap * shareA,
           z: a.z - nz * overlap * shareA,
         });
-        if (isWalkablePoint(na, isSeatedPose(a.targetStation.pose), 0.14)) {
+        const allowChairsA =
+          (isSeatedPose(a.targetStation.pose) &&
+            Math.hypot(a.x - a.targetStation.x, a.z - a.targetStation.z) < 1.1) ||
+          (pointIntersectsFurniture(prevA, 0.16) &&
+            !pointIntersectsFurniture(prevA, 0.16, CHAIR_AABB_IDS));
+        if (isSegmentWalkable(prevA, na, allowChairsA, 0.2)) {
           a.x = na.x;
           a.z = na.z;
         }
       }
       if (shareB > 0) {
+        const prevB = { x: b.x, z: b.z };
         const nb = clampToStudio({
           x: b.x + nx * overlap * shareB,
           z: b.z + nz * overlap * shareB,
         });
-        if (isWalkablePoint(nb, isSeatedPose(b.targetStation.pose), 0.14)) {
+        const allowChairsB =
+          (isSeatedPose(b.targetStation.pose) &&
+            Math.hypot(b.x - b.targetStation.x, b.z - b.targetStation.z) < 1.1) ||
+          (pointIntersectsFurniture(prevB, 0.16) &&
+            !pointIntersectsFurniture(prevB, 0.16, CHAIR_AABB_IDS));
+        if (isSegmentWalkable(prevB, nb, allowChairsB, 0.2)) {
           b.x = nb.x;
           b.z = nb.z;
         }

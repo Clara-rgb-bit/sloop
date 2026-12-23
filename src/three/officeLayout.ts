@@ -190,8 +190,36 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
 ];
 
 /**
+ * Outer perimeter wall AABBs matching studio architectural bounds (X = ±11, Z = ±6.5)
+ * with the right-side entrance doorway opening at Z ∈ [1.7, 3.3].
+ */
+export const PERIMETER_WALL_AABBS: Box2DAABB[] = [
+  { id: 'perimeter-wall-back', zone: 'perimeter', minX: -11.26, maxX: 11.26, minZ: -6.76, maxZ: -6.5 },
+  { id: 'perimeter-wall-front', zone: 'perimeter', minX: -11.26, maxX: 11.26, minZ: 6.5, maxZ: 6.76 },
+  { id: 'perimeter-wall-left', zone: 'perimeter', minX: -11.26, maxX: -11.0, minZ: -6.5, maxZ: 6.5 },
+  { id: 'perimeter-wall-right-back', zone: 'perimeter', minX: 11.0, maxX: 11.26, minZ: -6.5, maxZ: 1.7 },
+  { id: 'perimeter-wall-right-front', zone: 'perimeter', minX: 11.0, maxX: 11.26, minZ: 3.3, maxZ: 6.5 },
+];
+
+export const ALL_OBSTACLE_AABBS: Box2DAABB[] = [
+  ...FURNITURE_AABBS,
+  ...PERIMETER_WALL_AABBS,
+];
+
+export const CHAIR_AABB_IDS: ReadonlySet<string> = new Set([
+  'chair-dev-eng',
+  'chair-front-right',
+  'chair-back-left',
+  'chair-qa-eng',
+  'a11y-chair',
+  'clara-chair',
+  'reception-chair',
+]);
+
+/**
  * Open-corridor waypoint graph for collision-free walking across all 8 zones.
- * Every node lies strictly outside all FURNITURE_AABBS with >= 0.45m clearance.
+ * Every node and edge lies strictly outside all FURNITURE_AABBS and PERIMETER_WALL_AABBS
+ * with >= 0.45m clearance.
  */
 export interface CorridorNode {
   id: string;
@@ -214,15 +242,16 @@ export const CORRIDOR_NODES: CorridorNode[] = [
   { id: 'n_meeting_south', x: 1.5, z: -1.4 },
   { id: 'n_center_south', x: -0.65, z: 2.8 },
   { id: 'n_qa_aisle', x: -0.65, z: 5.1 },
-  { id: 'n_a11y_front', x: 0.45, z: 5.1 },
+  { id: 'n_a11y_front', x: 0.45, z: 5.35 },
+  { id: 'n_a11y_south_east', x: 4.35, z: 5.35 },
   { id: 'n_center_hub', x: 1.85, z: 0.35 },
   { id: 'n_center_east', x: 4.15, z: 0.35 },
   { id: 'n_a11y_east', x: 4.15, z: 2.8 },
   { id: 'n_perf_front', x: 6.1, z: 0.55 },
-  { id: 'n_east_hub', x: 7.4, z: 0.55 },
+  { id: 'n_east_hub', x: 7.75, z: 0.55 },
   { id: 'n_server_aisle', x: 8.8, z: -2.6 },
-  { id: 'n_server_entry', x: 7.6, z: -1.2 },
-  { id: 'n_sec_front', x: 7.9, z: 2.35 },
+  { id: 'n_server_entry', x: 8.0, z: -1.2 },
+  { id: 'n_sec_front', x: 7.65, z: 2.35 },
   { id: 'n_sec_door', x: 9.4, z: 2.35 },
   { id: 'n_sec_south', x: 7.55, z: 4.85 },
 ];
@@ -246,7 +275,9 @@ export const CORRIDOR_EDGES: [string, string][] = [
   ['n_center_west', 'n_center_hub'],
   ['n_center_hub', 'n_center_east'],
   ['n_center_east', 'n_a11y_east'],
-  ['n_a11y_east', 'n_a11y_front'],
+  ['n_a11y_east', 'n_a11y_south_east'],
+  ['n_a11y_south_east', 'n_a11y_front'],
+  ['n_a11y_south_east', 'n_sec_south'],
   ['n_center_east', 'n_perf_front'],
   ['n_perf_front', 'n_east_hub'],
   ['n_east_hub', 'n_server_entry'],
@@ -260,13 +291,18 @@ const NODE_MAP = new Map<string, CorridorNode>(
   CORRIDOR_NODES.map((node) => [node.id, node]),
 );
 
-const ADJACENCY = new Map<string, string[]>();
+const ADJACENCY = new Map<string, Array<{ id: string; cost: number }>>();
 for (const node of CORRIDOR_NODES) {
   ADJACENCY.set(node.id, []);
 }
 for (const [a, b] of CORRIDOR_EDGES) {
-  ADJACENCY.get(a)?.push(b);
-  ADJACENCY.get(b)?.push(a);
+  const na = NODE_MAP.get(a);
+  const nb = NODE_MAP.get(b);
+  if (na && nb) {
+    const cost = Math.hypot(na.x - nb.x, na.z - nb.z);
+    ADJACENCY.get(a)?.push({ id: b, cost });
+    ADJACENCY.get(b)?.push({ id: a, cost });
+  }
 }
 
 function distSq(a: Vec2XZ, b: Vec2XZ): number {
@@ -275,7 +311,152 @@ function distSq(a: Vec2XZ, b: Vec2XZ): number {
   return dx * dx + dz * dz;
 }
 
-export function findNearestCorridorNode(pt: Vec2XZ): CorridorNode {
+/**
+ * Exact minimum Euclidean distance from a 2D point to an axis-aligned bounding box.
+ */
+export function pointToAABBDistance(pt: Vec2XZ, box: Box2DAABB): number {
+  const dx = Math.max(box.minX - pt.x, 0, pt.x - box.maxX);
+  const dz = Math.max(box.minZ - pt.z, 0, pt.z - box.maxZ);
+  return Math.hypot(dx, dz);
+}
+
+/**
+ * Exact Liang-Barsky slab test checking whether line segment `a -> b` intersects
+ * `box` expanded on all four sides by `margin`.
+ */
+export function segmentIntersectsAABB(
+  a: Vec2XZ,
+  b: Vec2XZ,
+  box: Box2DAABB,
+  margin = 0,
+): boolean {
+  const minX = box.minX - margin;
+  const maxX = box.maxX + margin;
+  const minZ = box.minZ - margin;
+  const maxZ = box.maxZ + margin;
+
+  let tmin = 0;
+  let tmax = 1;
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+
+  if (Math.abs(dx) < 1e-9) {
+    if (a.x < minX || a.x > maxX) return false;
+  } else {
+    let t1 = (minX - a.x) / dx;
+    let t2 = (maxX - a.x) / dx;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+
+  if (Math.abs(dz) < 1e-9) {
+    if (a.z < minZ || a.z > maxZ) return false;
+  } else {
+    let t1 = (minZ - a.z) / dz;
+    let t2 = (maxZ - a.z) / dz;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+
+  return tmax >= 0 && tmin <= 1;
+}
+
+function pointToSegmentDistance(pt: Vec2XZ, a: Vec2XZ, b: Vec2XZ): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const lenSq = dx * dx + dz * dz;
+  if (lenSq < 1e-12) {
+    return Math.hypot(pt.x - a.x, pt.z - a.z);
+  }
+  const t = Math.max(0, Math.min(1, ((pt.x - a.x) * dx + (pt.z - a.z) * dz) / lenSq));
+  return Math.hypot(pt.x - (a.x + t * dx), pt.z - (a.z + t * dz));
+}
+
+/**
+ * Exact minimum Euclidean distance between 2D line segment `a -> b` and AABB `box`.
+ * Returns 0 if the segment intersects or touches the box.
+ */
+export function segmentToAABBDistance(a: Vec2XZ, b: Vec2XZ, box: Box2DAABB): number {
+  if (segmentIntersectsAABB(a, b, box, 0)) {
+    return 0;
+  }
+  let minD = Math.min(pointToAABBDistance(a, box), pointToAABBDistance(b, box));
+  // Check all 4 box corners against the segment
+  minD = Math.min(minD, pointToSegmentDistance({ x: box.minX, z: box.minZ }, a, b));
+  minD = Math.min(minD, pointToSegmentDistance({ x: box.maxX, z: box.minZ }, a, b));
+  minD = Math.min(minD, pointToSegmentDistance({ x: box.minX, z: box.maxZ }, a, b));
+  minD = Math.min(minD, pointToSegmentDistance({ x: box.maxX, z: box.maxZ }, a, b));
+  return minD;
+}
+
+/**
+ * Checks whether line segment `a -> b` intersects or passes within `clearance` meters
+ * of any furniture, glass partition, or perimeter wall AABB.
+ */
+export function segmentIntersectsAnyObstacle(
+  a: Vec2XZ,
+  b: Vec2XZ,
+  clearance = 0,
+  ignoreIds?: ReadonlySet<string>,
+): boolean {
+  for (const box of ALL_OBSTACLE_AABBS) {
+    if (ignoreIds?.has(box.id)) continue;
+    if (clearance <= 0) {
+      if (segmentIntersectsAABB(a, b, box, 0)) return true;
+    } else if (segmentToAABBDistance(a, b, box) < clearance - 1e-6) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPointInsideChair(pt: Vec2XZ): boolean {
+  for (const box of FURNITURE_AABBS) {
+    if (!CHAIR_AABB_IDS.has(box.id)) continue;
+    if (
+      pt.x >= box.minX - 0.08 &&
+      pt.x <= box.maxX + 0.08 &&
+      pt.z >= box.minZ - 0.08 &&
+      pt.z <= box.maxZ + 0.08
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Finds the nearest corridor waypoint with unobstructed line-of-sight from `pt`
+ * so paths never connect across glass partitions, walls, or furniture AABBs.
+ */
+export function findNearestCorridorNode(
+  pt: Vec2XZ,
+  ignoreIds?: ReadonlySet<string>,
+): CorridorNode {
+  const effectiveIgnore = ignoreIds ?? (isPointInsideChair(pt) ? CHAIR_AABB_IDS : undefined);
+
+  // Try strict clearance tiers first (0.45m -> 0.28m for seated desk exits -> 0.05m tight LOS)
+  for (const clearance of [0.45, 0.28, 0.05]) {
+    let best: CorridorNode | null = null;
+    let bestD = Infinity;
+    for (const node of CORRIDOR_NODES) {
+      if (segmentIntersectsAnyObstacle(pt, node, clearance, effectiveIgnore)) {
+        continue;
+      }
+      const d = distSq(pt, node);
+      if (d < bestD) {
+        bestD = d;
+        best = node;
+      }
+    }
+    if (best) return best;
+  }
+
+  // Absolute fallback if point is somehow trapped inside an obstacle
   let best = CORRIDOR_NODES[0];
   let bestD = Infinity;
   for (const node of CORRIDOR_NODES) {
@@ -289,35 +470,68 @@ export function findNearestCorridorNode(pt: Vec2XZ): CorridorNode {
 }
 
 /**
- * Computes a collision-free corridor path from `from` to `to` using BFS on the
- * open-aisle graph so characters never clip through desks, chairs, or glass walls.
+ * Computes a collision-free corridor path from `from` to `to` using weighted Dijkstra
+ * on the open-aisle graph with line-of-sight entry/exit verification so characters
+ * never clip through desks, chairs, glass partitions, or perimeter walls.
  */
 export function computeCorridorPath(from: Vec2XZ, to: Vec2XZ): Vec2XZ[] {
-  if (distSq(from, to) < 0.04) {
+  const fromSeated = isPointInsideChair(from);
+  const toSeated = isPointInsideChair(to);
+  const fromIgnore = fromSeated ? CHAIR_AABB_IDS : undefined;
+  const toIgnore = toSeated ? CHAIR_AABB_IDS : undefined;
+  const combinedIgnore = fromSeated || toSeated ? CHAIR_AABB_IDS : undefined;
+  const directClearance = fromSeated || toSeated ? 0.28 : 0.45;
+
+  if (
+    distSq(from, to) < 0.04 &&
+    !segmentIntersectsAnyObstacle(from, to, 0.05, combinedIgnore)
+  ) {
     return [{ x: to.x, z: to.z }];
   }
 
-  const startNode = findNearestCorridorNode(from);
-  const endNode = findNearestCorridorNode(to);
+  const startNode = findNearestCorridorNode(from, fromIgnore);
+  const endNode = findNearestCorridorNode(to, toIgnore);
 
   if (startNode.id === endNode.id) {
-    return [{ x: to.x, z: to.z }];
+    if (!segmentIntersectsAnyObstacle(from, to, directClearance, combinedIgnore)) {
+      return [{ x: to.x, z: to.z }];
+    }
+    return [
+      { x: startNode.x, z: startNode.z },
+      { x: to.x, z: to.z },
+    ];
   }
 
-  // BFS shortest path
-  const queue: string[] = [startNode.id];
-  const visited = new Set<string>([startNode.id]);
+  // Dijkstra shortest path weighted by Euclidean edge length
+  const dist = new Map<string, number>();
   const parent = new Map<string, string>();
+  const unvisited = new Set<string>();
+  for (const node of CORRIDOR_NODES) {
+    dist.set(node.id, Infinity);
+    unvisited.add(node.id);
+  }
+  dist.set(startNode.id, 0);
 
-  while (queue.length > 0) {
-    const cur = queue.shift()!;
-    if (cur === endNode.id) break;
+  while (unvisited.size > 0) {
+    let cur: string | null = null;
+    let curDist = Infinity;
+    for (const id of unvisited) {
+      const d = dist.get(id) ?? Infinity;
+      if (d < curDist) {
+        curDist = d;
+        cur = id;
+      }
+    }
+    if (!cur || curDist === Infinity || cur === endNode.id) break;
+    unvisited.delete(cur);
+
     const neighbors = ADJACENCY.get(cur) ?? [];
-    for (const next of neighbors) {
-      if (!visited.has(next)) {
-        visited.add(next);
-        parent.set(next, cur);
-        queue.push(next);
+    for (const edge of neighbors) {
+      if (!unvisited.has(edge.id)) continue;
+      const alt = curDist + edge.cost;
+      if (alt < (dist.get(edge.id) ?? Infinity)) {
+        dist.set(edge.id, alt);
+        parent.set(edge.id, cur);
       }
     }
   }
@@ -331,8 +545,12 @@ export function computeCorridorPath(from: Vec2XZ, to: Vec2XZ): Vec2XZ[] {
   }
   nodePath.reverse();
 
-  // Remove redundant first node if already very close to `from`
-  if (nodePath.length > 1 && distSq(from, nodePath[0]) < 0.35) {
+  // Only remove redundant first node if already close AND the shortcut to nodePath[1] is strictly obstacle-free
+  if (
+    nodePath.length > 1 &&
+    distSq(from, nodePath[0]) < 0.35 &&
+    !segmentIntersectsAnyObstacle(from, nodePath[1], fromSeated ? 0.28 : 0.45, fromIgnore)
+  ) {
     nodePath.shift();
   }
 
@@ -350,7 +568,7 @@ export function computeCorridorPath(from: Vec2XZ, to: Vec2XZ): Vec2XZ[] {
 export function pointIntersectsFurniture(
   pt: Vec2XZ,
   margin = 0.2,
-  ignoreIds?: Set<string>,
+  ignoreIds?: ReadonlySet<string>,
 ): boolean {
   for (const box of FURNITURE_AABBS) {
     if (ignoreIds?.has(box.id)) continue;
@@ -424,7 +642,7 @@ export const PERMANENT_STATIONS_3D: Record<
     dev_dispatch: { x: 1.95, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
     pr_review: { x: 1.95, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
     qa_ci: { x: 1.95, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
-    gate_audit: { x: 0.65, z: 4.4, facingY: 0.8, pose: 'present_discuss' },
+    gate_audit: { x: 0.55, z: 4.4, facingY: 0.8, pose: 'present_discuss' },
     deploy_release: { x: 1.95, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
   },
   // Performance — Mid-right Performance Monitoring Wall (standing facing wall -Z)
