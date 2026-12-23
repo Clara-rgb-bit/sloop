@@ -13,6 +13,10 @@ import {
 } from './glbAssetLoader';
 import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from './claraAnimations';
 import { buildDevLeadCustomClips, DEV_LEAD_REF_WALK_SPEED } from './devLeadAnimations';
+import {
+  buildReceptionistCustomClips,
+  RECEPTIONIST_REF_WALK_SPEED,
+} from './receptionistAnimations';
 
 export interface RigPoseUpdateOptions {
   hasCoffeeCup?: boolean;
@@ -99,8 +103,8 @@ export interface FlagshipCharacterConfig {
 }
 
 /**
- * Flagship skinned Mixamo PBR GLB characters (Clara 1.68 m + Dev Lead 1.78 m).
- * Remaining 8 roles stay on ProceduralRigAdapter for seamless mixed-rig coexistence.
+ * Flagship skinned Mixamo PBR GLB characters (Clara 1.68 m, Dev Lead 1.78 m, Receptionist 1.67 m).
+ * Remaining roles stay on ProceduralRigAdapter for seamless mixed-rig coexistence.
  */
 export const FLAGSHIP_CHARACTER_CONFIGS: Partial<Record<HumanRoleKey, FlagshipCharacterConfig>> = {
   clara: {
@@ -116,6 +120,13 @@ export const FLAGSHIP_CHARACTER_CONFIGS: Partial<Record<HumanRoleKey, FlagshipCh
     gender: 'male',
     targetHeightM: 1.78,
     accentColor: 0x38bdf8,
+  },
+  sec: {
+    role: 'sec',
+    modelPath: 'models/characters/receptionist.glb',
+    gender: 'female',
+    targetHeightM: 1.67,
+    accentColor: 0x34d399,
   },
 };
 
@@ -719,6 +730,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
         action.setLoop(THREE.LoopRepeat, Infinity);
         this.actions.set(clipName, action);
       }
+    } else if (config.role === 'sec') {
+      const customClips = buildReceptionistCustomClips(modelScene);
+      for (const [clipName, clip] of customClips) {
+        const action = this.mixer.clipAction(clip);
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        this.actions.set(clipName, action);
+      }
     } else if (animLib) {
       for (const clip of animLib.clips) {
         const clipName = clip.name as OfficeAnimClipName;
@@ -793,7 +811,11 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
         this.activeClipName === 'Walk_Formal_Loop'
       ) {
         const refSpeed =
-          this.gender === 'female' ? REF_WALK_SPEED_FEMALE : REF_WALK_SPEED_MALE;
+          this.role === 'sec'
+            ? RECEPTIONIST_REF_WALK_SPEED
+            : this.gender === 'female'
+              ? REF_WALK_SPEED_FEMALE
+              : REF_WALK_SPEED_MALE;
         const velocityScale = Math.max(
           WALK_TIMESCALE_MIN,
           Math.min(WALK_TIMESCALE_MAX, speedMps / refSpeed),
