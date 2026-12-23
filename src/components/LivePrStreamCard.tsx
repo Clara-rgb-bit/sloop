@@ -381,25 +381,54 @@ export function LivePrStreamCard({
                 <span>查看 PR 详情</span>
               </button>
 
-              <button
-                type="button"
-                data-testid="pr-merge-btn"
-                className={`merge-action-btn${isMerged ? ' is-merged' : ''}`}
-                disabled={isMerged}
-                onClick={() => onMergePr(activePrTask.id)}
-              >
-                {isMerged ? (
-                  <>
-                    <CheckCircle2 size={14} aria-hidden="true" />
-                    <span>已合入 main</span>
-                  </>
-                ) : (
-                  <>
-                    <GitMerge size={14} aria-hidden="true" />
-                    <span>审查并合并</span>
-                  </>
-                )}
-              </button>
+              {githubSource === 'live' ? (
+                <>
+                  <span
+                    className="pr-auto-merge-badge mono-value"
+                    data-testid="pr-auto-merge-badge"
+                    title="由 .github/workflows/auto-merge.yml 在 CI 通过后自动合入 main"
+                  >
+                    <ShieldCheck size={12} aria-hidden="true" />
+                    <span>
+                      {isMerged
+                        ? '已由 auto-merge.yml 合入'
+                        : 'CI 通过后 auto-merge.yml 自动合入'}
+                    </span>
+                  </span>
+                  {isSafeHttpUrl(pipeline.prUrl) && (
+                    <a
+                      href={pipeline.prUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-testid="pr-github-review-link"
+                      className={`merge-action-btn${isMerged ? ' is-merged' : ''}`}
+                    >
+                      <ExternalLink size={14} aria-hidden="true" />
+                      <span>在 GitHub 审查 PR</span>
+                    </a>
+                  )}
+                </>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="pr-merge-btn"
+                  className={`merge-action-btn${isMerged ? ' is-merged' : ''}`}
+                  disabled={isMerged}
+                  onClick={() => onMergePr(activePrTask.id)}
+                >
+                  {isMerged ? (
+                    <>
+                      <CheckCircle2 size={14} aria-hidden="true" />
+                      <span>已合入 main</span>
+                    </>
+                  ) : (
+                    <>
+                      <GitMerge size={14} aria-hidden="true" />
+                      <span>审查并合并</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>

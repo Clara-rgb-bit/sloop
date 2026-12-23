@@ -1,0 +1,39 @@
+name: PR Acceptance Check (Advisory)
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-acceptance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  acceptance-checklist:
+    name: Advisory PM Acceptance Gates Check
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout trusted base commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.sha || github.event.pull_request.base.sha }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Validate PR acceptance checklist (non-blocking)
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ -f scripts/validate-pr-acceptance.mjs ]; then
+            node scripts/validate-pr-acceptance.mjs
+          else
+            echo "::warning::scripts/validate-pr-acceptance.mjs not found on base branch; skipping advisory check."
+          fi

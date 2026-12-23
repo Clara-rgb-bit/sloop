@@ -86,6 +86,7 @@ export interface KanbanTask {
   solutionProposal?: string;
   progress?: number;
   updatedAt: string;
+  isLocalDraft?: boolean;
   pipeline?: CodingPipeline;
 }
 

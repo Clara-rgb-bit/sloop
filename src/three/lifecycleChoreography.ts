@@ -25,6 +25,8 @@ export interface LifecyclePhaseDefinition {
   subtitle: string;
   /** Workflow stage jumped to when user clicks this lifecycle phase pill (null for idle/break) */
   targetStage: WorkflowStageId | null;
+  /** Ordered underlying WorkflowStageId sub-steps exposed by this phase */
+  childStages: WorkflowStageId[];
 }
 
 /**
@@ -54,6 +56,7 @@ export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
     enLabel: 'Intake',
     subtitle: 'Clara 交接需求并与产品、研发在会议室对齐规格',
     targetStage: 'intake_translate',
+    childStages: ['intake_translate', 'pm_analysis'],
   },
   {
     id: 'dispatch',
@@ -62,6 +65,7 @@ export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
     enLabel: 'Dispatch',
     subtitle: '研发主管错峰派发任务，成员依次响应就位',
     targetStage: 'dev_dispatch',
+    childStages: ['dev_dispatch'],
   },
   {
     id: 'working',
@@ -70,6 +74,7 @@ export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
     enLabel: 'Working',
     subtitle: '工位协同编码、会议室 PR 对齐、CI 验证与门禁巡检',
     targetStage: 'pr_review',
+    childStages: ['pr_review', 'qa_ci', 'gate_audit'],
   },
   {
     id: 'release',
@@ -78,6 +83,7 @@ export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
     enLabel: 'Release',
     subtitle: '会议室发布对齐后部署上线，全员收尾微庆祝',
     targetStage: 'deploy_release',
+    childStages: ['deploy_release'],
   },
   {
     id: 'idle',
@@ -86,8 +92,17 @@ export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
     enLabel: 'Idle',
     subtitle: '错峰离座进入茶歇与会议室闲聊社交',
     targetStage: null,
+    childStages: [],
   },
 ];
+
+export function getLifecyclePhaseById(
+  phaseId: LifecyclePhaseId,
+): LifecyclePhaseDefinition {
+  return (
+    LIFECYCLE_PHASES.find((phase) => phase.id === phaseId) ?? LIFECYCLE_PHASES[0]
+  );
+}
 
 /**
  * Maps the current granular workflow stage and office activity mode to one of the 5 lifecycle phases.

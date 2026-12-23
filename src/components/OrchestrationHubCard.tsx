@@ -17,8 +17,16 @@ import type {
   GitHubWorkflowRun,
 } from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
+import {
+  getLifecyclePhaseById,
+  resolveLifecyclePhase,
+} from '../three/lifecycleChoreography';
 import { isWebGLAvailable } from '../three/webglSupport';
-import { getHealthMeta, type OverviewMetricsData } from '../utils/metrics';
+import {
+  deriveLiveLoopTelemetry,
+  type DerivedLoopTelemetry,
+} from '../utils/liveLoopMetrics';
+import type { OverviewMetricsData } from '../utils/metrics';
 import { BentoCard } from './BentoCard';
 import { CharacterAvatarBadge } from './CharacterAvatarBadge';
 import { VirtualOfficeStage } from './VirtualOfficeStage';
@@ -84,6 +92,12 @@ export function OrchestrationHubCard({
     WORKFLOW_STAGES.find((stage) => stage.id === workflow.stage) ??
     WORKFLOW_STAGES[0];
 
+  const activeLifecyclePhaseId =
+    workflow.lifecyclePhase === 'idle'
+      ? 'idle'
+      : resolveLifecyclePhase(workflow.stage, 'work');
+  const activeLifecyclePhase = getLifecyclePhaseById(activeLifecyclePhaseId);
+
   const activeTempCount = activeStageMeta.activeTempIds.length;
 
   const centerLoop =
@@ -107,8 +121,26 @@ export function OrchestrationHubCard({
 
   const activeCount = loops.filter((l) => l.active).length;
 
-  const healthMeta = inspectedLoop
-    ? getHealthMeta(inspectedLoop.healthScore)
+  const loopTelemetryById = useMemo(() => {
+    const map = new Map<string, DerivedLoopTelemetry>();
+    for (const loop of loops) {
+      map.set(
+        loop.id,
+        deriveLiveLoopTelemetry({
+          loop,
+          githubSource,
+          pulls: githubPulls,
+          workflowRuns,
+          tasks,
+          workflow,
+        }),
+      );
+    }
+    return map;
+  }, [loops, githubSource, githubPulls, workflowRuns, tasks, workflow]);
+
+  const inspectedTelemetry = inspectedLoop
+    ? loopTelemetryById.get(inspectedLoop.id) ?? null
     : null;
   const roleLabel = inspectedLoop
     ? ROLE_GROUPS.find((g) => g.id === inspectedLoop.roleGroup)?.label ??
@@ -272,7 +304,10 @@ export function OrchestrationHubCard({
               : '离线回退'}
           </span>
           <span className="cyan-status-pill" data-testid="hub-active-badge">
-            阶段 {activeStageMeta.stepNumber}/7 · {activeStageMeta.shortLabel}
+            阶段 {activeLifecyclePhase.stepNumber}/5 · {activeLifecyclePhase.label}
+            {activeLifecyclePhase.id !== 'idle'
+              ? ` · ${activeStageMeta.shortLabel}`
+              : ''}
           </span>
         </div>
       </div>
@@ -284,6 +319,8 @@ export function OrchestrationHubCard({
         selectedCollaboratorId={selectedCollaboratorId}
         workflow={workflow}
         metrics={metrics}
+        githubSource={githubSource}
+        loopTelemetryById={loopTelemetryById}
         isReplaying={isReplaying}
         hasManualOverride={hasManualOverride}
         claraSyncPulse={claraSyncPulse}
@@ -357,7 +394,7 @@ export function OrchestrationHubCard({
         </div>
       ) : (
         inspectedLoop &&
-        healthMeta && (
+        inspectedTelemetry && (
           <div
             className="loop-inspector-strip"
             data-testid="loop-inspector"
@@ -393,12 +430,17 @@ export function OrchestrationHubCard({
                 <span className="autonomy-pill">
                   {AUTONOMY_META[inspectedLoop.autonomyLevel].shortLabel}
                 </span>
-                <span className={`health-pill tone-${healthMeta.tone}`}>
-                  健康度{' '}
-                  {inspectedLoop.healthScore > 0
-                    ? `+${inspectedLoop.healthScore}`
-                    : inspectedLoop.healthScore}{' '}
-                  · {healthMeta.label}
+                <span
+                  className={`health-pill tone-${inspectedTelemetry.healthTone}`}
+                  data-testid="inspector-health-pill"
+                >
+                  {inspectedTelemetry.healthScore === null
+                    ? `健康度 · ${inspectedTelemetry.healthLabel}`
+                    : `健康度 ${
+                        inspectedTelemetry.healthScore > 0
+                          ? `+${inspectedTelemetry.healthScore}`
+                          : inspectedTelemetry.healthScore
+                      } · ${inspectedTelemetry.healthLabel}`}
                 </span>
                 {primaryTaskForInspectedLoop && onOpenTaskDetail && (
                   <button
@@ -421,7 +463,7 @@ export function OrchestrationHubCard({
             </p>
 
             <div className="loop-inspector-metrics">
-              {inspectedLoop.metrics.map((metric) => (
+              {inspectedTelemetry.metrics.map((metric) => (
                 <div key={metric.label} className="inspector-metric-item">
                   <span className="inspector-metric-label">{metric.label}</span>
                   <span className="inspector-metric-value mono-value">

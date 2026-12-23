@@ -92,22 +92,31 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       '0 告警',
     );
 
-    // All 7 workflow stages appear in the progress bar
+    // Unified 5-phase primary bar replaces stacked 7-stage track
     const progressBar = screen.getByTestId('workflow-progress-bar');
-    const stageIds = [
-      'intake_translate',
-      'pm_analysis',
-      'dev_dispatch',
-      'pr_review',
-      'qa_ci',
-      'gate_audit',
-      'deploy_release',
-    ];
-    for (const stageId of stageIds) {
+    expect(progressBar.querySelector('.workflow-steps-track')).toBeNull();
+    const phaseIds = ['intake', 'dispatch', 'working', 'release', 'idle'];
+    for (const phaseId of phaseIds) {
       expect(
-        within(progressBar).getByTestId(`workflow-stage-${stageId}`),
+        within(progressBar).getByTestId(`lifecycle-phase-${phaseId}`),
       ).toBeInTheDocument();
     }
+
+    // Secondary sub-step popover exposes child WorkflowStageId states for multi-stage phases
+    const substepTrigger = within(progressBar).getByTestId(
+      'workflow-substep-trigger',
+    );
+    expect(substepTrigger).toHaveAttribute('aria-expanded', 'false');
+    await userEvent.setup().click(substepTrigger);
+    const popover = within(progressBar).getByTestId('workflow-substep-popover');
+    for (const stageId of ['pr_review', 'qa_ci', 'gate_audit']) {
+      expect(
+        within(popover).getByTestId(`workflow-stage-${stageId}`),
+      ).toBeInTheDocument();
+    }
+
+    // Duplicate top-bar office-mode-toggle is removed
+    expect(screen.queryByTestId('office-mode-toggle')).not.toBeInTheDocument();
 
     // Subtle replay toggle defaults to off (auto-driven by real state)
     expect(screen.getByTestId('office-replay-toggle')).toHaveAttribute(
@@ -120,8 +129,8 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    // Jump to Stage 3 (派发与协同开发)
-    await user.click(screen.getByTestId('workflow-stage-dev_dispatch'));
+    // Jump to 分发 (dev_dispatch)
+    await user.click(screen.getByTestId('lifecycle-phase-dispatch'));
 
     const stage = screen.getByTestId('virtual-office-stage');
     expect(stage).toHaveAttribute('data-stage', 'dev_dispatch');
@@ -153,11 +162,14 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       'SchedulerPool',
     );
 
-    // Switch to Stage 6 (gate_audit) — temporary collaborators are dismissed
+    // Switch to 工作 -> 专项门禁 (gate_audit) via sub-step popover — temporary collaborators are dismissed
+    await user.click(screen.getByTestId('lifecycle-phase-working'));
+    await user.click(screen.getByTestId('workflow-substep-trigger'));
     await user.click(screen.getByTestId('workflow-stage-gate_audit'));
     expect(
       screen.queryByTestId('temp-collaborator-temp-dev-engineer'),
     ).not.toBeInTheDocument();
+    expect(screen.getByTestId('hub-active-badge')).toHaveTextContent('阶段 3/5');
     expect(screen.getByTestId('hub-active-badge')).toHaveTextContent('专项门禁');
   });
 
@@ -517,12 +529,14 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(claraSprite).toHaveAttribute('data-sync-pulsing', 'true');
     const initialX = claraSprite.getAttribute('data-x');
 
-    // Transition to Stage 5 (qa_ci): Clara patrols toward QA station & updates patrol indicator
+    // Transition to qa_ci sub-step inside 工作 phase: Clara patrols toward QA station & updates patrol indicator
+    await user.click(screen.getByTestId('workflow-substep-trigger'));
     await user.click(screen.getByTestId('workflow-stage-qa_ci'));
     expect(claraSprite.getAttribute('data-x')).not.toBe(initialX);
     expect(patrolIndicator).toHaveTextContent('GitHub CI');
 
-    // Transition to Stage 6 (gate_audit): Clara patrols toward Quality Gates
+    // Transition to gate_audit sub-step inside 工作 phase: Clara patrols toward Quality Gates
+    await user.click(screen.getByTestId('workflow-substep-trigger'));
     await user.click(screen.getByTestId('workflow-stage-gate_audit'));
     expect(patrolIndicator).toHaveTextContent('三大门禁');
 
@@ -717,7 +731,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     ).toBeInTheDocument();
   });
 
-  it('supports one-click 办公模式 / 摸鱼休息 toggle, plays Release wrap-up beat before auto-entering Idle/Break mode, and walks smoothly across all 5 lifecycle phases', async () => {
+  it('drives Idle/Break mode through the unified 待机 phase pill (with no duplicate top-bar toggle), plays Release wrap-up beat before auto-entering Idle/Break mode, and walks smoothly across all 5 lifecycle phases', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       const user = userEvent.setup({
@@ -726,14 +740,11 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       render(<App />);
 
       const stage = screen.getByTestId('virtual-office-stage');
-      const workBtn = screen.getByTestId('office-mode-toggle-work');
-      const breakBtn = screen.getByTestId('office-mode-toggle-break');
+      expect(screen.queryByTestId('office-mode-toggle')).not.toBeInTheDocument();
 
       // Default stage (pr_review) starts in working lifecycle phase & work mode
       expect(stage).toHaveAttribute('data-office-mode', 'work');
       expect(stage).toHaveAttribute('data-lifecycle-phase', 'working');
-      expect(workBtn).toHaveAttribute('aria-pressed', 'true');
-      expect(breakBtn).toHaveAttribute('aria-pressed', 'false');
 
       // 1. 派活 (Intake)
       await user.click(screen.getByTestId('lifecycle-phase-intake'));
@@ -766,19 +777,21 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       });
       expect(stage).toHaveAttribute('data-lifecycle-phase', 'idle');
       expect(stage).toHaveAttribute('data-office-mode', 'break');
-      expect(breakBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByTestId('lifecycle-phase-idle')).toHaveAttribute(
+        'aria-current',
+        'step',
+      );
 
       // 6. Returning to a new 派活 (Intake) round smoothly exits Break Mode back to work
       await user.click(screen.getByTestId('lifecycle-phase-intake'));
       expect(stage).toHaveAttribute('data-lifecycle-phase', 'intake');
       expect(stage).toHaveAttribute('data-office-mode', 'work');
-      expect(workBtn).toHaveAttribute('aria-pressed', 'true');
 
-      // One-click preview toggle to 摸鱼休息 and back to 办公模式
-      await user.click(breakBtn);
+      // Clicking 待机 directly enters break mode, and clicking 派活 returns to work mode
+      await user.click(screen.getByTestId('lifecycle-phase-idle'));
       expect(stage).toHaveAttribute('data-office-mode', 'break');
       expect(stage).toHaveAttribute('data-lifecycle-phase', 'idle');
-      await user.click(workBtn);
+      await user.click(screen.getByTestId('lifecycle-phase-intake'));
       expect(stage).toHaveAttribute('data-office-mode', 'work');
     } finally {
       vi.useRealTimers();

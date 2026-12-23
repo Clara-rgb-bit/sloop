@@ -1,0 +1,60 @@
+name: 5-Stage Feature Specification
+description: Propose a new feature or UX improvement structured around Sloop's 5 workflow stages and 4 PM acceptance gates.
+title: "[Feature]: "
+labels: ["feature-spec"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this form to define a clear 5-stage specification for Sloop.
+        For automated pre-PR workflow signals, continue using the `workflow-signal` issue convention documented in `docs/workflow-signal.md`.
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope & Business Goal
+      description: Summarize the user problem, target outcome, and non-goals.
+      placeholder: What user pain point does this solve, and what is explicitly out of scope?
+    validations:
+      required: true
+
+  - type: textarea
+    id: five-stage-transitions
+    attributes:
+      label: 5-Stage Workflow Transitions (派活 → 分发 → 工作 → 上线 → 待机)
+      description: Describe expected behavior across all 5 lifecycle phases and any child sub-steps (`intake_translate`, `pm_analysis`, `dev_dispatch`, `pr_review`, `qa_ci`, `gate_audit`, `deploy_release`).
+      placeholder: |
+        - 派活 (Intake):
+        - 分发 (Dispatch):
+        - 工作 (Working):
+        - 上线 (Release):
+        - 待机 (Idle):
+    validations:
+      required: true
+
+  - type: textarea
+    id: scene-orbit-smoothness
+    attributes:
+      label: 3D Scene Smoothness & Orbit Stability
+      description: Specify expected Three.js / WebGL rendering, camera orbit drag, zoom, and reset behavior (or state N/A with rationale).
+      placeholder: e.g., Flicker-free orbit drag, no black frames, clean camera reset, graceful 2.5D fallback when WebGL is unavailable.
+    validations:
+      required: true
+
+  - type: textarea
+    id: navigation-behavior
+    attributes:
+      label: Corridor Navigation & Deadlock-Free Behavior
+      description: Specify character pathing, obstacle avoidance, or UI navigation guarantees (or state N/A with rationale).
+      placeholder: e.g., Characters transition cleanly between workstations, meeting room, and break lounge without getting stuck or clipping.
+    validations:
+      required: true
+
+  - type: textarea
+    id: console-error-expectations
+    attributes:
+      label: Zero Console / Page Error & Quality Expectations
+      description: Confirm zero console.error / uncaught pageerror expectations, WCAG 2.2 AA accessibility requirements, and bundle budget (< 200 KiB gzip).
+      placeholder: e.g., 0 console.error, 0 pageerror, 0 webglcontextlost, 0 horizontal overflow on 390x844 mobile.
+    validations:
+      required: true

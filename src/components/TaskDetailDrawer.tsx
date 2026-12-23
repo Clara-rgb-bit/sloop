@@ -1,13 +1,16 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import {
   Bot,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   ExternalLink,
   GitBranch,
   GitMerge,
   GitPullRequest,
   Loader2,
+  ShieldCheck,
   Terminal,
   X,
   XCircle,
@@ -19,17 +22,19 @@ import {
 } from '../data/officeCharacters';
 import { AUTONOMY_META, KANBAN_STAGES } from '../data/seedData';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
+import type { GitHubDataSource } from '../types/github';
 import type {
   CICheckStatus,
   KanbanStage,
   KanbanTask,
   LoopAgent,
 } from '../types/stitch';
-import { isSafeHttpUrl } from '../utils/storage';
+import { buildTaskDispatchTemplate, isSafeHttpUrl } from '../utils/storage';
 
 interface TaskDetailDrawerProps {
   task: KanbanTask | null;
   loop?: LoopAgent;
+  githubSource?: GitHubDataSource;
   onClose: () => void;
   onMoveStage: (taskId: string, nextStage: KanbanStage) => void;
   onMergePr: (taskId: string) => void;
@@ -65,12 +70,14 @@ function CheckIcon({ status }: { status: CICheckStatus }) {
 export function TaskDetailDrawer({
   task,
   loop,
+  githubSource = 'demo',
   onClose,
   onMoveStage,
   onMergePr,
 }: TaskDetailDrawerProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const [copiedTemplate, setCopiedTemplate] = useState(false);
 
   useOverlayFocus({
     isOpen: Boolean(task),
@@ -82,9 +89,25 @@ export function TaskDetailDrawer({
 
   if (!task) return null;
 
+  const isLive = githubSource === 'live';
+  const isLocalDraft = Boolean(task.isLocalDraft);
+  const isLiveReadOnly = isLive && !isLocalDraft;
   const hasSafePrUrl = isSafeHttpUrl(task.pipeline?.prUrl);
-  const canMerge =
-    Boolean(task.pipeline?.prNumber) && task.pipeline?.prStatus !== 'merged';
+  const isMerged = task.pipeline?.prStatus === 'merged';
+  const canMergeInDemo =
+    !isLive && Boolean(task.pipeline?.prNumber) && !isMerged;
+  const currentStageMeta = KANBAN_STAGES.find((s) => s.id === task.stage);
+
+  const handleCopyTemplate = async () => {
+    const template = buildTaskDispatchTemplate(task, loop);
+    try {
+      await navigator.clipboard?.writeText(template);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts
+    }
+    setCopiedTemplate(true);
+    window.setTimeout(() => setCopiedTemplate(false), 2000);
+  };
 
   return (
     <div
@@ -112,6 +135,14 @@ export function TaskDetailDrawer({
                 {task.priority}
               </span>
               <span className="altitude-pill mono-value">{task.altitude}</span>
+              {isLocalDraft && (
+                <span
+                  className="local-draft-badge"
+                  data-testid="drawer-local-draft-badge"
+                >
+                  本地草稿（未同步 GitHub）
+                </span>
+              )}
             </div>
             <h2 id="drawer-task-title" className="panel-title">
               {task.title}
@@ -130,23 +161,44 @@ export function TaskDetailDrawer({
 
         <div className="panel-body">
           <div className="detail-section">
-            <label htmlFor="drawer-stage-select" className="detail-label">
-              当前研发阶段
-            </label>
-            <select
-              id="drawer-stage-select"
-              className="dark-select"
-              value={task.stage}
-              onChange={(e) =>
-                onMoveStage(task.id, e.target.value as KanbanStage)
-              }
-            >
-              {KANBAN_STAGES.map((stage) => (
-                <option key={stage.id} value={stage.id}>
-                  {stage.label} / {stage.englishLabel}
-                </option>
-              ))}
-            </select>
+            {isLiveReadOnly ? (
+              <>
+                <span className="detail-label">当前研发阶段（只读）</span>
+                <div
+                  className="detail-box detail-stage-readonly"
+                  data-testid="drawer-stage-readonly"
+                >
+                  <span className={`stage-tag stage-${task.stage}`}>
+                    {currentStageMeta
+                      ? `${currentStageMeta.label} / ${currentStageMeta.englishLabel}`
+                      : task.stage}
+                  </span>
+                  <span className="detail-muted-text">
+                    由 GitHub 与 Clara 实时同步，阶段变更请通过 GitHub PR / Actions 推进
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <label htmlFor="drawer-stage-select" className="detail-label">
+                  当前研发阶段
+                </label>
+                <select
+                  id="drawer-stage-select"
+                  className="dark-select"
+                  value={task.stage}
+                  onChange={(e) =>
+                    onMoveStage(task.id, e.target.value as KanbanStage)
+                  }
+                >
+                  {KANBAN_STAGES.map((stage) => (
+                    <option key={stage.id} value={stage.id}>
+                      {stage.label} / {stage.englishLabel}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
 
           <div className="detail-section">
@@ -310,7 +362,50 @@ export function TaskDetailDrawer({
         </div>
 
         <div className="panel-footer">
-          {canMerge && (
+          {isLocalDraft && (
+            <button
+              type="button"
+              className="secondary-btn"
+              data-testid="drawer-copy-template-btn"
+              onClick={() => void handleCopyTemplate()}
+            >
+              {copiedTemplate ? (
+                <Check size={14} aria-hidden="true" />
+              ) : (
+                <Copy size={14} aria-hidden="true" />
+              )}
+              <span>{copiedTemplate ? '已复制派发模板' : '复制派发模板'}</span>
+            </button>
+          )}
+          {isLive && task.pipeline?.prNumber && (
+            <>
+              <span
+                className="pr-auto-merge-badge mono-value"
+                data-testid="drawer-auto-merge-badge"
+                title="由 .github/workflows/auto-merge.yml 在 CI 通过后自动合入 main"
+              >
+                <ShieldCheck size={12} aria-hidden="true" />
+                <span>
+                  {isMerged
+                    ? '已由 auto-merge.yml 合入'
+                    : 'auto-merge.yml 自动合入'}
+                </span>
+              </span>
+              {hasSafePrUrl && (
+                <a
+                  href={task.pipeline.prUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="drawer-github-review-link"
+                  className={`merge-action-btn${isMerged ? ' is-merged' : ''}`}
+                >
+                  <ExternalLink size={14} aria-hidden="true" />
+                  <span>在 GitHub 审查 PR</span>
+                </a>
+              )}
+            </>
+          )}
+          {canMergeInDemo && (
             <button
               type="button"
               className="merge-action-btn"

@@ -15,10 +15,9 @@ import {
   ArrowRightLeft,
   ArrowUpRight,
   Box,
-  Briefcase,
   Check,
+  ChevronDown,
   Clock,
-  Coffee,
   Diamond,
   FileCode2,
   GitPullRequest,
@@ -53,7 +52,12 @@ import {
   WORKFLOW_STAGES,
   type PermanentOfficeCharacter,
 } from '../data/officeCharacters';
+import type { GitHubDataSource } from '../types/github';
 import type { LoopAgent } from '../types/stitch';
+import {
+  resolveGateTerminalPills,
+  type DerivedLoopTelemetry,
+} from '../utils/liveLoopMetrics';
 import type { OverviewMetricsData } from '../utils/metrics';
 import type { WallScreensSnapshot } from '../three/screenTextures';
 import type {
@@ -73,6 +77,7 @@ import {
   type OfficeModeOverride,
 } from '../three/socialBreakMode';
 import {
+  getLifecyclePhaseById,
   getLifecyclePhaseIndex,
   LIFECYCLE_PHASES,
   RELEASE_CELEBRATION_BUBBLES,
@@ -186,6 +191,8 @@ interface VirtualOfficeStageProps {
   selectedCollaboratorId: string | null;
   workflow: ResolvedWorkflowState;
   metrics?: OverviewMetricsData;
+  githubSource?: GitHubDataSource;
+  loopTelemetryById?: Map<string, DerivedLoopTelemetry>;
   isReplaying: boolean;
   hasManualOverride: boolean;
   claraSyncPulse?: boolean;
@@ -208,33 +215,6 @@ interface VirtualOfficeStageProps {
 }
 
 const PERMANENT_ORDER = [...PERMANENT_LOOP_IDS];
-
-const GATE_TERMINALS = [
-  {
-    loopId: 'Up1trh_F8Hw',
-    x: 56,
-    y: 93,
-    label: 'Web Accessibility · WCAG AA ✓',
-    shortMetric: 'WCAG AA',
-    accent: 'emerald' as const,
-  },
-  {
-    loopId: '6q03Q_Kh-H4',
-    x: 76,
-    y: 84,
-    label: 'Performance · LCP 0.8s',
-    shortMetric: 'LCP 0.8s',
-    accent: 'cyan' as const,
-  },
-  {
-    loopId: 'Z5RnqIOqgY4',
-    x: 90,
-    y: 93,
-    label: 'Security · 0 告警',
-    shortMetric: '0 告警',
-    accent: 'violet' as const,
-  },
-];
 
 function getDriveModeLabel(mode: ResolvedWorkflowState['mode']): string {
   switch (mode) {
@@ -588,6 +568,8 @@ export function VirtualOfficeStage({
   selectedCollaboratorId,
   workflow,
   metrics,
+  githubSource = 'demo',
+  loopTelemetryById,
   isReplaying,
   hasManualOverride,
   claraSyncPulse = false,
@@ -658,6 +640,9 @@ export function VirtualOfficeStage({
     loadSoundPreference(),
   );
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
+  const [showSubstepPopover, setShowSubstepPopover] = useState(false);
+  const substepAnchorRef = useRef<HTMLDivElement | null>(null);
+  const substepTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [cameraResetNonce, setCameraResetNonce] = useState(0);
   const [stageAnnouncement, setStageAnnouncement] = useState('');
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
@@ -752,10 +737,58 @@ export function VirtualOfficeStage({
     workflow.stage,
     officeActivityMode,
   );
+  const activeLifecyclePhase = getLifecyclePhaseById(lifecyclePhase);
   const lifecyclePhaseIndex = getLifecyclePhaseIndex(lifecyclePhase);
   const isReleaseBeat = lifecyclePhase === 'release';
 
+  const activePhaseChildStages = useMemo(
+    () =>
+      activeLifecyclePhase.childStages
+        .map((id) => WORKFLOW_STAGES.find((stage) => stage.id === id))
+        .filter((stage): stage is (typeof WORKFLOW_STAGES)[number] => Boolean(stage)),
+    [activeLifecyclePhase.childStages],
+  );
+
+  const gateTerminals = useMemo(
+    () => resolveGateTerminalPills(workflow.gateway, githubSource),
+    [workflow.gateway, githubSource],
+  );
+
+  // Close sub-step popover on outside click or Escape
+  useEffect(() => {
+    if (!showSubstepPopover) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        substepAnchorRef.current &&
+        !substepAnchorRef.current.contains(event.target as Node)
+      ) {
+        setShowSubstepPopover(false);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setShowSubstepPopover(false);
+        substepTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [showSubstepPopover]);
+
+  // Close sub-step popover if switching to idle (no child stages)
+  useEffect(() => {
+    if (activePhaseChildStages.length === 0 && showSubstepPopover) {
+      setShowSubstepPopover(false);
+    }
+  }, [activePhaseChildStages.length, showSubstepPopover]);
+
   const handleSelectLifecyclePhase = (phaseId: LifecyclePhaseId) => {
+    setShowSubstepPopover(false);
     if (phaseId === 'idle') {
       setOfficeModeOverride('break');
       return;
@@ -768,6 +801,16 @@ export function VirtualOfficeStage({
     if (targetDef?.targetStage && targetDef.targetStage !== workflow.stage) {
       onSelectStage(targetDef.targetStage);
     }
+  };
+
+  const handleSelectSubstep = (stageId: WorkflowStageId) => {
+    setOfficeModeOverride('auto');
+    if (stageId === 'deploy_release') {
+      setReleaseWrapupComplete(false);
+    }
+    onSelectStage(stageId);
+    setShowSubstepPopover(false);
+    substepTriggerRef.current?.focus();
   };
 
   const isAmbientIdlePatrol =
@@ -1372,12 +1415,13 @@ export function VirtualOfficeStage({
       statusSummary,
       updatedTime,
       prNumber: roleState?.prNumber ?? null,
-      metrics: loop.metrics.slice(0, 3),
+      metrics: (loopTelemetryById?.get(loop.id)?.metrics ?? loop.metrics).slice(0, 3),
     };
   }, [
     focusedCharacterId,
     activeTempCollaborators,
     loopById,
+    loopTelemetryById,
     workflow.stage,
     workflow.roles,
     workflow.updatedAt,
@@ -1686,36 +1730,6 @@ export function VirtualOfficeStage({
         </div>
 
         <div className="office-live-controls">
-          <div
-            className="office-mode-toggle"
-            role="group"
-            aria-label="办公室状态切换：办公模式或摸鱼休息"
-            data-testid="office-mode-toggle"
-          >
-            <button
-              type="button"
-              data-testid="office-mode-toggle-work"
-              className={`office-mode-btn${!isBreakMode ? ' is-active' : ''}`}
-              aria-pressed={!isBreakMode}
-              onClick={() => setOfficeModeOverride('work')}
-              title="切换至高效办公模式，成员自动回到工位"
-            >
-              <Briefcase size={10} aria-hidden="true" />
-              <span>办公模式</span>
-            </button>
-            <button
-              type="button"
-              data-testid="office-mode-toggle-break"
-              className={`office-mode-btn is-break${isBreakMode ? ' is-active' : ''}`}
-              aria-pressed={isBreakMode}
-              onClick={() => setOfficeModeOverride('break')}
-              title="切换至下班/休整摸鱼聊天模式，成员三三两两在沙发与茶水间闲聊"
-            >
-              <Coffee size={10} aria-hidden="true" />
-              <span>摸鱼休息</span>
-            </button>
-          </div>
-
           {hasManualOverride && (
             <button
               type="button"
@@ -1908,7 +1922,7 @@ export function VirtualOfficeStage({
             className={`office-subtle-btn${isReplaying ? ' is-active' : ''}`}
             aria-pressed={isReplaying}
             onClick={onToggleReplay}
-            title="切换 7 阶段全流程动画回放"
+            title="切换 5 阶段全流程动画回放"
           >
             {isReplaying ? (
               <Square size={10} aria-hidden="true" />
@@ -2163,7 +2177,7 @@ export function VirtualOfficeStage({
               }`}
               data-testid="office-gate-terminals"
             >
-              {GATE_TERMINALS.map((terminal, idx) => (
+              {gateTerminals.map((terminal, idx) => (
                 <div
                   key={terminal.loopId}
                   className={`gate-terminal-console accent-${terminal.accent}${
@@ -2446,11 +2460,11 @@ export function VirtualOfficeStage({
         )}
       </div>
 
-      {/* 5-Stage Lifecycle Choreography + 7-Stage Requirement Workflow Progress Bar */}
+      {/* Unified 5-Stage Lifecycle Choreography Navigation Bar with Active Sub-Step Selector */}
       <nav
         className="workflow-progress-bar"
         data-testid="workflow-progress-bar"
-        aria-label="5 阶段生命周期编排与 7 阶段需求全流程进度条"
+        aria-label="5 阶段生命周期与子步骤导航栏"
       >
         <div
           className="lifecycle-choreography-bar"
@@ -2499,17 +2513,101 @@ export function VirtualOfficeStage({
             className="lifecycle-phase-subtitle"
             data-testid="lifecycle-phase-subtitle"
           >
-            {LIFECYCLE_PHASES[lifecyclePhaseIndex]?.subtitle}
+            {activeLifecyclePhase.subtitle}
           </span>
         </div>
 
         <div className="workflow-progress-header">
-          <span className="workflow-progress-current">
-            <Sparkles size={12} className="text-cyan" aria-hidden="true" />
-            <span>
-              Stage {stageDef.stepNumber}/7 · {stageDef.label}
+          <div className="workflow-progress-left-cluster">
+            <span className="workflow-progress-current">
+              <Sparkles size={12} className="text-cyan" aria-hidden="true" />
+              <span>
+                阶段 {activeLifecyclePhase.stepNumber}/5 · {activeLifecyclePhase.label}
+              </span>
             </span>
-          </span>
+
+            {activePhaseChildStages.length > 0 && (
+              <div className="workflow-substep-anchor" ref={substepAnchorRef}>
+                <button
+                  ref={substepTriggerRef}
+                  type="button"
+                  data-testid="workflow-substep-trigger"
+                  className={`workflow-substep-pill${showSubstepPopover ? ' is-open' : ''}`}
+                  aria-expanded={showSubstepPopover}
+                  aria-controls="workflow-substep-popover"
+                  aria-haspopup="true"
+                  onClick={() => setShowSubstepPopover((prev) => !prev)}
+                  title={`查看或切换「${activeLifecyclePhase.label}」阶段下的细粒度子步骤`}
+                >
+                  <span className="workflow-substep-label">
+                    子步骤：{stageDef.shortLabel}
+                  </span>
+                  {activePhaseChildStages.length > 1 && (
+                    <span className="workflow-substep-count mono-value">
+                      {activePhaseChildStages.findIndex(
+                        (s) => s.id === workflow.stage,
+                      ) + 1}
+                      /{activePhaseChildStages.length}
+                    </span>
+                  )}
+                  <ChevronDown
+                    size={12}
+                    className={`workflow-substep-chevron${showSubstepPopover ? ' is-rotated' : ''}`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {showSubstepPopover && (
+                  <div
+                    id="workflow-substep-popover"
+                    data-testid="workflow-substep-popover"
+                    className="workflow-substep-popover"
+                    role="region"
+                    aria-label={`${activeLifecyclePhase.label}阶段子步骤列表`}
+                  >
+                    <div className="workflow-substep-popover-header">
+                      <span>{activeLifecyclePhase.label} · 工程子步骤</span>
+                    </div>
+                    <ol className="workflow-substep-list">
+                      {activePhaseChildStages.map((item) => {
+                        const isCurrent = item.id === workflow.stage;
+                        const isCompleted =
+                          item.stepNumber < stageDef.stepNumber;
+                        return (
+                          <li key={item.id} className="workflow-substep-item">
+                            <button
+                              type="button"
+                              data-testid={`workflow-stage-${item.id}`}
+                              className={`workflow-substep-option${
+                                isCurrent ? ' is-current' : ''
+                              }${isCompleted ? ' is-completed' : ''}`}
+                              aria-current={isCurrent ? 'step' : undefined}
+                              onClick={() => handleSelectSubstep(item.id)}
+                            >
+                              <span className="workflow-substep-dot mono-value">
+                                {isCompleted ? (
+                                  <Check size={10} aria-hidden="true" />
+                                ) : (
+                                  item.stepNumber
+                                )}
+                              </span>
+                              <span className="workflow-substep-option-text">
+                                <strong>{item.shortLabel}</strong>
+                                <span className="workflow-substep-option-meta">
+                                  {item.handoffLabel}
+                                </span>
+                              </span>
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <span
             className="workflow-handoff-direction mono-value"
             data-testid="workflow-handoff-direction"
@@ -2521,45 +2619,6 @@ export function VirtualOfficeStage({
                 : stageDef.handoffLabel}
           </span>
         </div>
-
-        <ol className="workflow-steps-track">
-          {WORKFLOW_STAGES.map((item, idx) => {
-            const isCurrent = item.id === workflow.stage;
-            const isCompleted = idx < workflow.stageIndex;
-            return (
-              <li
-                key={item.id}
-                className={`workflow-step-item${isCurrent ? ' is-current' : ''}${
-                  isCompleted ? ' is-completed' : ''
-                }`}
-              >
-                <button
-                  type="button"
-                  data-testid={`workflow-stage-${item.id}`}
-                  className="workflow-step-btn"
-                  aria-current={isCurrent ? 'step' : undefined}
-                  onClick={() => {
-                    setOfficeModeOverride('auto');
-                    if (item.id === 'deploy_release') {
-                      setReleaseWrapupComplete(false);
-                    }
-                    onSelectStage(item.id);
-                  }}
-                  title={`${item.stepNumber}. ${item.label}（${item.handoffLabel}）`}
-                >
-                  <span className="workflow-step-node mono-value">
-                    {isCompleted ? (
-                      <Check size={10} aria-hidden="true" />
-                    ) : (
-                      item.stepNumber
-                    )}
-                  </span>
-                  <span className="workflow-step-label">{item.shortLabel}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
       </nav>
     </div>
   );

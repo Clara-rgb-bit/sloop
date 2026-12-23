@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Product Acceptance Gates Guide
+    url: https://github.com/Clara-rgb-bit/sloop/blob/main/docs/product-acceptance-gates.md
+    about: How to verify all 4 PM acceptance gates locally and when N/A exemptions apply.
+  - name: Pre-PR Workflow Signal Convention (workflow-signal)
+    url: https://github.com/Clara-rgb-bit/sloop/blob/main/docs/workflow-signal.md
+    about: Issue format for Clara / MCP live pre-PR workflow signals (use blank issue with label workflow-signal).
