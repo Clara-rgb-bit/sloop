@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { Check, Copy, X } from 'lucide-react';
 import { KANBAN_STAGES, PRIORITY_OPTIONS } from '../data/seedData';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
 import type {
@@ -10,6 +10,7 @@ import type {
   Priority,
 } from '../types/stitch';
 import { getStageProgress } from '../utils/metrics';
+import { buildTaskDispatchTemplate } from '../utils/storage';
 
 interface CreateTaskModalProps {
   isOpen: boolean;
@@ -32,8 +33,8 @@ export function CreateTaskModal({
   const [loopId, setLoopId] = useState(loops[0]?.id ?? 'nOMWV1Hacco');
   const [priority, setPriority] = useState<Priority>('P1');
   const [altitude, setAltitude] = useState<Altitude>('MEDIUM');
-  const [stage, setStage] = useState<KanbanStage>('coding');
-  const [attachPipeline, setAttachPipeline] = useState(true);
+  const [stage, setStage] = useState<KanbanStage>('discovery');
+  const [copiedTemplate, setCopiedTemplate] = useState(false);
   const [error, setError] = useState('');
 
   useOverlayFocus({
@@ -46,6 +47,33 @@ export function CreateTaskModal({
 
   if (!isOpen) return null;
 
+  const selectedLoop = loops.find((l) => l.id === loopId);
+
+  const createDraftId = () =>
+    `DRAFT-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+
+  const handleCopyDispatchTemplate = async () => {
+    const template = buildTaskDispatchTemplate(
+      {
+        id: 'DRAFT-NEW',
+        title: title.trim() || '待补充任务标题',
+        description: description.trim(),
+        priority,
+        altitude,
+        stage,
+        loopId,
+      },
+      selectedLoop,
+    );
+    try {
+      await navigator.clipboard?.writeText(template);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts
+    }
+    setCopiedTemplate(true);
+    window.setTimeout(() => setCopiedTemplate(false), 2000);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedTitle = title.trim();
@@ -55,94 +83,24 @@ export function CreateTaskModal({
       return;
     }
 
-    const randomCode = Math.floor(420 + Math.random() * 570);
-    const shouldIncludePipeline =
-      attachPipeline ||
-      stage === 'coding' ||
-      stage === 'review_qa' ||
-      stage === 'done';
-
-    const prNumber = 1290 + (randomCode % 90);
-
     const newTask: KanbanTask = {
-      id: `SL-${randomCode}`,
+      id: createDraftId(),
       title: trimmedTitle,
       description:
         description.trim() ||
-        '由 Stitch Loop 暗黑 Bento 展示台新建的研发任务，已自动同步至冲刺流与 localStorage。',
+        '本地草稿（未同步 GitHub），仅保存在当前浏览器 localStorage。可一键复制派发模板提交至 GitHub Issue 或 Clara。',
       stage,
       priority,
       altitude,
       loopId,
-      insightSummary: '来自工作区实时编排与手动录入的研发任务洞察。',
+      insightSummary: '本地草稿（未同步 GitHub）· 待提交至 GitHub Issue 或 Clara 编排。',
       solutionProposal:
         stage !== 'discovery'
-          ? `已完成初步方案拆解并纳入当前 ${loops.length}-Loop 冲刺闭环。`
+          ? '本地草稿方案记录（未创建真实 GitHub PR 或 CI 流水线）。'
           : undefined,
       progress: getStageProgress(stage),
       updatedAt: '刚刚',
-      pipeline: shouldIncludePipeline
-        ? {
-            codingTaskId: `CT-${5120 + (randomCode % 80)}`,
-            codingStatus: stage === 'done' ? 'completed' : 'running',
-            branch: `stitch/bento-task-${randomCode}`,
-            prNumber,
-            prTitle: `feat: ${trimmedTitle}`,
-            prUrl: `https://github.com/Clara-rgb-bit/sloop/pull/${prNumber}`,
-            prStatus:
-              stage === 'done'
-                ? 'merged'
-                : stage === 'review_qa'
-                  ? 'open'
-                  : 'draft',
-            checks: [
-              { name: 'typecheck', status: 'passed', duration: '11s' },
-              { name: 'lint', status: 'passed', duration: '7s' },
-              {
-                name: 'unit-tests',
-                status: stage === 'coding' ? 'running' : 'passed',
-                duration: '15s',
-              },
-              {
-                name: 'vite-build',
-                status: stage === 'coding' ? 'pending' : 'passed',
-                duration: stage === 'coding' ? '-' : '13s',
-              },
-            ],
-            diffPreview: {
-              filePath: `src/loops/task-${randomCode}.ts`,
-              additions: 14,
-              deletions: 2,
-              lines: [
-                {
-                  type: 'context',
-                  lineNumber: 12,
-                  content: `export async function runTask${randomCode}() {`,
-                },
-                {
-                  type: 'remove',
-                  lineNumber: 13,
-                  content: '  return { status: "pending" };',
-                },
-                {
-                  type: 'add',
-                  lineNumber: 13,
-                  content: `  const result = await orchestrator.dispatch('${loopId}');`,
-                },
-                {
-                  type: 'add',
-                  lineNumber: 14,
-                  content: '  return { status: "verified", result };',
-                },
-                {
-                  type: 'context',
-                  lineNumber: 15,
-                  content: '}',
-                },
-              ],
-            },
-          }
-        : undefined,
+      isLocalDraft: true,
     };
 
     onCreate(newTask);
@@ -150,8 +108,8 @@ export function CreateTaskModal({
     setDescription('');
     setPriority('P1');
     setAltitude('MEDIUM');
-    setStage('coding');
-    setAttachPipeline(true);
+    setStage('discovery');
+    setCopiedTemplate(false);
     setError('');
     onClose();
   };
@@ -178,7 +136,7 @@ export function CreateTaskModal({
           <div>
             <div className="bento-eyebrow" style={{ marginBottom: 4 }}>
               <span className="eyebrow-dot cyan" aria-hidden="true" />
-              <span>NEW ORCHESTRATION TASK</span>
+              <span>LOCAL DRAFT SCRATCHPAD</span>
             </div>
             <h2 id="create-task-modal-title" className="panel-title">
               新建研发任务
@@ -196,6 +154,16 @@ export function CreateTaskModal({
 
         <form onSubmit={handleSubmit}>
           <div className="panel-body">
+            <div
+              className="local-draft-notice"
+              data-testid="create-modal-draft-badge"
+            >
+              <span className="local-draft-badge">本地草稿（未同步 GitHub）</span>
+              <span className="local-draft-notice-text">
+                草稿仅保存在本地浏览器，不会生成伪造 PR 链接或模拟 CI。可复制模板直接创建 GitHub Issue 或派发给 Clara。
+              </span>
+            </div>
+
             <div className="form-grid">
               <div className="form-field full-width">
                 <label htmlFor="new-task-title" className="form-label">
@@ -310,21 +278,25 @@ export function CreateTaskModal({
                   <option value="LOW">LOW（具体实现/测试层）</option>
                 </select>
               </div>
-
-              <div className="form-field full-width">
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={attachPipeline}
-                    onChange={(e) => setAttachPipeline(e.target.checked)}
-                  />
-                  <span>立即关联编码任务、Git 分支与实时 PR 代码流预览</span>
-                </label>
-              </div>
             </div>
           </div>
 
           <div className="panel-footer">
+            <button
+              type="button"
+              className="secondary-btn"
+              data-testid="create-modal-copy-template-btn"
+              onClick={() => void handleCopyDispatchTemplate()}
+            >
+              {copiedTemplate ? (
+                <Check size={14} aria-hidden="true" />
+              ) : (
+                <Copy size={14} aria-hidden="true" />
+              )}
+              <span>
+                {copiedTemplate ? '已复制派发模板' : '复制 GitHub / Clara 模板'}
+              </span>
+            </button>
             <button
               type="button"
               className="secondary-btn"

@@ -54,9 +54,6 @@ export function App() {
   const [userTasks, setUserTasks] = useState<KanbanTask[]>(() =>
     loadUserTasksFromStorage(),
   );
-  const [liveTaskOverrides, setLiveTaskOverrides] = useState<
-    Record<string, Partial<KanbanTask>>
-  >({});
   const [filters, setFilters] = useState<TaskFilters>(INITIAL_FILTERS);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [activePrTaskId, setActivePrTaskId] = useState<string | null>(null);
@@ -118,18 +115,15 @@ export function App() {
     [githubSnapshot, workflowEngine.workflow],
   );
 
-  // When GitHub live data is connected, never inject fake SEED_TASKS (e.g. SL-408).
-  // Combine any user-created local tasks with live GitHub PRs / Actions / workflow signals.
+  // When GitHub live data is connected, never inject fake SEED_TASKS (e.g. SL-408)
+  // and never mutate live GitHub PRs with ephemeral overrides.
+  // Keep live GitHub PRs / Actions / workflow signals primary and local drafts clearly separated.
   const tasks = useMemo<KanbanTask[]>(() => {
     if (githubSource !== 'live') {
       return offlineTasks;
     }
-    const mergedLive = liveDerivedTasks.map((task) => {
-      const override = liveTaskOverrides[task.id];
-      return override ? { ...task, ...override } : task;
-    });
-    return [...userTasks, ...mergedLive];
-  }, [githubSource, offlineTasks, userTasks, liveDerivedTasks, liveTaskOverrides]);
+    return [...liveDerivedTasks, ...userTasks];
+  }, [githubSource, offlineTasks, userTasks, liveDerivedTasks]);
 
   // Global keyboard shortcuts: ⌘K / Ctrl+K / /
   useEffect(() => {
@@ -254,122 +248,107 @@ export function App() {
 
   const handleMoveStage = useCallback(
     (taskId: string, nextStage: KanbanStage) => {
-      const applyStageMove = (task: KanbanTask): KanbanTask => {
-        if (task.id !== taskId || task.stage === nextStage) return task;
-        const stageLabel =
-          KANBAN_STAGES.find((s) => s.id === nextStage)?.label ?? nextStage;
-        setAnnouncement(`已将任务「${task.title}」流转至${stageLabel}`);
-        return {
-          ...task,
-          stage: nextStage,
-          progress: getStageProgress(nextStage),
-          updatedAt: '刚刚',
-          pipeline:
-            task.pipeline && nextStage === 'done'
-              ? {
-                  ...task.pipeline,
-                  codingStatus: 'completed',
-                  prStatus: 'merged',
-                  checks: task.pipeline.checks.map((c) => ({
-                    ...c,
-                    status: 'passed',
-                  })),
-                }
-              : task.pipeline,
-        };
-      };
-
       if (githubSource === 'live') {
-        const isUserTask = userTasks.some((t) => t.id === taskId);
-        if (isUserTask) {
-          setUserTasks((prev) => prev.map(applyStageMove));
-        } else {
-          const target = tasks.find((t) => t.id === taskId);
-          if (target) {
-            const updated = applyStageMove(target);
-            setLiveTaskOverrides((prev) => ({
-              ...prev,
-              [taskId]: {
-                stage: updated.stage,
-                progress: updated.progress,
-                updatedAt: updated.updatedAt,
-                pipeline: updated.pipeline,
-              },
-            }));
-          }
+        const isUserDraft = userTasks.some((t) => t.id === taskId);
+        if (!isUserDraft) {
+          // GitHub-derived tasks are strictly read-only in live mode
+          return;
         }
+        setUserTasks((prev) =>
+          prev.map((task) => {
+            if (task.id !== taskId || task.stage === nextStage) return task;
+            const stageLabel =
+              KANBAN_STAGES.find((s) => s.id === nextStage)?.label ?? nextStage;
+            setAnnouncement(`已更新本地草稿「${task.title}」阶段至${stageLabel}（未同步 GitHub）`);
+            return {
+              ...task,
+              stage: nextStage,
+              progress: getStageProgress(nextStage),
+              updatedAt: '刚刚',
+            };
+          }),
+        );
         return;
       }
 
-      setOfflineTasks((prev) => prev.map(applyStageMove));
+      setOfflineTasks((prev) =>
+        prev.map((task) => {
+          if (task.id !== taskId || task.stage === nextStage) return task;
+          const stageLabel =
+            KANBAN_STAGES.find((s) => s.id === nextStage)?.label ?? nextStage;
+          setAnnouncement(`已将任务「${task.title}」流转至${stageLabel}`);
+          return {
+            ...task,
+            stage: nextStage,
+            progress: getStageProgress(nextStage),
+            updatedAt: '刚刚',
+            pipeline:
+              task.pipeline && nextStage === 'done'
+                ? {
+                    ...task.pipeline,
+                    codingStatus: 'completed',
+                    prStatus: 'merged',
+                    checks: task.pipeline.checks.map((c) => ({
+                      ...c,
+                      status: 'passed',
+                    })),
+                  }
+                : task.pipeline,
+          };
+        }),
+      );
     },
-    [githubSource, userTasks, tasks],
+    [githubSource, userTasks],
   );
 
   const handleMergePr = useCallback(
     (taskId: string) => {
-      const applyMerge = (task: KanbanTask): KanbanTask => {
-        if (task.id !== taskId || !task.pipeline) return task;
-        setAnnouncement(
-          `已合并 PR #${task.pipeline.prNumber ?? task.id} 至 main，任务已标记为已完成`,
-        );
-        return {
-          ...task,
-          stage: 'done',
-          progress: 100,
-          updatedAt: '刚刚',
-          pipeline: {
-            ...task.pipeline,
-            codingStatus: 'completed',
-            prStatus: 'merged',
-            checks: task.pipeline.checks.map((check) => ({
-              ...check,
-              status: 'passed',
-            })),
-          },
-        };
-      };
-
+      // Live GitHub PR merges are handled exclusively by .github/workflows/auto-merge.yml
       if (githubSource === 'live') {
-        const isUserTask = userTasks.some((t) => t.id === taskId);
-        if (isUserTask) {
-          setUserTasks((prev) => prev.map(applyMerge));
-        } else {
-          const target = tasks.find((t) => t.id === taskId);
-          if (target) {
-            const updated = applyMerge(target);
-            setLiveTaskOverrides((prev) => ({
-              ...prev,
-              [taskId]: {
-                stage: updated.stage,
-                progress: updated.progress,
-                updatedAt: updated.updatedAt,
-                pipeline: updated.pipeline,
-              },
-            }));
-          }
-        }
         return;
       }
 
-      setOfflineTasks((prev) => prev.map(applyMerge));
+      setOfflineTasks((prev) =>
+        prev.map((task) => {
+          if (task.id !== taskId || !task.pipeline) return task;
+          setAnnouncement(
+            `已合并 PR #${task.pipeline.prNumber ?? task.id} 至 main，任务已标记为已完成`,
+          );
+          return {
+            ...task,
+            stage: 'done',
+            progress: 100,
+            updatedAt: '刚刚',
+            pipeline: {
+              ...task.pipeline,
+              codingStatus: 'completed',
+              prStatus: 'merged',
+              checks: task.pipeline.checks.map((check) => ({
+                ...check,
+                status: 'passed',
+              })),
+            },
+          };
+        }),
+      );
     },
-    [githubSource, userTasks, tasks],
+    [githubSource],
   );
 
   const handleCreateTask = useCallback(
     (newTask: KanbanTask) => {
       if (githubSource === 'live') {
         setUserTasks((prev) => [newTask, ...prev]);
-      } else {
-        setOfflineTasks((prev) => [newTask, ...prev]);
+        setAnnouncement(
+          `已保存本地草稿「${newTask.title}」（未同步 GitHub），可一键复制派发模板提交至 GitHub 或 Clara`,
+        );
+        return;
       }
+
+      setOfflineTasks((prev) => [newTask, ...prev]);
       setDrivenTask(newTask);
-      if (newTask.pipeline?.prNumber) {
-        setActivePrTaskId(newTask.id);
-      }
       setAnnouncement(
-        `已创建新研发任务「${newTask.title}」，虚拟办公室已启动 7 阶段全流程推进`,
+        `已创建演示任务「${newTask.title}」，虚拟办公室已启动 5 阶段全流程推进`,
       );
     },
     [githubSource],
@@ -379,12 +358,11 @@ export function App() {
     if (githubSource === 'live') {
       clearUserTasksStorage();
       setUserTasks([]);
-      setLiveTaskOverrides({});
       setDrivenTask(null);
       setFilters(INITIAL_FILTERS);
       setSelectedTaskId(null);
       setActivePrTaskId(null);
-      setAnnouncement('已清空本地任务并恢复 Clara & GitHub 实时数据视图');
+      setAnnouncement('已清空本地草稿并恢复 Clara & GitHub 实时数据视图');
       void Promise.all([refreshGitHub(true), refreshWorkflow()]);
       return;
     }
@@ -667,9 +645,10 @@ export function App() {
 
         <footer className="showcase-footer">
           <div className="showcase-footer-inner">
-            <span>
-              Stitch Loop · Dark Interactive Bento Showcase · 数据自动持久化至
-              localStorage (v3)
+            <span data-testid="showcase-footer-status">
+              {githubSource === 'live'
+                ? 'Stitch Loop · Dark Interactive Bento Showcase · 实时遥测来自 GitHub & Clara，仅本地草稿持久化至 localStorage'
+                : 'Stitch Loop · Dark Interactive Bento Showcase · 离线演示数据自动持久化至 localStorage (v3)'}
             </span>
             <span className="mono-value">
               WCAG 2.1/2.2 AA · {overviewMetrics.activeLoops}/{SEED_LOOPS.length} Loops Active
@@ -699,6 +678,7 @@ export function App() {
       <TaskDetailDrawer
         task={selectedTask}
         loop={selectedTask ? loopMap.get(selectedTask.loopId) : undefined}
+        githubSource={githubSource}
         onClose={() => setSelectedTaskId(null)}
         onMoveStage={handleMoveStage}
         onMergePr={handleMergePr}

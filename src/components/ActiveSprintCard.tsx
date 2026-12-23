@@ -1,5 +1,8 @@
+import { useState } from 'react';
 import {
+  Check,
   ChevronRight,
+  Copy,
   GitPullRequest,
   RotateCcw,
   Terminal,
@@ -22,6 +25,7 @@ import type {
 import type { RoleTaskState } from '../types/workflow';
 import { formatLabelInName } from '../utils/accessibleName';
 import { getStageProgress } from '../utils/metrics';
+import { buildTaskDispatchTemplate } from '../utils/storage';
 import { BentoCard } from './BentoCard';
 
 interface ActiveSprintCardProps {
@@ -57,6 +61,7 @@ export function ActiveSprintCard({
   onSelectTask,
   onPreviewPr,
 }: ActiveSprintCardProps) {
+  const [copiedDraftId, setCopiedDraftId] = useState<string | null>(null);
   const isLive = githubSource === 'live';
   const activeSyncedRoles = Object.values(workflowRoles ?? {}).filter(
     (role): role is RoleTaskState =>
@@ -69,6 +74,147 @@ export function ActiveSprintCard({
     filters.stage !== 'ALL' ||
     filters.priority !== 'ALL' ||
     filters.search.trim().length > 0;
+
+  const liveTasks = isLive ? tasks.filter((t) => !t.isLocalDraft) : tasks;
+  const localDraftTasks = isLive ? tasks.filter((t) => Boolean(t.isLocalDraft)) : [];
+
+  const handleCopyDraftTemplate = async (task: KanbanTask) => {
+    const template = buildTaskDispatchTemplate(task, loopMap.get(task.loopId));
+    try {
+      await navigator.clipboard?.writeText(template);
+    } catch {
+      // Clipboard API may be unavailable in restricted contexts
+    }
+    setCopiedDraftId(task.id);
+    window.setTimeout(() => {
+      setCopiedDraftId((prev) => (prev === task.id ? null : prev));
+    }, 2000);
+  };
+
+  const renderTaskRow = (task: KanbanTask) => {
+    const loop = loopMap.get(task.loopId);
+    const stageMeta = KANBAN_STAGES.find((s) => s.id === task.stage);
+    const matchedRole = !task.isLocalDraft
+      ? activeSyncedRoles.find(
+          (r) =>
+            (typeof r.prNumber === 'number' &&
+              r.prNumber === task.pipeline?.prNumber) ||
+            (r.taskId && r.taskId === task.id),
+        )
+      : undefined;
+    const progress = matchedRole
+      ? matchedRole.progress
+      : getStageProgress(task.stage, task.progress);
+    const isPreviewedPr = task.id === activePrTaskId;
+    const isCopied = copiedDraftId === task.id;
+
+    return (
+      <div
+        key={task.id}
+        role="listitem"
+        data-testid={`sprint-task-${task.id}`}
+        className={`sprint-task-row${isPreviewedPr ? ' is-pr-active' : ''}${task.isLocalDraft ? ' is-local-draft' : ''}`}
+      >
+        <button
+          type="button"
+          className="sprint-task-main-btn"
+          onClick={() => onSelectTask(task)}
+          aria-describedby="sprint-task-open-hint"
+        >
+          <div className="sprint-task-top">
+            <div className="sprint-task-badges">
+              <span className="task-id-mono mono-value">{task.id}</span>
+              <span className={`priority-tag priority-${task.priority}`}>
+                {task.priority}
+              </span>
+              <span className={`stage-tag stage-${task.stage}`}>
+                {stageMeta?.label ?? task.stage}
+              </span>
+              {task.isLocalDraft && (
+                <span
+                  className="local-draft-badge"
+                  data-testid={`local-draft-badge-${task.id}`}
+                >
+                  本地草稿（未同步 GitHub）
+                </span>
+              )}
+              {loop && (
+                <span className={`loop-chip accent-${loop.accentColor}`}>
+                  {loop.shortName}
+                </span>
+              )}
+              {matchedRole && (
+                <span
+                  className="sprint-task-role-sync-badge mono-value"
+                  data-testid={`sprint-role-sync-badge-${task.id}`}
+                >
+                  {matchedRole.stageLabel} · {matchedRole.progress}%
+                </span>
+              )}
+            </div>
+
+            <div className="sprint-task-right-meta">
+              <span className="task-progress-pct mono-value">{progress}%</span>
+              <ChevronRight
+                size={14}
+                className="row-chevron"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
+
+          <div className="sprint-task-title">{task.title}</div>
+
+          <div className="sprint-task-bottom">
+            <div className="mini-progress-track" aria-hidden="true">
+              <div
+                className={`mini-progress-fill stage-${task.stage}`}
+                style={{ width: `${progress}%` }}
+              />
+            </div>
+            <span className="task-updated-time">{task.updatedAt}</span>
+          </div>
+        </button>
+
+        {task.isLocalDraft ? (
+          <button
+            type="button"
+            className="pr-preview-chip draft-copy-chip"
+            data-testid={`copy-draft-template-${task.id}`}
+            onClick={() => void handleCopyDraftTemplate(task)}
+            title="复制 GitHub Issue / Clara 派发模板"
+          >
+            {isCopied ? (
+              <Check size={12} aria-hidden="true" />
+            ) : (
+              <Copy size={12} aria-hidden="true" />
+            )}
+            <span>{isCopied ? '已复制' : '复制模板'}</span>
+          </button>
+        ) : (
+          task.pipeline?.prNumber && (
+            <button
+              type="button"
+              className={`pr-preview-chip${isPreviewedPr ? ' is-active' : ''}`}
+              onClick={() => onPreviewPr(task.id)}
+              aria-label={formatLabelInName(
+                `#${task.pipeline.prNumber}`,
+                `在 PR 代码流中预览 ${task.id} 的 PR`,
+              )}
+              title="切换到右侧 PR 代码流预览"
+            >
+              {isPreviewedPr ? (
+                <Terminal size={12} aria-hidden="true" />
+              ) : (
+                <GitPullRequest size={12} aria-hidden="true" />
+              )}
+              <span className="mono-value">#{task.pipeline.prNumber}</span>
+            </button>
+          )
+        )}
+      </div>
+    );
+  };
 
   return (
     <BentoCard
@@ -272,106 +418,23 @@ export function ActiveSprintCard({
             当前筛选条件下暂无匹配任务，请尝试切换阶段或清除筛选条件。
           </div>
         ) : (
-          tasks.map((task) => {
-            const loop = loopMap.get(task.loopId);
-            const stageMeta = KANBAN_STAGES.find((s) => s.id === task.stage);
-            const matchedRole = activeSyncedRoles.find(
-              (r) =>
-                (typeof r.prNumber === 'number' &&
-                  r.prNumber === task.pipeline?.prNumber) ||
-                (r.taskId && r.taskId === task.id),
-            );
-            const progress = matchedRole
-              ? matchedRole.progress
-              : getStageProgress(task.stage, task.progress);
-            const isPreviewedPr = task.id === activePrTaskId;
-
-            return (
+          <>
+            {liveTasks.map(renderTaskRow)}
+            {localDraftTasks.length > 0 && (
               <div
-                key={task.id}
-                role="listitem"
-                data-testid={`sprint-task-${task.id}`}
-                className={`sprint-task-row${isPreviewedPr ? ' is-pr-active' : ''}`}
+                className="sprint-local-drafts-divider"
+                data-testid="sprint-local-drafts-section"
               >
-                <button
-                  type="button"
-                  className="sprint-task-main-btn"
-                  onClick={() => onSelectTask(task)}
-                  aria-describedby="sprint-task-open-hint"
-                >
-                  <div className="sprint-task-top">
-                    <div className="sprint-task-badges">
-                      <span className="task-id-mono mono-value">{task.id}</span>
-                      <span className={`priority-tag priority-${task.priority}`}>
-                        {task.priority}
-                      </span>
-                      <span className={`stage-tag stage-${task.stage}`}>
-                        {stageMeta?.label ?? task.stage}
-                      </span>
-                      {loop && (
-                        <span className={`loop-chip accent-${loop.accentColor}`}>
-                          {loop.shortName}
-                        </span>
-                      )}
-                      {matchedRole && (
-                        <span
-                          className="sprint-task-role-sync-badge mono-value"
-                          data-testid={`sprint-role-sync-badge-${task.id}`}
-                        >
-                          {matchedRole.stageLabel} · {matchedRole.progress}%
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="sprint-task-right-meta">
-                      <span className="task-progress-pct mono-value">
-                        {progress}%
-                      </span>
-                      <ChevronRight
-                        size={14}
-                        className="row-chevron"
-                        aria-hidden="true"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="sprint-task-title">{task.title}</div>
-
-                  <div className="sprint-task-bottom">
-                    <div className="mini-progress-track" aria-hidden="true">
-                      <div
-                        className={`mini-progress-fill stage-${task.stage}`}
-                        style={{ width: `${progress}%` }}
-                      />
-                    </div>
-                    <span className="task-updated-time">{task.updatedAt}</span>
-                  </div>
-                </button>
-
-                {task.pipeline?.prNumber && (
-                  <button
-                    type="button"
-                    className={`pr-preview-chip${isPreviewedPr ? ' is-active' : ''}`}
-                    onClick={() => onPreviewPr(task.id)}
-                    aria-label={formatLabelInName(
-                      `#${task.pipeline.prNumber}`,
-                      `在 PR 代码流中预览 ${task.id} 的 PR`,
-                    )}
-                    title="切换到右侧 PR 代码流预览"
-                  >
-                    {isPreviewedPr ? (
-                      <Terminal size={12} aria-hidden="true" />
-                    ) : (
-                      <GitPullRequest size={12} aria-hidden="true" />
-                    )}
-                    <span className="mono-value">
-                      #{task.pipeline.prNumber}
-                    </span>
-                  </button>
-                )}
+                <span className="local-draft-badge">
+                  本地草稿（未同步 GitHub） · {localDraftTasks.length}
+                </span>
+                <span className="sprint-local-drafts-hint">
+                  仅保存在浏览器 localStorage，与实时 GitHub PR 分离显示
+                </span>
               </div>
-            );
-          })
+            )}
+            {localDraftTasks.map(renderTaskRow)}
+          </>
         )}
       </div>
     </BentoCard>
