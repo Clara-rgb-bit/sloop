@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
 import { clearGitHubCache } from '../services/github';
+import { renderApp } from '../test/renderApp';
 import {
   formatLabelInName,
   matchesLabelInName,
@@ -355,8 +356,8 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
       expect(screen.queryByTestId('mobile-nav-panel')).not.toBeInTheDocument();
     });
 
-    it('keeps a.brand-link named and makes .terminal-diff-body keyboard-focusable', () => {
-      render(<App />);
+    it('keeps a.brand-link named and makes .terminal-diff-body keyboard-focusable', async () => {
+      await renderApp();
 
       const brandLink = screen.getByRole('link', { name: 'Stitch Loop' });
       expect(brandLink).toBeInTheDocument();

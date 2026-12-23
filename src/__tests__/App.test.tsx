@@ -1,8 +1,8 @@
-import { render, screen, within } from '@testing-library/react';
+import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { App } from '../App';
 import { clearGitHubCache } from '../services/github';
+import { renderApp } from '../test/renderApp';
 import { STORAGE_KEY } from '../utils/storage';
 
 describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
@@ -21,8 +21,8 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
     clearGitHubCache();
   });
 
-  it('renders the 5 asymmetric Bento modules and all 8 active Loops (excluding deleted execution Loops)', () => {
-    render(<App />);
+  it('renders the 5 asymmetric Bento modules and all 8 active Loops (excluding deleted execution Loops)', async () => {
+    await renderApp();
 
     expect(
       screen.getByRole('heading', { name: '多智能体研发编排矩阵' }),
@@ -69,7 +69,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
 
   it('selects a 2.5D office character to inspect Loop details and filter the sprint task stream', async () => {
     const user = userEvent.setup();
-    render(<App />);
+    await renderApp();
 
     const sprintList = screen.getByRole('list', { name: '冲刺研发任务列表' });
     expect(within(sprintList).getByTestId('sprint-task-SL-408')).toBeInTheDocument();
@@ -98,7 +98,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
 
   it('switches PRs in Live PR Code Stream, merges PR #1284, persists to v3 localStorage, and resets demo data', async () => {
     const user = userEvent.setup();
-    const { unmount } = render(<App />);
+    const { unmount } = await renderApp();
 
     // Default PR #1284 (SL-408) diff is rendered
     expect(screen.getByText('src/engine/scheduler.ts')).toBeInTheDocument();
@@ -124,7 +124,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
 
     // Remount to confirm persisted merged state
     unmount();
-    render(<App />);
+    await renderApp();
     expect(screen.getByTestId('pr-merge-btn')).toHaveTextContent('已合入 main');
 
     // Reset demo data restores open PR state
@@ -135,7 +135,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
 
   it('opens ⌘K Command Palette via keyboard or trigger, searches tasks/Loops, and executes actions', async () => {
     const user = userEvent.setup();
-    render(<App />);
+    await renderApp();
 
     // Open via Ctrl+K
     await user.keyboard('{Control>}k{/Control}');
@@ -178,7 +178,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
 
   it('opens TaskDetailDrawer from sprint list and advances task stage', async () => {
     const user = userEvent.setup();
-    render(<App />);
+    await renderApp();
 
     const taskRow = screen.getByTestId('sprint-task-SL-413');
     await user.click(
@@ -204,7 +204,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
 
   it('creates a new task via CreateTaskModal assigned to one of the 8 Loops and persists it', async () => {
     const user = userEvent.setup();
-    render(<App />);
+    await renderApp();
 
     await user.click(screen.getByRole('button', { name: /\+ 新建研发任务/ }));
     const dialog = screen.getByRole('dialog', { name: '新建研发任务' });
@@ -244,7 +244,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
     );
   });
 
-  it('ignores legacy v1 10-Loop localStorage cache and loads clean v3 7-Loop seed data', () => {
+  it('ignores legacy v1 10-Loop localStorage cache and loads clean v3 7-Loop seed data', async () => {
     window.localStorage.setItem(
       'sloop_dashboard_tasks_v1',
       JSON.stringify([
@@ -262,7 +262,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
       ]),
     );
 
-    render(<App />);
+    await renderApp();
     expect(screen.queryByText('旧版 10-Loop 遗留任务')).not.toBeInTheDocument();
     expect(screen.getByTestId('sprint-task-SL-408')).toBeInTheDocument();
   });
