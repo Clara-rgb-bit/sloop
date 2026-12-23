@@ -718,6 +718,37 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(artistSitHipsPos).toBeDefined();
     expect(artistSitHipsPos.values[1]).toBeLessThan(artistHips.position.y - 0.2);
 
+    // Verify Artist has clearly visible, non-frozen micro-motion in Idle_Loop, Idle_Talking_Loop, and Sitting_Idle_Loop
+    const measureTrackAngularSpanRad = (clip: THREE.AnimationClip, trackName: string): number => {
+      const track = clip.tracks.find((t) => t.name === trackName);
+      expect(track, `Missing track ${trackName} in ${clip.name}`).toBeDefined();
+      const q0 = new THREE.Quaternion(
+        track!.values[0],
+        track!.values[1],
+        track!.values[2],
+        track!.values[3],
+      );
+      const qi = new THREE.Quaternion();
+      let maxAngle = 0;
+      for (let i = 4; i < track!.values.length; i += 4) {
+        qi.set(track!.values[i], track!.values[i + 1], track!.values[i + 2], track!.values[i + 3]);
+        maxAngle = Math.max(maxAngle, q0.angleTo(qi));
+      }
+      return maxAngle;
+    };
+
+    const artistIdleClip = artistClips.get('Idle_Loop')!;
+    expect(measureTrackAngularSpanRad(artistIdleClip, 'mixamorigHead.quaternion')).toBeGreaterThan(0.12);
+    expect(measureTrackAngularSpanRad(artistIdleClip, 'mixamorigRightForeArm.quaternion')).toBeGreaterThan(0.25);
+    expect(measureTrackAngularSpanRad(artistIdleClip, 'mixamorigHips.quaternion')).toBeGreaterThan(0.06);
+
+    const artistTalkClip = artistClips.get('Idle_Talking_Loop')!;
+    expect(measureTrackAngularSpanRad(artistTalkClip, 'mixamorigRightForeArm.quaternion')).toBeGreaterThan(0.45);
+    expect(measureTrackAngularSpanRad(artistTalkClip, 'mixamorigHead.quaternion')).toBeGreaterThan(0.12);
+
+    expect(measureTrackAngularSpanRad(artistSitClip, 'mixamorigRightForeArm.quaternion')).toBeGreaterThan(0.15);
+    expect(measureTrackAngularSpanRad(artistSitClip, 'mixamorigHead.quaternion')).toBeGreaterThan(0.12);
+
     // Artist GlbSkinnedRigAdapter initializes standalone without external animLib
     const artistAdapter = new GlbSkinnedRigAdapter(
       '5lVbOYZ1IK4',
@@ -1006,5 +1037,41 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
         }
       }
     }
+  });
+
+  it('plays Sitting_Talking_Loop and Sitting_Idle_Loop on flagship GLB rigs when seated in the lounge', () => {
+    expect(selectOfficeAnimClip('chat_talk', 'female', 0, true)).toBe('Sitting_Talking_Loop');
+    expect(selectOfficeAnimClip('chat_talk', 'male', 0, true)).toBe('Sitting_Talking_Loop');
+    expect(selectOfficeAnimClip('chat_listen', 'female', 0, true)).toBe('Sitting_Idle_Loop');
+    expect(selectOfficeAnimClip('chat_listen', 'male', 0, true)).toBe('Sitting_Idle_Loop');
+    // Walking to or from the lounge always overrides seated clip selection
+    expect(selectOfficeAnimClip('chat_talk', 'female', 1.1, true)).toBe('Walk_Formal_Loop');
+    expect(selectOfficeAnimClip('chat_listen', 'male', 1.1, true)).toBe('Walk_Loop');
+
+    const { scene } = createMockMixamoCharacter();
+    const adapter = new GlbSkinnedRigAdapter(
+      '5lVbOYZ1IK4',
+      'permanent',
+      FLAGSHIP_CHARACTER_CONFIGS.artist!,
+      scene,
+    );
+
+    // Seated speaker in lounge plays Sitting_Talking_Loop and raises sitWeight toward 1
+    for (let i = 0; i < 20; i++) {
+      adapter.updatePose('chat_talk', 0, i * 0.05, 0.05, false, false, { isSeated: true });
+    }
+    expect(adapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+    expect(adapter.sitWeight).toBeGreaterThan(0.95);
+
+    // Seated listener in lounge switches to Sitting_Idle_Loop while remaining seated
+    adapter.updatePose('chat_listen', 0, 1.05, 0.05, false, false, { isSeated: true });
+    expect(adapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    expect(adapter.sitWeight).toBeGreaterThan(0.95);
+
+    // Standing up to walk switches cleanly to Walk_Formal_Loop
+    adapter.updatePose('walk', 1.12, 1.1, 0.05, false, false, { isSeated: false });
+    expect(adapter.getActiveClipName()).toBe('Walk_Formal_Loop');
+
+    adapter.dispose();
   });
 });

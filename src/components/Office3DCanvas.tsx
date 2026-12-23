@@ -992,7 +992,10 @@ export const Office3DCanvas = memo(function Office3DCanvas({
 
             poseOptsScratch.hasCoffeeCup = Boolean(sim.input.hasCoffeeCup);
             poseOptsScratch.reducedMotion = isReduced;
-            poseOptsScratch.isSeated = Boolean(sim.input.isSeatedStation);
+            poseOptsScratch.isSeated =
+              Boolean(sim.input.isSeatedStation) &&
+              sim.nav.waypoints.length === 0 &&
+              !sim.nav.isStandingUp;
 
             sim.rig.updatePose(
               pose,
