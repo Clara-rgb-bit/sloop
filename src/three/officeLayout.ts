@@ -38,6 +38,21 @@ export interface CharacterStation3D {
   /** Facing angle in radians around Y axis (0 = +Z toward viewer, Math.PI = -Z toward back wall, Math.PI/2 = +X right, -Math.PI/2 = -X left) */
   facingY: number;
   pose: CharacterPoseType;
+  /** True when the character sits in a chair or sofa at this station (including seated lounge chatting) */
+  isSeated?: boolean;
+}
+
+/**
+ * Returns true when a station places the character in a seated chair/sofa posture.
+ */
+export function isStationSeated(
+  station: Pick<CharacterStation3D, 'pose' | 'isSeated'>,
+): boolean {
+  return (
+    Boolean(station.isSeated) ||
+    station.pose === 'sit_type' ||
+    station.pose === 'sip_coffee'
+  );
 }
 
 export interface CameraPreset {
@@ -135,6 +150,7 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
   // Zone 1: Left Lounge & Whiteboard
   { id: 'lounge-sofa', zone: 'lounge', minX: -10.4, maxX: -8.8, minZ: -0.5, maxZ: 2.5 },
   { id: 'lounge-coffee-table', zone: 'lounge', minX: -8.35, maxX: -7.35, minZ: 0.5, maxZ: 1.5 },
+  { id: 'lounge-chair', zone: 'lounge', minX: -7.04, maxX: -6.46, minZ: 0.71, maxZ: 1.29 },
   { id: 'lounge-planter', zone: 'lounge', minX: -7.2, maxX: -6.45, minZ: 2.0, maxZ: 3.6 },
   { id: 'lounge-tree-pot', zone: 'lounge', minX: -10.2, maxX: -9.3, minZ: 3.4, maxZ: 4.3 },
 
@@ -210,6 +226,8 @@ export const PERIMETER_WALL_AABBS: Box2DAABB[] = [
  * are NEVER ignored.
  */
 export const CHAIR_AABB_IDS = new Set<string>([
+  'lounge-sofa',
+  'lounge-chair',
   'chair-dev-eng',
   'chair-front-right',
   'chair-back-left',

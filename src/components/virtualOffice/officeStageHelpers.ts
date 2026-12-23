@@ -29,6 +29,7 @@ import {
   AMBIENT_STROLL_3D,
   CLARA_PATROL_3D,
   COLLABORATOR_STATIONS_3D,
+  isStationSeated,
   PERMANENT_STATIONS_3D,
 } from '../../three/officeLayout';
 import {
@@ -349,7 +350,8 @@ export function buildCharacters3D({
       }
     } else if (isReleaseBeat) {
       // Release wrap-up celebration beat at stations before staggered stand-up to Idle
-      station = { ...station, pose: 'celebrate' };
+      const wasSeated = isStationSeated(station);
+      station = { ...station, pose: 'celebrate', ...(wasSeated ? { isSeated: true } : {}) };
       bubble = getReleaseCelebrationBubble(loop.id, breakTick + strollTick) ?? bubble;
       isSpeaking = isClara || loop.id === 'bJ12_be9kYk';
     } else if (isClara) {
@@ -377,8 +379,7 @@ export function buildCharacters3D({
       station = strolls[(strollTick + offset) % strolls.length];
     }
 
-    const isSeatedStation =
-      station.pose === 'sit_type' || station.pose === 'sip_coffee';
+    const isSeatedStation = isStationSeated(station);
 
     if (!isBreakMode && !isReleaseBeat) {
       const formattedRoleBubble = formatRoleOverheadBubble(
@@ -413,7 +414,7 @@ export function buildCharacters3D({
       isWorkingRole,
       speechBeatRole,
       hasCoffeeCup,
-      isSeatedStation: !isBreakMode && isSeatedStation,
+      isSeatedStation,
       isClara,
       isSyncPulsing: !isBreakMode && isClara && claraSyncPulse,
       taskCount: taskCountByLoop.get(loop.id) ?? 0,
@@ -437,8 +438,8 @@ export function buildCharacters3D({
     let isWorkingRole = false;
     let speechBeatRole: ActiveSpeechBubble['role'] | undefined;
     let hasCoffeeCup = false;
-    const isSeatedStation =
-      cfg.ambient.pose === 'sit_type' || station.pose === 'sit_type';
+    const baseSeatedStation =
+      isStationSeated(cfg.ambient) || isStationSeated(station);
     const roleState = resolveRoleStateForCharacter(
       roles,
       collab.id,
@@ -454,10 +455,15 @@ export function buildCharacters3D({
         hasCoffeeCup = breakState.hasCoffeeCup;
       }
     } else if (isReleaseBeat) {
-      station = { ...station, pose: 'celebrate' };
+      station = {
+        ...station,
+        pose: 'celebrate',
+        ...(baseSeatedStation ? { isSeated: true } : {}),
+      };
       bubble = getReleaseCelebrationBubble(collab.id, breakTick + strollTick) ?? bubble;
       isSpeaking = collab.id === 'temp-ops-engineer';
     }
+    const isSeatedStation = isStationSeated(station);
 
     if (!isBreakMode && !isReleaseBeat) {
       const formattedRoleBubble = formatRoleOverheadBubble(
@@ -491,7 +497,7 @@ export function buildCharacters3D({
       isWorkingRole,
       speechBeatRole,
       hasCoffeeCup,
-      isSeatedStation: !isBreakMode && isSeatedStation,
+      isSeatedStation,
       dispatchedByLoopId: collab.dispatchedByLoopId,
     });
   }
