@@ -156,6 +156,12 @@ export function isDeployWorkflowName(name: string): boolean {
   );
 }
 
+const NON_MEANINGFUL_RUN_CONCLUSIONS = new Set([
+  'skipped',
+  'cancelled',
+  'neutral',
+]);
+
 export function isWorkflowRunActive(
   run: Pick<SharedWorkflowRunInput, 'status' | 'conclusion'>,
 ): boolean {
@@ -165,6 +171,16 @@ export function isWorkflowRunActive(
     run.conclusion === 'in_progress' ||
     run.conclusion === 'queued'
   );
+}
+
+export function isMeaningfulMainRun(
+  run: Pick<SharedWorkflowRunInput, 'status' | 'conclusion'>,
+): boolean {
+  if (isWorkflowRunActive(run)) {
+    return true;
+  }
+  const normalizedConclusion = run.conclusion.trim().toLowerCase();
+  return !NON_MEANINGFUL_RUN_CONCLUSIONS.has(normalizedConclusion);
 }
 
 function isRecentTimestamp(iso: string, maxAgeMs: number, nowMs: number): boolean {
@@ -339,7 +355,9 @@ export function deriveCoreWorkflowFromGitHub({
     };
   }
 
-  const latestMainRun = runs.find((run) => run.branch === 'main');
+  const latestMainRun = runs.find(
+    (run) => run.branch === 'main' && isMeaningfulMainRun(run),
+  );
   const latestMergedPr = pulls.find((pr) => pr.state === 'MERGED');
   const latestMergedAtIso = latestMergedPr?.mergedAt ?? latestMergedPr?.updatedAt;
   const latestMergedAtMs = latestMergedAtIso
