@@ -74,9 +74,23 @@ export interface Office3DCanvasProps {
   cameraResetNonce?: number;
   hasRightDrawerOpen?: boolean;
   reducedMotion?: boolean;
+  isPaused?: boolean;
   onSelectCharacter: (id: string, kind: 'permanent' | 'temp' | 'ambient', dispatchedByLoopId?: string) => void;
   onResetFocus?: () => void;
 }
+
+const COMPACT_ROLE_GLYPH: Record<HumanRoleKey, string> = {
+  clara: 'C',
+  pm: 'P',
+  'dev-lead': 'D',
+  'qa-lead': 'Q',
+  a11y: 'A',
+  perf: 'T',
+  sec: 'S',
+  'dev-eng': 'E',
+  'qa-eng': 'R',
+  ops: 'O',
+};
 
 interface CharacterSimState {
   rig: CharacterRigAdapter;
@@ -209,9 +223,9 @@ export function layoutProjectedOverlays(
     let boxH: number;
 
     if (!it.isExpanded) {
-      // Minimal compact role dot/badge at default overview zoom (zero text clutter)
-      boxW = isCompact ? 20 : 22;
-      boxH = isCompact ? 20 : 22;
+      // Minimal compact role dot/badge at default overview zoom (26x26px clearance for 24x24px SC 2.5.8 target)
+      boxW = 26;
+      boxH = 26;
     } else {
       const nameCharW = isCompact ? 9.5 : 11;
       const pillW = Math.min(
@@ -237,14 +251,18 @@ export function layoutProjectedOverlays(
     const offsets: [number, number][] = !it.isExpanded
       ? [
           [0, 0],
-          [0, -22],
-          [22, 0],
-          [-22, 0],
-          [0, 22],
-          [22, -22],
-          [-22, -22],
-          [22, 22],
-          [-22, 22],
+          [0, -28],
+          [28, 0],
+          [-28, 0],
+          [0, 28],
+          [28, -28],
+          [-28, -28],
+          [28, 28],
+          [-28, 28],
+          [0, -56],
+          [56, 0],
+          [-56, 0],
+          [0, 56],
         ]
       : isCompact
         ? [
@@ -344,6 +362,7 @@ export function Office3DCanvas({
   cameraResetNonce = 0,
   hasRightDrawerOpen = false,
   reducedMotion = false,
+  isPaused = false,
   onSelectCharacter,
   onResetFocus,
 }: Office3DCanvasProps) {
@@ -356,6 +375,8 @@ export function Office3DCanvas({
     ((list: Office3DCharacterInput[], currentPhase: LifecyclePhaseId) => void) | null
   >(null);
   const syncWallScreensRef = useRef<((snapshot: WallScreensSnapshot) => void) | null>(null);
+  const updateRafPlaybackRef = useRef<(() => void) | null>(null);
+  const schedulePausedRenderRef = useRef<(() => void) | null>(null);
   const [activePreset, setActivePreset] = useState<CameraPreset['id'] | 'character'>('overview');
   const [hoveredCharId, setHoveredCharId] = useState<string | null>(null);
   const [loadedGlbRigs, setLoadedGlbRigs] = useState<string[]>([]);
@@ -379,6 +400,7 @@ export function Office3DCanvas({
       return {
         id: char.id,
         kind: char.kind,
+        roleKey: char.roleKey,
         dispatchedByLoopId: char.dispatchedByLoopId,
         displayName: char.displayName,
         accent: char.accent,
@@ -407,6 +429,7 @@ export function Office3DCanvas({
     focusedCharacterId,
     hasRightDrawerOpen,
     reducedMotion,
+    isPaused,
     onSelectCharacter,
     hoveredCharId,
   });
@@ -421,6 +444,7 @@ export function Office3DCanvas({
     focusedCharacterId,
     hasRightDrawerOpen,
     reducedMotion,
+    isPaused,
     onSelectCharacter,
     hoveredCharId,
   };
@@ -454,6 +478,7 @@ export function Office3DCanvas({
     cameraGoalRef.current.pos.copy(pos);
     cameraGoalRef.current.target.copy(target);
     cameraGoalRef.current.active = true;
+    schedulePausedRenderRef.current?.();
   }, []);
 
   const handleResetOverview = useCallback(() => {
@@ -473,14 +498,28 @@ export function Office3DCanvas({
   // Sync character stations & lifecycle transitions only when props change (not every 60fps frame)
   useEffect(() => {
     syncCharactersRef.current?.(characters, lifecyclePhase);
+    schedulePausedRenderRef.current?.();
   }, [characters, lifecyclePhase]);
 
   // Event-driven wall screen redraw ONLY when wallScreensSnapshot changes (zero RAF overhead)
   useEffect(() => {
     if (wallScreensSnapshot) {
       syncWallScreensRef.current?.(wallScreensSnapshot);
+      schedulePausedRenderRef.current?.();
     }
   }, [wallScreensSnapshot]);
+
+  // Toggle RAF playback when pause state changes; render one settled frame when paused
+  useEffect(() => {
+    updateRafPlaybackRef.current?.();
+  }, [isPaused]);
+
+  // Refresh projected overlays on hover or drawer layout changes while paused
+  useEffect(() => {
+    if (isPaused) {
+      schedulePausedRenderRef.current?.();
+    }
+  }, [hoveredCharId, hasRightDrawerOpen, isPaused]);
 
   // 3A: Smooth camera fly-to focus whenever focusedCharacterId changes (from 3D click OR side panel/HUD)
   useEffect(() => {
@@ -503,6 +542,7 @@ export function Office3DCanvas({
         cameraGoalRef.current.target.set(target.x, target.y, target.z);
         cameraGoalRef.current.active = true;
         setActivePreset('character');
+        schedulePausedRenderRef.current?.();
       }
     } else if (prevId !== null) {
       // Returned from focused character to overview
@@ -511,6 +551,7 @@ export function Office3DCanvas({
       cameraGoalRef.current.target.copy(target);
       cameraGoalRef.current.active = true;
       setActivePreset('overview');
+      schedulePausedRenderRef.current?.();
     }
   }, [focusedCharacterId, characters]);
 
@@ -536,6 +577,11 @@ export function Office3DCanvas({
     renderer.toneMappingExposure = OFFICE_RENDER_STABILITY.toneMappingExposure;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.appendChild(renderer.domElement);
+    renderer.domElement.setAttribute('role', 'img');
+    renderer.domElement.setAttribute(
+      'aria-label',
+      'Three.js 3D 虚拟办公室交互画布，支持拖拽旋转、滚轮缩放与点击角色查看详情',
+    );
 
     // 2. Scene & PMREM Environment IBL + Subtle Local Time-of-Day Ambient Mood
     const initialMood = computeTimeOfDayMood(new Date().getHours());
@@ -691,6 +737,7 @@ export function Office3DCanvas({
       .then((upgraded) => {
         if (!isEffectDisposed && upgraded) {
           setGlbFurnitureLoaded(true);
+          schedulePausedRenderRef.current?.();
         }
       })
       .catch(() => {
@@ -795,6 +842,7 @@ export function Office3DCanvas({
                 setLoadedGlbRigs((prev) =>
                   prev.includes(roleKey) ? prev : [...prev, roleKey],
                 );
+                schedulePausedRenderRef.current?.();
               })
               .catch(() => {
                 // Keep ProceduralRigAdapter active seamlessly on load failure
@@ -899,13 +947,16 @@ export function Office3DCanvas({
         camera.fov = getResponsiveFov(nextAspect);
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
+        schedulePausedRenderRef.current?.();
       }
     });
     resizeObserver.observe(container);
 
-    // 9. Animation Loop (Decoupled from React setState; pauses when tab hidden or canvas off-screen)
+    // 9. Animation Loop (Decoupled from React setState; pauses when tab hidden, off-screen, or user-paused)
     let rafId = 0;
+    let pausedRenderRafId = 0;
     let isDisposed = false;
+    let isRenderingFrame = false;
     let isTabVisible = typeof document === 'undefined' ? true : !document.hidden;
     let isInViewport = true;
     let lastTime = performance.now();
@@ -913,194 +964,248 @@ export function Office3DCanvas({
     const projVec = new THREE.Vector3();
     const targetQuat = new THREE.Quaternion();
 
+    const renderFrame = (now: number, advanceSimulation: boolean) => {
+      if (isDisposed) return;
+      isRenderingFrame = true;
+      try {
+        const curProps = propsRef.current;
+        const dt = advanceSimulation
+          ? Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.08)
+          : 0;
+        if (advanceSimulation) {
+          lastTime = now;
+          elapsedSec += dt;
+        }
+
+        // Smooth camera preset flight (or immediate snap when paused or prefers-reduced-motion)
+        if (cameraGoalRef.current.active) {
+          if (!advanceSimulation || curProps.reducedMotion) {
+            camera.position.copy(cameraGoalRef.current.pos);
+            controls.target.copy(cameraGoalRef.current.target);
+            cameraGoalRef.current.active = false;
+          } else {
+            const alpha = 1 - Math.exp(-5.2 * dt);
+            camera.position.lerp(cameraGoalRef.current.pos, alpha);
+            controls.target.lerp(cameraGoalRef.current.target, alpha);
+            if (
+              camera.position.distanceTo(cameraGoalRef.current.pos) < 0.04 &&
+              controls.target.distanceTo(cameraGoalRef.current.target) < 0.04
+            ) {
+              cameraGoalRef.current.active = false;
+            }
+          }
+        }
+        controls.update();
+
+        const allSims = Array.from(simMap.values());
+
+        if (advanceSimulation) {
+          // Update characters: staggered reaction queue + dynamic avoidance navigation + quaternion slerp + velocity-synced stride
+          const baseSpeed = curProps.isBreakMode ? BREAK_WALK_SPEED : WALK_SPEED;
+
+          for (const sim of allSims) {
+            // Tick staggered human reaction delay (错峰接力) before committing queued move/pose
+            if (sim.pendingStation) {
+              sim.reactionDelayRemaining -= dt;
+              if (sim.reactionDelayRemaining <= 0) {
+                const nextStation = sim.pendingStation;
+                sim.pendingStation = null;
+                sim.reactionDelayRemaining = 0;
+                commitStationTarget(sim, nextStation);
+              }
+            }
+
+            if (sim.standupDelayRemaining > 0) {
+              sim.standupDelayRemaining = Math.max(0, sim.standupDelayRemaining - dt);
+              sim.nav.isStandingUp = true;
+            } else {
+              sim.nav.isStandingUp = false;
+            }
+          }
+
+          const navResults = stepCharacterNavigation(
+            allSims.map((s) => s.nav),
+            dt,
+            baseSpeed,
+          );
+
+          for (const sim of allSims) {
+            const stepOut = navResults.get(sim.nav.id);
+            const pose = stepOut?.pose ?? sim.nav.targetStation.pose;
+            const desiredHeading = stepOut?.desiredHeading ?? sim.nav.targetStation.facingY;
+
+            // Frame-rate-independent quaternion slerp for silky-smooth yaw turns
+            const turnLambda = sim.nav.waypoints.length > 0 ? 9.0 : 6.8;
+            targetQuat.setFromAxisAngle(UP_AXIS, desiredHeading);
+            const turnAlpha = curProps.reducedMotion ? 1 : 1 - Math.exp(-turnLambda * dt);
+            sim.facingQuat.slerp(targetQuat, turnAlpha);
+            sim.nav.facingY = desiredHeading;
+
+            sim.rig.root.position.set(sim.nav.x, 0, sim.nav.z);
+            sim.rig.root.quaternion.copy(sim.facingQuat);
+
+            sim.rig.updatePose(
+              pose,
+              sim.nav.currentSpeed,
+              curProps.reducedMotion ? 0 : elapsedSec,
+              dt,
+              sim.input.isSelected || curProps.hoveredCharId === sim.input.id,
+              Boolean(sim.input.isSyncPulsing),
+              {
+                hasCoffeeCup: Boolean(sim.input.hasCoffeeCup),
+                reducedMotion: Boolean(curProps.reducedMotion),
+                isSeated: Boolean(sim.input.isSeatedStation),
+              },
+            );
+          }
+
+          // Ambient server LEDs & entrance/holo animations (calmed under prefers-reduced-motion)
+          officeScene.updateAmbient(
+            curProps.reducedMotion ? 0 : elapsedSec,
+            curProps.isEntranceActive,
+            curProps.isHoloActive,
+          );
+        } else {
+          // Static frame while paused: keep rig transforms synced without advancing timers or idle cycles
+          for (const sim of allSims) {
+            sim.rig.root.position.set(sim.nav.x, 0, sim.nav.z);
+            sim.rig.root.quaternion.copy(sim.facingQuat);
+          }
+        }
+
+        renderer.render(scene, camera);
+
+        // Direct GPU-composited DOM transform update at full 60fps — ZERO React setState & ZERO layout reflows!
+        const { width: w, height: h } = canvasSizeRef.current;
+        if (w > 0 && h > 0) {
+          const rawProjected: ProjectedOverlayItem[] = [];
+          for (const sim of allSims) {
+            sim.rig.headWorldAnchor.getWorldPosition(projVec);
+            projVec.project(camera);
+            const visible =
+              projVec.z >= -1 &&
+              projVec.z <= 1 &&
+              projVec.x >= -1.02 &&
+              projVec.x <= 1.02 &&
+              projVec.y >= -1.02 &&
+              projVec.y <= 1.02;
+            const sx = (projVec.x * 0.5 + 0.5) * w;
+            const sy = (-projVec.y * 0.5 + 0.5) * h;
+            const isHovered = curProps.hoveredCharId === sim.input.id;
+            const isSpeaking = Boolean(sim.input.isSpeaking);
+            const isWorkingRole = Boolean(sim.input.isWorkingRole);
+            const isExpanded = Boolean(
+              sim.input.isSelected || isHovered || isSpeaking || isWorkingRole,
+            );
+            rawProjected.push({
+              id: sim.input.id,
+              kind: sim.input.kind,
+              dispatchedByLoopId: sim.input.dispatchedByLoopId,
+              displayName: sim.input.displayName,
+              accent: sim.input.accent,
+              bubble: sim.input.bubble,
+              isExpanded,
+              showBubble: Boolean(sim.input.bubble && isExpanded),
+              isSelected: sim.input.isSelected,
+              isHovered,
+              isSpeaking,
+              isWorkingRole,
+              isClara: sim.input.isClara,
+              taskCount: sim.input.taskCount,
+              screenX: sx,
+              screenY: sy,
+              visible,
+            });
+          }
+
+          const laidOut = layoutProjectedOverlays(
+            rawProjected,
+            w,
+            h,
+            Boolean(curProps.hasRightDrawerOpen),
+          );
+          const laidOutMap = new Map(laidOut.map((item) => [item.id, item]));
+
+          for (const [id, el] of tagDomRefs.current.entries()) {
+            const placed = laidOutMap.get(id);
+            if (!placed || !placed.visible) {
+              el.style.opacity = '0';
+              el.style.visibility = 'hidden';
+              el.style.pointerEvents = 'none';
+              el.tabIndex = -1;
+              continue;
+            }
+
+            let posState = tagScreenPosRef.current.get(id);
+            if (!posState || !posState.initialized || !advanceSimulation || curProps.reducedMotion) {
+              posState = { x: placed.screenX, y: placed.screenY, initialized: true };
+              tagScreenPosRef.current.set(id, posState);
+            } else {
+              // Smoothly damp screen coordinates so badges track heads cleanly without jitter
+              posState.x = expDamp(posState.x, placed.screenX, 24, dt);
+              posState.y = expDamp(posState.y, placed.screenY, 24, dt);
+            }
+
+            el.style.transform = `translate3d(${posState.x.toFixed(1)}px, ${posState.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+            el.style.opacity = '1';
+            el.style.visibility = 'visible';
+            el.style.pointerEvents = 'auto';
+            el.tabIndex = 0;
+          }
+        }
+      } finally {
+        isRenderingFrame = false;
+      }
+    };
+
+    const schedulePausedRender = () => {
+      if (isDisposed || !propsRef.current.isPaused || pausedRenderRafId !== 0) return;
+      pausedRenderRafId = window.requestAnimationFrame((now) => {
+        pausedRenderRafId = 0;
+        if (!isDisposed && propsRef.current.isPaused) {
+          renderFrame(now, false);
+        }
+      });
+    };
+    schedulePausedRenderRef.current = schedulePausedRender;
+
+    const onControlsChange = () => {
+      if (!isRenderingFrame && propsRef.current.isPaused) {
+        schedulePausedRender();
+      }
+    };
+    controls.addEventListener('change', onControlsChange);
+
     const animate = (now: number) => {
-      if (isDisposed || !isTabVisible || !isInViewport) {
+      if (isDisposed || !isTabVisible || !isInViewport || propsRef.current.isPaused) {
         rafId = 0;
         return;
       }
       rafId = window.requestAnimationFrame(animate);
-      const dt = Math.min(Math.max((now - lastTime) / 1000, 0.001), 0.08);
-      lastTime = now;
-      elapsedSec += dt;
-
-      const curProps = propsRef.current;
-
-      // Smooth camera preset flight (or immediate snap when prefers-reduced-motion is active)
-      if (cameraGoalRef.current.active) {
-        if (curProps.reducedMotion) {
-          camera.position.copy(cameraGoalRef.current.pos);
-          controls.target.copy(cameraGoalRef.current.target);
-          cameraGoalRef.current.active = false;
-        } else {
-          const alpha = 1 - Math.exp(-5.2 * dt);
-          camera.position.lerp(cameraGoalRef.current.pos, alpha);
-          controls.target.lerp(cameraGoalRef.current.target, alpha);
-          if (
-            camera.position.distanceTo(cameraGoalRef.current.pos) < 0.04 &&
-            controls.target.distanceTo(cameraGoalRef.current.target) < 0.04
-          ) {
-            cameraGoalRef.current.active = false;
-          }
-        }
-      }
-      controls.update();
-
-      // Update characters: staggered reaction queue + dynamic avoidance navigation + quaternion slerp + velocity-synced stride
-      const allSims = Array.from(simMap.values());
-      const baseSpeed = curProps.isBreakMode ? BREAK_WALK_SPEED : WALK_SPEED;
-
-      for (const sim of allSims) {
-        // Tick staggered human reaction delay (错峰接力) before committing queued move/pose
-        if (sim.pendingStation) {
-          sim.reactionDelayRemaining -= dt;
-          if (sim.reactionDelayRemaining <= 0) {
-            const nextStation = sim.pendingStation;
-            sim.pendingStation = null;
-            sim.reactionDelayRemaining = 0;
-            commitStationTarget(sim, nextStation);
-          }
-        }
-
-        if (sim.standupDelayRemaining > 0) {
-          sim.standupDelayRemaining = Math.max(0, sim.standupDelayRemaining - dt);
-          sim.nav.isStandingUp = true;
-        } else {
-          sim.nav.isStandingUp = false;
-        }
-      }
-
-      const navResults = stepCharacterNavigation(
-        allSims.map((s) => s.nav),
-        dt,
-        baseSpeed,
-      );
-
-      for (const sim of allSims) {
-        const stepOut = navResults.get(sim.nav.id);
-        const pose = stepOut?.pose ?? sim.nav.targetStation.pose;
-        const desiredHeading = stepOut?.desiredHeading ?? sim.nav.targetStation.facingY;
-
-        // Frame-rate-independent quaternion slerp for silky-smooth yaw turns
-        const turnLambda = sim.nav.waypoints.length > 0 ? 9.0 : 6.8;
-        targetQuat.setFromAxisAngle(UP_AXIS, desiredHeading);
-        const turnAlpha = curProps.reducedMotion ? 1 : 1 - Math.exp(-turnLambda * dt);
-        sim.facingQuat.slerp(targetQuat, turnAlpha);
-        sim.nav.facingY = desiredHeading;
-
-        sim.rig.root.position.set(sim.nav.x, 0, sim.nav.z);
-        sim.rig.root.quaternion.copy(sim.facingQuat);
-
-        sim.rig.updatePose(
-          pose,
-          sim.nav.currentSpeed,
-          curProps.reducedMotion ? 0 : elapsedSec,
-          dt,
-          sim.input.isSelected || curProps.hoveredCharId === sim.input.id,
-          Boolean(sim.input.isSyncPulsing),
-          {
-            hasCoffeeCup: Boolean(sim.input.hasCoffeeCup),
-            reducedMotion: Boolean(curProps.reducedMotion),
-            isSeated: Boolean(sim.input.isSeatedStation),
-          },
-        );
-      }
-
-      // Ambient server LEDs & entrance/holo animations (calmed under prefers-reduced-motion)
-      officeScene.updateAmbient(
-        curProps.reducedMotion ? 0 : elapsedSec,
-        curProps.isEntranceActive,
-        curProps.isHoloActive,
-      );
-
-      renderer.render(scene, camera);
-
-      // Direct GPU-composited DOM transform update at full 60fps — ZERO React setState & ZERO layout reflows!
-      const { width: w, height: h } = canvasSizeRef.current;
-      if (w > 0 && h > 0) {
-        const rawProjected: ProjectedOverlayItem[] = [];
-        for (const sim of allSims) {
-          sim.rig.headWorldAnchor.getWorldPosition(projVec);
-          projVec.project(camera);
-          const visible =
-            projVec.z >= -1 &&
-            projVec.z <= 1 &&
-            projVec.x >= -1.02 &&
-            projVec.x <= 1.02 &&
-            projVec.y >= -1.02 &&
-            projVec.y <= 1.02;
-          const sx = (projVec.x * 0.5 + 0.5) * w;
-          const sy = (-projVec.y * 0.5 + 0.5) * h;
-          const isHovered = curProps.hoveredCharId === sim.input.id;
-          const isSpeaking = Boolean(sim.input.isSpeaking);
-          const isWorkingRole = Boolean(sim.input.isWorkingRole);
-          const isExpanded = Boolean(
-            sim.input.isSelected || isHovered || isSpeaking || isWorkingRole,
-          );
-          rawProjected.push({
-            id: sim.input.id,
-            kind: sim.input.kind,
-            dispatchedByLoopId: sim.input.dispatchedByLoopId,
-            displayName: sim.input.displayName,
-            accent: sim.input.accent,
-            bubble: sim.input.bubble,
-            isExpanded,
-            showBubble: Boolean(sim.input.bubble && isExpanded),
-            isSelected: sim.input.isSelected,
-            isHovered,
-            isSpeaking,
-            isWorkingRole,
-            isClara: sim.input.isClara,
-            taskCount: sim.input.taskCount,
-            screenX: sx,
-            screenY: sy,
-            visible,
-          });
-        }
-
-        const laidOut = layoutProjectedOverlays(
-          rawProjected,
-          w,
-          h,
-          Boolean(curProps.hasRightDrawerOpen),
-        );
-        const laidOutMap = new Map(laidOut.map((item) => [item.id, item]));
-
-        for (const [id, el] of tagDomRefs.current.entries()) {
-          const placed = laidOutMap.get(id);
-          if (!placed || !placed.visible) {
-            el.style.opacity = '0';
-            el.style.pointerEvents = 'none';
-            continue;
-          }
-
-          let posState = tagScreenPosRef.current.get(id);
-          if (!posState || !posState.initialized || curProps.reducedMotion) {
-            posState = { x: placed.screenX, y: placed.screenY, initialized: true };
-            tagScreenPosRef.current.set(id, posState);
-          } else {
-            // Smoothly damp screen coordinates so badges track heads cleanly without jitter
-            posState.x = expDamp(posState.x, placed.screenX, 24, dt);
-            posState.y = expDamp(posState.y, placed.screenY, 24, dt);
-          }
-
-          el.style.transform = `translate3d(${posState.x.toFixed(1)}px, ${posState.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-          el.style.opacity = '1';
-          el.style.pointerEvents = 'auto';
-        }
-      }
+      renderFrame(now, true);
     };
 
     const updateRafPlayback = () => {
       if (isDisposed) return;
-      const shouldRun = isTabVisible && isInViewport;
+      const shouldRun = isTabVisible && isInViewport && !propsRef.current.isPaused;
       if (shouldRun && rafId === 0) {
+        if (pausedRenderRafId !== 0) {
+          window.cancelAnimationFrame(pausedRenderRafId);
+          pausedRenderRafId = 0;
+        }
         lastTime = performance.now();
         rafId = window.requestAnimationFrame(animate);
-      } else if (!shouldRun && rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
-        rafId = 0;
+      } else if (!shouldRun) {
+        if (rafId !== 0) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        if (propsRef.current.isPaused && isTabVisible && isInViewport) {
+          schedulePausedRender();
+        }
       }
     };
+    updateRafPlaybackRef.current = updateRafPlayback;
 
     const handleVisibilityChange = () => {
       isTabVisible = !document.hidden;
@@ -1130,14 +1235,20 @@ export function Office3DCanvas({
       isEffectDisposed = true;
       syncCharactersRef.current = null;
       syncWallScreensRef.current = null;
+      updateRafPlaybackRef.current = null;
+      schedulePausedRenderRef.current = null;
       window.clearInterval(moodIntervalId);
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
+      }
+      if (pausedRenderRafId !== 0) {
+        window.cancelAnimationFrame(pausedRenderRafId);
       }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       intersectionObserver?.disconnect();
       resizeObserver.disconnect();
       controls.removeEventListener('start', cancelFlight);
+      controls.removeEventListener('change', onControlsChange);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -1167,7 +1278,6 @@ export function Office3DCanvas({
       <div
         ref={mountRef}
         className="office-3d-mount"
-        aria-label="Three.js 3D 虚拟办公室交互画布，支持拖拽旋转、滚轮缩放与点击角色查看详情"
       />
 
       {/* 1A: Minimal Floating Role Dots at Overview; Expand Nameplate + Speech Bubble on Hover / Speaking / Selection (GPU-composited via refs) */}
@@ -1185,7 +1295,12 @@ export function Office3DCanvas({
                 if (cached?.initialized) {
                   el.style.transform = `translate3d(${cached.x.toFixed(1)}px, ${cached.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
                   el.style.opacity = '1';
+                  el.style.visibility = 'visible';
                   el.style.pointerEvents = 'auto';
+                  el.tabIndex = 0;
+                } else {
+                  el.style.visibility = 'hidden';
+                  el.tabIndex = -1;
                 }
               } else {
                 tagDomRefs.current.delete(item.id);
@@ -1250,8 +1365,13 @@ export function Office3DCanvas({
                 </span>
               </>
             ) : (
-              <span className="office-3d-dot-badge" title={item.displayName}>
-                <span className={`node-status-dot accent-${item.accent}`} />
+              <span
+                className={`office-3d-dot-badge accent-${item.accent}`}
+                title={item.displayName}
+              >
+                <span className="office-3d-dot-glyph mono-value" aria-hidden="true">
+                  {COMPACT_ROLE_GLYPH[item.roleKey] ?? item.displayName.slice(0, 1)}
+                </span>
               </span>
             )}
           </button>

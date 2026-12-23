@@ -128,8 +128,12 @@ export function PerformanceRadarCard({
       </div>
 
       {/* Balanced Loop Efficiency Breakdown */}
-      <div className="radar-breakdown-list" aria-label="效能维度拆解">
-        <div className="radar-breakdown-row">
+      <div
+        className="radar-breakdown-list"
+        role="list"
+        aria-label="效能维度拆解"
+      >
+        <div className="radar-breakdown-row" role="listitem">
           <div className="radar-breakdown-head">
             <span>PR 合入交付率</span>
             <span
@@ -148,7 +152,7 @@ export function PerformanceRadarCard({
             />
           </div>
         </div>
-        <div className="radar-breakdown-row">
+        <div className="radar-breakdown-row" role="listitem">
           <div className="radar-breakdown-head">
             <span>CI 门禁通过率</span>
             <span
@@ -167,7 +171,7 @@ export function PerformanceRadarCard({
             />
           </div>
         </div>
-        <div className="radar-breakdown-row">
+        <div className="radar-breakdown-row" role="listitem">
           <div className="radar-breakdown-head">
             <span>冲刺综合效能</span>
             <span className="mono-value text-violet">

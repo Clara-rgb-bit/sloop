@@ -233,6 +233,7 @@ export function TopNavbar({
 
           <div
             className="online-status-pill"
+            role="status"
             data-testid="navbar-health-pill"
             aria-label={statusTitle}
             title={statusTitle}
