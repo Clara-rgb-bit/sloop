@@ -8,6 +8,7 @@ export interface GitHubPullRequest {
   branch: string;
   author: string;
   updatedAt: string;
+  mergedAt?: string | null;
   url: string;
 }
 

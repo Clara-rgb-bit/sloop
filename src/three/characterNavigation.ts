@@ -40,6 +40,8 @@ export const NAV_CONSTANTS = {
   sidestepDurationSec: 0.52,
   /** Furniture collision radius for walking characters */
   furnitureMargin: 0.2,
+  /** Maximum Level-2 stuck reroutes before settling cleanly */
+  maxStuckReroutes: 5,
 } as const;
 
 export interface NavAgentState {
@@ -284,15 +286,13 @@ function findAlternateCorridorPath(
       : undefined;
   let bestNode: (typeof CORRIDOR_NODES)[number] | null = null;
   let bestScore = Infinity;
+  let bestFallbackNode: (typeof CORRIDOR_NODES)[number] | null = null;
+  let bestFallbackScore = Infinity;
 
   for (const node of CORRIDOR_NODES) {
     const distToAgent = Math.hypot(node.x - agent.x, node.z - agent.z);
     const distToGoal = Math.hypot(node.x - goal.x, node.z - goal.z);
     if (distToAgent < 0.4) continue;
-    // Never pick an alternate corridor node across a glass wall or desk
-    if (segmentIntersectsObstacles({ x: agent.x, z: agent.z }, node, 0.16, ignoreChairs)) {
-      continue;
-    }
 
     // Penalize nodes that have other characters nearby
     let crowdPenalty = 0;
@@ -305,18 +305,29 @@ function findAlternateCorridorPath(
     }
 
     const score = distToAgent * 0.75 + distToGoal + crowdPenalty;
+    // Never pick an alternate corridor node across a glass wall or desk unless all nodes are obstructed
+    if (segmentIntersectsObstacles({ x: agent.x, z: agent.z }, node, 0.16, ignoreChairs)) {
+      const penalizedScore = score + 25;
+      if (penalizedScore < bestFallbackScore) {
+        bestFallbackScore = penalizedScore;
+        bestFallbackNode = node;
+      }
+      continue;
+    }
+
     if (score < bestScore) {
       bestScore = score;
       bestNode = node;
     }
   }
 
-  if (!bestNode) {
+  const chosenNode = bestNode ?? bestFallbackNode;
+  if (!chosenNode) {
     return computeCorridorPath({ x: agent.x, z: agent.z }, goal);
   }
 
-  const tail = computeCorridorPath({ x: bestNode.x, z: bestNode.z }, goal);
-  return [{ x: bestNode.x, z: bestNode.z }, ...tail];
+  const tail = computeCorridorPath({ x: chosenNode.x, z: chosenNode.z }, goal);
+  return [{ x: chosenNode.x, z: chosenNode.z }, ...tail];
 }
 
 function expDampScalar(current: number, target: number, lambda: number, dt: number): number {
@@ -419,9 +430,9 @@ export function stepCharacterNavigation(
             if (isWalkablePoint(cand, false, 0.14)) {
               agent.x = cand.x;
               agent.z = cand.z;
+              setStepResult(results, agent.id, 'walk', Math.atan2(homeDx, homeDz));
+              continue;
             }
-            setStepResult(results, agent.id, 'walk', Math.atan2(homeDx, homeDz));
-            continue;
           }
         }
       }
@@ -698,6 +709,15 @@ export function stepCharacterNavigation(
           agent.sidestepDirX = rightX * sign;
           agent.sidestepDirZ = rightZ * sign;
           agent.sidestepTimer = NAV_CONSTANTS.sidestepDurationSec;
+        } else if (agent.stuckCount > NAV_CONSTANTS.maxStuckReroutes) {
+          // Bounded fallback: settle cleanly instead of oscillating indefinitely
+          agent.waypoints = [];
+          agent.stuckCount = 0;
+          agent.progressTimer = 0;
+          agent.sidestepTimer = 0;
+          agent.currentSpeed = expDampScalar(agent.currentSpeed, 0, 11.0, clampedDt);
+          setStepResult(results, agent.id, agent.targetStation.pose, agent.targetStation.facingY);
+          continue;
         } else {
           // Level 2 recovery: reroute through an alternate uncongested corridor node
           agent.waypoints = findAlternateCorridorPath(agent, finalWp, agents);
@@ -712,7 +732,7 @@ export function stepCharacterNavigation(
     }
 
     pose = 'walk';
-    desiredHeading = Math.atan2(vx, vz);
+    desiredHeading = Math.hypot(vx, vz) > 1e-3 ? Math.atan2(vx, vz) : agent.facingY;
     setStepResult(results, agent.id, pose, desiredHeading);
   }
 

@@ -1,4 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Component,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import {
   Activity,
   ArrowRightLeft,
@@ -104,6 +115,38 @@ import { Office3DSkeleton } from './Office3DSkeleton';
 const LazyOffice3DCanvas = lazy(() =>
   import('./Office3DCanvas').then((mod) => ({ default: mod.Office3DCanvas })),
 );
+
+interface Office3DErrorBoundaryProps {
+  onError: (error: Error) => void;
+  fallback: ReactNode;
+  children: ReactNode;
+}
+
+interface Office3DErrorBoundaryState {
+  hasError: boolean;
+}
+
+class Office3DErrorBoundary extends Component<
+  Office3DErrorBoundaryProps,
+  Office3DErrorBoundaryState
+> {
+  state: Office3DErrorBoundaryState = { hasError: false };
+
+  static getDerivedStateFromError(): Office3DErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, _info: ErrorInfo): void {
+    this.props.onError(error);
+  }
+
+  render(): ReactNode {
+    if (this.state.hasError) {
+      return this.props.fallback;
+    }
+    return this.props.children;
+  }
+}
 
 function OfficeDioramaFallback({ stage }: { stage: WorkflowStageId }) {
   const syncFallback = getSyncOffice2DFallback();
@@ -817,7 +860,10 @@ export function VirtualOfficeStage({
     claraSyncPulse,
   ]);
 
-  const webglReady = useMemo(() => isWebGLAvailable(), []);
+  const [webglReady, setWebglReady] = useState<boolean>(() => isWebGLAvailable());
+  const handleWebGLFatalError = useCallback(() => {
+    setWebglReady(false);
+  }, []);
   const prevClaraPosRef = useRef<string | null>(null);
   const claraPosSignature = `${claraMotion.position.x},${claraMotion.position.y}`;
 
@@ -1906,23 +1952,29 @@ export function VirtualOfficeStage({
       >
         {webglReady ? (
           <>
-            <Suspense fallback={<Office3DSkeleton />}>
-              <LazyOffice3DCanvas
-                characters={characters3D}
-                wallScreensSnapshot={wallScreensSnapshot}
-                isEntranceActive={showEntranceGlow && !isBreakMode}
-                isHoloActive={isHoloActive && !isBreakMode}
-                isBreakMode={isBreakMode}
-                lifecyclePhase={lifecyclePhase}
-                focusedCharacterId={focusedCharacterId}
-                cameraResetNonce={cameraResetNonce}
-                hasRightDrawerOpen={Boolean(focusedDetail)}
-                reducedMotion={prefersReducedMotion}
-                isPaused={isMotionPaused}
-                onSelectCharacter={handleSelect3DCharacter}
-                onResetFocus={onClearSelection}
-              />
-            </Suspense>
+            <Office3DErrorBoundary
+              onError={handleWebGLFatalError}
+              fallback={<OfficeDioramaFallback stage={workflow.stage} />}
+            >
+              <Suspense fallback={<Office3DSkeleton />}>
+                <LazyOffice3DCanvas
+                  characters={characters3D}
+                  wallScreensSnapshot={wallScreensSnapshot}
+                  isEntranceActive={showEntranceGlow && !isBreakMode}
+                  isHoloActive={isHoloActive && !isBreakMode}
+                  isBreakMode={isBreakMode}
+                  lifecyclePhase={lifecyclePhase}
+                  focusedCharacterId={focusedCharacterId}
+                  cameraResetNonce={cameraResetNonce}
+                  hasRightDrawerOpen={Boolean(focusedDetail)}
+                  reducedMotion={prefersReducedMotion}
+                  isPaused={isMotionPaused}
+                  onSelectCharacter={handleSelect3DCharacter}
+                  onResetFocus={onClearSelection}
+                  onFatalError={handleWebGLFatalError}
+                />
+              </Suspense>
+            </Office3DErrorBoundary>
 
             {/* 3A: Frosted-glass Right-Hand Character Detail Drawer on Focus */}
           </>

@@ -79,6 +79,7 @@ export interface Office3DCanvasProps {
   isPaused?: boolean;
   onSelectCharacter: (id: string, kind: 'permanent' | 'temp' | 'ambient', dispatchedByLoopId?: string) => void;
   onResetFocus?: () => void;
+  onFatalError?: (error: Error) => void;
 }
 
 const COMPACT_ROLE_GLYPH: Record<HumanRoleKey, string> = {
@@ -461,6 +462,7 @@ export function layoutProjectedOverlays(
 const WALK_SPEED = 1.48; // meters/sec (calibrated to office-anims.glb stride speed to avoid foot-sliding)
 const BREAK_WALK_SPEED = 1.12; // leisurely stroll speed in break mode
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
+export const WEBGL_CONTEXT_RESTORE_TIMEOUT_MS = 5000;
 
 /**
  * Rock-steady camera, shadow, and lighting constants tuned to eliminate Z-fighting,
@@ -495,6 +497,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   isPaused = false,
   onSelectCharacter,
   onResetFocus,
+  onFatalError,
 }: Office3DCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasSizeRef = useRef<{ width: number; height: number }>({
@@ -559,6 +562,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     reducedMotion,
     isPaused,
     onSelectCharacter,
+    onFatalError,
     hoveredCharId,
   });
 
@@ -574,6 +578,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     reducedMotion,
     isPaused,
     onSelectCharacter,
+    onFatalError,
     hoveredCharId,
   };
 
@@ -659,7 +664,9 @@ export const Office3DCanvas = memo(function Office3DCanvas({
 
     if (focusedCharacterId) {
       const liveSim = simMapRef.current.get(focusedCharacterId);
-      const charInput = characters.find((c) => c.id === focusedCharacterId);
+      const charInput = propsRef.current.characters.find(
+        (c) => c.id === focusedCharacterId,
+      );
       const focusPoint = liveSim
         ? { x: liveSim.nav.x, z: liveSim.nav.z, facingY: liveSim.nav.facingY }
         : charInput?.station ?? null;
@@ -681,7 +688,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       setActivePreset('overview');
       schedulePausedRenderRef.current?.();
     }
-  }, [focusedCharacterId, characters]);
+  }, [focusedCharacterId]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -691,12 +698,20 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const height = Math.max(container.clientHeight, 320);
     canvasSizeRef.current = { width, height };
 
-    // 1. Renderer
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      alpha: false,
-      powerPreference: 'high-performance',
-    });
+    // 1. Renderer (guarded so WebGL initialization failures degrade cleanly to 2D fallback)
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: false,
+        powerPreference: 'high-performance',
+      });
+    } catch (error) {
+      propsRef.current.onFatalError?.(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+      return;
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = true;
@@ -717,12 +732,36 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     scene.background = new THREE.Color(initialMood.backgroundHex);
     scene.fog = new THREE.FogExp2(initialMood.fogHex, 0.011);
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
-    scene.environment = envTarget.texture;
-    scene.environmentIntensity = OFFICE_RENDER_STABILITY.environmentIntensity;
-    roomEnv.dispose();
+    let pmremGenerator: THREE.PMREMGenerator | null = null;
+    let envTarget: THREE.WebGLRenderTarget | null = null;
+    const disposeEnvResources = () => {
+      envTarget?.dispose();
+      envTarget = null;
+      pmremGenerator?.dispose();
+      pmremGenerator = null;
+    };
+    const rebuildEnvironmentMap = () => {
+      disposeEnvResources();
+      pmremGenerator = new THREE.PMREMGenerator(renderer);
+      const roomEnv = new RoomEnvironment();
+      envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+      scene.environment = envTarget.texture;
+      scene.environmentIntensity = OFFICE_RENDER_STABILITY.environmentIntensity;
+      roomEnv.dispose();
+    };
+    try {
+      rebuildEnvironmentMap();
+    } catch (error) {
+      disposeEnvResources();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      propsRef.current.onFatalError?.(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+      return;
+    }
 
     // 3. Camera & Bounded Damped OrbitControls (tight near/far for high depth-buffer precision)
     const defaultPreset = CAMERA_PRESETS[0];
@@ -1151,10 +1190,12 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     });
     resizeObserver.observe(container);
 
-    // 9. Animation Loop (Decoupled from React setState; pauses when tab hidden, off-screen, or user-paused)
+    // 9. Animation Loop (Decoupled from React setState; pauses when tab hidden, off-screen, context lost, or user-paused)
     let rafId = 0;
     let pausedRenderRafId = 0;
+    let contextLostTimerId = 0;
     let isDisposed = false;
+    let isContextLost = false;
     let isRenderingFrame = false;
     let isTabVisible = typeof document === 'undefined' ? true : !document.hidden;
     let isInViewport = true;
@@ -1162,6 +1203,35 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     let elapsedSec = 0;
     const projVec = new THREE.Vector3();
     const targetQuat = new THREE.Quaternion();
+
+    const stopAllScheduledFrames = () => {
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (pausedRenderRafId !== 0) {
+        window.cancelAnimationFrame(pausedRenderRafId);
+        pausedRenderRafId = 0;
+      }
+      if (hoverRafId !== 0) {
+        window.cancelAnimationFrame(hoverRafId);
+        hoverRafId = 0;
+      }
+    };
+
+    const reportFatalError = (error: unknown) => {
+      if (isDisposed) return;
+      isDisposed = true;
+      isEffectDisposed = true;
+      stopAllScheduledFrames();
+      if (contextLostTimerId !== 0) {
+        window.clearTimeout(contextLostTimerId);
+        contextLostTimerId = 0;
+      }
+      propsRef.current.onFatalError?.(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    };
 
     // Preallocated scratch buffers reused across every 60fps frame (zero steady-state allocations)
     const allSimsBuf: CharacterSimState[] = [];
@@ -1178,7 +1248,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     };
 
     const renderFrame = (now: number, advanceSimulation: boolean) => {
-      if (isDisposed) return;
+      if (isDisposed || isContextLost) return;
       isRenderingFrame = true;
       try {
         const curProps = propsRef.current;
@@ -1413,16 +1483,20 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             applyOverlayTagStyle(el, posState, posState.x, posState.y, true);
           }
         }
+      } catch (error) {
+        reportFatalError(error);
       } finally {
         isRenderingFrame = false;
       }
     };
 
     const schedulePausedRender = () => {
-      if (isDisposed || !propsRef.current.isPaused || pausedRenderRafId !== 0) return;
+      if (isDisposed || isContextLost || !propsRef.current.isPaused || pausedRenderRafId !== 0) {
+        return;
+      }
       pausedRenderRafId = window.requestAnimationFrame((now) => {
         pausedRenderRafId = 0;
-        if (!isDisposed && propsRef.current.isPaused) {
+        if (!isDisposed && !isContextLost && propsRef.current.isPaused) {
           renderFrame(now, false);
         }
       });
@@ -1430,24 +1504,44 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     schedulePausedRenderRef.current = schedulePausedRender;
 
     const onControlsChange = () => {
-      if (!isRenderingFrame && propsRef.current.isPaused) {
+      if (!isRenderingFrame && !isContextLost && propsRef.current.isPaused) {
         schedulePausedRender();
       }
     };
     controls.addEventListener('change', onControlsChange);
 
     const animate = (now: number) => {
-      if (isDisposed || !isTabVisible || !isInViewport || propsRef.current.isPaused) {
-        rafId = 0;
+      rafId = 0;
+      if (
+        isDisposed ||
+        isContextLost ||
+        !isTabVisible ||
+        !isInViewport ||
+        propsRef.current.isPaused
+      ) {
         return;
       }
-      rafId = window.requestAnimationFrame(animate);
-      renderFrame(now, true);
+      try {
+        renderFrame(now, true);
+      } catch (error) {
+        reportFatalError(error);
+        return;
+      }
+      if (
+        !isDisposed &&
+        !isContextLost &&
+        isTabVisible &&
+        isInViewport &&
+        !propsRef.current.isPaused
+      ) {
+        rafId = window.requestAnimationFrame(animate);
+      }
     };
 
     const updateRafPlayback = () => {
       if (isDisposed) return;
-      const shouldRun = isTabVisible && isInViewport && !propsRef.current.isPaused;
+      const shouldRun =
+        !isContextLost && isTabVisible && isInViewport && !propsRef.current.isPaused;
       if (shouldRun && rafId === 0) {
         if (pausedRenderRafId !== 0) {
           window.cancelAnimationFrame(pausedRenderRafId);
@@ -1460,12 +1554,50 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           window.cancelAnimationFrame(rafId);
           rafId = 0;
         }
-        if (propsRef.current.isPaused && isTabVisible && isInViewport) {
+        if (!isContextLost && propsRef.current.isPaused && isTabVisible && isInViewport) {
           schedulePausedRender();
         }
       }
     };
     updateRafPlaybackRef.current = updateRafPlayback;
+
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      if (isDisposed) return;
+      isContextLost = true;
+      stopAllScheduledFrames();
+      if (contextLostTimerId !== 0) {
+        window.clearTimeout(contextLostTimerId);
+      }
+      contextLostTimerId = window.setTimeout(() => {
+        contextLostTimerId = 0;
+        if (!isDisposed && isContextLost) {
+          reportFatalError(new Error('WebGL context lost and restoration timed out.'));
+        }
+      }, WEBGL_CONTEXT_RESTORE_TIMEOUT_MS);
+    };
+
+    const handleContextRestored = () => {
+      if (isDisposed) return;
+      if (contextLostTimerId !== 0) {
+        window.clearTimeout(contextLostTimerId);
+        contextLostTimerId = 0;
+      }
+      isContextLost = false;
+      try {
+        rebuildEnvironmentMap();
+        lastTime = performance.now();
+        updateRafPlayback();
+        if (propsRef.current.isPaused) {
+          schedulePausedRender();
+        }
+      } catch (error) {
+        reportFatalError(error);
+      }
+    };
+
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost, false);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored, false);
 
     const handleVisibilityChange = () => {
       isTabVisible = !document.hidden;
@@ -1498,20 +1630,18 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       updateRafPlaybackRef.current = null;
       schedulePausedRenderRef.current = null;
       window.clearInterval(moodIntervalId);
-      if (rafId !== 0) {
-        window.cancelAnimationFrame(rafId);
+      if (contextLostTimerId !== 0) {
+        window.clearTimeout(contextLostTimerId);
+        contextLostTimerId = 0;
       }
-      if (pausedRenderRafId !== 0) {
-        window.cancelAnimationFrame(pausedRenderRafId);
-      }
-      if (hoverRafId !== 0) {
-        window.cancelAnimationFrame(hoverRafId);
-      }
+      stopAllScheduledFrames();
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       intersectionObserver?.disconnect();
       resizeObserver.disconnect();
       controls.removeEventListener('start', cancelFlight);
       controls.removeEventListener('change', onControlsChange);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost, false);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored, false);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
@@ -1526,8 +1656,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       officeScene.dispose();
       screenTextures.dispose();
       controls.dispose();
-      envTarget.dispose();
-      pmremGenerator.dispose();
+      envTarget?.dispose();
+      pmremGenerator?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

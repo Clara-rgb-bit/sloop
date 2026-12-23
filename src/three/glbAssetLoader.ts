@@ -533,3 +533,25 @@ export function disposeObject3DResources(root: THREE.Object3D): void {
   materials.forEach((m) => m.dispose());
   textures.forEach((t) => t.dispose());
 }
+
+/**
+ * Explicitly disposes all cached GLB template GPU resources (geometries, materials, textures)
+ * owned by `glbTemplateCache` and clears the cache. Intended for full teardown or test cleanup.
+ */
+export async function disposeGlbTemplateCache(): Promise<void> {
+  const entries = Array.from(glbTemplateCache.values());
+  glbTemplateCache.clear();
+  const settled = await Promise.allSettled(entries);
+  for (const result of settled) {
+    if (result.status === 'fulfilled' && result.value?.scene) {
+      disposeObject3DResources(result.value.scene);
+    }
+  }
+}
+
+/**
+ * Returns the current number of cached GLB template entries (useful for diagnostics and tests).
+ */
+export function getGlbTemplateCacheSize(): number {
+  return glbTemplateCache.size;
+}

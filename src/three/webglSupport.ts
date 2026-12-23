@@ -23,6 +23,14 @@ export function isWebGLAvailable(): boolean {
       canvas.getContext('webgl', { failIfMajorPerformanceCaveat: false }) ??
       canvas.getContext('experimental-webgl');
     cachedWebGLSupport = Boolean(gl);
+    if (gl && typeof (gl as WebGLRenderingContext).getExtension === 'function') {
+      try {
+        const loseCtx = (gl as WebGLRenderingContext).getExtension('WEBGL_lose_context');
+        loseCtx?.loseContext();
+      } catch {
+        // Ignore cleanup errors on partial or mocked contexts
+      }
+    }
     return cachedWebGLSupport;
   } catch {
     cachedWebGLSupport = false;

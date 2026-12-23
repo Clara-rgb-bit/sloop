@@ -80,11 +80,30 @@ async function fetchGitHubResource<T>(
   try {
     const signal = createTimeoutSignal(UPSTREAM_TIMEOUT_MS);
     const response = await fetch(url, signal ? { headers, signal } : { headers });
-    if (response.status === 403 || response.status === 429) {
+    if (response.status === 429) {
       return {
         ok: false,
         status: response.status,
         rateLimited: true,
+      };
+    }
+    if (response.status === 403) {
+      const remaining = response.headers.get('x-ratelimit-remaining');
+      const retryAfter = response.headers.get('retry-after');
+      let isRateLimited =
+        remaining === '0' || Boolean(retryAfter && retryAfter.trim());
+      if (!isRateLimited && remaining === null && retryAfter === null) {
+        try {
+          const text = await response.text();
+          isRateLimited = /rate\s*limit/i.test(text);
+        } catch {
+          isRateLimited = false;
+        }
+      }
+      return {
+        ok: false,
+        status: response.status,
+        rateLimited: isRateLimited,
       };
     }
     if (!response.ok) {
