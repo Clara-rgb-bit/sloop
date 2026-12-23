@@ -1,4 +1,5 @@
 import type { WorkflowStageId } from '../types/workflow';
+import { pickFromShuffleBag } from './dialogueSelector';
 import type { OfficeActivityMode } from './socialBreakMode';
 
 export type LifecyclePhaseId =
@@ -264,19 +265,95 @@ export function computeTransitionStaggerSec(
 }
 
 /**
- * Natural Chinese release wrap-up bubbles shown during the "上线 (Release)" beat
+ * Varied concise Chinese release wrap-up pools shown during the "上线 (Release)" beat
  * before characters transition into "待机 (Idle / Social Break Mode)".
  */
-export const RELEASE_CELEBRATION_BUBBLES: Record<string, string> = {
-  nOMWV1Hacco: '上线成功！辛苦大家，稍后去茶歇区歇会 ✓',
-  yEfP99g5IZw: '新需求顺利上线，体验验收完美通过 ✓',
-  bJ12_be9kYk: 'PR 合入且构建全绿，收尾打卡！',
-  KLtMgzvhtP8: '回归与门禁全绿放行，今晚安心了 ✓',
-  '5lVbOYZ1IK4': '视觉与 3D 精修顺利上线 ✨',
-  Up1trh_F8Hw: 'WCAG AA 合规上线，伸个懒腰～',
-  '6q03Q_Kh-H4': 'LCP 0.8s 稳稳上线，性能达标 ✓',
-  Z5RnqIOqgY4: '安全零告警上线，值守完毕 ✓',
-  'temp-dev-engineer': '代码顺利上线，太丝滑了！',
-  'temp-test-engineer': '自动化全绿通过，收工！',
-  'temp-ops-engineer': 'Cloudflare Pages 已正式上线 ✓',
+export const RELEASE_CELEBRATION_POOLS: Record<string, string[]> = {
+  nOMWV1Hacco: [
+    '上线成功！辛苦大家，去茶歇区歇会 ✓',
+    '丝滑交付！下午茶拼单现在开团～',
+    '全员配合满分，今晚安心吃火锅！',
+    '版本稳稳上线，大家快伸个懒腰 ✓',
+  ],
+  yEfP99g5IZw: [
+    '新需求顺利上线，体验验收通过 ✓',
+    '需求闭环达成，下班前绝不加戏！',
+    '这版体感超顺滑，白板明天再画～',
+    '体验细节拉满，准备去茶水间摸鱼',
+  ],
+  bJ12_be9kYk: [
+    'PR 合入且构建全绿，收尾打卡！',
+    '零冲突上线，今晚彻底不用盯 CI',
+    '代码优雅落地，冰美式功不可没 ✓',
+    '丝滑发布，大家今晚都早点下班！',
+  ],
+  KLtMgzvhtP8: [
+    '回归与门禁全绿放行，今晚安心 ✓',
+    '0 报错上线，终于可以早点睡啦',
+    '自动化套件全绿，收工吃顿好的！',
+    '质量门禁稳稳过关，完美交付 ✓',
+  ],
+  '5lVbOYZ1IK4': [
+    '视觉与 3D 精修顺利上线 ✨',
+    '光影配色完美落地，去吃甜品啦！',
+    '数位板收工，这版颜值我给满分',
+    '视觉还原度拉满，喝杯拿铁庆祝～',
+  ],
+  Up1trh_F8Hw: [
+    'WCAG AA 合规上线，伸个懒腰～',
+    '键盘与读屏全绿，优雅收工喝茶',
+    '无障碍门禁稳过，护眼休息一下 ✓',
+    '全员友好体验上线，打卡下班！',
+  ],
+  '6q03Q_Kh-H4': [
+    'LCP 0.8s 稳稳上线，性能达标 ✓',
+    '首屏预算宽裕，60fps 丝滑起飞',
+    '零帧率损耗交付，去喝口水回血～',
+    '性能指标全绿，今晚奖励碗拉面！',
+  ],
+  Z5RnqIOqgY4: [
+    '安全零告警上线，值守完毕 ✓',
+    '门禁全绿放行，前台奶茶也到了',
+    '零高危完美交付，提前打卡下班～',
+    '安全策略全生效，放心去聚餐吧',
+  ],
+  'temp-dev-engineer': [
+    '代码顺利上线，太丝滑了！',
+    '静音轴敲完收工，微辣火锅走起',
+    '零 Bug 交付，今晚早点回家打游戏',
+    '顺利合入！饮水机接水溜达去～',
+  ],
+  'temp-test-engineer': [
+    '自动化全绿通过，收工！',
+    '回归一遍过，去零食架顺包坚果',
+    '0 偶现失败，走廊伸个大懒腰～',
+    '验证完美收官，今晚安心开黑！',
+  ],
+  'temp-ops-engineer': [
+    'Pages 已正式上线，收工 ✓',
+    '部署秒绿！机房稳稳的，收工～',
+    '不是周五踩坑发版，太解压了！',
+    '流水线全绿交付，去茶水间喘口气',
+  ],
 };
+
+/**
+ * Default Chinese release wrap-up bubbles (kept for backwards compatibility).
+ */
+export const RELEASE_CELEBRATION_BUBBLES: Record<string, string> = Object.fromEntries(
+  Object.entries(RELEASE_CELEBRATION_POOLS).map(([id, lines]) => [id, lines[0]]),
+);
+
+/**
+ * Picks a varied, anti-repeating release wrap-up bubble for a character.
+ */
+export function getReleaseCelebrationBubble(
+  charId: string,
+  step = 0,
+): string | undefined {
+  const pool = RELEASE_CELEBRATION_POOLS[charId];
+  if (!pool || pool.length === 0) {
+    return RELEASE_CELEBRATION_BUBBLES[charId];
+  }
+  return pickFromShuffleBag(pool, step, `release-celebration:${charId}`);
+}

@@ -35,7 +35,7 @@ import {
   computeBreakCharacterState,
   type OfficeModeOverride,
 } from '../../three/socialBreakMode';
-import { RELEASE_CELEBRATION_BUBBLES } from '../../three/lifecycleChoreography';
+import { getReleaseCelebrationBubble } from '../../three/lifecycleChoreography';
 import type { ActiveSpeechBubble } from '../../three/handoffDialogue';
 import type { HumanRoleKey } from '../HumanCharacter3D';
 import type { Office3DCharacterInput } from '../office3d/overlayLayout';
@@ -348,7 +348,7 @@ export function buildCharacters3D({
     } else if (isReleaseBeat) {
       // Release wrap-up celebration beat at stations before staggered stand-up to Idle
       station = { ...station, pose: 'celebrate' };
-      bubble = RELEASE_CELEBRATION_BUBBLES[loop.id] ?? bubble;
+      bubble = getReleaseCelebrationBubble(loop.id, breakTick + strollTick) ?? bubble;
       isSpeaking = isClara || loop.id === 'bJ12_be9kYk';
     } else if (isClara) {
       if (summonedDepartmentId || isIssueAlert) {
@@ -453,7 +453,7 @@ export function buildCharacters3D({
       }
     } else if (isReleaseBeat) {
       station = { ...station, pose: 'celebrate' };
-      bubble = RELEASE_CELEBRATION_BUBBLES[collab.id] ?? bubble;
+      bubble = getReleaseCelebrationBubble(collab.id, breakTick + strollTick) ?? bubble;
       isSpeaking = collab.id === 'temp-ops-engineer';
     }
 
