@@ -16,7 +16,7 @@ export const GITHUB_PROXY_URL = '/api/github';
 export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
 export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=10`;
 export const GITHUB_ACTIONS_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
-export const GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=5`;
+export const GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=1`;
 
 export const GITHUB_CACHE_KEY = 'sloop_github_live_cache_v1';
 export const GITHUB_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes

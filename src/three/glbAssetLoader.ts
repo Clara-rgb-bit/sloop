@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
-import { MToonMaterial, VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
+import { DRACOLoader, DRACO_GLTF_CONFIG } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import type { Box2DAABB } from './officeLayout';
 
 /**
@@ -139,19 +138,18 @@ export function fitGlbToAABB(
 }
 
 // ============================================================================
-// Singleton Cached GLTFLoader + DRACOLoader + VRMLoaderPlugin
+// Singleton Cached GLTFLoader + DRACOLoader
 // ============================================================================
 
 let sharedDracoLoader: DRACOLoader | null = null;
 let sharedGltfLoader: GLTFLoader | null = null;
-let sharedVrmLoader: GLTFLoader | null = null;
 
 const glbTemplateCache = new Map<string, Promise<GLTF>>();
 
 function getDracoLoader(): DRACOLoader {
   if (!sharedDracoLoader) {
     sharedDracoLoader = new DRACOLoader();
-    sharedDracoLoader.setDecoderPath(resolvePublicAssetUrl('draco/'));
+    sharedDracoLoader.setDecoderPath(DRACO_GLTF_CONFIG);
     sharedDracoLoader.preload();
   }
   return sharedDracoLoader;
@@ -163,15 +161,6 @@ export function getSharedGltfLoader(): GLTFLoader {
     sharedGltfLoader.setDRACOLoader(getDracoLoader());
   }
   return sharedGltfLoader;
-}
-
-export function getSharedVrmLoader(): GLTFLoader {
-  if (!sharedVrmLoader) {
-    sharedVrmLoader = new GLTFLoader();
-    sharedVrmLoader.setDRACOLoader(getDracoLoader());
-    sharedVrmLoader.register((parser) => new VRMLoaderPlugin(parser));
-  }
-  return sharedVrmLoader;
 }
 
 /**
@@ -201,68 +190,6 @@ export function loadCachedGlb(relativePath: string): Promise<GLTF> {
 export interface SharedAnimationLibrary {
   scene: THREE.Group;
   clips: THREE.AnimationClip[];
-}
-
-let sharedAnimsPromise: Promise<SharedAnimationLibrary> | null = null;
-
-/**
- * Loads the shared CC0 humanoid animation library (`public/models/animations/office-anims.glb`)
- * once and caches its rest skeleton and 10 core `AnimationClip`s.
- */
-export function loadSharedOfficeAnimations(): Promise<SharedAnimationLibrary> {
-  if (sharedAnimsPromise) return sharedAnimsPromise;
-  sharedAnimsPromise = loadCachedGlb('models/animations/office-anims.glb')
-    .then((gltf) => {
-      gltf.scene.updateMatrixWorld(true);
-      return {
-        scene: gltf.scene,
-        clips: gltf.animations,
-      };
-    })
-    .catch((err) => {
-      sharedAnimsPromise = null;
-      throw err;
-    });
-  return sharedAnimsPromise;
-}
-
-/**
- * Balances VRM `MToonMaterial` shading for the bright cyber-obsidian studio lights
- * (key directional + rim + hemisphere + accent point lights):
- * - Scales lit/shade albedo factors so white outfits & skin retain facial/fabric detail without clipping
- * - Softens overly harsh cel-banding (`shadingToonyFactor`) and lifts shadow bounce (`giEqualizationFactor`)
- * - Caps thick dark outline widths and excessive emissive intensity
- * Deduplicates shared materials so each material instance is adjusted once.
- */
-export function normalizeVrmMaterials(root: THREE.Object3D): void {
-  const visited = new Set<THREE.Material>();
-
-  root.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    for (const mat of mats) {
-      if (!mat || visited.has(mat)) continue;
-      visited.add(mat);
-
-      if (mat instanceof MToonMaterial) {
-        mat.color.multiplyScalar(0.62);
-        mat.shadeColorFactor.multiplyScalar(0.78);
-        if (mat.shadingToonyFactor > 0.72) {
-          mat.shadingToonyFactor = 0.72;
-        }
-        if (mat.giEqualizationFactor < 0.35) {
-          mat.giEqualizationFactor = 0.35;
-        }
-        if (mat.outlineWidthFactor > 0.0022) {
-          mat.outlineWidthFactor = 0.0022;
-        }
-        if (mat.emissiveIntensity > 0.5) {
-          mat.emissiveIntensity = 0.5;
-        }
-        mat.needsUpdate = true;
-      }
-    }
-  });
 }
 
 /**
@@ -348,38 +275,6 @@ export async function loadCharacterGlb(relativePath: string): Promise<THREE.Grou
   });
   normalizeCharacterPbrMaterials(gltf.scene, { anisotropy: 4 });
   return gltf.scene;
-}
-
-/**
- * Loads a fresh VRM avatar instance (each character instance needs its own skeleton,
- * expressionManager, and SpringBone simulation state).
- */
-export async function loadVrmAvatar(relativePath: string): Promise<VRM> {
-  const url = resolvePublicAssetUrl(relativePath);
-  const resourceBase = url.slice(0, url.lastIndexOf('/') + 1);
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} fetching ${url}`);
-  }
-  const buf = await res.arrayBuffer();
-  const gltf = await getSharedVrmLoader().parseAsync(buf, resourceBase);
-  const vrm = gltf.userData.vrm as VRM | undefined;
-  if (!vrm) {
-    throw new Error(`Loaded asset "${relativePath}" did not contain a valid VRM payload`);
-  }
-  VRMUtils.removeUnnecessaryVertices(vrm.scene);
-  VRMUtils.combineSkeletons(vrm.scene);
-  // Rotate VRM 0.x models 180° around Y so all VRM avatars consistently face +Z
-  VRMUtils.rotateVRM0(vrm);
-  vrm.scene.traverse((obj) => {
-    obj.frustumCulled = false;
-    if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-    }
-  });
-  normalizeVrmMaterials(vrm.scene);
-  return vrm;
 }
 
 /**

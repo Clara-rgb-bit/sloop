@@ -682,7 +682,7 @@ describe('Remote MCP Endpoint: functions/api/mcp.ts', () => {
           if (url === WORKFLOW_GITHUB_COMMITS_URL) {
             return Promise.resolve(jsonResponse([]));
           }
-          if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
             return Promise.resolve(
               jsonResponse([
                 {

@@ -5,6 +5,7 @@ import {
   ROSTER_ROLE_TO_LOOP_ID,
 } from '../../shared/loopRoster';
 import { API_SECURITY_HEADERS } from './_middleware';
+import { getSharedGitHubSnapshot } from './_githubSnapshot';
 
 export interface WorkflowEnv {
   GITHUB_TOKEN?: string;
@@ -184,7 +185,7 @@ export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
 const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
 export const WORKFLOW_GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=10`;
 export const WORKFLOW_GITHUB_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
-export const WORKFLOW_GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=5`;
+export const WORKFLOW_GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=1`;
 export const WORKFLOW_SIGNAL_LABEL = 'workflow-signal';
 export const WORKFLOW_SIGNAL_TITLE_PREFIX = '[workflow-signal]';
 export const WORKFLOW_GITHUB_SIGNAL_ISSUES_URL = `${GITHUB_API_BASE}/issues?state=open&labels=${WORKFLOW_SIGNAL_LABEL}&sort=updated&direction=desc&per_page=5`;
@@ -1375,25 +1376,40 @@ function resolveSignalFromIssueAndComments(
   };
 }
 
+function selectPrioritizedSignalIssue(
+  issues: RawGitHubIssue[] | null,
+): RawGitHubIssue | null {
+  if (!Array.isArray(issues)) return null;
+  let titlePrefixFallback: RawGitHubIssue | null = null;
+  for (const issue of issues) {
+    if (
+      typeof issue.number !== 'number' ||
+      issue.state !== 'open' ||
+      issue.pull_request !== undefined ||
+      !isTrustedSignalAuthor(issue)
+    ) {
+      continue;
+    }
+    if (hasSignalLabel(issue)) {
+      return issue;
+    }
+    if (!titlePrefixFallback && hasSignalTitlePrefix(issue)) {
+      titlePrefixFallback = issue;
+    }
+  }
+  return titlePrefixFallback;
+}
+
 async function fetchLatestPrePrSignal(
   headers: Record<string, string>,
   nowMs: number = Date.now(),
 ): Promise<ParsedWorkflowSignal | null> {
-  const labeledIssues = await fetchJsonSafe<RawGitHubIssue[]>(
-    WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
+  const openIssues = await fetchJsonSafe<RawGitHubIssue[]>(
+    WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
     headers,
   );
 
-  let matchedIssue = selectSignalIssue(labeledIssues, false);
-
-  // Only query open issues fallback if the labeled endpoint succeeded with an empty list
-  if (!matchedIssue && Array.isArray(labeledIssues) && labeledIssues.length === 0) {
-    const fallbackIssues = await fetchJsonSafe<RawGitHubIssue[]>(
-      WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
-      headers,
-    );
-    matchedIssue = selectSignalIssue(fallbackIssues, true);
-  }
+  const matchedIssue = selectPrioritizedSignalIssue(openIssues);
 
   if (!matchedIssue || typeof matchedIssue.number !== 'number') {
     return null;
@@ -2167,16 +2183,31 @@ export async function onRequestGet(
   const syncedAtIso = new Date(nowMs).toISOString();
   const headers = buildGitHubHeaders(context.env?.GITHUB_TOKEN);
 
-  // Attempt lightweight live GitHub sync first; falls back cleanly when offline or rate-limited
-  const [rawPulls, rawActions, rawCommits, prePrSignal] = await Promise.all([
-    fetchJsonSafe<RawGitHubPull[]>(WORKFLOW_GITHUB_PULLS_URL, headers),
-    fetchJsonSafe<{ workflow_runs?: RawGitHubRun[] }>(
-      WORKFLOW_GITHUB_RUNS_URL,
-      headers,
-    ),
-    fetchJsonSafe<RawGitHubCommit[]>(WORKFLOW_GITHUB_COMMITS_URL, headers),
+  // Attempt lightweight live GitHub sync via shared snapshot helper + single open-issues signal query
+  const [snapshotResult, prePrSignal] = await Promise.all([
+    getSharedGitHubSnapshot(context, { parsePayloadOnCacheHit: true }),
     fetchLatestPrePrSignal(headers, nowMs),
   ]);
+
+  const snapshotPayload = snapshotResult.ok ? snapshotResult.payload : null;
+  const failedEndpoints = new Set(
+    Array.isArray(snapshotPayload?.failedEndpoints)
+      ? snapshotPayload.failedEndpoints
+      : [],
+  );
+
+  const rawPulls =
+    snapshotPayload && !failedEndpoints.has('pulls')
+      ? (snapshotPayload.pulls as RawGitHubPull[])
+      : null;
+  const rawActions =
+    snapshotPayload && !failedEndpoints.has('actions')
+      ? (snapshotPayload.actions as { workflow_runs?: RawGitHubRun[] })
+      : null;
+  const rawCommits =
+    snapshotPayload && !failedEndpoints.has('commits')
+      ? (snapshotPayload.commits as RawGitHubCommit[])
+      : null;
 
   const recentCommit = parseLatestCommit(rawCommits);
   if (
@@ -2223,13 +2254,22 @@ export async function onRequestGet(
           'edge_asset',
           syncedAtIso,
         );
-        return new Response(JSON.stringify(enriched), {
+        const response = new Response(JSON.stringify(enriched), {
           status: 200,
           headers: {
+            ...API_SECURITY_HEADERS,
             'Content-Type': 'application/json; charset=utf-8',
             'Cache-Control': FALLBACK_CACHE_CONTROL,
           },
         });
+        if (cache) {
+          try {
+            context.waitUntil(cache.put(cacheKey, response.clone()));
+          } catch {
+            // Ignore edge cache storage errors
+          }
+        }
+        return response;
       }
     } catch {
       // Fall through to default edge workflow state
@@ -2242,13 +2282,22 @@ export async function onRequestGet(
     recentCommit,
   };
 
-  return new Response(JSON.stringify(fallbackPayload), {
+  const fallbackResponse = new Response(JSON.stringify(fallbackPayload), {
     status: 200,
     headers: {
+      ...API_SECURITY_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': FALLBACK_CACHE_CONTROL,
     },
   });
+  if (cache) {
+    try {
+      context.waitUntil(cache.put(cacheKey, fallbackResponse.clone()));
+    } catch {
+      // Ignore edge cache storage errors
+    }
+  }
+  return fallbackResponse;
 }
 
 function noStoreJson(body: unknown, status: number): Response {
