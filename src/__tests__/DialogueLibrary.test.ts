@@ -19,10 +19,15 @@ import {
   RELEASE_CELEBRATION_POOLS,
 } from '../three/lifecycleChoreography';
 import {
+  ALL_BREAK_CHARACTER_IDS,
   BREAK_ARTIST_CHILL_BUBBLES,
   BREAK_DESK_CHILL_BUBBLES,
   BREAK_STROLL_BUBBLES,
   computeBreakCharacterState,
+  createRandomBreakSeed,
+  getFormationDurationTicks,
+  getNextBreakTickDelayMs,
+  resolveBreakFormation,
   SOCIAL_BREAK_CLUSTERS,
 } from '../three/socialBreakMode';
 import type { WorkflowStageId } from '../types/workflow';
@@ -164,52 +169,150 @@ describe('Expanded Social Break Dialogue Library', () => {
     expect(clusterMemberIds.size).toBe(8);
   });
 
-  it('cycles through cluster conversations and solo pools with full coverage and zero back-to-back repeats', () => {
-    // 1. Cluster members: verify consecutive speaking bubbles never repeat back-to-back
-    for (const cluster of SOCIAL_BREAK_CLUSTERS) {
-      for (const member of cluster.members) {
-        const spoken: string[] = [];
-        for (let tick = 0; tick < 90; tick++) {
-          const st = computeBreakCharacterState(member.id, tick)!;
-          if (st.isSpeaking && st.bubble) {
-            spoken.push(st.bubble);
-          }
-        }
-        expect(spoken.length).toBeGreaterThanOrEqual(20);
-        for (let i = 1; i < spoken.length; i++) {
-          expect(
-            spoken[i],
-            `Back-to-back repeat for ${member.id} at speak #${i}`,
-          ).not.toBe(spoken[i - 1]);
-        }
-        // Visits every unique line in the member's pool
-        expect(new Set(spoken).size).toBe(new Set(member.lines).size);
-      }
-    }
-
-    // 2. Solo characters: verify 100% of their pool is spoken without back-to-back repeats
-    const soloChecks: Array<[string, string[], number]> = [
-      ['temp-test-engineer', BREAK_STROLL_BUBBLES, 80],
-      ['Up1trh_F8Hw', BREAK_DESK_CHILL_BUBBLES, 100],
-      ['5lVbOYZ1IK4', BREAK_ARTIST_CHILL_BUBBLES, 100],
-    ];
-
-    for (const [id, pool, maxTicks] of soloChecks) {
+  it('cycles through cluster conversations and solo pools with rich variety and zero back-to-back repeats for all 11 characters', () => {
+    // Every one of the 11 characters speaks frequently across randomized clusters & strolls
+    // with zero back-to-back repeats and rich variety across 120 ticks.
+    for (const id of ALL_11_CHARACTER_IDS) {
       const spoken: string[] = [];
-      for (let tick = 0; tick < maxTicks; tick++) {
-        const st = computeBreakCharacterState(id, tick)!;
+      for (let tick = 0; tick < 120; tick++) {
+        const st = computeBreakCharacterState(id, tick, 42)!;
         if (st.isSpeaking && st.bubble) {
           spoken.push(st.bubble);
         }
       }
-      expect(spoken.length).toBeGreaterThanOrEqual(pool.length);
+      expect(spoken.length, `Too few spoken turns for ${id}`).toBeGreaterThanOrEqual(20);
       for (let i = 1; i < spoken.length; i++) {
-        expect(spoken[i], `Back-to-back solo repeat for ${id}`).not.toBe(
-          spoken[i - 1],
-        );
+        expect(
+          spoken[i],
+          `Back-to-back repeat for ${id} at speak #${i}`,
+        ).not.toBe(spoken[i - 1]);
       }
-      expect(new Set(spoken).size).toBe(new Set(pool).size);
+      expect(
+        new Set(spoken).size,
+        `Low dialogue variety for ${id}`,
+      ).toBeGreaterThanOrEqual(14);
     }
+  });
+});
+
+describe('Randomized Social Break Clustering & Artist Participation', () => {
+  it('varies 2–3 person groupings, visited zones, and partners across epochs & sessions with zero back-to-back repeats', () => {
+    const seeds = [101, 202, 303, 404];
+    const initialSignatures = new Set<string>();
+
+    for (const seed of seeds) {
+      const f0 = resolveBreakFormation(0, seed);
+      const sig = f0.clusters
+        .map((c) => `${c.id}:${c.members.map((m) => m.id).sort().join('+')}`)
+        .join('|');
+      initialSignatures.add(sig);
+
+      // Verify consecutive epochs never repeat identical cluster memberships or solo strollers
+      let tickCursor = 0;
+      let prevClusterSigs = new Set<string>();
+      let prevStrollers = new Set<string>();
+      const seenClusterSizes = new Set<number>();
+      const seenDurations = new Set<number>();
+
+      for (let epoch = 0; epoch < 10; epoch++) {
+        const formation = resolveBreakFormation(tickCursor, seed);
+        expect(formation.epochIndex).toBe(epoch);
+        seenDurations.add(formation.epochDuration);
+        expect(formation.epochDuration).toBeGreaterThanOrEqual(5);
+        expect(formation.epochDuration).toBeLessThanOrEqual(8);
+
+        // Every one of the 11 characters is accounted for exactly once
+        const assignedIds = [
+          ...formation.clusters.flatMap((c) => c.members.map((m) => m.id)),
+          ...formation.strollers.map((s) => s.id),
+        ];
+        expect(assignedIds).toHaveLength(11);
+        expect(new Set(assignedIds).size).toBe(11);
+
+        const curClusterSigs = new Set<string>();
+        for (const c of formation.clusters) {
+          expect(c.members.length).toBeGreaterThanOrEqual(2);
+          expect(c.members.length).toBeLessThanOrEqual(3);
+          seenClusterSizes.add(c.members.length);
+          const cSig = c.members.map((m) => m.id).sort().join('+');
+          curClusterSigs.add(cSig);
+          if (epoch > 0) {
+            expect(
+              prevClusterSigs.has(cSig),
+              `Back-to-back identical cluster (${cSig}) at seed=${seed}, epoch=${epoch}`,
+            ).toBe(false);
+          }
+        }
+
+        const curStrollers = new Set(formation.strollers.map((s) => s.id));
+        if (epoch > 0) {
+          for (const sId of curStrollers) {
+            expect(
+              prevStrollers.has(sId),
+              `Back-to-back solo stroller (${sId}) at seed=${seed}, epoch=${epoch}`,
+            ).toBe(false);
+          }
+        }
+
+        prevClusterSigs = curClusterSigs;
+        prevStrollers = curStrollers;
+        tickCursor += formation.epochDuration;
+      }
+
+      // Both 2-person and 3-person clusters occur, and epoch durations vary
+      expect(seenClusterSizes.has(2)).toBe(true);
+      expect(seenClusterSizes.has(3)).toBe(true);
+      expect(seenDurations.size).toBeGreaterThanOrEqual(2);
+    }
+
+    // Distinct session seeds produce genuinely distinct initial formations
+    expect(initialSignatures.size).toBe(seeds.length);
+
+    // Rotation timing helpers stay within expected bounds and vary cleanly
+    expect(getNextBreakTickDelayMs(() => 0)).toBe(3600);
+    expect(getNextBreakTickDelayMs(() => 1)).toBe(5600);
+    expect(getNextBreakTickDelayMs(() => 0.5)).toBe(4600);
+    expect(createRandomBreakSeed(() => 0.123)).not.toBe(createRandomBreakSeed(() => 0.789));
+    expect(getFormationDurationTicks(0, 123)).toBeGreaterThanOrEqual(5);
+    expect(getFormationDurationTicks(0, 123)).toBeLessThanOrEqual(8);
+  });
+
+  it('keeps Artist (美工妹子 / 5lVbOYZ1IK4) actively moving, chatting, and joining randomized clusters across zones', () => {
+    const visitedZones = new Set<string>();
+    const visitedCoords = new Set<string>();
+    const partners = new Set<string>();
+    const poses = new Set<string>();
+    let clusterTicks = 0;
+    let strollTicks = 0;
+
+    for (let tick = 0; tick < 120; tick++) {
+      const state = computeBreakCharacterState('5lVbOYZ1IK4', tick, 77)!;
+      expect(state).not.toBeNull();
+      visitedCoords.add(`${state.station.x.toFixed(2)},${state.station.z.toFixed(2)}`);
+      poses.add(state.station.pose);
+
+      if (state.clusterId) {
+        clusterTicks++;
+        visitedZones.add(state.clusterId);
+        const formation = resolveBreakFormation(tick, 77);
+        const cluster = formation.clusters.find((c) => c.id === state.clusterId)!;
+        for (const m of cluster.members) {
+          if (m.id !== '5lVbOYZ1IK4') partners.add(m.id);
+        }
+      } else {
+        strollTicks++;
+      }
+    }
+
+    // Artist actively participates in randomized clusters across multiple zones & partners (never parked in one spot!)
+    expect(clusterTicks).toBeGreaterThanOrEqual(70);
+    expect(visitedZones.size).toBeGreaterThanOrEqual(3);
+    expect(visitedCoords.size).toBeGreaterThanOrEqual(6);
+    expect(partners.size).toBeGreaterThanOrEqual(6);
+    expect(poses.has('chat_talk')).toBe(true);
+    expect(poses.has('chat_listen')).toBe(true);
+    expect(strollTicks).toBeGreaterThan(0);
+    expect(ALL_BREAK_CHARACTER_IDS).toContain('5lVbOYZ1IK4');
   });
 });
 

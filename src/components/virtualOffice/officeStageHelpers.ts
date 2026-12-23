@@ -284,6 +284,7 @@ export interface BuildCharacters3DParams {
   isBreakMode: boolean;
   isReleaseBeat: boolean;
   breakTick: number;
+  breakSessionSeed?: number;
   activeBeatBubbles: Record<string, ActiveSpeechBubble>;
   strollTick: number;
   selectedLoopId: string | 'ALL';
@@ -306,6 +307,7 @@ export function buildCharacters3D({
   isBreakMode,
   isReleaseBeat,
   breakTick,
+  breakSessionSeed = 0,
   activeBeatBubbles,
   strollTick,
   selectedLoopId,
@@ -338,7 +340,7 @@ export function buildCharacters3D({
     );
 
     if (isBreakMode) {
-      const breakState = computeBreakCharacterState(loop.id, breakTick);
+      const breakState = computeBreakCharacterState(loop.id, breakTick, breakSessionSeed);
       if (breakState) {
         station = breakState.station;
         bubble = breakState.bubble ?? bubble;
@@ -444,7 +446,7 @@ export function buildCharacters3D({
     );
 
     if (isBreakMode) {
-      const breakState = computeBreakCharacterState(collab.id, breakTick);
+      const breakState = computeBreakCharacterState(collab.id, breakTick, breakSessionSeed);
       if (breakState) {
         station = breakState.station;
         bubble = breakState.bubble ?? bubble;

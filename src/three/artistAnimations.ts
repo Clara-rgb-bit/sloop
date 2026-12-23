@@ -28,72 +28,93 @@ export const ARTIST_REF_WALK_SPEED = 0.85;
  * Shared baseline relaxed arm-at-sides pose for Artist (drops her 34.9° Mixamo A-pose arms
  * ~26° cleanly alongside her knit sweater & pleated mini skirt with zero clipping, soft
  * natural elbow bend, and pronated forearms so palms face gently inward).
+ * Supports subtle expressive thinking/resting forearm lift (`rightThink`, `leftDrift`) so she
+ * never looks stiffly frozen when standing idle or listening.
  */
-function relaxedArtistArms(breath: number): PoseMap {
+function relaxedArtistArms(
+  breath: number,
+  rightThink = 0,
+  leftDrift = 0,
+): PoseMap {
   return {
-    mixamorigLeftShoulder: { rz: (-1.5 + breath * 1.0) * DEG },
-    mixamorigRightShoulder: { rz: (1.5 - breath * 1.0) * DEG },
+    mixamorigLeftShoulder: { rz: (-1.5 + breath * 1.6 + leftDrift * 1.0) * DEG },
+    mixamorigRightShoulder: { rz: (1.5 - breath * 1.6 - rightThink * 1.8) * DEG },
     mixamorigLeftArm: {
-      rx: (2.0 + breath * 0.5) * DEG,
-      ry: -4 * DEG,
-      rz: (-26.0 + breath * 0.6) * DEG,
+      rx: (2.0 + breath * 1.2 - leftDrift * 4.5) * DEG,
+      ry: (-4 - leftDrift * 4.0) * DEG,
+      rz: (-25.5 + breath * 1.1 + leftDrift * 1.5) * DEG,
     },
     mixamorigRightArm: {
-      rx: (2.0 + breath * 0.5) * DEG,
-      ry: 4 * DEG,
-      rz: (26.0 - breath * 0.6) * DEG,
+      rx: (2.0 + breath * 1.2 - rightThink * 11.0) * DEG,
+      ry: (4 + rightThink * 7.5) * DEG,
+      rz: (25.5 - breath * 1.1 - rightThink * 2.0) * DEG,
     },
     mixamorigLeftForeArm: {
-      rx: (-15 - breath * 0.9) * DEG,
+      rx: (-16 - breath * 1.8 - leftDrift * 9.0) * DEG,
+      ry: (-4 - leftDrift * 6.0) * DEG,
       rz: -9 * DEG,
-      twistY: 66 * DEG,
+      twistY: (64 - leftDrift * 14) * DEG,
     },
     mixamorigRightForeArm: {
-      rx: (-15 - breath * 0.9) * DEG,
+      rx: (-17 - breath * 1.8 - rightThink * 21.0) * DEG,
+      ry: (5 + rightThink * 12.0) * DEG,
       rz: 9 * DEG,
-      twistY: -66 * DEG,
+      twistY: (-64 + rightThink * 26) * DEG,
     },
-    mixamorigLeftHand: { rx: 3 * DEG, rz: -3 * DEG },
-    mixamorigRightHand: { rx: 3 * DEG, rz: 3 * DEG },
+    mixamorigLeftHand: {
+      rx: (3 - leftDrift * 5) * DEG,
+      rz: (-3 - leftDrift * 3) * DEG,
+    },
+    mixamorigRightHand: {
+      rx: (3 - rightThink * 8) * DEG,
+      ry: (rightThink * 6) * DEG,
+      rz: (3 + rightThink * 4) * DEG,
+    },
   };
 }
 
 /**
  * Shared light, graceful feminine standing lower-body stance for Artist:
- * narrow stance in Mary Jane shoes, gentle asymmetric weight shift, grounded cleanly at y = 0.
+ * narrow stance in Mary Jane shoes, expressive asymmetric hip/knee weight shift,
+ * grounded cleanly at y = 0.
  */
-function gracefulStandingLegs(sway: number): {
+function gracefulStandingLegs(sway: number, breath = 0): {
   hipsOffset: { x: number; y: number; z: number };
   bones: PoseMap;
 } {
+  // Smooth weight transfer between left and right leg while keeping feet planted
+  const rightBias = 0.5 + 0.5 * sway;
+  const leftKneeDeg = 1.5 + rightBias * 4.2;
+  const rightKneeDeg = 6.2 - rightBias * 4.2;
+
   return {
     hipsOffset: {
-      x: 0.007 + sway * 0.005,
-      y: -0.003,
+      x: 0.008 + sway * 0.016,
+      y: -0.004 + breath * 0.004,
       z: 0,
     },
     bones: {
       mixamorigHips: {
-        ry: 2.0 * DEG + sway * 1.1 * DEG,
-        rz: (-1.5 + sway * 0.6) * DEG,
+        ry: (2.0 + sway * 3.6) * DEG,
+        rz: (-1.5 + sway * 2.1) * DEG,
       },
-      // Left leg bears primary weight (straight, lightly adducted)
+      // Left leg shifts smoothly between primary support and relaxed poise
       mixamorigLeftUpLeg: {
-        rx: 0.5 * DEG,
+        rx: (0.5 - rightBias * 2.8) * DEG,
         ry: 3.0 * DEG,
-        rz: (-1.2 - sway * 0.4) * DEG,
+        rz: (-1.2 - sway * 1.1) * DEG,
       },
-      mixamorigLeftLeg: { rx: 1.5 * DEG },
-      mixamorigLeftFoot: { rx: -2.0 * DEG, rz: 0.8 * DEG },
+      mixamorigLeftLeg: { rx: leftKneeDeg * DEG },
+      mixamorigLeftFoot: { rx: (-leftKneeDeg * 0.5 - 0.8) * DEG, rz: 0.8 * DEG },
       mixamorigLeftToeBase: { rx: 0 },
-      // Right leg slightly softened & poised
+      // Right leg counter-shifts cleanly
       mixamorigRightUpLeg: {
-        rx: -4.0 * DEG,
+        rx: (-4.0 + rightBias * 2.8) * DEG,
         ry: -4.0 * DEG,
-        rz: (1.6 - sway * 0.4) * DEG,
+        rz: (1.6 - sway * 1.1) * DEG,
       },
-      mixamorigRightLeg: { rx: 6.5 * DEG },
-      mixamorigRightFoot: { rx: -2.5 * DEG, rz: -1.0 * DEG },
+      mixamorigRightLeg: { rx: rightKneeDeg * DEG },
+      mixamorigRightFoot: { rx: (-rightKneeDeg * 0.45 - 0.5) * DEG, rz: -1.0 * DEG },
       mixamorigRightToeBase: { rx: 0 },
     },
   };
@@ -127,45 +148,51 @@ function neatArtistSeatedLegs(): {
 }
 
 // ============================================================================
-// 1. Idle_Loop (4.0s) — Light, Graceful Feminine Standing Idle
+// 1. Idle_Loop (4.8s) — Lively, Expressive Feminine Standing Idle & Listening
 // ============================================================================
 function evalIdleLoop(phase: number): PoseSample {
   const tau = phase * Math.PI * 2;
-  const breath = Math.sin(tau);
-  const slowSway = Math.sin(tau);
-  // Symmetric gaze micro-motion centered cleanly at ry = 0, rz = 0 at phase = 0
-  const headLook = Math.sin(tau);
-  const headMicroTilt = Math.sin(tau);
+  // Multi-harmonic periodic signals so breathing, weight shift, gaze, and hand gestures
+  // feel organic and clearly readable without ever looking stiff or frozen.
+  const breath = Math.sin(tau * 2);
+  const weightShift = Math.sin(tau);
+  const headYaw = Math.sin(tau) * 0.68 + Math.sin(tau * 2 + 0.65) * 0.32;
+  const headNod = Math.sin(tau * 2 - 0.45);
+  const headTilt = Math.sin(tau + 0.35);
+  // Periodic relaxed thinking/listening forearm micro-gesture (zero skirt/torso clipping)
+  const rightThink = Math.pow(Math.max(0, Math.sin(tau - 0.35)), 1.6);
+  const leftDrift = Math.pow(Math.max(0, Math.sin(tau - Math.PI * 0.95)), 1.5);
 
-  const legs = gracefulStandingLegs(slowSway);
-  const arms = relaxedArtistArms(breath);
+  const legs = gracefulStandingLegs(weightShift, breath);
+  const arms = relaxedArtistArms(breath, rightThink, leftDrift);
 
   return {
     hipsOffset: legs.hipsOffset,
     bones: {
       ...legs.bones,
-      // Counter-balance hips static rz (-1.5°) and ry (+2.0°) cleanly so neck/head sits level
+      // Counter-balance hips sway cleanly so torso & head feel fluid and poised
       mixamorigSpine: {
-        rx: (-1.0 - breath * 0.5) * DEG,
-        rz: (1.5 - slowSway * 0.6) * DEG,
+        rx: (-0.8 - breath * 1.1) * DEG,
+        ry: (-weightShift * 1.5 + rightThink * 1.6) * DEG,
+        rz: (1.5 - weightShift * 1.5) * DEG,
       },
       mixamorigSpine1: {
-        rx: (-0.8 - breath * 0.8) * DEG,
-        ry: (-1.1 - slowSway * 0.55) * DEG,
+        rx: (-0.6 - breath * 1.3) * DEG,
+        ry: (-1.1 - weightShift * 1.2 + rightThink * 1.4) * DEG,
       },
       mixamorigSpine2: {
-        rx: (-0.5 - breath * 1.0) * DEG,
-        ry: (-0.9 - slowSway * 0.55) * DEG,
+        rx: (-0.4 - breath * 1.5) * DEG,
+        ry: (-0.9 - weightShift * 1.0 + rightThink * 1.2) * DEG,
       },
       mixamorigNeck: {
-        rx: (1.2 + breath * 0.5) * DEG,
-        ry: headLook * 2.4 * DEG,
-        rz: headMicroTilt * 0.45 * DEG,
+        rx: (1.2 + headNod * 2.2 + breath * 0.6) * DEG,
+        ry: headYaw * 5.2 * DEG,
+        rz: headTilt * 1.8 * DEG,
       },
       mixamorigHead: {
-        rx: (0.8 - breath * 0.5) * DEG,
-        ry: headLook * 3.0 * DEG,
-        rz: headMicroTilt * 0.55 * DEG,
+        rx: (0.8 + headNod * 3.0 - breath * 0.5) * DEG,
+        ry: headYaw * 7.8 * DEG,
+        rz: headTilt * 2.4 * DEG,
       },
       ...arms,
     },
@@ -177,67 +204,67 @@ function evalIdleLoop(phase: number): PoseSample {
 // ============================================================================
 function evalIdleTalkingLoop(phase: number): PoseSample {
   const tau = phase * Math.PI * 2;
-  const breath = Math.sin(tau);
-  const sway = Math.sin(tau - 0.4);
+  const breath = Math.sin(tau * 2);
+  const sway = Math.sin(tau - 0.35);
   const gRight = Math.max(0, Math.sin(tau));
-  const gLeft = Math.max(0, Math.sin(tau - Math.PI * 0.8));
+  const gLeft = Math.max(0, Math.sin(tau - Math.PI * 0.78));
   const nod = Math.sin(tau * 2 + 0.25);
 
-  const legs = gracefulStandingLegs(sway * 0.8);
+  const legs = gracefulStandingLegs(sway * 0.9, breath * 0.6);
 
   return {
     hipsOffset: legs.hipsOffset,
     bones: {
       ...legs.bones,
       mixamorigSpine: {
-        rx: (1.5 - breath * 0.5) * DEG,
-        ry: (gRight * 2.5 - gLeft * 2.2) * DEG,
-        rz: 0.8 * DEG,
+        rx: (1.8 - breath * 0.9) * DEG,
+        ry: (gRight * 3.4 - gLeft * 3.0) * DEG,
+        rz: (0.8 - sway * 1.1) * DEG,
       },
       mixamorigSpine1: {
-        rx: (1.2 - breath * 0.7) * DEG,
-        ry: (gRight * 2.5 - gLeft * 2.2) * DEG,
+        rx: (1.4 - breath * 1.0) * DEG,
+        ry: (gRight * 3.2 - gLeft * 2.8) * DEG,
       },
       mixamorigSpine2: {
-        rx: (1.0 - breath * 0.8) * DEG,
-        ry: (gRight * 2.0 - gLeft * 1.8) * DEG,
+        rx: (1.1 - breath * 1.1) * DEG,
+        ry: (gRight * 2.6 - gLeft * 2.2) * DEG,
       },
       mixamorigNeck: {
-        rx: (1.8 + nod * 2.4) * DEG,
-        ry: Math.sin(tau) * 3.8 * DEG,
-        rz: Math.sin(tau) * 1.2 * DEG,
+        rx: (2.0 + nod * 3.2) * DEG,
+        ry: Math.sin(tau) * 5.2 * DEG,
+        rz: Math.sin(tau + 0.2) * 2.0 * DEG,
       },
       mixamorigHead: {
-        rx: (1.0 + nod * 3.2) * DEG,
-        ry: Math.sin(tau) * 4.4 * DEG,
-        rz: Math.sin(tau) * 1.5 * DEG,
+        rx: (1.2 + nod * 4.2) * DEG,
+        ry: Math.sin(tau) * 6.4 * DEG,
+        rz: Math.sin(tau + 0.2) * 2.4 * DEG,
       },
-      mixamorigLeftShoulder: { rz: (-1.5 + gLeft * 3.5) * DEG },
-      mixamorigRightShoulder: { rz: (1.5 - gRight * 3.5) * DEG },
+      mixamorigLeftShoulder: { rz: (-1.5 + gLeft * 4.2) * DEG },
+      mixamorigRightShoulder: { rz: (1.5 - gRight * 4.2) * DEG },
       mixamorigLeftArm: {
-        rx: (-5 - gLeft * 17) * DEG,
-        ry: (-6 - gLeft * 10) * DEG,
-        rz: (-25 + gLeft * 2.5) * DEG,
+        rx: (-6 - gLeft * 22) * DEG,
+        ry: (-6 - gLeft * 12) * DEG,
+        rz: (-24 + gLeft * 3.5) * DEG,
       },
       mixamorigRightArm: {
-        rx: (-6 - gRight * 19) * DEG,
-        ry: (6 + gRight * 12) * DEG,
-        rz: (25 - gRight * 2.5) * DEG,
+        rx: (-7 - gRight * 24) * DEG,
+        ry: (6 + gRight * 14) * DEG,
+        rz: (24 - gRight * 3.5) * DEG,
       },
       mixamorigLeftForeArm: {
-        rx: (-24 - gLeft * 28) * DEG,
-        ry: (-14 - gLeft * 16) * DEG,
+        rx: (-26 - gLeft * 34) * DEG,
+        ry: (-14 - gLeft * 18) * DEG,
         rz: -10 * DEG,
-        twistY: (56 - gLeft * 36) * DEG,
+        twistY: (54 - gLeft * 42) * DEG,
       },
       mixamorigRightForeArm: {
-        rx: (-26 - gRight * 32) * DEG,
-        ry: (14 + gRight * 18) * DEG,
+        rx: (-28 - gRight * 38) * DEG,
+        ry: (14 + gRight * 20) * DEG,
         rz: 10 * DEG,
-        twistY: (-56 + gRight * 40) * DEG,
+        twistY: (-54 + gRight * 46) * DEG,
       },
-      mixamorigLeftHand: { rx: (4 - gLeft * 8) * DEG, rz: -4 * DEG },
-      mixamorigRightHand: { rx: (4 - gRight * 10) * DEG, rz: 4 * DEG },
+      mixamorigLeftHand: { rx: (4 - gLeft * 11) * DEG, rz: (-4 - gLeft * 4) * DEG },
+      mixamorigRightHand: { rx: (4 - gRight * 13) * DEG, rz: (4 + gRight * 4) * DEG },
     },
   };
 }
@@ -350,13 +377,13 @@ function evalWalkFormalLoop(phase: number): PoseSample {
 // ============================================================================
 function evalSittingIdleLoop(phase: number): PoseSample {
   const tau = phase * Math.PI * 2;
-  const breath = Math.sin(tau);
-  // Smooth, organic pen-tablet drawing micro-motion (right hand sketching strokes, left hand resting near shortcut dial)
+  const breath = Math.sin(tau * 2);
+  // Expressive, organic pen-tablet drawing motion (right hand sketching strokes, left hand tapping shortcut dial)
   const sketchX = Math.sin(tau * 3);
   const sketchZ = Math.cos(tau * 2 + 0.4);
   const dialTap = Math.sin(tau * 2 - 0.6);
-  // Gentle gaze switching between dual monitors and pen tablet
-  const headScan = Math.sin(tau);
+  // Clear gaze switching between dual monitors and pen tablet
+  const headScan = Math.sin(tau) * 0.72 + Math.sin(tau * 2 + 0.5) * 0.28;
   const headLookDown = Math.sin(tau * 2) * 0.5 + 0.5;
 
   const legs = neatArtistSeatedLegs();
@@ -365,50 +392,59 @@ function evalSittingIdleLoop(phase: number): PoseSample {
     hipsOffset: legs.hipsOffset,
     bones: {
       ...legs.bones,
-      // Attentive slight forward lean toward the pen tablet & dual creative monitors
-      mixamorigSpine: { rx: (3.5 - breath * 0.4) * DEG },
-      mixamorigSpine1: { rx: (3.0 - breath * 0.5) * DEG },
-      mixamorigSpine2: { rx: (2.2 - breath * 0.6) * DEG },
+      // Attentive slight forward lean with organic breathing & sketching follow-through
+      mixamorigSpine: {
+        rx: (3.5 - breath * 0.8 + headLookDown * 0.9) * DEG,
+        ry: sketchX * 1.4 * DEG,
+      },
+      mixamorigSpine1: {
+        rx: (3.0 - breath * 1.0 + headLookDown * 0.8) * DEG,
+        ry: sketchX * 1.2 * DEG,
+      },
+      mixamorigSpine2: {
+        rx: (2.2 - breath * 1.1) * DEG,
+        ry: headScan * 1.4 * DEG,
+      },
       mixamorigNeck: {
-        rx: (4.0 + headLookDown * 2.0 + breath * 0.4) * DEG,
-        ry: headScan * 3.0 * DEG,
-        rz: headScan * 0.35 * DEG,
+        rx: (3.8 + headLookDown * 3.8 + breath * 0.5) * DEG,
+        ry: headScan * 5.2 * DEG,
+        rz: headScan * 1.4 * DEG,
       },
       mixamorigHead: {
-        rx: (4.5 + headLookDown * 2.5 - breath * 0.4) * DEG,
-        ry: headScan * 4.0 * DEG,
-        rz: headScan * 0.45 * DEG,
+        rx: (4.2 + headLookDown * 4.6 - breath * 0.5) * DEG,
+        ry: headScan * 7.4 * DEG,
+        rz: headScan * 1.8 * DEG,
       },
-      mixamorigLeftShoulder: { rz: (-1.5 + breath * 0.7) * DEG },
-      mixamorigRightShoulder: { rz: (1.5 - breath * 0.7) * DEG },
+      mixamorigLeftShoulder: { rz: (-1.5 + breath * 1.2 + dialTap * 0.8) * DEG },
+      mixamorigRightShoulder: { rz: (1.5 - breath * 1.2 - sketchX * 1.1) * DEG },
       // Left arm rests lightly near the pen-tablet express key / shortcut area (y ≈ 0.80 m, dz ≈ 0.44 m)
       mixamorigLeftArm: {
-        rx: (-35 + dialTap * 0.7) * DEG,
-        ry: -8 * DEG,
+        rx: (-35 + dialTap * 2.2) * DEG,
+        ry: (-8 + dialTap * 1.6) * DEG,
         rz: -22 * DEG,
       },
       // Right arm positioned for creative stylus sketching over pen tablet (y ≈ 0.80 m, dz ≈ 0.46 m)
       mixamorigRightArm: {
-        rx: (-37 + sketchZ * 1.4) * DEG,
-        ry: (10 + sketchX * 1.6) * DEG,
+        rx: (-37 + sketchZ * 3.8) * DEG,
+        ry: (10 + sketchX * 4.5) * DEG,
         rz: 22 * DEG,
       },
       mixamorigLeftForeArm: {
-        rx: (-57 + dialTap * 1.6) * DEG,
-        ry: -20 * DEG,
+        rx: (-57 + dialTap * 4.2) * DEG,
+        ry: (-20 + dialTap * 2.2) * DEG,
         rz: -8 * DEG,
         twistY: 126 * DEG,
       },
       mixamorigRightForeArm: {
-        rx: (-55 + sketchZ * 2.6) * DEG,
-        ry: (22 + sketchX * 3.2) * DEG,
+        rx: (-55 + sketchZ * 6.5) * DEG,
+        ry: (22 + sketchX * 7.2) * DEG,
         rz: 8 * DEG,
-        twistY: -120 * DEG,
+        twistY: (-120 + sketchX * 8) * DEG,
       },
-      mixamorigLeftHand: { rx: (5 + dialTap * 2.0) * DEG },
+      mixamorigLeftHand: { rx: (5 + dialTap * 4.5) * DEG },
       mixamorigRightHand: {
-        rx: (7 + sketchZ * 3.5) * DEG,
-        ry: sketchX * 4.5 * DEG,
+        rx: (7 + sketchZ * 7.5) * DEG,
+        ry: sketchX * 8.5 * DEG,
       },
     },
   };
@@ -606,7 +642,7 @@ export function buildArtistCustomClips(
   const frames = captureRestFrames(targetRoot, MIXAMO_CORE_ANIMATED_BONES);
   const clips = new Map<OfficeAnimClipName, THREE.AnimationClip>();
 
-  const idleClip = sampleClip('Idle_Loop', 4.0, 24, frames, evalIdleLoop);
+  const idleClip = sampleClip('Idle_Loop', 4.8, 28, frames, evalIdleLoop);
   const idleTalkingClip = sampleClip('Idle_Talking_Loop', 3.6, 24, frames, evalIdleTalkingLoop);
   const walkFormalClip = sampleClip('Walk_Formal_Loop', 1.14, 24, frames, evalWalkFormalLoop);
   const sittingIdleClip = sampleClip('Sitting_Idle_Loop', 4.0, 24, frames, evalSittingIdleLoop);
