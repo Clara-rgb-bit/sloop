@@ -456,9 +456,21 @@ export function normalizeCharacterPbrMaterials(
         if (mat.map && mat.color.r > 0.94 && mat.color.g > 0.94 && mat.color.b > 0.94) {
           mat.color.setRGB(0.92, 0.92, 0.92);
         }
+        // Cap facial/garment normal-map strength to prevent grazing-light stippling in close-up
+        if (mat.normalMap && mat.normalScale) {
+          const maxNormalScale = 0.62;
+          if (Math.abs(mat.normalScale.x) > maxNormalScale) {
+            mat.normalScale.x = Math.sign(mat.normalScale.x) * maxNormalScale;
+          }
+          if (Math.abs(mat.normalScale.y) > maxNormalScale) {
+            mat.normalScale.y = Math.sign(mat.normalScale.y) * maxNormalScale;
+          }
+        }
         // Keep IBL fill natural without washing out dark garments or blowing out highlights
         if (mat.envMapIntensity > 0.85) {
           mat.envMapIntensity = 0.85;
+        } else if (mat.envMapIntensity < 0.6) {
+          mat.envMapIntensity = 0.6;
         }
         if (mat.emissiveIntensity > maxEmissive) {
           mat.emissiveIntensity = maxEmissive;
