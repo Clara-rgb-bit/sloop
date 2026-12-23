@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { KANBAN_STAGES, PRIORITY_OPTIONS } from '../data/seedData';
+import { useOverlayFocus } from '../hooks/useOverlayFocus';
 import type {
   Altitude,
   KanbanStage,
@@ -23,6 +24,7 @@ export function CreateTaskModal({
   onClose,
   onCreate,
 }: CreateTaskModalProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
 
   const [title, setTitle] = useState('');
@@ -34,18 +36,13 @@ export function CreateTaskModal({
   const [attachPipeline, setAttachPipeline] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    if (!isOpen) return;
-    titleInputRef.current?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  useOverlayFocus({
+    isOpen,
+    containerRef: panelRef,
+    initialFocusRef: titleInputRef,
+    mode: 'modal',
+    onClose,
+  });
 
   if (!isOpen) return null;
 
@@ -170,10 +167,12 @@ export function CreateTaskModal({
       }}
     >
       <div
+        ref={panelRef}
         className="modal-panel"
         role="dialog"
         aria-modal="true"
         aria-labelledby="create-task-modal-title"
+        tabIndex={-1}
       >
         <div className="panel-header">
           <div>

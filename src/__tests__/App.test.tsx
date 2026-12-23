@@ -181,7 +181,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
 
     const taskRow = screen.getByTestId('sprint-task-SL-413');
     await user.click(
-      within(taskRow).getByRole('button', { name: /查看任务 SL-413/ }),
+      within(taskRow).getByRole('button', { name: /SL-413/ }),
     );
 
     const drawer = screen.getByRole('dialog', {

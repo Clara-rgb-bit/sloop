@@ -818,7 +818,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(screen.getByTestId('office-a11y-announcer')).toHaveTextContent('复位 3D 全景视角');
 
     // 4. Shortcuts are ignored while CommandPalette modal is open (and focus returns on close)
-    const cmdTrigger = screen.getByRole('button', { name: '打开快速命令面板' });
+    const cmdTrigger = screen.getByRole('button', { name: /⌘K 快速命令/ });
     cmdTrigger.focus();
     await user.click(cmdTrigger);
     expect(screen.getByRole('dialog', { name: '快速命令面板' })).toBeInTheDocument();

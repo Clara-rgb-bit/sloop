@@ -20,6 +20,7 @@ import type {
   TaskFilters,
 } from '../types/stitch';
 import type { RoleTaskState } from '../types/workflow';
+import { formatLabelInName } from '../utils/accessibleName';
 import { getStageProgress } from '../utils/metrics';
 import { BentoCard } from './BentoCard';
 
@@ -258,6 +259,9 @@ export function ActiveSprintCard({
       )}
 
       {/* Task Stream List */}
+      <span id="sprint-task-open-hint" className="sr-only">
+        点击查看任务详情抽屉
+      </span>
       <div
         className="sprint-task-list"
         role="list"
@@ -293,7 +297,7 @@ export function ActiveSprintCard({
                   type="button"
                   className="sprint-task-main-btn"
                   onClick={() => onSelectTask(task)}
-                  aria-label={`查看任务 ${task.id} ${task.title} 详情`}
+                  aria-describedby="sprint-task-open-hint"
                 >
                   <div className="sprint-task-top">
                     <div className="sprint-task-badges">
@@ -349,7 +353,10 @@ export function ActiveSprintCard({
                     type="button"
                     className={`pr-preview-chip${isPreviewedPr ? ' is-active' : ''}`}
                     onClick={() => onPreviewPr(task.id)}
-                    aria-label={`在 PR 代码流中预览 ${task.id} 的 PR #${task.pipeline.prNumber}`}
+                    aria-label={formatLabelInName(
+                      `#${task.pipeline.prNumber}`,
+                      `在 PR 代码流中预览 ${task.id} 的 PR`,
+                    )}
                     title="切换到右侧 PR 代码流预览"
                   >
                     {isPreviewedPr ? (

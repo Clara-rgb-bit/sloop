@@ -215,11 +215,7 @@ export function LivePrStreamCard({
           )}
 
           {/* Terminal Diff Preview */}
-          <div
-            className="terminal-diff-box"
-            role="region"
-            aria-label={`代码差异预览 ${diffPreview.filePath}`}
-          >
+          <div className="terminal-diff-box">
             <div className="terminal-diff-header">
               <div className="terminal-dots" aria-hidden="true">
                 <span className="tdot red" />
@@ -236,7 +232,12 @@ export function LivePrStreamCard({
               </span>
             </div>
 
-            <div className="terminal-diff-body mono-value">
+            <div
+              className="terminal-diff-body mono-value"
+              tabIndex={0}
+              role="region"
+              aria-label={`代码差异预览 ${diffPreview.filePath}`}
+            >
               {diffPreview.lines.map((line, idx) => {
                 const prefix =
                   line.type === 'add' ? '+' : line.type === 'remove' ? '-' : ' ';

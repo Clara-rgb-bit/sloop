@@ -26,6 +26,10 @@ import {
   getStageProgress,
 } from './utils/metrics';
 import {
+  loadSingleKeyShortcutsPreference,
+  saveSingleKeyShortcutsPreference,
+} from './utils/shortcutPreference';
+import {
   clearTasksStorage,
   clearUserTasksStorage,
   isSafeHttpUrl,
@@ -61,6 +65,8 @@ export function App() {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [activeSection, setActiveSection] =
     useState<NavSectionId>('showcase-top');
+  const [singleKeyShortcutsEnabled, setSingleKeyShortcutsEnabled] =
+    useState<boolean>(() => loadSingleKeyShortcutsPreference());
   const [announcement, setAnnouncement] = useState('');
   const {
     source: githubSource,
@@ -142,6 +148,7 @@ export function App() {
       }
 
       if (
+        singleKeyShortcutsEnabled &&
         event.key === '/' &&
         !event.metaKey &&
         !event.ctrlKey &&
@@ -157,7 +164,7 @@ export function App() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isCreateModalOpen, selectedTaskId]);
+  }, [isCreateModalOpen, selectedTaskId, singleKeyShortcutsEnabled]);
 
   const loopMap = useMemo(
     () => new Map(SEED_LOOPS.map((loop) => [loop.id, loop])),
@@ -390,6 +397,19 @@ export function App() {
     setAnnouncement('已重置为初始 7-Loop 演示数据');
   }, [githubSource, refreshGitHub, refreshWorkflow]);
 
+  const handleToggleSingleKeyShortcuts = useCallback(() => {
+    setSingleKeyShortcutsEnabled((prev) => {
+      const next = !prev;
+      saveSingleKeyShortcutsPreference(next);
+      setAnnouncement(
+        next
+          ? '已开启单键快捷键（/、?、M、R、[、]、0-9）；⌘K 与 Esc 始终可用'
+          : '已关闭单键快捷键；⌘K 与 Esc 仍可使用',
+      );
+      return next;
+    });
+  }, []);
+
   const handleSelectTaskRow = useCallback((task: KanbanTask) => {
     setSelectedTaskId(task.id);
     if (task.pipeline?.prNumber) {
@@ -397,29 +417,44 @@ export function App() {
     }
   }, []);
 
+  const isAnyModalOpen =
+    isCreateModalOpen || isCommandPaletteOpen || Boolean(selectedTask);
+
   return (
     <div className="showcase-root">
       {/* Ambient top radial spotlight */}
       <div className="ambient-top-spotlight" aria-hidden="true" />
 
-      <a href="#main-content" className="skip-link">
-        跳转到主展示台
-      </a>
-
-      <div className="sr-only" role="status" aria-live="polite">
+      <div
+        className="sr-only"
+        role="status"
+        aria-live="polite"
+        data-testid="app-a11y-announcer"
+      >
         {announcement}
       </div>
 
-      <TopNavbar
-        activeSection={activeSection}
-        githubSource={githubSource}
-        metrics={overviewMetrics}
-        onNavigateSection={handleNavigateSection}
-        onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-        onOpenCreateModal={() => setIsCreateModalOpen(true)}
-      />
+      <div
+        className="showcase-inert-shell"
+        data-testid="showcase-background-shell"
+        inert={isAnyModalOpen || undefined}
+      >
+        <a href="#main-content" className="skip-link">
+          跳转到主展示台
+        </a>
 
-      <main id="main-content" className="showcase-main">
+        <TopNavbar
+          activeSection={activeSection}
+          githubSource={githubSource}
+          metrics={overviewMetrics}
+          singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
+          onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
+          onNavigateSection={handleNavigateSection}
+          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
+          onOpenCreateModal={() => setIsCreateModalOpen(true)}
+        />
+
+        <main id="main-content" tabIndex={-1} className="showcase-main">
         {/* Compact Repo Context Hero Bar */}
         <section id="showcase-top" className="showcase-hero-bar">
           <div className="hero-primary-cluster">
@@ -560,6 +595,8 @@ export function App() {
             taskCountByLoop={taskCountByLoop}
             closureRate={overviewMetrics.closureRate}
             highlighted={activeSection === 'orchestration-hub'}
+            singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
+            onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
             onSelectLoop={handleSelectLoop}
             onClearLoopFilter={() =>
               setFilters((prev) => ({ ...prev, loopId: 'ALL' }))
@@ -627,17 +664,18 @@ export function App() {
         </section>
       </main>
 
-      <footer className="showcase-footer">
-        <div className="showcase-footer-inner">
-          <span>
-            Stitch Loop · Dark Interactive Bento Showcase · 数据自动持久化至
-            localStorage (v3)
-          </span>
-          <span className="mono-value">
-            WCAG 2.1/2.2 AA · 7/7 Loops Active
-          </span>
-        </div>
-      </footer>
+        <footer className="showcase-footer">
+          <div className="showcase-footer-inner">
+            <span>
+              Stitch Loop · Dark Interactive Bento Showcase · 数据自动持久化至
+              localStorage (v3)
+            </span>
+            <span className="mono-value">
+              WCAG 2.1/2.2 AA · 7/7 Loops Active
+            </span>
+          </div>
+        </footer>
+      </div>
 
       <CommandPalette
         isOpen={isCommandPaletteOpen}

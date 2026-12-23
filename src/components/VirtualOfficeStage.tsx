@@ -76,6 +76,8 @@ import {
   type ActiveSpeechBubble,
 } from '../three/handoffDialogue';
 import { isWebGLAvailable } from '../three/webglSupport';
+import { useOverlayFocus } from '../hooks/useOverlayFocus';
+import { formatLabelInName } from '../utils/accessibleName';
 import {
   loadSoundPreference,
   playBubblePop,
@@ -146,6 +148,8 @@ interface VirtualOfficeStageProps {
   onToggleReplay: () => void;
   onSelectStage: (stage: WorkflowStageId) => void;
   onClearStageOverride: () => void;
+  singleKeyShortcutsEnabled?: boolean;
+  onToggleSingleKeyShortcuts?: () => void;
   onSelectLoop: (loopId: string) => void;
   onSelectCollaborator: (collaboratorId: string) => void;
   onClearSelection?: () => void;
@@ -334,98 +338,104 @@ function CharacterSprite({
     (isSelected ? 45 : isClaraCoordinator ? 18 : isStageActive ? 10 : 4);
 
   return (
-    <button
-      type="button"
-      data-testid={`office-character-${loop.id}`}
-      data-x={pos.x}
-      data-y={pos.y}
-      data-walking={isWalking ? 'true' : 'false'}
-      data-facing={motion.facing}
-      data-posture={activePosture}
-      data-role-key={character.roleKey}
-      data-sync-pulsing={
-        isClaraCoordinator ? (isSyncPulsing ? 'true' : 'false') : undefined
-      }
-      data-clara-mode={isClaraCoordinator ? claraMode : undefined}
-      data-clara-target={
-        isClaraCoordinator && claraTargetLoopId ? claraTargetLoopId : undefined
-      }
-      data-clara-walking={
-        isClaraCoordinator ? (isWalking ? 'true' : 'false') : undefined
-      }
-      className={`office-sprite accent-${character.accent}${
-        isSelected ? ' is-selected' : ''
-      }${isStageActive ? ' is-stage-active' : ''}${
-        isGateRole ? ' is-gate-role' : ''
-      }${isWalking ? ' is-walking' : ''}${
-        activePosture === 'seated' ? ' is-seated' : ''
-      }${isClaraCoordinator ? ' is-clara-coordinator' : ''}${
-        isClaraCoordinator && isSyncPulsing ? ' is-sync-pulsing' : ''
-      }${isClaraCoordinator && isWalking ? ' is-clara-walking' : ''}${
-        isClaraCoordinator && claraMode === 'responding'
-          ? ' is-clara-responding'
-          : ''
-      }`}
-      style={{
-        left: `${pos.x}%`,
-        top: `${pos.y}%`,
-        zIndex: depthZIndex,
-      }}
-      aria-pressed={isSelected}
-      aria-label={`${loop.name} (${loop.id})，${character.roleTitle}，${character.stationLabel}，${bubbleText}，${taskCount} 项任务，点击查看详情`}
-      onClick={onSelect}
-    >
-      <span
-        className={`sprite-speech-bubble${showBubble ? ' is-visible' : ''}`}
-        aria-hidden="true"
+    <>
+      <button
+        type="button"
+        data-testid={`office-character-${loop.id}`}
+        data-x={pos.x}
+        data-y={pos.y}
+        data-walking={isWalking ? 'true' : 'false'}
+        data-facing={motion.facing}
+        data-posture={activePosture}
+        data-role-key={character.roleKey}
+        data-sync-pulsing={
+          isClaraCoordinator ? (isSyncPulsing ? 'true' : 'false') : undefined
+        }
+        data-clara-mode={isClaraCoordinator ? claraMode : undefined}
+        data-clara-target={
+          isClaraCoordinator && claraTargetLoopId ? claraTargetLoopId : undefined
+        }
+        data-clara-walking={
+          isClaraCoordinator ? (isWalking ? 'true' : 'false') : undefined
+        }
+        className={`office-sprite accent-${character.accent}${
+          isSelected ? ' is-selected' : ''
+        }${isStageActive ? ' is-stage-active' : ''}${
+          isGateRole ? ' is-gate-role' : ''
+        }${isWalking ? ' is-walking' : ''}${
+          activePosture === 'seated' ? ' is-seated' : ''
+        }${isClaraCoordinator ? ' is-clara-coordinator' : ''}${
+          isClaraCoordinator && isSyncPulsing ? ' is-sync-pulsing' : ''
+        }${isClaraCoordinator && isWalking ? ' is-clara-walking' : ''}${
+          isClaraCoordinator && claraMode === 'responding'
+            ? ' is-clara-responding'
+            : ''
+        }`}
+        style={{
+          left: `${pos.x}%`,
+          top: `${pos.y}%`,
+          zIndex: depthZIndex,
+        }}
+        aria-pressed={isSelected}
+        aria-label={formatLabelInName([character.displayName, taskCount])}
+        aria-describedby={`office-character-desc-${loop.id}`}
+        onClick={onSelect}
       >
-        <span className={`node-status-dot accent-${character.accent}`} />
-        <span className="sprite-speech-text">{bubbleText}</span>
-      </span>
+        <span
+          className={`sprite-speech-bubble${showBubble ? ' is-visible' : ''}`}
+          aria-hidden="true"
+        >
+          <span className={`node-status-dot accent-${character.accent}`} />
+          <span className="sprite-speech-text">{bubbleText}</span>
+        </span>
 
-      <span className="sprite-figure-wrap">
-        {isClaraCoordinator && (
-          <>
-            <span
-              className="clara-sync-pulse-ring"
-              data-testid="clara-sync-pulse-ring"
-              aria-hidden="true"
-            />
-            <span
-              className="clara-sync-pulse-ring is-secondary"
-              aria-hidden="true"
-            />
-          </>
-        )}
-        <span className="sprite-floor-glow" aria-hidden="true" />
-        {isWalking && (
-          <span className="sprite-walk-trail" aria-hidden="true">
-            <span className="walk-step-dot" />
-            <span className="walk-step-dot" />
-            <span className="walk-step-dot" />
-          </span>
-        )}
-        {renderSvgFigure && (
-          <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
-            <HumanCharacterFallback
-              role={character.roleKey}
-              posture={activePosture}
-            />
-          </span>
-        )}
-      </span>
+        <span className="sprite-figure-wrap">
+          {isClaraCoordinator && (
+            <>
+              <span
+                className="clara-sync-pulse-ring"
+                data-testid="clara-sync-pulse-ring"
+                aria-hidden="true"
+              />
+              <span
+                className="clara-sync-pulse-ring is-secondary"
+                aria-hidden="true"
+              />
+            </>
+          )}
+          <span className="sprite-floor-glow" aria-hidden="true" />
+          {isWalking && (
+            <span className="sprite-walk-trail" aria-hidden="true">
+              <span className="walk-step-dot" />
+              <span className="walk-step-dot" />
+              <span className="walk-step-dot" />
+            </span>
+          )}
+          {renderSvgFigure && (
+            <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
+              <HumanCharacterFallback
+                role={character.roleKey}
+                posture={activePosture}
+              />
+            </span>
+          )}
+        </span>
 
-      <span className="sprite-nameplate">
-        <CharacterAvatarBadge
-          roleKey={character.roleKey}
-          accent={character.accent}
-          label={`${loop.name} 2.5D 办公室成员`}
-          className="sprite-nameplate-avatar"
-        />
-        <span className="sprite-name">{character.displayName}</span>
-        <span className="sprite-task-count mono-value">{taskCount}</span>
+        <span className="sprite-nameplate">
+          <CharacterAvatarBadge
+            roleKey={character.roleKey}
+            accent={character.accent}
+            label={`${loop.name} 2.5D 办公室成员`}
+            className="sprite-nameplate-avatar"
+          />
+          <span className="sprite-name">{character.displayName}</span>{' '}
+          <span className="sprite-task-count mono-value">{taskCount}</span>
+        </span>
+      </button>
+      <span id={`office-character-desc-${loop.id}`} className="sr-only">
+        {`${loop.name} (${loop.id})，${character.roleTitle}，${character.stationLabel}，${bubbleText}，${taskCount} 项任务，点击查看详情`}
       </span>
-    </button>
+    </>
   );
 }
 
@@ -460,63 +470,69 @@ function TempCollaboratorSprite({
   const depthZIndex = Math.round(pos.y * 0.45) + (isSelected ? 45 : 14);
 
   return (
-    <button
-      type="button"
-      data-testid={`temp-collaborator-${collab.id}`}
-      data-x={pos.x}
-      data-y={pos.y}
-      data-walking={motion.isWalking ? 'true' : 'false'}
-      data-facing={motion.facing}
-      data-posture={activePosture}
-      data-role-key={collab.roleKey}
-      className={`office-sprite is-temp-collaborator accent-${collab.accent}${
-        isSelected ? ' is-selected' : ''
-      }${isExiting ? ' is-exiting' : ' is-stage-active'}${
-        motion.isWalking ? ' is-walking' : ''
-      }${activePosture === 'seated' ? ' is-seated' : ''}`}
-      style={{
-        left: `${pos.x}%`,
-        top: `${pos.y}%`,
-        zIndex: depthZIndex,
-      }}
-      aria-pressed={isSelected}
-      aria-label={`临时协作者 ${collab.name}，由${collab.dispatchedByName}派发，${bubble}`}
-      onClick={onSelect}
-    >
-      <span
-        className={`sprite-speech-bubble${isSelected ? ' is-visible' : ''}`}
-        aria-hidden="true"
+    <>
+      <button
+        type="button"
+        data-testid={`temp-collaborator-${collab.id}`}
+        data-x={pos.x}
+        data-y={pos.y}
+        data-walking={motion.isWalking ? 'true' : 'false'}
+        data-facing={motion.facing}
+        data-posture={activePosture}
+        data-role-key={collab.roleKey}
+        className={`office-sprite is-temp-collaborator accent-${collab.accent}${
+          isSelected ? ' is-selected' : ''
+        }${isExiting ? ' is-exiting' : ' is-stage-active'}${
+          motion.isWalking ? ' is-walking' : ''
+        }${activePosture === 'seated' ? ' is-seated' : ''}`}
+        style={{
+          left: `${pos.x}%`,
+          top: `${pos.y}%`,
+          zIndex: depthZIndex,
+        }}
+        aria-pressed={isSelected}
+        aria-label={formatLabelInName(collab.name)}
+        aria-describedby={`temp-collab-desc-${collab.id}`}
+        onClick={onSelect}
       >
-        <span className="temp-bubble-tag">临时支援</span>
-        <span className="sprite-speech-text">{bubble}</span>
-      </span>
+        <span
+          className={`sprite-speech-bubble${isSelected ? ' is-visible' : ''}`}
+          aria-hidden="true"
+        >
+          <span className="temp-bubble-tag">临时支援</span>
+          <span className="sprite-speech-text">{bubble}</span>
+        </span>
 
-      <span className="sprite-figure-wrap">
-        <span className="sprite-floor-glow" aria-hidden="true" />
-        {motion.isWalking && (
-          <span className="sprite-walk-trail" aria-hidden="true">
-            <span className="walk-step-dot" />
-            <span className="walk-step-dot" />
-            <span className="walk-step-dot" />
-          </span>
-        )}
-        {renderSvgFigure && (
-          <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
-            <HumanCharacterFallback role={collab.roleKey} posture={activePosture} />
-          </span>
-        )}
-      </span>
+        <span className="sprite-figure-wrap">
+          <span className="sprite-floor-glow" aria-hidden="true" />
+          {motion.isWalking && (
+            <span className="sprite-walk-trail" aria-hidden="true">
+              <span className="walk-step-dot" />
+              <span className="walk-step-dot" />
+              <span className="walk-step-dot" />
+            </span>
+          )}
+          {renderSvgFigure && (
+            <span className={`sprite-facing-wrap is-facing-${motion.facing}`}>
+              <HumanCharacterFallback role={collab.roleKey} posture={activePosture} />
+            </span>
+          )}
+        </span>
 
-      <span className="sprite-nameplate is-temp">
-        <CharacterAvatarBadge
-          roleKey={collab.roleKey}
-          accent={collab.accent}
-          label={`${collab.name} 2.5D 临时协作者`}
-          className="sprite-nameplate-avatar"
-        />
-        <span className="sprite-name">{collab.name}</span>
+        <span className="sprite-nameplate is-temp">
+          <CharacterAvatarBadge
+            roleKey={collab.roleKey}
+            accent={collab.accent}
+            label={`${collab.name} 2.5D 临时协作者`}
+            className="sprite-nameplate-avatar"
+          />
+          <span className="sprite-name">{collab.name}</span>
+        </span>
+      </button>
+      <span id={`temp-collab-desc-${collab.id}`} className="sr-only">
+        {`临时协作者，由${collab.dispatchedByName}派发，${bubble}`}
       </span>
-    </button>
+    </>
   );
 }
 
@@ -537,6 +553,8 @@ export function VirtualOfficeStage({
   onToggleReplay,
   onSelectStage,
   onClearStageOverride,
+  singleKeyShortcutsEnabled = true,
+  onToggleSingleKeyShortcuts,
   onSelectLoop,
   onSelectCollaborator,
   onClearSelection,
@@ -1332,27 +1350,25 @@ export function VirtualOfficeStage({
     prevBubbleSigRef.current = activeBubbleSignature;
   }, [activeBubbleSignature, soundEnabled]);
 
-  // Restore focus to the trigger element when the 3D character detail drawer closes
-  const drawerPrevFocusRef = useRef<HTMLElement | null>(null);
+  // Non-modal focus entry & restoration for OfficeCharacterDrawer and ShortcutsPopover
+  const drawerRef = useRef<HTMLElement | null>(null);
   const drawerCloseBtnRef = useRef<HTMLButtonElement | null>(null);
-  const wasDrawerOpenRef = useRef(false);
+  const shortcutsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const shortcutsCloseBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    const isOpen = Boolean(focusedDetail && webglReady);
-    if (isOpen && !wasDrawerOpenRef.current) {
-      const active = document.activeElement;
-      if (active instanceof HTMLElement) {
-        drawerPrevFocusRef.current = active;
-      }
-    } else if (!isOpen && wasDrawerOpenRef.current) {
-      const prev = drawerPrevFocusRef.current;
-      drawerPrevFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        prev.focus();
-      }
-    }
-    wasDrawerOpenRef.current = isOpen;
-  }, [focusedDetail, webglReady]);
+  useOverlayFocus({
+    isOpen: Boolean(focusedDetail),
+    containerRef: drawerRef,
+    initialFocusRef: drawerCloseBtnRef,
+    mode: 'non-modal',
+  });
+
+  useOverlayFocus({
+    isOpen: showShortcutsHelp,
+    containerRef: shortcutsPopoverRef,
+    initialFocusRef: shortcutsCloseBtnRef,
+    mode: 'non-modal',
+  });
 
   // Global keyboard shortcuts for camera & character switching (ignored inside inputs/modals)
   useEffect(() => {
@@ -1424,6 +1440,11 @@ export function VirtualOfficeStage({
         return;
       }
 
+      // Guard all single-character shortcuts per WCAG 2.2 SC 2.1.4
+      if (!singleKeyShortcutsEnabled) {
+        return;
+      }
+
       if (key === '?') {
         event.preventDefault();
         setShowShortcutsHelp((prev) => !prev);
@@ -1488,6 +1509,7 @@ export function VirtualOfficeStage({
     onSelectCollaborator,
     onSelectLoop,
     showShortcutsHelp,
+    singleKeyShortcutsEnabled,
     stageDef.activeTempIds,
   ]);
 
@@ -1593,8 +1615,16 @@ export function VirtualOfficeStage({
             data-testid="office-sound-toggle"
             className={`office-subtle-btn office-icon-toggle${soundEnabled ? ' is-active' : ''}`}
             aria-pressed={soundEnabled}
-            aria-label={soundEnabled ? '关闭办公室提示音 (快捷键 M)' : '开启办公室提示音 (快捷键 M)'}
-            title={soundEnabled ? '提示音已开启 · 按 M 静音' : '默认静音 · 按 M 开启轻柔提示音'}
+            aria-describedby="office-sound-toggle-hint"
+            title={
+              soundEnabled
+                ? singleKeyShortcutsEnabled
+                  ? '提示音已开启 · 按 M 静音'
+                  : '提示音已开启'
+                : singleKeyShortcutsEnabled
+                  ? '默认静音 · 按 M 开启轻柔提示音'
+                  : '默认静音'
+            }
             onClick={handleToggleSound}
           >
             {soundEnabled ? (
@@ -1604,6 +1634,10 @@ export function VirtualOfficeStage({
             )}
             <span>{soundEnabled ? '音效开' : '静音'}</span>
           </button>
+          <span id="office-sound-toggle-hint" className="sr-only">
+            {soundEnabled ? '关闭办公室提示音' : '开启办公室提示音'}
+            {singleKeyShortcutsEnabled ? '，快捷键 M' : ''}
+          </span>
 
           <div className="office-shortcuts-anchor">
             <button
@@ -1612,8 +1646,17 @@ export function VirtualOfficeStage({
               className={`office-subtle-btn office-icon-toggle${showShortcutsHelp ? ' is-active' : ''}`}
               aria-expanded={showShortcutsHelp}
               aria-controls="office-shortcuts-popover"
-              aria-label="查看 3D 办公室键盘快捷键 (?)"
-              title="键盘快捷键说明 (?)"
+              aria-label={formatLabelInName(
+                '?',
+                singleKeyShortcutsEnabled
+                  ? '查看 3D 办公室键盘快捷键'
+                  : '查看 3D 办公室键盘快捷键（单键快捷键已关闭）',
+              )}
+              title={
+                singleKeyShortcutsEnabled
+                  ? '键盘快捷键说明 (?)'
+                  : '键盘快捷键说明（单键快捷键已关闭）'
+              }
               onClick={() => setShowShortcutsHelp((prev) => !prev)}
             >
               <Keyboard size={11} aria-hidden="true" />
@@ -1622,43 +1665,82 @@ export function VirtualOfficeStage({
 
             {showShortcutsHelp && (
               <div
+                ref={shortcutsPopoverRef}
                 id="office-shortcuts-popover"
                 role="region"
                 aria-label="3D 办公室快捷键说明"
                 data-testid="office-shortcuts-popover"
                 className="office-shortcuts-popover"
+                tabIndex={-1}
               >
                 <div className="office-shortcuts-header">
                   <strong>快捷键指南</strong>
                   <button
+                    ref={shortcutsCloseBtnRef}
                     type="button"
                     className="office-shortcuts-close"
+                    data-testid="office-shortcuts-close-btn"
                     onClick={() => setShowShortcutsHelp(false)}
                     aria-label="关闭快捷键说明"
                   >
                     <X size={12} aria-hidden="true" />
                   </button>
                 </div>
-                <ul className="office-shortcuts-list">
-                  <li>
+                {onToggleSingleKeyShortcuts && (
+                  <div className="office-shortcuts-pref-row">
+                    <button
+                      type="button"
+                      data-testid="office-shortcuts-enable-toggle"
+                      className={`office-subtle-btn office-shortcuts-pref-btn${singleKeyShortcutsEnabled ? ' is-active' : ''}`}
+                      aria-pressed={singleKeyShortcutsEnabled}
+                      onClick={onToggleSingleKeyShortcuts}
+                    >
+                      <span>
+                        {singleKeyShortcutsEnabled
+                          ? '单键快捷键：已开启'
+                          : '单键快捷键：已关闭'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+                <ul
+                  className={`office-shortcuts-list${singleKeyShortcutsEnabled ? '' : ' is-single-key-disabled'}`}
+                >
+                  <li className={singleKeyShortcutsEnabled ? undefined : 'is-inactive'}>
                     <kbd className="inline-kbd">1-9 / 0</kbd>
-                    <span>聚焦第 1–10 位角色</span>
+                    <span>
+                      聚焦第 1–10 位角色
+                      {!singleKeyShortcutsEnabled && '（已停用）'}
+                    </span>
                   </li>
-                  <li>
+                  <li className={singleKeyShortcutsEnabled ? undefined : 'is-inactive'}>
                     <kbd className="inline-kbd">[ / ]</kbd>
-                    <span>上一位 / 下一位成员</span>
+                    <span>
+                      上一位 / 下一位成员
+                      {!singleKeyShortcutsEnabled && '（已停用）'}
+                    </span>
                   </li>
-                  <li>
+                  <li className={singleKeyShortcutsEnabled ? undefined : 'is-inactive'}>
                     <kbd className="inline-kbd">R</kbd>
-                    <span>复位 3D 全景视角</span>
+                    <span>
+                      复位 3D 全景视角
+                      {!singleKeyShortcutsEnabled && '（已停用）'}
+                    </span>
+                  </li>
+                  <li className={singleKeyShortcutsEnabled ? undefined : 'is-inactive'}>
+                    <kbd className="inline-kbd">M</kbd>
+                    <span>
+                      开关轻柔提示音
+                      {!singleKeyShortcutsEnabled && '（已停用）'}
+                    </span>
                   </li>
                   <li>
-                    <kbd className="inline-kbd">M</kbd>
-                    <span>开关轻柔提示音</span>
+                    <kbd className="inline-kbd">⌘K</kbd>
+                    <span>快速命令面板（始终可用）</span>
                   </li>
                   <li>
                     <kbd className="inline-kbd">Esc</kbd>
-                    <span>关闭详情 / 取消聚焦</span>
+                    <span>关闭详情 / 取消聚焦（始终可用）</span>
                   </li>
                 </ul>
               </div>
@@ -1748,10 +1830,12 @@ export function VirtualOfficeStage({
 
         {focusedDetail && (
           <aside
+            ref={drawerRef}
             className={`office-3d-detail-drawer accent-${focusedDetail.accent}`}
             data-testid="office-character-drawer"
             role="region"
             aria-labelledby="office-drawer-title"
+            tabIndex={0}
           >
             <div className="office-drawer-header">
               <div className="office-drawer-identity">
@@ -2025,6 +2109,9 @@ export function VirtualOfficeStage({
         )}
 
         {/* Holographic PR Cube Beacon */}
+        <span id="pr-handoff-beacon-hint" className="sr-only">
+          点击跳转至实时 PR 代码流查看详情
+        </span>
         <button
           type="button"
           className={`room-pr-cube-beacon${
@@ -2039,7 +2126,7 @@ export function VirtualOfficeStage({
                 : { left: '39%', top: '26%' }
           }
           onClick={onInspectPrHandoff}
-          aria-label={`查看 PR #${activePrNumber}，状态 ${activePrCiLabel}`}
+          aria-describedby="pr-handoff-beacon-hint"
         >
           <span className="pr-holo-cube-icon" aria-hidden="true">
             <Box size={12} />
@@ -2164,41 +2251,45 @@ export function VirtualOfficeStage({
             const pos = resident.ambientStationPosition;
             const depthZIndex = Math.round(pos.y * 0.45) + 3;
             return (
-              <button
-                key={`ambient-${resident.id}`}
-                type="button"
-                data-testid={`ambient-resident-${resident.roleKey}`}
-                data-posture={resident.defaultPosture}
-                className={`office-sprite is-ambient-resident accent-${resident.accent}${
-                  resident.defaultPosture === 'seated' ? ' is-seated' : ''
-                }`}
-                style={{
-                  left: `${pos.x}%`,
-                  top: `${pos.y}%`,
-                  zIndex: depthZIndex,
-                }}
-                aria-label={`${resident.name}，在岗值守（${resident.stationLabel}），点击查看所属主管详情`}
-                onClick={() => onSelectLoop(resident.dispatchedByLoopId)}
-              >
-                {!webglReady && (
-                  <span className="sprite-figure-wrap">
-                    <span className="sprite-floor-glow" aria-hidden="true" />
-                    <span
-                      className={`sprite-facing-wrap is-facing-${
-                        resident.roleKey === 'qa-eng' ? 'left' : 'right'
-                      }`}
-                    >
-                      <HumanCharacterFallback
-                        role={resident.roleKey}
-                        posture={resident.defaultPosture}
-                      />
+              <div key={`ambient-${resident.id}`} style={{ display: 'contents' }}>
+                <button
+                  type="button"
+                  data-testid={`ambient-resident-${resident.roleKey}`}
+                  data-posture={resident.defaultPosture}
+                  className={`office-sprite is-ambient-resident accent-${resident.accent}${
+                    resident.defaultPosture === 'seated' ? ' is-seated' : ''
+                  }`}
+                  style={{
+                    left: `${pos.x}%`,
+                    top: `${pos.y}%`,
+                    zIndex: depthZIndex,
+                  }}
+                  aria-describedby={`ambient-resident-desc-${resident.id}`}
+                  onClick={() => onSelectLoop(resident.dispatchedByLoopId)}
+                >
+                  {!webglReady && (
+                    <span className="sprite-figure-wrap">
+                      <span className="sprite-floor-glow" aria-hidden="true" />
+                      <span
+                        className={`sprite-facing-wrap is-facing-${
+                          resident.roleKey === 'qa-eng' ? 'left' : 'right'
+                        }`}
+                      >
+                        <HumanCharacterFallback
+                          role={resident.roleKey}
+                          posture={resident.defaultPosture}
+                        />
+                      </span>
                     </span>
+                  )}
+                  <span className="sprite-nameplate is-ambient">
+                    <span className="sprite-name">{resident.name}</span>
                   </span>
-                )}
-                <span className="sprite-nameplate is-ambient">
-                  <span className="sprite-name">{resident.name}</span>
+                </button>
+                <span id={`ambient-resident-desc-${resident.id}`} className="sr-only">
+                  {`在岗值守（${resident.stationLabel}），点击查看所属主管详情`}
                 </span>
-              </button>
+              </div>
             );
           })}
         </div>
