@@ -1,13 +1,19 @@
 import * as THREE from 'three';
-import { FURNITURE_AABBS, OFFICE_BOUNDS, type Box2DAABB } from './officeLayout';
+import { OFFICE_BOUNDS } from './officeLayout';
 import type { OfficeScreenTextures } from './screenTextures';
+import { disposeObject3DResources } from './glbAssetLoader';
 import {
-  buildInstancedGlbBatch,
-  computeAnalyticGlbPlacement,
-  disposeObject3DResources,
-  getGlbTemplateMetadata,
-  loadCachedGlb,
-} from './glbAssetLoader';
+  createClaraNameplateTexture,
+  createCurvedCounterUShape,
+  createVisitorCheckinTexture,
+  createWoodPlankFloorTexture,
+} from './scene/sceneTextures';
+import {
+  upgradeFurnitureWithGlbs,
+  type ProceduralKeyboardSpot,
+  type ProceduralMeetingChairSpot,
+  type ProceduralPlantSpot,
+} from './scene/furnitureUpgrades';
 
 export interface BuiltOfficeScene {
   root: THREE.Group;
@@ -19,183 +25,6 @@ export interface BuiltOfficeScene {
   /** Progressively upgrades core furniture & props with compressed .glb models (instant procedural fallback on failure). */
   upgradeFurnitureWithGlbs: () => Promise<boolean>;
   dispose: () => void;
-}
-
-function isJsdomEnvironment(): boolean {
-  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
-}
-
-function createWoodPlankFloorTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#090d14';
-    ctx.fillRect(0, 0, 512, 512);
-    const plankH = 32;
-    for (let y = 0; y < 512; y += plankH) {
-      const idx = y / plankH;
-      const shade = 11 + (idx % 3) * 2.5 + ((idx * 5) % 4);
-      ctx.fillStyle = `rgb(${Math.round(shade)}, ${Math.round(shade + 3)}, ${Math.round(shade + 8)})`;
-      ctx.fillRect(0, y, 512, plankH - 1);
-      // Subtle horizontal wood grain streak for dark obsidian-walnut depth
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.016)';
-      ctx.fillRect(0, y + 6 + (idx % 3) * 4, 512, 2);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
-      ctx.fillRect(0, y + plankH - 2, 512, 2);
-      // Subtle vertical plank seam
-      const seamX = ((y * 7) % 380) + 64;
-      ctx.fillRect(seamX, y, 2, plankH);
-    }
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(6, 4);
-  tex.anisotropy = 4;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createClaraNameplateTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128;
-  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
-  if (ctx) {
-    // Deep brushed obsidian plate with champagne-gold hairline border
-    const grad = ctx.createLinearGradient(0, 0, 512, 128);
-    grad.addColorStop(0, '#14110f');
-    grad.addColorStop(0.5, '#1d1814');
-    grad.addColorStop(1, '#120f0d');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 128);
-
-    ctx.strokeStyle = '#d4af6a';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(8, 8, 496, 112);
-
-    ctx.strokeStyle = 'rgba(212, 175, 106, 0.45)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(16, 16, 480, 96);
-
-    // Crisp engraved champagne-gold CLARA wordmark
-    ctx.fillStyle = '#f3d79b';
-    ctx.font = 'bold 54px Georgia, "Times New Roman", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('C L A R A', 256, 54);
-
-    ctx.fillStyle = '#c8a45e';
-    ctx.font = '600 17px ui-monospace, SFMono-Regular, monospace';
-    ctx.fillText('EXECUTIVE COORDINATOR', 256, 94);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createVisitorCheckinTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 320;
-  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
-  if (ctx) {
-    const bg = ctx.createLinearGradient(0, 0, 512, 320);
-    bg.addColorStop(0, '#071320');
-    bg.addColorStop(1, '#0d2236');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 512, 320);
-
-    // Top bar
-    ctx.fillStyle = 'rgba(14, 34, 56, 0.95)';
-    ctx.fillRect(0, 0, 512, 54);
-    ctx.fillStyle = '#22d3ee';
-    ctx.font = 'bold 20px ui-monospace, SFMono-Regular, monospace';
-    ctx.fillText('SLOOP · ACCESS CONTROL', 22, 34);
-
-    // Online green dot
-    ctx.fillStyle = '#34d399';
-    ctx.beginPath();
-    ctx.arc(478, 28, 8, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Welcome heading
-    ctx.fillStyle = '#f8fafc';
-    ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
-    ctx.fillText('WELCOME · 访客登记', 24, 112);
-
-    // Tap badge CTA card
-    ctx.fillStyle = 'rgba(6, 182, 212, 0.16)';
-    ctx.fillRect(24, 140, 464, 96);
-    ctx.strokeStyle = 'rgba(34, 211, 238, 0.72)';
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(24, 140, 464, 96);
-
-    ctx.fillStyle = '#67e8f9';
-    ctx.font = 'bold 24px ui-monospace, SFMono-Regular, monospace';
-    ctx.fillText('◉  TAP RFID BADGE TO ENTER', 46, 186);
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '18px system-ui, sans-serif';
-    ctx.fillText('请轻触右侧门禁感应区完成签到', 46, 218);
-
-    // Footer status
-    ctx.fillStyle = '#34d399';
-    ctx.font = 'bold 17px ui-monospace, SFMono-Regular, monospace';
-    ctx.fillText('GATE STATUS: ARMED · 0 ALERTS', 24, 286);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-/**
- * Builds a U-shaped curved counter extrusion shape in 2D (x = world dx, y = world dz)
- * with smooth rounded front corners facing -Z (negative y in 2D shape space).
- */
-function createCurvedCounterUShape(
-  halfW: number,
-  halfD: number,
-  wallThick: number,
-  outerRadius: number,
-): THREE.Shape {
-  const r = Math.min(outerRadius, halfW * 0.45, halfD * 0.85);
-  const ir = Math.max(0.04, r - wallThick);
-  const shape = new THREE.Shape();
-
-  // Outer perimeter (clockwise from back-right -> front-right -> front-left -> back-left)
-  shape.moveTo(halfW, halfD);
-  shape.lineTo(halfW, -halfD + r);
-  shape.quadraticCurveTo(halfW, -halfD, halfW - r, -halfD);
-  shape.lineTo(-halfW + r, -halfD);
-  shape.quadraticCurveTo(-halfW, -halfD, -halfW, -halfD + r);
-  shape.lineTo(-halfW, halfD);
-
-  // Inner cutout perimeter (back-left -> front-left -> front-right -> back-right)
-  shape.lineTo(-halfW + wallThick, halfD);
-  shape.lineTo(-halfW + wallThick, -halfD + wallThick + ir);
-  shape.quadraticCurveTo(
-    -halfW + wallThick,
-    -halfD + wallThick,
-    -halfW + wallThick + ir,
-    -halfD + wallThick,
-  );
-  shape.lineTo(halfW - wallThick - ir, -halfD + wallThick);
-  shape.quadraticCurveTo(
-    halfW - wallThick,
-    -halfD + wallThick,
-    halfW - wallThick,
-    -halfD + wallThick + ir,
-  );
-  shape.lineTo(halfW - wallThick, halfD);
-  shape.closePath();
-
-  return shape;
 }
 
 export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeScene {
@@ -211,9 +40,9 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   let isDisposed = false;
 
   // Track procedural placeholders so GLB upgrades can swap them cleanly with zero overlap/Z-fighting
-  const proceduralPlants: { group: THREE.Group; x: number; z: number; scale: number; maxRadius: number; maxHeight: number }[] = [];
-  const proceduralMeetingChairs: { group: THREE.Group; x: number; z: number; facingY: number }[] = [];
-  const proceduralKeyboards: { mesh: THREE.Mesh; x: number; y: number; z: number; facingY: number }[] = [];
+  const proceduralPlants: ProceduralPlantSpot[] = [];
+  const proceduralMeetingChairs: ProceduralMeetingChairSpot[] = [];
+  const proceduralKeyboards: ProceduralKeyboardSpot[] = [];
 
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
     geometries.push(g);
@@ -2365,159 +2194,14 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       }
     },
     async upgradeFurnitureWithGlbs(): Promise<boolean> {
-      const sofaAABB: Box2DAABB | undefined = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa');
-      const tasks = await Promise.allSettled([
-        loadCachedGlb('models/furniture/glam-velvet-sofa.glb'),
-        loadCachedGlb('models/furniture/sheen-chair.glb'),
-        loadCachedGlb('models/furniture/potted-plant.glb'),
-        loadCachedGlb('models/furniture/coffee-mug.glb'),
-        loadCachedGlb('models/furniture/mech-keyboard.glb'),
-      ]);
-
-      if (isDisposed) return false;
-      let upgradedAny = false;
-
-      // 1. Lounge Velvet Sofa (GlamVelvetSofa) fitted strictly into lounge-sofa AABB
-      //    Uses cached template bounds + analytic placement (1 Box3 traversal total) and marks
-      //    cloned meshes as sharedTemplateResource so scene disposal never corrupts glbTemplateCache.
-      if (tasks[0].status === 'fulfilled' && sofaAABB) {
-        const sofaTemplate = tasks[0].value.scene;
-        const sofaMeta = getGlbTemplateMetadata(sofaTemplate);
-        const { matrix } = computeAnalyticGlbPlacement(sofaMeta.localBox, sofaAABB, {
-          groundY: 0,
-          rotationY: Math.PI / 2,
-          maxHeight: 0.96,
-          padding: 0.04,
-        });
-        const sofaClone = sofaTemplate.clone(true);
-        sofaClone.position.set(0, 0, 0);
-        sofaClone.rotation.set(0, 0, 0);
-        sofaClone.scale.set(1, 1, 1);
-        sofaClone.applyMatrix4(matrix);
-        sofaClone.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
-            child.castShadow = true;
-            child.receiveShadow = true;
-            child.userData.sharedTemplateResource = true;
-          }
-        });
-        const wrapper = new THREE.Group();
-        wrapper.name = 'glb-lounge-sofa';
-        wrapper.add(sofaClone);
-        glbUpgradeRoot.add(wrapper);
-        proceduralSofaGroup.visible = false;
-        upgradedAny = true;
-      }
-
-      // 2. Accent / Meeting Chairs (SheenChair) batched via THREE.InstancedMesh (casts & receives shadows)
-      if (tasks[1].status === 'fulfilled' && proceduralMeetingChairs.length > 0) {
-        const chairTemplate = tasks[1].value.scene;
-        const halfSpan = 0.29;
-        const chairBatch = buildInstancedGlbBatch(
-          chairTemplate,
-          proceduralMeetingChairs.map((spot) => ({
-            targetAABB: {
-              minX: spot.x - halfSpan,
-              maxX: spot.x + halfSpan,
-              minZ: spot.z - halfSpan,
-              maxZ: spot.z + halfSpan,
-            },
-            groundY: 0,
-            rotationY: spot.facingY,
-            maxHeight: 0.92,
-            padding: 0.01,
-          })),
-          { name: 'glb-meeting-chairs-instanced', castShadow: true, receiveShadow: true },
-        );
-        glbUpgradeRoot.add(chairBatch);
-        for (const spot of proceduralMeetingChairs) {
-          spot.group.visible = false;
-        }
-        upgradedAny = true;
-      }
-
-      // 3. Potted Greenery / Plants batched via THREE.InstancedMesh (casts & receives shadows)
-      if (tasks[2].status === 'fulfilled' && proceduralPlants.length > 0) {
-        const plantTemplate = tasks[2].value.scene;
-        const plantBatch = buildInstancedGlbBatch(
-          plantTemplate,
-          proceduralPlants.map((spot) => ({
-            targetAABB: {
-              minX: spot.x - spot.maxRadius,
-              maxX: spot.x + spot.maxRadius,
-              minZ: spot.z - spot.maxRadius,
-              maxZ: spot.z + spot.maxRadius,
-            },
-            groundY: 0,
-            rotationY: (spot.x * 1.7 + spot.z * 2.3) % (Math.PI * 2),
-            maxHeight: spot.maxHeight,
-            padding: 0.01,
-          })),
-          { name: 'glb-potted-plants-instanced', castShadow: true, receiveShadow: true },
-        );
-        glbUpgradeRoot.add(plantBatch);
-        for (const spot of proceduralPlants) {
-          spot.group.visible = false;
-        }
-        upgradedAny = true;
-      }
-
-      // 4. Coffee Mugs batched via THREE.InstancedMesh (small tabletop prop: castShadow=false, receiveShadow=true)
-      if (tasks[3].status === 'fulfilled') {
-        const mugTemplate = tasks[3].value.scene;
-        const mugSpots: Array<{ x: number; y: number; z: number; rotY: number }> = [
-          { x: -7.72, y: 0.446, z: 0.88, rotY: 0.5 }, // Lounge round coffee table
-          { x: -4.42, y: 0.776, z: 3.74, rotY: 1.1 }, // Front-left dev workstation
-          { x: -2.34, y: 0.776, z: 2.56, rotY: -0.8 }, // Back-right QA workstation
-          { x: 2.48, y: 0.776, z: 3.92, rotY: 0.3 }, // A11y workstation
-        ];
-        const mugBatch = buildInstancedGlbBatch(
-          mugTemplate,
-          mugSpots.map((spot) => ({
-            targetAABB: {
-              minX: spot.x - 0.06,
-              maxX: spot.x + 0.06,
-              minZ: spot.z - 0.06,
-              maxZ: spot.z + 0.06,
-            },
-            groundY: spot.y,
-            rotationY: spot.rotY,
-            maxHeight: 0.11,
-            padding: 0,
-          })),
-          { name: 'glb-coffee-mugs-instanced', castShadow: false, receiveShadow: true },
-        );
-        glbUpgradeRoot.add(mugBatch);
-        upgradedAny = true;
-      }
-
-      // 5. Mechanical Keyboards batched via THREE.InstancedMesh (small tabletop prop: castShadow=false, receiveShadow=true)
-      if (tasks[4].status === 'fulfilled' && proceduralKeyboards.length > 0) {
-        const kbTemplate = tasks[4].value.scene;
-        const kbBatch = buildInstancedGlbBatch(
-          kbTemplate,
-          proceduralKeyboards.map((spot) => ({
-            targetAABB: {
-              minX: spot.x - 0.2,
-              maxX: spot.x + 0.2,
-              minZ: spot.z - 0.08,
-              maxZ: spot.z + 0.08,
-            },
-            groundY: spot.y,
-            rotationY: spot.facingY,
-            maxHeight: 0.04,
-            padding: 0,
-          })),
-          { name: 'glb-mech-keyboards-instanced', castShadow: false, receiveShadow: true },
-        );
-        glbUpgradeRoot.add(kbBatch);
-        for (const spot of proceduralKeyboards) {
-          spot.mesh.visible = false;
-        }
-        upgradedAny = true;
-      }
-
-      return upgradedAny;
+      return upgradeFurnitureWithGlbs({
+        glbUpgradeRoot,
+        proceduralSofaGroup,
+        proceduralPlants,
+        proceduralMeetingChairs,
+        proceduralKeyboards,
+        isDisposed: () => isDisposed,
+      });
     },
     dispose() {
       isDisposed = true;
