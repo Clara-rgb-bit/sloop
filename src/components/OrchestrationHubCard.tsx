@@ -6,17 +6,19 @@ import {
   WORKFLOW_STAGES,
 } from '../data/officeCharacters';
 import { AUTONOMY_META, ROLE_GROUPS } from '../data/seedData';
-import { useWorkflowEngine } from '../hooks/useWorkflowEngine';
-import { selectFeaturedWorkflowRuns } from '../services/github';
+import type { UseWorkflowEngineResult } from '../hooks/useWorkflowEngine';
+import {
+  formatRelativeTime,
+  selectFeaturedWorkflowRuns,
+} from '../services/github';
 import type {
-  GitHubCommitSummary,
   GitHubDataSource,
   GitHubPullRequest,
   GitHubWorkflowRun,
 } from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import { isWebGLAvailable } from '../three/webglSupport';
-import { getHealthMeta } from '../utils/metrics';
+import { getHealthMeta, type OverviewMetricsData } from '../utils/metrics';
 import { BentoCard } from './BentoCard';
 import { CharacterAvatarBadge } from './CharacterAvatarBadge';
 import { VirtualOfficeStage } from './VirtualOfficeStage';
@@ -25,11 +27,12 @@ interface OrchestrationHubCardProps {
   loops: LoopAgent[];
   tasks: KanbanTask[];
   activePrTask: KanbanTask | null;
-  drivenTask?: KanbanTask | null;
+  workflowEngine: UseWorkflowEngineResult;
+  metrics: OverviewMetricsData;
   githubPulls?: GitHubPullRequest[];
   workflowRuns?: GitHubWorkflowRun[];
-  latestCommit?: GitHubCommitSummary | null;
   githubSource?: GitHubDataSource;
+  lastSyncedAt?: number | null;
   selectedLoopId: string | 'ALL';
   taskCountByLoop: Map<string, number>;
   closureRate: string;
@@ -44,11 +47,12 @@ export function OrchestrationHubCard({
   loops,
   tasks,
   activePrTask,
-  drivenTask = null,
+  workflowEngine,
+  metrics,
   githubPulls = [],
   workflowRuns = [],
-  latestCommit = null,
   githubSource = 'demo',
+  lastSyncedAt = null,
   selectedLoopId,
   taskCountByLoop,
   closureRate,
@@ -70,13 +74,7 @@ export function OrchestrationHubCard({
     clearManualOverride,
     hasManualOverride,
     claraSyncPulse,
-  } = useWorkflowEngine({
-    githubSource,
-    githubPulls,
-    workflowRuns,
-    latestCommit,
-    drivenTask,
-  });
+  } = workflowEngine;
 
   const activeStageMeta =
     WORKFLOW_STAGES.find((stage) => stage.id === workflow.stage) ??
@@ -261,7 +259,14 @@ export function OrchestrationHubCard({
               <span>显示全部 7 Loop</span>
             </button>
           )}
-          <span className="office-latency-pill mono-value">同步延迟 14ms</span>
+          <span
+            className="office-latency-pill mono-value"
+            data-testid="hub-sync-freshness"
+          >
+            {githubSource === 'live' && lastSyncedAt
+              ? `同步于 ${formatRelativeTime(new Date(lastSyncedAt).toISOString())}`
+              : '离线回退'}
+          </span>
           <span className="cyan-status-pill" data-testid="hub-active-badge">
             阶段 {activeStageMeta.stepNumber}/7 · {activeStageMeta.shortLabel}
           </span>
@@ -425,19 +430,31 @@ export function OrchestrationHubCard({
       {/* Key Orchestration Telemetry Footer */}
       <div className="hub-telemetry-grid">
         <div className="telemetry-tile">
-          <span className="telemetry-label">实时吞吐量</span>
-          <div className="telemetry-value mono-value">
-            1,420 <span className="telemetry-unit text-cyan">ops/m</span>
+          <span className="telemetry-label">活跃 / 已合入 PR</span>
+          <div
+            className="telemetry-value mono-value"
+            data-testid="hub-pr-counts"
+          >
+            {metrics.openPrCount}{' '}
+            <span className="telemetry-unit text-cyan">
+              Open / {metrics.mergedPrCount} Merged
+            </span>
           </div>
         </div>
         <div className="telemetry-tile">
-          <span className="telemetry-label">并发调度延迟</span>
-          <div className="telemetry-value mono-value">
-            14.2 <span className="telemetry-unit text-violet">ms</span>
+          <span className="telemetry-label">CI 通过率</span>
+          <div
+            className="telemetry-value mono-value"
+            data-testid="hub-ci-pass-rate"
+          >
+            {metrics.ciPassRate}
+            <span className="telemetry-unit text-violet">
+              % ({metrics.passingCiCount}/{metrics.totalCiPipelines})
+            </span>
           </div>
         </div>
         <div className="telemetry-tile">
-          <span className="telemetry-label">闭环成功率</span>
+          <span className="telemetry-label">交付闭环率</span>
           <div className="telemetry-value mono-value">{closureRate}</div>
         </div>
         <div className="telemetry-tile">

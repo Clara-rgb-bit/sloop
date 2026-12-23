@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { QUICK_LINKS, type QuickLinkIcon } from '../data/quickLinks';
+import type { GitHubDataSource } from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import type { NavSectionId } from './TopNavbar';
 
@@ -23,6 +24,7 @@ interface CommandPaletteProps {
   isOpen: boolean;
   tasks: KanbanTask[];
   loops: LoopAgent[];
+  githubSource?: GitHubDataSource;
   onClose: () => void;
   onSelectTask: (task: KanbanTask) => void;
   onFilterByLoop: (loopId: string) => void;
@@ -64,6 +66,7 @@ export function CommandPalette({
   isOpen,
   tasks,
   loops,
+  githubSource = 'demo',
   onClose,
   onSelectTask,
   onFilterByLoop,
@@ -168,8 +171,14 @@ export function CommandPalette({
       {
         id: 'action-reset-demo',
         group: '快捷操作',
-        label: '重置演示数据 (v3)',
-        subtitle: '清空本地持久化并恢复 7-Loop 初始演示集',
+        label:
+          githubSource === 'live'
+            ? '清空本地任务并同步实时数据'
+            : '重置演示数据 (v3)',
+        subtitle:
+          githubSource === 'live'
+            ? '移除本地手动创建的任务，仅保留 GitHub 与工作流实时数据'
+            : '清空本地持久化并恢复 7-Loop 初始演示集',
         kind: 'action',
         onExecute: () => {
           onClose();
@@ -236,6 +245,7 @@ export function CommandPalette({
     query,
     tasks,
     loops,
+    githubSource,
     onClose,
     onSelectTask,
     onFilterByLoop,

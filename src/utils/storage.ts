@@ -2,6 +2,7 @@ import type { KanbanTask } from '../types/stitch';
 import { SEED_TASKS, VALID_LOOP_IDS } from '../data/seedData';
 
 export const STORAGE_KEY = 'sloop_dashboard_tasks_v3';
+export const USER_TASKS_STORAGE_KEY = 'sloop_user_tasks_v1';
 
 const VALID_STAGES = new Set([
   'discovery',
@@ -58,6 +59,34 @@ export function saveTasksToStorage(tasks: KanbanTask[]): void {
 export function clearTasksStorage(): void {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage errors gracefully
+  }
+}
+
+export function loadUserTasksFromStorage(): KanbanTask[] {
+  try {
+    const raw = window.localStorage.getItem(USER_TASKS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isValidTask);
+  } catch {
+    return [];
+  }
+}
+
+export function saveUserTasksToStorage(tasks: KanbanTask[]): void {
+  try {
+    window.localStorage.setItem(USER_TASKS_STORAGE_KEY, JSON.stringify(tasks));
+  } catch {
+    // Ignore storage quota or private browsing errors gracefully
+  }
+}
+
+export function clearUserTasksStorage(): void {
+  try {
+    window.localStorage.removeItem(USER_TASKS_STORAGE_KEY);
   } catch {
     // Ignore storage errors gracefully
   }

@@ -45,7 +45,21 @@ export interface UseWorkflowEngineResult {
 
 const DEFAULT_STEP_INTERVAL_MS = 2600;
 const CLARA_SYNC_PULSE_MS = 1800;
-const WORKFLOW_POLL_INTERVAL_MS = 45_000;
+export const WORKFLOW_POLL_INTERVAL_MS = 90_000;
+
+function getWorkflowSnapshotSignature(snapshot: WorkflowStateSnapshot): string {
+  return [
+    snapshot.stage,
+    snapshot.requirementId,
+    snapshot.requirementTitle,
+    snapshot.updatedAt,
+    snapshot.prNumber ?? '',
+    snapshot.runId ?? '',
+    snapshot.ciStatus ?? '',
+    snapshot.broadcast,
+    snapshot.source ?? '',
+  ].join('|');
+}
 
 export function useWorkflowEngine({
   githubSource,
@@ -84,7 +98,12 @@ export function useWorkflowEngine({
       fetchWorkflowState(controller.signal)
         .then((snapshot) => {
           if (mountedRef.current && !controller.signal.aborted) {
-            setFallbackState(snapshot);
+            setFallbackState((prev) =>
+              getWorkflowSnapshotSignature(prev) ===
+              getWorkflowSnapshotSignature(snapshot)
+                ? prev
+                : snapshot,
+            );
           }
         })
         .catch(() => {

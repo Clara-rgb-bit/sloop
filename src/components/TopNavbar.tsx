@@ -7,6 +7,8 @@ import {
   Search,
 } from 'lucide-react';
 import { QUICK_LINKS, type QuickLinkIcon } from '../data/quickLinks';
+import type { GitHubDataSource } from '../types/github';
+import type { OverviewMetricsData } from '../utils/metrics';
 
 export type NavSectionId =
   | 'showcase-top'
@@ -17,6 +19,8 @@ export type NavSectionId =
 
 interface TopNavbarProps {
   activeSection: NavSectionId;
+  githubSource?: GitHubDataSource;
+  metrics?: OverviewMetricsData;
   onNavigateSection: (sectionId: NavSectionId) => void;
   onOpenCommandPalette: () => void;
   onOpenCreateModal: () => void;
@@ -45,10 +49,23 @@ function QuickLinkIconGlyph({ icon }: { icon: QuickLinkIcon }) {
 
 export function TopNavbar({
   activeSection,
+  githubSource = 'demo',
+  metrics,
   onNavigateSection,
   onOpenCommandPalette,
   onOpenCreateModal,
 }: TopNavbarProps) {
+  const ciPassRate = metrics?.ciPassRate ?? 0;
+  const openPrCount = metrics?.openPrCount ?? 0;
+  const mergedPrCount = metrics?.mergedPrCount ?? 0;
+  const isLive = githubSource === 'live';
+  const statusLabel = isLive
+    ? `CI ${ciPassRate}% · 实时`
+    : `离线演示 · CI ${ciPassRate}%`;
+  const statusTitle = isLive
+    ? `GitHub 实时遥测：CI 通过率 ${ciPassRate}%（${metrics?.passingCiCount ?? 0}/${metrics?.totalCiPipelines ?? 0}）· ${openPrCount} Open / ${mergedPrCount} Merged PR`
+    : `离线演示模式：本地任务 CI 通过率 ${ciPassRate}%`;
+
   return (
     <header className="top-navbar">
       <div className="top-navbar-inner">
@@ -122,12 +139,17 @@ export function TopNavbar({
             ))}
           </div>
 
-          <div className="online-status-pill" aria-label="系统实时在线率 98.4%">
+          <div
+            className="online-status-pill"
+            data-testid="navbar-health-pill"
+            aria-label={statusTitle}
+            title={statusTitle}
+          >
             <span className="pulse-dot-wrapper" aria-hidden="true">
               <span className="pulse-dot-ping" />
               <span className="pulse-dot-core" />
             </span>
-            <span className="mono-value">98.4% 在线</span>
+            <span className="mono-value">{statusLabel}</span>
           </div>
 
           <button

@@ -3208,9 +3208,23 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
+.office-req-title {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 96px;
+  max-width: 260px;
+  flex: 1 1 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .office-broadcast-text {
   font-size: 0.74rem;
   color: var(--text-secondary);
+  min-width: 0;
+  flex: 1 2 80px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -1,4 +1,9 @@
 import type {
+  GitHubDataSource,
+  GitHubPullRequest,
+  GitHubWorkflowRun,
+} from '../types/github';
+import type {
   AutonomyLevel,
   CICheckStatus,
   HealthScore,
@@ -7,7 +12,15 @@ import type {
   LoopAgent,
   TaskFilters,
 } from '../types/stitch';
+import type { ResolvedWorkflowState } from '../types/workflow';
 import { KANBAN_STAGES } from '../data/seedData';
+
+export interface LiveMetricsContext {
+  githubSource: GitHubDataSource;
+  pulls: GitHubPullRequest[];
+  workflowRuns: GitHubWorkflowRun[];
+  workflow?: ResolvedWorkflowState | null;
+}
 
 export interface OverviewMetricsData {
   activeLoops: number;
@@ -18,14 +31,19 @@ export interface OverviewMetricsData {
   codingTasksCount: number;
   openPrCount: number;
   mergedPrCount: number;
+  totalPrCount: number;
+  prMergeRate: number;
   passingCiCount: number;
   totalCiPipelines: number;
+  ciPassRate: number;
   avgHealthScore: number;
   healthStatusLabel: string;
   healthTone: 'excellent' | 'healthy' | 'neutral' | 'warning' | 'critical';
   efficiencyIndex: number;
   sprintProgress: number;
   closureRate: string;
+  isLiveMetrics: boolean;
+  sparklinePoints: number[];
   autonomyDistribution: Record<AutonomyLevel, number>;
 }
 
@@ -59,41 +77,141 @@ export function getPipelineOverallCiStatus(
   return 'pending';
 }
 
+function computeSparklinePoints(
+  liveContext: LiveMetricsContext | undefined,
+  tasks: KanbanTask[],
+): number[] {
+  if (liveContext?.githubSource === 'live' && liveContext.workflowRuns.length > 0) {
+    // Chronological order (oldest -> newest) for up to 7 recent workflow runs
+    const recent = [...liveContext.workflowRuns].slice(0, 7).reverse();
+    return recent.map((run) => {
+      switch (run.conclusion) {
+        case 'success':
+          return 94;
+        case 'in_progress':
+        case 'queued':
+          return 72;
+        case 'failure':
+          return 28;
+        case 'cancelled':
+          return 45;
+        default:
+          return 65;
+      }
+    });
+  }
+
+  if (tasks.length > 0) {
+    return tasks
+      .slice(0, 7)
+      .reverse()
+      .map((t) => getStageProgress(t.stage, t.progress));
+  }
+
+  return [50, 50, 50, 50, 50];
+}
+
 export function computeOverviewMetrics(
   loops: LoopAgent[],
   tasks: KanbanTask[],
+  liveContext?: LiveMetricsContext,
 ): OverviewMetricsData {
   const activeLoops = loops.filter((l) => l.active).length;
   const totalLoops = loops.length;
   const doneTasks = tasks.filter((t) => t.stage === 'done').length;
   const inProgressTasks = tasks.length - doneTasks;
 
+  const isLiveMetrics = liveContext?.githubSource === 'live';
+
   const tasksWithPipeline = tasks.filter((t) => Boolean(t.pipeline));
   const codingTasksCount = tasksWithPipeline.length;
-  const openPrCount = tasksWithPipeline.filter(
-    (t) =>
-      t.pipeline?.prStatus === 'open' ||
-      t.pipeline?.prStatus === 'draft' ||
-      t.pipeline?.prStatus === 'changes_requested',
-  ).length;
-  const mergedPrCount = tasksWithPipeline.filter(
-    (t) => t.pipeline?.prStatus === 'merged',
-  ).length;
 
-  const passingCiCount = tasksWithPipeline.filter(
-    (t) =>
-      t.pipeline &&
-      getPipelineOverallCiStatus(t.pipeline.checks) === 'passed',
-  ).length;
+  let openPrCount: number;
+  let mergedPrCount: number;
+  let totalPrCount: number;
+  let passingCiCount: number;
+  let totalCiPipelines: number;
+  let ciPassRate: number;
+  let avgHealthScore: number;
 
-  const avgHealthScore =
-    totalLoops > 0
-      ? Number(
-          (
-            loops.reduce((sum, loop) => sum + loop.healthScore, 0) / totalLoops
-          ).toFixed(1),
-        )
-      : 0;
+  if (isLiveMetrics && liveContext) {
+    const { pulls, workflowRuns, workflow } = liveContext;
+    openPrCount = pulls.filter((p) => p.state === 'OPEN').length;
+    mergedPrCount = pulls.filter((p) => p.state === 'MERGED').length;
+    totalPrCount = pulls.length;
+
+    const concludedRuns = workflowRuns.filter(
+      (r) =>
+        r.conclusion === 'success' ||
+        r.conclusion === 'failure' ||
+        r.conclusion === 'cancelled',
+    );
+    passingCiCount = workflowRuns.filter(
+      (r) => r.conclusion === 'success',
+    ).length;
+    totalCiPipelines =
+      concludedRuns.length > 0 ? concludedRuns.length : workflowRuns.length;
+    ciPassRate =
+      concludedRuns.length > 0
+        ? Math.round((passingCiCount / concludedRuns.length) * 100)
+        : workflowRuns.length > 0
+          ? 100
+          : workflow?.ciStatus === 'failing'
+            ? 0
+            : 100;
+
+    // Derive honest health score (-3..+3) from real CI pass rate and failure signals
+    const hasFailure =
+      workflowRuns.some((r) => r.conclusion === 'failure') ||
+      workflow?.ciStatus === 'failing';
+    if (totalCiPipelines === 0) {
+      avgHealthScore = 1.5;
+    } else if (ciPassRate >= 95 && !hasFailure) {
+      avgHealthScore = 2.8;
+    } else if (ciPassRate >= 80) {
+      avgHealthScore = 2.1;
+    } else if (ciPassRate >= 60) {
+      avgHealthScore = 1.1;
+    } else if (ciPassRate >= 40) {
+      avgHealthScore = 0.0;
+    } else {
+      avgHealthScore = -1.2;
+    }
+  } else {
+    openPrCount = tasksWithPipeline.filter(
+      (t) =>
+        t.pipeline?.prStatus === 'open' ||
+        t.pipeline?.prStatus === 'draft' ||
+        t.pipeline?.prStatus === 'changes_requested',
+    ).length;
+    mergedPrCount = tasksWithPipeline.filter(
+      (t) => t.pipeline?.prStatus === 'merged',
+    ).length;
+    totalPrCount = openPrCount + mergedPrCount;
+
+    passingCiCount = tasksWithPipeline.filter(
+      (t) =>
+        t.pipeline &&
+        getPipelineOverallCiStatus(t.pipeline.checks) === 'passed',
+    ).length;
+    totalCiPipelines = tasksWithPipeline.length;
+    ciPassRate =
+      totalCiPipelines > 0
+        ? Math.round((passingCiCount / totalCiPipelines) * 100)
+        : 0;
+
+    avgHealthScore =
+      totalLoops > 0
+        ? Number(
+            (
+              loops.reduce((sum, loop) => sum + loop.healthScore, 0) / totalLoops
+            ).toFixed(1),
+          )
+        : 0;
+  }
+
+  const prMergeRate =
+    totalPrCount > 0 ? Math.round((mergedPrCount / totalPrCount) * 100) : 0;
 
   const healthMeta = getHealthMeta(avgHealthScore);
 
@@ -117,20 +235,25 @@ export function computeOverviewMetrics(
         )
       : 0;
 
-  // Composite efficiency index (0-100 scale) driven by loop health & CI pass rate
-  const healthNormalized = ((avgHealthScore + 3) / 6) * 100;
-  const ciRatio =
-    tasksWithPipeline.length > 0
-      ? (passingCiCount / tasksWithPipeline.length) * 100
-      : 100;
+  // Honest composite efficiency index (0-100) from CI pass rate, PR merge / delivery rate, and sprint progress
+  const deliverySignal = totalPrCount > 0 ? prMergeRate : sprintProgress;
   const efficiencyIndex = Number(
-    Math.min(99.6, 0.55 * healthNormalized + 0.45 * ciRatio + 6.5).toFixed(1),
+    Math.min(
+      100,
+      Math.max(
+        0,
+        0.5 * ciPassRate + 0.3 * deliverySignal + 0.2 * sprintProgress,
+      ),
+    ).toFixed(1),
   );
 
-  const closureRate =
-    tasksWithPipeline.length > 0
-      ? `${(97.5 + (passingCiCount / tasksWithPipeline.length) * 2.1).toFixed(1)}%`
-      : '99.6%';
+  const closurePct =
+    totalPrCount > 0
+      ? Number((0.55 * ciPassRate + 0.45 * prMergeRate).toFixed(1))
+      : ciPassRate;
+  const closureRate = `${closurePct.toFixed(1)}%`;
+
+  const sparklinePoints = computeSparklinePoints(liveContext, tasks);
 
   return {
     activeLoops,
@@ -141,14 +264,19 @@ export function computeOverviewMetrics(
     codingTasksCount,
     openPrCount,
     mergedPrCount,
+    totalPrCount,
+    prMergeRate,
     passingCiCount,
-    totalCiPipelines: tasksWithPipeline.length,
+    totalCiPipelines,
+    ciPassRate,
     avgHealthScore,
     healthStatusLabel: healthMeta.label,
     healthTone: healthMeta.tone,
     efficiencyIndex,
     sprintProgress,
     closureRate,
+    isLiveMetrics,
+    sparklinePoints,
     autonomyDistribution,
   };
 }

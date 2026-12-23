@@ -1287,6 +1287,15 @@ export function VirtualOfficeStage({
               ? ` · @${workflow.signalMeta.requestedBy}`
               : ''}
           </span>
+          {workflow.requirementTitle && (
+            <span
+              className="office-req-title"
+              data-testid="workflow-requirement-title"
+              title={workflow.requirementTitle}
+            >
+              {workflow.requirementTitle}
+            </span>
+          )}
           <span
             className="office-dept-chip"
             data-testid="workflow-active-department"

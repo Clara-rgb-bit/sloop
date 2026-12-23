@@ -3,12 +3,20 @@ import {
   DEMO_GITHUB_SNAPSHOT,
   fetchGitHubLiveSnapshot,
   readGitHubCache,
+  shouldUseGitHubProxy,
 } from '../services/github';
 import type {
   GitHubDataSource,
   GitHubFallbackReason,
   GitHubLiveSnapshot,
 } from '../types/github';
+
+export const GITHUB_POLL_INTERVAL_MS = 90_000; // Calm 90s visibility-aware cadence
+
+export interface UseGitHubLiveDataOptions {
+  enableAutoPolling?: boolean;
+  pollIntervalMs?: number;
+}
 
 export interface UseGitHubLiveDataResult {
   source: GitHubDataSource;
@@ -20,7 +28,25 @@ export interface UseGitHubLiveDataResult {
   refresh: (forceRefresh?: boolean) => Promise<GitHubDataSource>;
 }
 
-export function useGitHubLiveData(): UseGitHubLiveDataResult {
+function getGitHubSnapshotSignature(snapshot: GitHubLiveSnapshot): string {
+  const topPrs = snapshot.pulls
+    .slice(0, 5)
+    .map((p) => `${p.number}:${p.state}:${p.isDraft}:${p.updatedAt}`)
+    .join(',');
+  const topRuns = snapshot.workflowRuns
+    .slice(0, 5)
+    .map((r) => `${r.id}:${r.status}:${r.conclusion}:${r.updatedAt}`)
+    .join(',');
+  return `${snapshot.repo.pushedAt}|${snapshot.latestCommit?.sha ?? ''}|${topPrs}|${topRuns}`;
+}
+
+export function useGitHubLiveData(
+  options: UseGitHubLiveDataOptions = {},
+): UseGitHubLiveDataResult {
+  const {
+    enableAutoPolling,
+    pollIntervalMs = GITHUB_POLL_INTERVAL_MS,
+  } = options;
   const initialCached = readGitHubCache();
   const [source, setSource] = useState<GitHubDataSource>(
     initialCached ? 'live' : 'demo',
@@ -40,55 +66,108 @@ export function useGitHubLiveData(): UseGitHubLiveDataResult {
 
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+  const lastPollAtRef = useRef<number>(initialCached ? initialCached.fetchedAt : 0);
+  const lastSignatureRef = useRef<string>(
+    getGitHubSnapshotSignature(initialCached ?? DEMO_GITHUB_SNAPSHOT),
+  );
 
-  const load = useCallback(async (forceRefresh = false) => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+  const load = useCallback(
+    async (forceRefresh = false, silent = false) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      lastPollAtRef.current = Date.now();
 
-    setLoading(true);
-    try {
-      const result = await fetchGitHubLiveSnapshot({
-        forceRefresh,
-        signal: controller.signal,
-      });
+      if (!silent) {
+        setLoading(true);
+      }
 
-      if (!mountedRef.current || controller.signal.aborted) {
+      try {
+        const result = await fetchGitHubLiveSnapshot({
+          forceRefresh,
+          signal: controller.signal,
+        });
+
+        if (!mountedRef.current || controller.signal.aborted) {
+          return result.source;
+        }
+
+        const nextSig = getGitHubSnapshotSignature(result.data);
+        setSource(result.source);
+        setFallbackReason(result.reason);
+        setErrorMessage(result.errorMessage);
+        if (nextSig !== lastSignatureRef.current || !silent) {
+          lastSignatureRef.current = nextSig;
+          setData(result.data);
+        }
+        if (result.source === 'live') {
+          setLastSyncedAt(result.data.fetchedAt);
+        }
+        if (!silent) {
+          setLoading(false);
+        }
         return result.source;
-      }
-
-      setSource(result.source);
-      setData(result.data);
-      setFallbackReason(result.reason);
-      setErrorMessage(result.errorMessage);
-      if (result.source === 'live') {
-        setLastSyncedAt(result.data.fetchedAt);
-      }
-      setLoading(false);
-      return result.source;
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          return 'demo';
+        }
+        if (mountedRef.current) {
+          if (!silent) {
+            setSource('demo');
+            setData(DEMO_GITHUB_SNAPSHOT);
+            setFallbackReason('network_error');
+            setLoading(false);
+          }
+        }
         return 'demo';
       }
-      if (mountedRef.current) {
-        setSource('demo');
-        setData(DEMO_GITHUB_SNAPSHOT);
-        setFallbackReason('network_error');
-        setLoading(false);
-      }
-      return 'demo';
-    }
-  }, []);
+    },
+    [],
+  );
+
+  const refresh = useCallback(
+    (forceRefresh = false) => load(forceRefresh, false),
+    [load],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
-    void load(false);
+    void load(false, false);
+
+    const shouldPoll = enableAutoPolling ?? shouldUseGitHubProxy();
+    if (!shouldPoll) {
+      return () => {
+        mountedRef.current = false;
+        abortRef.current?.abort();
+      };
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        return;
+      }
+      void load(true, true);
+    }, pollIntervalMs);
+
+    const handleVisibilityChange = () => {
+      if (
+        typeof document !== 'undefined' &&
+        !document.hidden &&
+        Date.now() - lastPollAtRef.current >= pollIntervalMs
+      ) {
+        void load(true, true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [load]);
+  }, [load, enableAutoPolling, pollIntervalMs]);
 
   return {
     source,
@@ -97,6 +176,6 @@ export function useGitHubLiveData(): UseGitHubLiveDataResult {
     fallbackReason,
     errorMessage,
     lastSyncedAt,
-    refresh: load,
+    refresh,
   };
 }

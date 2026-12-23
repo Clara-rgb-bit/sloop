@@ -6,6 +6,7 @@ import {
   X,
 } from 'lucide-react';
 import { KANBAN_STAGES, PRIORITY_OPTIONS } from '../data/seedData';
+import type { GitHubDataSource } from '../types/github';
 import type {
   KanbanStage,
   KanbanTask,
@@ -23,6 +24,7 @@ interface ActiveSprintCardProps {
   filters: TaskFilters;
   loopMap: Map<string, LoopAgent>;
   activePrTaskId: string | null;
+  githubSource?: GitHubDataSource;
   highlighted?: boolean;
   onChangeFilters: (next: TaskFilters) => void;
   onResetFilters: () => void;
@@ -38,6 +40,7 @@ export function ActiveSprintCard({
   filters,
   loopMap,
   activePrTaskId,
+  githubSource = 'demo',
   highlighted = false,
   onChangeFilters,
   onResetFilters,
@@ -45,6 +48,7 @@ export function ActiveSprintCard({
   onSelectTask,
   onPreviewPr,
 }: ActiveSprintCardProps) {
+  const isLive = githubSource === 'live';
   const activeLoop =
     filters.loopId !== 'ALL' ? loopMap.get(filters.loopId) : undefined;
   const hasActiveFilter =
@@ -64,7 +68,11 @@ export function ActiveSprintCard({
         <div>
           <div className="bento-eyebrow">
             <span className="eyebrow-dot violet" aria-hidden="true" />
-            <span>ACTIVE SPRINT · 实时任务流</span>
+            <span>
+              {isLive
+                ? 'LIVE SPRINT · GITHUB 实时任务流'
+                : 'ACTIVE SPRINT · 离线演示任务流'}
+            </span>
           </div>
           <h2 id="sprint-card-heading" className="bento-title">
             当前活跃冲刺 / 研发任务流
@@ -157,10 +165,14 @@ export function ActiveSprintCard({
             type="button"
             className="ghost-icon-text-btn"
             onClick={onResetDemoData}
-            title="重置为初始 7-Loop 演示数据"
+            title={
+              isLive
+                ? '清空本地新增任务并重新同步 GitHub 实时数据'
+                : '重置为初始 7-Loop 演示数据'
+            }
           >
             <RotateCcw size={12} aria-hidden="true" />
-            <span>重置数据</span>
+            <span>{isLive ? '重置本地' : '重置数据'}</span>
           </button>
         </div>
       </div>
