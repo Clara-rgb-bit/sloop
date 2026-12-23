@@ -13,6 +13,7 @@ import {
 } from './glbAssetLoader';
 import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from './claraAnimations';
 import { buildDevLeadCustomClips, DEV_LEAD_REF_WALK_SPEED } from './devLeadAnimations';
+import { buildArtistCustomClips, ARTIST_REF_WALK_SPEED } from './artistAnimations';
 import {
   buildReceptionistCustomClips,
   RECEPTIONIST_REF_WALK_SPEED,
@@ -103,8 +104,8 @@ export interface FlagshipCharacterConfig {
 }
 
 /**
- * Flagship skinned Mixamo PBR GLB characters (Clara 1.68 m, Dev Lead 1.78 m, Receptionist 1.67 m).
- * Remaining roles stay on ProceduralRigAdapter for seamless mixed-rig coexistence.
+ * Flagship skinned Mixamo PBR GLB characters (Clara 1.68 m, Dev Lead 1.78 m, Artist 1.66 m, Receptionist 1.67 m).
+ * Remaining 6 roles stay on ProceduralRigAdapter for seamless mixed-rig coexistence.
  */
 export const FLAGSHIP_CHARACTER_CONFIGS: Partial<Record<HumanRoleKey, FlagshipCharacterConfig>> = {
   clara: {
@@ -120,6 +121,13 @@ export const FLAGSHIP_CHARACTER_CONFIGS: Partial<Record<HumanRoleKey, FlagshipCh
     gender: 'male',
     targetHeightM: 1.78,
     accentColor: 0x38bdf8,
+  },
+  artist: {
+    role: 'artist',
+    modelPath: 'models/characters/artist.glb',
+    gender: 'female',
+    targetHeightM: 1.66,
+    accentColor: 0xa78bfa,
   },
   sec: {
     role: 'sec',
@@ -590,9 +598,11 @@ const CROSSFADE_SEC = 0.25;
 /**
  * Calibrated walk reference speeds (m/s) to eliminate foot-sliding:
  * - Female (Clara): calibrated to Clara's custom `Walk_Formal_Loop` on her 1.68 m Mixamo rig.
+ * - Female (Artist): calibrated to Artist's custom `Walk_Formal_Loop` on her 1.66 m Mixamo rig.
  * - Male (Dev Lead): calibrated to Dev Lead's custom `Walk_Loop` on his 1.78 m Mixamo rig.
  */
 export const REF_WALK_SPEED_FEMALE = CLARA_REF_WALK_SPEED;
+export const REF_WALK_SPEED_ARTIST = ARTIST_REF_WALK_SPEED;
 export const REF_WALK_SPEED_MALE = DEV_LEAD_REF_WALK_SPEED;
 export const WALK_TIMESCALE_MIN = 0.55;
 export const WALK_TIMESCALE_MAX = 1.85;
@@ -713,7 +723,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     }
 
     // Build AnimationMixer & register clips:
-    // Clara and Dev Lead use custom persona-aligned Mixamo clips authored directly for their skeletons;
+    // Clara, Dev Lead, Artist, and Receptionist use custom persona-aligned Mixamo clips authored directly for their skeletons;
     // any future flagship rigs can still retarget shared CC0 office-anims.glb clips.
     this.mixer = new THREE.AnimationMixer(modelScene);
     if (config.role === 'clara') {
@@ -725,6 +735,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       }
     } else if (config.role === 'dev-lead') {
       const customClips = buildDevLeadCustomClips(modelScene);
+      for (const [clipName, clip] of customClips) {
+        const action = this.mixer.clipAction(clip);
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        this.actions.set(clipName, action);
+      }
+    } else if (config.role === 'artist') {
+      const customClips = buildArtistCustomClips(modelScene);
       for (const [clipName, clip] of customClips) {
         const action = this.mixer.clipAction(clip);
         action.setLoop(THREE.LoopRepeat, Infinity);
@@ -811,11 +828,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
         this.activeClipName === 'Walk_Formal_Loop'
       ) {
         const refSpeed =
-          this.role === 'sec'
-            ? RECEPTIONIST_REF_WALK_SPEED
-            : this.gender === 'female'
-              ? REF_WALK_SPEED_FEMALE
-              : REF_WALK_SPEED_MALE;
+          this.role === 'artist'
+            ? REF_WALK_SPEED_ARTIST
+            : this.role === 'sec'
+              ? RECEPTIONIST_REF_WALK_SPEED
+              : this.gender === 'female'
+                ? REF_WALK_SPEED_FEMALE
+                : REF_WALK_SPEED_MALE;
         const velocityScale = Math.max(
           WALK_TIMESCALE_MIN,
           Math.min(WALK_TIMESCALE_MAX, speedMps / refSpeed),
@@ -861,7 +880,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
 }
 
 /**
- * Asynchronously loads a flagship Mixamo GLB character rig (Clara or Dev Lead).
+ * Asynchronously loads a flagship Mixamo GLB character rig (Clara, Dev Lead, Artist, or Receptionist).
  * Throws on load failure so callers can seamlessly keep the ProceduralRigAdapter fallback active.
  */
 export async function loadFlagshipCharacterRigAdapter(
