@@ -65,7 +65,7 @@ interface RoleAppearance {
   heightScale: number;
   build: 'slim' | 'standard' | 'athletic';
   fabricRoughness: number;
-  hairStyle: 'wavy_long' | 'short_neat' | 'bob' | 'curly' | 'ponytail' | 'cap' | 'hardhat';
+  hairStyle: 'wavy_long' | 'short_neat' | 'bob' | 'curly' | 'ponytail' | 'reception_updo' | 'cap' | 'hardhat';
   outfitLayer?: 'blazer' | 'hoodie' | 'vest' | 'blouse' | 'tactical' | 'sweater';
   prop: 'tablet' | 'headset' | 'clipboard' | 'scarf' | 'badge' | 'magnifier' | 'none';
   hasGlasses?: boolean;
@@ -185,21 +185,23 @@ const ROLE_APPEARANCES: Record<HumanRoleKey, RoleAppearance> = {
     prop: 'none',
   },
   sec: {
-    skinColor: 0xe2b392,
-    hairColor: 0x1a1c22,
-    topColor: 0x14233d, // Dark navy tactical security uniform
-    cuffColor: 0x0f1a2e,
-    trimColor: 0x1e3a5f,
-    bottomColor: 0x0d1526,
-    shoeColor: 0x0b0f17,
+    skinColor: 0xf4ccb2, // Warm natural fair complexion
+    hairColor: 0x3b2316, // Rich chestnut-espresso hair
+    topColor: 0x1e3352, // Tailored front-desk navy blazer
+    underShirtColor: 0xf8fafc, // Crisp ivory silk blouse underneath
+    cuffColor: 0x162742,
+    trimColor: 0xf59e0b, // Refined warm gold lapel & scarf trim
+    bottomColor: 0x152238, // Tailored navy pencil skirt
+    shoeColor: 0x111827,
     midsoleColor: 0x1e293b,
-    accentColor: 0x8b5cf6,
-    heightScale: 1.04,
-    build: 'athletic',
-    fabricRoughness: 0.64,
-    hairStyle: 'cap',
-    outfitLayer: 'tactical',
+    accentColor: 0xf59e0b,
+    heightScale: 0.96,
+    build: 'slim',
+    fabricRoughness: 0.62,
+    hairStyle: 'reception_updo',
+    outfitLayer: 'blazer',
     prop: 'badge',
+    isSkirt: true,
   },
   'dev-eng': {
     skinColor: 0xf0c7aa,
@@ -810,7 +812,12 @@ export function buildArticulatedHuman(
 
   const mouth = new THREE.Mesh(
     trackGeo(new THREE.CapsuleGeometry(0.004 * s, 0.024 * s, 4, 8)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0xb97b68, roughness: 0.65 })),
+    trackMat(
+      new THREE.MeshStandardMaterial({
+        color: cfg.isSkirt ? 0xd27a72 : 0xb97b68,
+        roughness: cfg.isSkirt ? 0.48 : 0.65,
+      }),
+    ),
   );
   mouth.rotation.z = Math.PI / 2;
   mouth.position.set(0, 0.056 * s, 0.097 * s);
@@ -987,6 +994,52 @@ export function buildArticulatedHuman(
     ponyTip.rotation.x = Math.PI + 0.16;
     ponyTip.position.set(0, -0.025 * s, -0.164 * s);
     head.add(ponyTip);
+  } else if (cfg.hairStyle === 'reception_updo') {
+    // Elegant front-desk chignon updo with soft side-swept bangs, cheek-framing strands, and gold hair pin accent
+    const backSweep = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.114 * s, 16, 12)),
+      hairMat,
+    );
+    backSweep.scale.set(0.98, 0.96, 0.92);
+    backSweep.position.set(0, 0.088 * s, -0.022 * s);
+    head.add(backSweep);
+
+    // Sculpted low chignon bun at nape
+    const chignon = new THREE.Mesh(
+      trackGeo(new THREE.SphereGeometry(0.062 * s, 14, 12)),
+      hairMat,
+    );
+    chignon.scale.set(1.08, 0.88, 0.92);
+    chignon.position.set(0, 0.062 * s, -0.116 * s);
+    chignon.castShadow = true;
+    head.add(chignon);
+
+    // Refined gold hairband / chignon ring accent
+    const chignonRing = new THREE.Mesh(
+      trackGeo(new THREE.TorusGeometry(0.056 * s, 0.007 * s, 8, 16)),
+      trackMat(new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.24, metalness: 0.86 })),
+    );
+    chignonRing.position.set(0, 0.072 * s, -0.104 * s);
+    head.add(chignonRing);
+
+    // Soft side-swept bangs
+    const sideBang = new THREE.Mesh(
+      trackGeo(new THREE.CapsuleGeometry(0.022 * s, 0.082 * s, 6, 10)),
+      hairMat,
+    );
+    sideBang.rotation.z = Math.PI / 2 - 0.24;
+    sideBang.rotation.y = 0.18;
+    sideBang.position.set(0.018 * s, 0.175 * s, 0.074 * s);
+    head.add(sideBang);
+
+    // Delicate face-framing side wisps
+    const wispGeo = trackGeo(new THREE.CapsuleGeometry(0.018 * s, 0.085 * s, 6, 8));
+    for (const side of [-1, 1]) {
+      const wisp = new THREE.Mesh(wispGeo, hairMat);
+      wisp.position.set(side * 0.09 * s, 0.086 * s, 0.044 * s);
+      wisp.rotation.z = side * -0.14;
+      head.add(wisp);
+    }
   } else if (cfg.hairStyle === 'cap') {
     // Snug security cap with domed crown, curved visor & metallic gold emblem
     const capMat = trackMat(

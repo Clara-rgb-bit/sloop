@@ -956,6 +956,84 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   addPottedPlant(3.4, 3.9, 0.88);
 
   // =========================================================================
+  // ZONE 5B: DEDICATED CLARA SECRETARY WORKSTATION (X ∈ [5.0, 6.7], Z ∈ [3.45, 4.25])
+  // =========================================================================
+  const claraDeskGroup = new THREE.Group();
+  claraDeskGroup.name = 'clara-secretary-desk';
+
+  const claraDeskTop = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.66, 0.05, 0.78)),
+    darkDeskMat,
+  );
+  claraDeskTop.position.set(5.85, 0.75, 3.85);
+  claraDeskTop.castShadow = true;
+  claraDeskTop.receiveShadow = true;
+  claraDeskGroup.add(claraDeskTop);
+
+  // Warm walnut front modesty trim & subtle cyan secretary accent strip
+  const claraDeskModesty = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.54, 0.44, 0.04)),
+    woodWarmMat,
+  );
+  claraDeskModesty.position.set(5.85, 0.5, 3.5);
+  claraDeskModesty.castShadow = true;
+  claraDeskGroup.add(claraDeskModesty);
+
+  const claraDeskLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.54, 0.028, 0.03)),
+    cyanLedMat,
+  );
+  claraDeskLed.position.set(5.85, 0.735, 3.455);
+  claraDeskGroup.add(claraDeskLed);
+
+  for (const [lx, lz] of [
+    [5.1, 3.52],
+    [6.6, 3.52],
+    [5.1, 4.18],
+    [6.6, 4.18],
+  ]) {
+    const leg = new THREE.Mesh(legGeo, brushedMetalMat);
+    leg.position.set(lx, 0.37, lz);
+    leg.castShadow = true;
+    claraDeskGroup.add(leg);
+  }
+
+  // Dual monitors (reusing static codeMonitor & qaMonitor textures — zero dynamic redraws)
+  for (const [offset, mat] of [
+    [-0.31, codeScreenMat],
+    [0.31, qaScreenMat],
+  ] as const) {
+    const stand = new THREE.Mesh(monStandGeo, brushedMetalMat);
+    stand.position.set(5.85 + offset, 0.86, 3.6);
+    claraDeskGroup.add(stand);
+
+    const body = new THREE.Mesh(monBodyGeo, screenBezelMat);
+    body.position.set(5.85 + offset, 1.04, 3.6);
+    body.castShadow = true;
+    claraDeskGroup.add(body);
+
+    const scr = new THREE.Mesh(monScreenGeo, mat);
+    scr.position.set(5.85 + offset, 1.04, 3.632);
+    claraDeskGroup.add(scr);
+  }
+
+  // Secretary keyboard & compact side laptop
+  const claraKb = new THREE.Mesh(kbGeo, screenBezelMat);
+  claraKb.position.set(5.85, 0.785, 4.02);
+  claraDeskGroup.add(claraKb);
+  proceduralKeyboards.push({
+    mesh: claraKb,
+    x: 5.85,
+    y: 0.776,
+    z: 4.02,
+    facingY: 0,
+  });
+
+  root.add(claraDeskGroup);
+  addLaptop(6.48, 0.79, 3.94, Math.PI * 0.9);
+  addOfficeChair(5.85, 4.85, Math.PI);
+
+  // =========================================================================
   // ZONE 6: MID-RIGHT PERFORMANCE MONITORING WALL
   // =========================================================================
   const perfPartition = new THREE.Mesh(
@@ -1106,16 +1184,79 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   matMesh.receiveShadow = true;
   root.add(matMesh);
 
-  // Compact Security Checkpoint Desk (AABB: X ∈ [8.35, 9.75], Z ∈ [3.45, 4.25])
-  const secDesk = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.35, 0.85, 0.72)), darkDeskMat);
-  secDesk.position.set(9.05, 0.425, 3.85);
-  secDesk.castShadow = true;
-  secDesk.receiveShadow = true;
-  root.add(secDesk);
+  // Clean Reception & Security Front Desk Counter (AABB: X ∈ [8.35, 9.75], Z ∈ [3.45, 4.25])
+  // Positioned cleanly south of the entrance doorway (Z ∈ [1.7, 3.3]) so entrance & corridor stay unobstructed
+  const receptionGroup = new THREE.Group();
+  receptionGroup.name = 'reception-counter';
 
-  const secDeskLed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.32, 0.035, 0.04)), cyanLedMat);
-  secDeskLed.position.set(9.05, 0.84, 3.48);
-  root.add(secDeskLed);
+  const recMainDesk = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.36, 0.76, 0.72)),
+    darkDeskMat,
+  );
+  recMainDesk.position.set(9.05, 0.38, 3.85);
+  recMainDesk.castShadow = true;
+  recMainDesk.receiveShadow = true;
+  receptionGroup.add(recMainDesk);
+
+  // Warm wood-slat front reception fascia facing the entrance (-Z)
+  const recFrontFascia = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.32, 0.74, 0.05)),
+    woodWarmMat,
+  );
+  recFrontFascia.position.set(9.05, 0.38, 3.48);
+  recFrontFascia.castShadow = true;
+  receptionGroup.add(recFrontFascia);
+
+  // Raised reception transaction ledge along entrance-facing edge
+  const recTopLedge = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.36, 0.05, 0.24)),
+    woodLightMat,
+  );
+  recTopLedge.position.set(9.05, 0.96, 3.58);
+  recTopLedge.castShadow = true;
+  receptionGroup.add(recTopLedge);
+
+  const recLedgeRiser = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.32, 0.18, 0.04)),
+    darkDeskMat,
+  );
+  recLedgeRiser.position.set(9.05, 0.85, 3.5);
+  receptionGroup.add(recLedgeRiser);
+
+  const secDeskLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.32, 0.032, 0.035)),
+    cyanLedMat,
+  );
+  secDeskLed.position.set(9.05, 0.92, 3.455);
+  receptionGroup.add(secDeskLed);
+
+  // Receptionist monitor (reusing static a11yMonitor texture — zero dynamic redraws)
+  const recStand = new THREE.Mesh(monStandGeo, brushedMetalMat);
+  recStand.position.set(8.85, 0.86, 3.74);
+  receptionGroup.add(recStand);
+
+  const recMonBody = new THREE.Mesh(monBodyGeo, screenBezelMat);
+  recMonBody.position.set(8.85, 1.03, 3.74);
+  recMonBody.castShadow = true;
+  receptionGroup.add(recMonBody);
+
+  const recMonScr = new THREE.Mesh(monScreenGeo, codeScreenMat);
+  recMonScr.position.set(8.85, 1.03, 3.772);
+  receptionGroup.add(recMonScr);
+
+  const recKb = new THREE.Mesh(kbGeo, screenBezelMat);
+  recKb.position.set(9.05, 0.785, 4.04);
+  receptionGroup.add(recKb);
+  proceduralKeyboards.push({
+    mesh: recKb,
+    x: 9.05,
+    y: 0.776,
+    z: 4.04,
+    facingY: 0,
+  });
+
+  root.add(receptionGroup);
+  addOfficeChair(9.05, 4.85, Math.PI);
 
   // =========================================================================
   // OFFICE LIFE PROPS (Perimeter Walls & Break Nooks — Zero Corridor Obstruction)

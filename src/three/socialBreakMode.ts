@@ -14,7 +14,7 @@ export interface SocialClusterMember {
 }
 
 export interface SocialBreakCluster {
-  id: 'lounge_coffee' | 'whiteboard_pair' | 'pantry_corridor';
+  id: 'lounge_coffee' | 'whiteboard_pair' | 'meeting_room_discussion' | 'pantry_corridor';
   label: string;
   center: Vec2XZ;
   members: SocialClusterMember[];
@@ -30,13 +30,13 @@ export function computeFacingAngle(from: Vec2XZ, target: Vec2XZ): number {
 
 /**
  * Autonomous post-work social clusters ("三三两两聊天摸鱼") placed strictly in open,
- * collision-free lounge, whiteboard, and pantry/corridor zones with >= 1.3m spacing.
+ * collision-free lounge, whiteboard, meeting room, and pantry/corridor zones with >= 1.35m spacing.
  */
 export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
   {
     id: 'lounge_coffee',
     label: '左侧沙发咖啡区',
-    center: { x: -7.42, z: 0.88 },
+    center: { x: -7.95, z: 0.95 },
     members: [
       {
         id: 'nOMWV1Hacco', // Clara
@@ -49,19 +49,6 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
           '「大家辛苦啦，先喘口气」',
           '「下午茶拼单奶茶有人上车吗？」',
           '「零食架新补了海苔和冻干草莓～」',
-        ],
-      },
-      {
-        id: 'bJ12_be9kYk', // Dev Lead
-        x: -6.3,
-        z: 0.75,
-        hasCoffeeCup: true,
-        lines: [
-          '「喝杯美式续命」',
-          '「今晚终于不用盯 CI 了」',
-          '「走起！火锅我来订位」',
-          '「我要三分糖去冰乌龙奶茶」',
-          '「零冲突 Squash Merge 真解压」',
         ],
       },
       {
@@ -98,12 +85,45 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
         ],
       },
       {
-        id: 'KLtMgzvhtP8', // Test Lead
+        id: '6q03Q_Kh-H4', // Performance
         x: -5.65,
         z: -2.35,
         hasCoffeeCup: true,
         lines: [
-          '「全绿通过，今晚安心睡大觉」',
+          '「LCP 0.8s，帧率稳得一批」',
+          '「三块大屏按需重绘，零帧率损耗」',
+          '「首屏 JS 稳稳压在预算内」',
+          '「渲染和 React 解耦太舒服了」',
+          '「切后台自动暂停 RAF，省电！」',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'meeting_room_discussion',
+    label: '玻璃会议室看板交流',
+    center: { x: 1.0, z: -3.6 },
+    members: [
+      {
+        id: 'bJ12_be9kYk', // Dev Lead
+        x: 1.5,
+        z: -1.35,
+        hasCoffeeCup: true,
+        lines: [
+          '「顺便看一眼会议室电视上的 7-Loop 实时看板」',
+          '「喝杯美式续命，今晚不用盯 CI 了」',
+          '「走起！火锅我来订位」',
+          '「零冲突 Squash Merge 真解压」',
+          '「下个版本架构我们明早在会议室碰一下」',
+        ],
+      },
+      {
+        id: 'KLtMgzvhtP8', // Test Lead
+        x: -0.55,
+        z: -3.75,
+        hasCoffeeCup: true,
+        lines: [
+          '「电视看板全绿，今晚安心睡大觉」',
           '「零穿模用例全部一把过」',
           '「喝杯美式续命，明天继续」',
           '「无头浏览器实测 0 报错！」',
@@ -115,21 +135,8 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
   {
     id: 'pantry_corridor',
     label: '茶水间与东侧走廊',
-    center: { x: 6.15, z: 1.52 },
+    center: { x: 6.58, z: 1.7 },
     members: [
-      {
-        id: '6q03Q_Kh-H4', // Performance
-        x: 5.3,
-        z: 1.15,
-        hasCoffeeCup: true,
-        lines: [
-          '「LCP 0.8s，帧率稳得一批」',
-          '「渲染和 React 解耦太舒服了」',
-          '「茶水间新豆子味道不错」',
-          '「首屏 JS 压到 100 KiB 左右了」',
-          '「切后台自动暂停 RAF，省电！」',
-        ],
-      },
       {
         id: 'temp-ops-engineer', // Ops Engineer
         x: 6.95,
@@ -144,13 +151,13 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
         ],
       },
       {
-        id: 'Z5RnqIOqgY4', // Security
+        id: 'Z5RnqIOqgY4', // Female Receptionist / Security
         x: 6.2,
         z: 2.45,
         hasCoffeeCup: false,
         lines: [
-          '「安全零告警，提前打卡下班」',
-          '「门禁一切正常，聊会天」',
+          '「前台门禁零告警，提前打卡下班」',
+          '「入口访客与安全策略一切正常～」',
           '「下班去吃火锅吗」',
           '「邮箱 PII 已经全部白名单脱敏」',
           '「Auto-Merge 同仓校验也加固啦」',

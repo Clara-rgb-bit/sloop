@@ -32,7 +32,11 @@ import {
 } from '../three/lifecycleChoreography';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { computeTimeOfDayMood } from '../three/officeMood';
-import { createOfficeScreenTextures } from '../three/screenTextures';
+import {
+  createOfficeScreenTextures,
+  DEFAULT_WALL_SCREENS_SNAPSHOT,
+  type WallScreensSnapshot,
+} from '../three/screenTextures';
 
 export interface Office3DCharacterInput {
   id: string;
@@ -60,6 +64,7 @@ export interface Office3DCharacterInput {
 
 export interface Office3DCanvasProps {
   characters: Office3DCharacterInput[];
+  wallScreensSnapshot?: WallScreensSnapshot;
   isEntranceActive: boolean;
   isHoloActive: boolean;
   isBreakMode?: boolean;
@@ -329,6 +334,7 @@ export const OFFICE_RENDER_STABILITY = {
 
 export function Office3DCanvas({
   characters,
+  wallScreensSnapshot,
   isEntranceActive,
   isHoloActive,
   isBreakMode = false,
@@ -348,6 +354,7 @@ export function Office3DCanvas({
   const syncCharactersRef = useRef<
     ((list: Office3DCharacterInput[], currentPhase: LifecyclePhaseId) => void) | null
   >(null);
+  const syncWallScreensRef = useRef<((snapshot: WallScreensSnapshot) => void) | null>(null);
   const [activePreset, setActivePreset] = useState<CameraPreset['id'] | 'character'>('overview');
   const [hoveredCharId, setHoveredCharId] = useState<string | null>(null);
   const [loadedGlbRigs, setLoadedGlbRigs] = useState<string[]>([]);
@@ -391,6 +398,7 @@ export function Office3DCanvas({
   // Latest props ref so the 60fps animation loop always reads fresh React state without recreating WebGL context
   const propsRef = useRef({
     characters,
+    wallScreensSnapshot,
     isEntranceActive,
     isHoloActive,
     isBreakMode,
@@ -404,6 +412,7 @@ export function Office3DCanvas({
 
   propsRef.current = {
     characters,
+    wallScreensSnapshot,
     isEntranceActive,
     isHoloActive,
     isBreakMode,
@@ -464,6 +473,13 @@ export function Office3DCanvas({
   useEffect(() => {
     syncCharactersRef.current?.(characters, lifecyclePhase);
   }, [characters, lifecyclePhase]);
+
+  // Event-driven wall screen redraw ONLY when wallScreensSnapshot changes (zero RAF overhead)
+  useEffect(() => {
+    if (wallScreensSnapshot) {
+      syncWallScreensRef.current?.(wallScreensSnapshot);
+    }
+  }, [wallScreensSnapshot]);
 
   // 3A: Smooth camera fly-to focus whenever focusedCharacterId changes (from 3D click OR side panel/HUD)
   useEffect(() => {
@@ -656,9 +672,14 @@ export function Office3DCanvas({
     };
     const moodIntervalId = window.setInterval(applyTimeOfDayMood, 60_000);
 
-    // 5. Static One-Time-Baked Preset Screen Textures + 8-Zone 3D Office Diorama
+    // 5. Event-Driven 3 Wall Screens + Static Desk Monitors/Whiteboard + 8-Zone 3D Office Diorama
     const initP = propsRef.current;
-    const screenTextures = createOfficeScreenTextures();
+    const screenTextures = createOfficeScreenTextures(
+      initP.wallScreensSnapshot ?? DEFAULT_WALL_SCREENS_SNAPSHOT,
+    );
+    syncWallScreensRef.current = (snap) => {
+      screenTextures.syncWallScreens(snap);
+    };
     const officeScene = buildOfficeScene(screenTextures);
     scene.add(officeScene.root);
 
@@ -1107,6 +1128,7 @@ export function Office3DCanvas({
       isDisposed = true;
       isEffectDisposed = true;
       syncCharactersRef.current = null;
+      syncWallScreensRef.current = null;
       window.clearInterval(moodIntervalId);
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);

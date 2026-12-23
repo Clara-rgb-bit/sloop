@@ -333,7 +333,7 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     displayName: 'Clara',
     roleTitle: '个人秘书 · 巡检同步与杂活统筹',
     zone: 'meeting',
-    stationLabel: '中央走廊 · 玻璃会议中枢巡视',
+    stationLabel: '专属秘书工位 · 会议中枢巡视',
     accent: 'cyan',
     stagePositions: {
       intake_translate: { x: 46, y: 56 },
@@ -389,7 +389,7 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     displayName: '研发主管',
     roleTitle: '研发架构与运维交付',
     zone: 'workstations',
-    stationLabel: '工程工位岛过道',
+    stationLabel: '工程工位岛前排右座',
     accent: 'cyan',
     ambientStrollWaypoints: [
       { x: 33, y: 49 },
@@ -422,7 +422,7 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     displayName: '测试主管',
     roleTitle: '质量门禁与自动化测试',
     zone: 'workstations',
-    stationLabel: '工位岛质检巡查过道',
+    stationLabel: '工程工位岛后排左座',
     accent: 'emerald',
     ambientStrollWaypoints: [
       { x: 46, y: 79 },
@@ -509,11 +509,11 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
   Z5RnqIOqgY4: {
     loopId: 'Z5RnqIOqgY4',
     roleKey: 'sec',
-    defaultPosture: 'standing',
-    displayName: 'Security',
-    roleTitle: '安全专项门禁',
+    defaultPosture: 'seated',
+    displayName: '前台 · 安全门禁',
+    roleTitle: '前台接待 · 安全门禁',
     zone: 'gates',
-    stationLabel: '最右入口安全门禁哨位',
+    stationLabel: '入口接待前台 · 安全门禁',
     accent: 'violet',
     gateMetricPrefix: '0 告警',
     stagePositions: {

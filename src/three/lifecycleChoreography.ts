@@ -34,6 +34,16 @@ export interface LifecyclePhaseDefinition {
 export const RELEASE_WRAPUP_DURATION_MS = 4200;
 
 /**
+ * Roles that gather inside the glass meeting room around the conference table
+ * (facing the live `meetingTv` board) during key alignment workflow stages.
+ */
+export const MEETING_ROOM_STAGE_ROLES: Partial<Record<WorkflowStageId, string[]>> = {
+  pm_analysis: ['nOMWV1Hacco', 'yEfP99g5IZw', 'bJ12_be9kYk'],
+  pr_review: ['nOMWV1Hacco', 'bJ12_be9kYk', 'KLtMgzvhtP8'],
+  deploy_release: ['nOMWV1Hacco', 'bJ12_be9kYk', 'KLtMgzvhtP8'],
+};
+
+/**
  * The 5 human-readable end-to-end lifecycle phases mapped cleanly onto the 7 granular workflow stages + Break Mode.
  */
 export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
@@ -42,7 +52,7 @@ export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
     stepNumber: 1,
     label: '派活',
     enLabel: 'Intake',
-    subtitle: 'Clara 沿走廊赴产品白板面对面交接需求',
+    subtitle: 'Clara 交接需求并与产品、研发在会议室对齐规格',
     targetStage: 'intake_translate',
   },
   {
@@ -58,7 +68,7 @@ export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
     stepNumber: 3,
     label: '工作',
     enLabel: 'Working',
-    subtitle: '工位协同编码、PR 审查、CI 验证与门禁巡检',
+    subtitle: '工位协同编码、会议室 PR 对齐、CI 验证与门禁巡检',
     targetStage: 'pr_review',
   },
   {
@@ -66,7 +76,7 @@ export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
     stepNumber: 4,
     label: '上线',
     enLabel: 'Release',
-    subtitle: '构建通过部署上线，全员工位收尾微庆祝',
+    subtitle: '会议室发布对齐后部署上线，全员收尾微庆祝',
     targetStage: 'deploy_release',
   },
   {
@@ -74,7 +84,7 @@ export const LIFECYCLE_PHASES: LifecyclePhaseDefinition[] = [
     stepNumber: 5,
     label: '待机',
     enLabel: 'Idle',
-    subtitle: '错峰离座进入茶歇社交，三三两两轻松闲聊',
+    subtitle: '错峰离座进入茶歇与会议室闲聊社交',
     targetStage: null,
   },
 ];

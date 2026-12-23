@@ -41,6 +41,8 @@ import {
   type PermanentOfficeCharacter,
 } from '../data/officeCharacters';
 import type { LoopAgent } from '../types/stitch';
+import type { OverviewMetricsData } from '../utils/metrics';
+import type { WallScreensSnapshot } from '../three/screenTextures';
 import type {
   CharacterCoordinate,
   ResolvedWorkflowState,
@@ -132,6 +134,7 @@ interface VirtualOfficeStageProps {
   selectedLoopId: string | 'ALL';
   selectedCollaboratorId: string | null;
   workflow: ResolvedWorkflowState;
+  metrics?: OverviewMetricsData;
   isReplaying: boolean;
   hasManualOverride: boolean;
   claraSyncPulse?: boolean;
@@ -522,6 +525,7 @@ export function VirtualOfficeStage({
   selectedLoopId,
   selectedCollaboratorId,
   workflow,
+  metrics,
   isReplaying,
   hasManualOverride,
   claraSyncPulse = false,
@@ -877,8 +881,6 @@ export function VirtualOfficeStage({
       let isWorkingRole = false;
       let speechBeatRole: ActiveSpeechBubble['role'] | undefined;
       let hasCoffeeCup = false;
-      const isSeatedStation =
-        station.pose === 'sit_type' || station.pose === 'sip_coffee';
       const roleState = resolveRoleStateForCharacter(
         workflow.roles,
         loop.id,
@@ -899,9 +901,21 @@ export function VirtualOfficeStage({
         bubble = RELEASE_CELEBRATION_BUBBLES[loop.id] ?? bubble;
         isSpeaking = isClara || loop.id === 'bJ12_be9kYk';
       } else if (isClara) {
-        if (workflow.stage === 'intake_translate' && !summonedDepartmentId && !isIssueAlert) {
-          // Face-to-face whiteboard intake handoff with PM
-          station = PERMANENT_STATIONS_3D[CLARA_LOOP_ID].intake_translate;
+        if (summonedDepartmentId || isIssueAlert) {
+          if (claraMotion.targetLoopId && CLARA_PATROL_3D[claraMotion.targetLoopId]) {
+            station = CLARA_PATROL_3D[claraMotion.targetLoopId];
+          }
+        } else if (
+          isActiveHandoff ||
+          workflow.stage === 'intake_translate' ||
+          workflow.stage === 'pm_analysis' ||
+          workflow.stage === 'pr_review' ||
+          workflow.stage === 'deploy_release'
+        ) {
+          station = PERMANENT_STATIONS_3D[CLARA_LOOP_ID][workflow.stage];
+        } else if (officeModeOverride === 'work') {
+          // When explicitly in Work Mode without active patrol, Clara sits cleanly at her dedicated secretary desk
+          station = PERMANENT_STATIONS_3D[CLARA_LOOP_ID].dev_dispatch;
         } else if (claraMotion.targetLoopId && CLARA_PATROL_3D[claraMotion.targetLoopId]) {
           station = CLARA_PATROL_3D[claraMotion.targetLoopId];
         }
@@ -910,6 +924,9 @@ export function VirtualOfficeStage({
         const offset = character.roleKey === 'qa-lead' ? 1 : 0;
         station = strolls[(strollTick + offset) % strolls.length];
       }
+
+      const isSeatedStation =
+        station.pose === 'sit_type' || station.pose === 'sip_coffee';
 
       if (!isBreakMode && !isReleaseBeat) {
         const formattedRoleBubble = formatRoleOverheadBubble(
@@ -1047,6 +1064,89 @@ export function VirtualOfficeStage({
     claraSyncPulse,
     taskCountByLoop,
     selectedCollaboratorId,
+    officeModeOverride,
+    isActiveHandoff,
+  ]);
+
+  // Event-driven snapshot for the 3 wall-mounted big screens (productWall, meetingTv, perfWall).
+  // Recomputed only when workflow/metrics/roles change; Office3DCanvas checks per-screen signatures.
+  const wallScreensSnapshot = useMemo<WallScreensSnapshot>(() => {
+    const roleStatuses = PERMANENT_ORDER.map((loopId) => {
+      const char = PERMANENT_OFFICE_CHARACTERS[loopId];
+      const roleState = resolveRoleStateForCharacter(
+        workflow.roles,
+        loopId,
+        char?.roleKey,
+      );
+      const isWorking = Boolean(roleState && roleState.stage !== 'idle');
+      return {
+        roleId: char?.roleKey ?? loopId,
+        name: char?.displayName ?? loopId,
+        isWorking,
+        stageLabel: isWorking && roleState ? roleState.stageLabel : '待命',
+        progress: isWorking && roleState ? roleState.progress : 0,
+      };
+    });
+
+    const activeWorkingRoles = roleStatuses.filter((r) => r.isWorking).length;
+    const isSynced =
+      workflow.source === 'live_github' ||
+      workflow.source === 'edge_asset' ||
+      Boolean(metrics?.isLiveMetrics);
+
+    const stageProgressFallback = Math.round(
+      ((workflow.stageIndex + 1) / WORKFLOW_STAGES.length) * 100,
+    );
+    const overallProgress =
+      activeWorkingRoles > 0
+        ? Math.round(
+            roleStatuses
+              .filter((r) => r.isWorking)
+              .reduce((sum, r) => sum + r.progress, 0) / activeWorkingRoles,
+          )
+        : metrics?.sprintProgress ?? stageProgressFallback;
+
+    const latestBuildStatus: WallScreensSnapshot['latestBuildStatus'] =
+      workflow.ciStatus === 'failing' || activePrCiTone === 'red'
+        ? 'failing'
+        : workflow.ciStatus === 'running' || activePrCiTone === 'cyan'
+          ? 'running'
+          : workflow.ciStatus === 'passing' || activePrCiTone === 'emerald'
+            ? 'passing'
+            : 'idle';
+
+    return {
+      requirementId: workflow.requirementId || 'SLOOP',
+      requirementTitle: workflow.requirementTitle || '',
+      overallProgress,
+      prMergeRate: metrics?.prMergeRate ?? 0,
+      openPrCount: metrics?.openPrCount ?? 0,
+      mergedPrCount: metrics?.mergedPrCount ?? 0,
+      activeWorkingRoles,
+      totalRoles: roleStatuses.length,
+      isSynced,
+      roles: roleStatuses,
+      stageLabel: isBreakMode ? '茶歇待机中' : workflow.stageLabel || stageDef.label,
+      ciPassRate: metrics?.ciPassRate ?? (latestBuildStatus === 'failing' ? 0 : 100),
+      latestBuildStatus,
+      latestBuildLabel: activePrCiLabel || 'STANDBY',
+      efficiencyIndex: metrics?.efficiencyIndex ?? 0,
+      passingCiCount: metrics?.passingCiCount ?? 0,
+      totalCiPipelines: metrics?.totalCiPipelines ?? 0,
+    };
+  }, [
+    workflow.roles,
+    workflow.source,
+    workflow.stageIndex,
+    workflow.requirementId,
+    workflow.requirementTitle,
+    workflow.stageLabel,
+    workflow.ciStatus,
+    metrics,
+    isBreakMode,
+    stageDef.label,
+    activePrCiTone,
+    activePrCiLabel,
   ]);
 
   const focusedCharacterId = useMemo(() => {
@@ -1617,6 +1717,7 @@ export function VirtualOfficeStage({
             <Suspense fallback={<Office3DSkeleton />}>
               <LazyOffice3DCanvas
                 characters={characters3D}
+                wallScreensSnapshot={wallScreensSnapshot}
                 isEntranceActive={showEntranceGlow && !isBreakMode}
                 isHoloActive={isHoloActive && !isBreakMode}
                 isBreakMode={isBreakMode}

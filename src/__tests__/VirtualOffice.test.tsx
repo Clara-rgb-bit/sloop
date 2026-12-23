@@ -701,7 +701,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     ).toHaveAttribute('data-posture', 'gesturing');
     expect(
       within(stage).getByTestId('office-character-Z5RnqIOqgY4'),
-    ).toHaveAttribute('data-posture', 'standing');
+    ).toHaveAttribute('data-posture', 'seated');
 
     // Verify all 10 roles are visibly present (7 permanent + 2 active temp + 1 ambient ops resident in default pr_review)
     expect(
