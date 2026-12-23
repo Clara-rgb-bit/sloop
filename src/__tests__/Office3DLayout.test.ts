@@ -1078,7 +1078,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     const textures = createOfficeScreenTextures();
     const built = buildOfficeScene(textures);
 
-    // 1. Clara L-shaped executive desk & chair + reception counter & chair exist in scene and FURNITURE_AABBS
+    // 1. Clara L-shaped executive desk & chair + curved reception counter & chair exist in scene and FURNITURE_AABBS
     expect(built.root.getObjectByName('clara-secretary-desk')).toBeDefined();
     expect(built.root.getObjectByName('reception-counter')).toBeDefined();
     for (const partName of [
@@ -1092,12 +1092,23 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       'clara-desk-nameplate',
       'clara-desk-plant',
       'clara-desk-coffee-mug',
+      'reception-stone-facade',
+      'reception-led-strips',
+      'reception-inner-desk',
+      'reception-badge-reader',
+      'reception-visitor-display',
+      'reception-desk-organizer',
     ]) {
-      expect(built.root.getObjectByName(partName), `Missing Clara executive desk part "${partName}"`).toBeDefined();
+      expect(built.root.getObjectByName(partName), `Missing procedural workstation part "${partName}"`).toBeDefined();
     }
     for (const id of ['clara-desk', 'clara-desk-return', 'clara-chair', 'reception-chair', 'security-desk']) {
       expect(FURNITURE_AABBS.some((b) => b.id === id), `Missing FURNITURE_AABB "${id}"`).toBe(true);
     }
+
+    // Reception counter stays cleanly south of the right-side glass entrance doorway (Z ∈ [1.7, 3.3])
+    const securityDeskBox = FURNITURE_AABBS.find((b) => b.id === 'security-desk')!;
+    expect(securityDeskBox.minZ).toBeGreaterThan(3.3);
+    expect(securityDeskBox.maxX).toBeLessThan(10.5);
 
     // 2. Clara central hub L-desk & reception counter maintain >= 0.45m clearance from surrounding corridor nodes
     const corridorCheckNodes = [
@@ -1107,6 +1118,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       'n_center_south',
       'n_sec_door',
       'n_sec_front',
+      'n_sec_south',
       'n_a11y_east',
       'n_perf_front',
       'n_east_hub',

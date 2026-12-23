@@ -106,6 +106,220 @@ function createClaraNameplateTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function createWhiteSinteredStoneTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
+  if (ctx) {
+    // Warm architectural matte white sintered stone base
+    const baseGrad = ctx.createLinearGradient(0, 0, 512, 512);
+    baseGrad.addColorStop(0, '#f4f2ee');
+    baseGrad.addColorStop(0.5, '#eae7e1');
+    baseGrad.addColorStop(1, '#f1efe9');
+    ctx.fillStyle = baseGrad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    // Subtle organic sintered-stone mineral veining
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 14; i++) {
+      ctx.beginPath();
+      const startY = (i * 41 + 18) % 512;
+      ctx.moveTo(0, startY);
+      for (let x = 32; x <= 512; x += 32) {
+        const dy = Math.sin(x * 0.015 + i * 1.3) * 14 + Math.cos(x * 0.032 - i) * 6;
+        ctx.lineTo(x, startY + dy);
+      }
+      ctx.strokeStyle = i % 3 === 0 ? 'rgba(168, 162, 154, 0.22)' : 'rgba(196, 191, 184, 0.16)';
+      ctx.lineWidth = i % 4 === 0 ? 2.6 : 1.3;
+      ctx.stroke();
+    }
+
+    // Fine satin stone grain speckle
+    ctx.fillStyle = 'rgba(130, 126, 120, 0.06)';
+    for (let i = 0; i < 240; i++) {
+      const px = (i * 73) % 512;
+      const py = (i * 137) % 512;
+      ctx.fillRect(px, py, 2, 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1.5, 1.2);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createVisitorCheckInTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 340;
+  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
+  if (ctx) {
+    // Deep cyber-obsidian welcome kiosk screen
+    const bg = ctx.createLinearGradient(0, 0, 512, 340);
+    bg.addColorStop(0, '#0b1220');
+    bg.addColorStop(1, '#111d30');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 340);
+
+    // Subtle cyan top accent bar
+    ctx.fillStyle = '#22d3ee';
+    ctx.fillRect(0, 0, 512, 6);
+
+    // Header
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 18px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('SLOOP STUDIO  ·  ACCESS GATE', 28, 42);
+
+    // Status pill
+    ctx.fillStyle = 'rgba(16, 185, 129, 0.18)';
+    ctx.fillRect(318, 22, 166, 28);
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(318, 22, 166, 28);
+    ctx.fillStyle = '#6ee7b7';
+    ctx.font = '700 14px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('● GATE ONLINE', 342, 41);
+
+    // Main title
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '700 34px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('VISITOR CHECK-IN', 28, 108);
+    ctx.fillStyle = '#67e8f9';
+    ctx.font = '600 22px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('访客登记 · 请刷门禁卡', 28, 144);
+
+    // Left action card
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.85)';
+    ctx.fillRect(28, 174, 288, 130);
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(28, 174, 288, 130);
+
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '600 18px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('1. Tap RFID Badge on Pad', 46, 212);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '500 15px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('2. Confirm Host: Clara / Studio', 46, 244);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = '600 15px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('TAP BADGE  →', 46, 280);
+
+    // Right QR badge graphic
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(344, 174, 130, 130);
+    ctx.fillStyle = '#0f172a';
+    const cells = [
+      [0, 0], [1, 0], [2, 0], [0, 1], [2, 1], [0, 2], [1, 2], [2, 2],
+      [4, 0], [5, 0], [6, 0], [4, 1], [6, 1], [4, 2], [5, 2], [6, 2],
+      [0, 4], [1, 4], [2, 4], [0, 5], [2, 5], [0, 6], [1, 6], [2, 6],
+      [4, 4], [5, 5], [6, 4], [4, 6], [6, 6], [3, 3], [5, 3], [3, 5],
+    ];
+    for (const [cx, cy] of cells) {
+      ctx.fillRect(356 + cx * 15, 186 + cy * 15, 12, 12);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createRfidReaderTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 320;
+  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#111827';
+    ctx.fillRect(0, 0, 256, 320);
+
+    // Subtle glass border
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(12, 12, 232, 296);
+
+    // Contactless RFID wave emblem
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    for (const r of [24, 44, 64]) {
+      ctx.beginPath();
+      ctx.arc(128, 136, r, -Math.PI * 0.78, -Math.PI * 0.22);
+      ctx.stroke();
+    }
+    // Badge icon outline
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(92, 152, 72, 46);
+    ctx.fillStyle = '#34d399';
+    ctx.fillRect(104, 166, 18, 14);
+
+    // Crisp label
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '700 22px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('RFID ACCESS', 128, 242);
+    ctx.fillStyle = '#6ee7b7';
+    ctx.font = '600 18px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('刷卡感应区', 128, 274);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createMiniCalendarTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 200;
+  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(0, 0, 256, 200);
+    // Header band
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, 256, 48);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = '700 22px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('DEC 2026', 128, 32);
+
+    // Calendar date grid
+    ctx.fillStyle = '#334155';
+    ctx.font = '600 14px "Inter", "Segoe UI", system-ui, sans-serif';
+    let day = 1;
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 7; col++) {
+        if (day > 31) break;
+        const dx = 24 + col * 34;
+        const dy = 74 + row * 26;
+        if (day === 22) {
+          ctx.fillStyle = '#0284c7';
+          ctx.beginPath();
+          ctx.arc(dx, dy - 4, 11, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(String(day), dx, dy);
+          ctx.fillStyle = '#334155';
+        } else {
+          ctx.fillText(String(day), dx, dy);
+        }
+        day++;
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createWoodPlankFloorTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 512;
@@ -164,6 +378,10 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const trackMat = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
     return m;
+  };
+  const trackTex = <T extends THREE.Texture>(t: T): T => {
+    ownedTextures.push(t);
+    return t;
   };
 
   // Shared PBR Materials
@@ -1751,79 +1969,238 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   matMesh.receiveShadow = true;
   root.add(matMesh);
 
-  // Clean Reception & Security Front Desk Counter (AABB: X ∈ [8.35, 9.75], Z ∈ [3.45, 4.25])
-  // Positioned cleanly south of the entrance doorway (Z ∈ [1.7, 3.3]) so entrance & corridor stay unobstructed
+  // Modern Curved Access-Control Welcome Counter (AABB: X ∈ [8.25, 9.85], Z ∈ [3.38, 4.25])
+  // Positioned cleanly south of the glass entrance doorway (Z ∈ [1.7, 3.3]) so entrance & corridor stay unobstructed
   const receptionGroup = new THREE.Group();
   receptionGroup.name = 'reception-counter';
 
-  const recMainDesk = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.36, 0.05, 0.72)),
-    darkDeskMat,
+  // Materials for Option 2: Curved White Sintered-Stone Facade + Recessed Dark Inner Desk + Emissive LED Accents
+  const whiteStoneTex = trackTex(createWhiteSinteredStoneTexture());
+  const whiteSinteredStoneMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf7f5f0,
+      map: whiteStoneTex,
+      roughness: 0.34,
+      metalness: 0.06,
+    }),
   );
-  recMainDesk.position.set(9.05, 0.75, 3.85);
-  recMainDesk.castShadow = true;
-  recMainDesk.receiveShadow = true;
-  receptionGroup.add(recMainDesk);
-
-  // Side support pedestals (leaving an open knee-well underneath for zero leg/knee clipping)
-  const recSidePanelGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.73, 0.7));
-  for (const sx of [8.41, 9.69]) {
-    const sidePanel = new THREE.Mesh(recSidePanelGeo, darkDeskMat);
-    sidePanel.position.set(sx, 0.365, 3.85);
-    sidePanel.castShadow = true;
-    sidePanel.receiveShadow = true;
-    receptionGroup.add(sidePanel);
-  }
-
-  // Warm wood-slat front reception fascia facing the entrance (-Z)
-  const recFrontFascia = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.32, 0.74, 0.05)),
-    woodWarmMat,
+  const obsidianPlinthMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x0f141d,
+      roughness: 0.42,
+      metalness: 0.35,
+    }),
   );
-  recFrontFascia.position.set(9.05, 0.38, 3.49);
-  recFrontFascia.castShadow = true;
-  receptionGroup.add(recFrontFascia);
-
-  // Raised reception transaction ledge along entrance-facing edge
-  const recTopLedge = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.36, 0.05, 0.24)),
-    woodLightMat,
+  const warmWhiteLedMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff8eb,
+      emissive: 0xffe4b5,
+      emissiveIntensity: 1.55,
+      roughness: 0.35,
+      metalness: 0.05,
+    }),
   );
-  recTopLedge.position.set(9.05, 0.96, 3.58);
-  recTopLedge.castShadow = true;
-  receptionGroup.add(recTopLedge);
-
-  const recLedgeRiser = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.32, 0.18, 0.04)),
-    darkDeskMat,
+  const badgeStatusLedMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x6ee7b7,
+      emissive: 0x10b981,
+      emissiveIntensity: 1.9,
+      roughness: 0.3,
+      metalness: 0.05,
+    }),
   );
-  recLedgeRiser.position.set(9.05, 0.85, 3.5);
-  receptionGroup.add(recLedgeRiser);
 
-  const secDeskLed = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(1.32, 0.032, 0.035)),
+  // Helper to build a U-shaped curved architectural plan profile in local (u, v) where worldX = 9.05 + u, worldZ = 3.85 - v
+  const createCurvedCounterShellShape = (
+    halfW: number,
+    frontApexV: number,
+    shoulderV: number,
+    backV: number,
+    cornerR: number,
+    wallThick: number,
+    innerBackV = backV,
+  ): THREE.Shape => {
+    const s = new THREE.Shape();
+    // Outer contour clockwise from south-west tail -> west flank -> curved front -> east flank -> south-east tail
+    s.moveTo(-halfW, backV);
+    s.lineTo(-halfW, shoulderV);
+    s.quadraticCurveTo(-halfW, frontApexV - 0.04, -halfW + cornerR, frontApexV - 0.04);
+    s.quadraticCurveTo(0, frontApexV + 0.035, halfW - cornerR, frontApexV - 0.04);
+    s.quadraticCurveTo(halfW, frontApexV - 0.04, halfW, shoulderV);
+    s.lineTo(halfW, backV);
+
+    // Inner return wall (hollow leg-well & recessed inner desk pocket)
+    const inHalfW = halfW - wallThick;
+    const inFrontV = frontApexV - wallThick;
+    const inShoulderV = shoulderV - wallThick * 0.45;
+    const inCornerR = Math.max(0.08, cornerR - wallThick * 0.55);
+
+    s.lineTo(inHalfW, innerBackV);
+    s.lineTo(inHalfW, inShoulderV);
+    s.quadraticCurveTo(inHalfW, inFrontV - 0.02, inHalfW - inCornerR, inFrontV - 0.02);
+    s.quadraticCurveTo(0, inFrontV + 0.025, -inHalfW + inCornerR, inFrontV - 0.02);
+    s.quadraticCurveTo(-inHalfW, inFrontV - 0.02, -inHalfW, inShoulderV);
+    s.lineTo(-inHalfW, innerBackV);
+    s.closePath();
+    return s;
+  };
+
+  // 1. Curved / Chamfered White Sintered-Stone Outer Facade & Floating Plinth
+  const stoneFacadeGroup = new THREE.Group();
+  stoneFacadeGroup.name = 'reception-stone-facade';
+  stoneFacadeGroup.position.set(9.05, 0, 3.85);
+
+  // Recessed dark obsidian toe-kick plinth (y ∈ [0, 0.08]) so the white stone facade floats cleanly above floor
+  const plinthShape = createCurvedCounterShellShape(0.73, 0.4, 0.16, -0.35, 0.21, 0.12);
+  const plinthGeo = trackGeo(
+    new THREE.ExtrudeGeometry(plinthShape, {
+      depth: 0.08,
+      bevelEnabled: false,
+      curveSegments: 20,
+    }),
+  );
+  const plinthMesh = new THREE.Mesh(plinthGeo, obsidianPlinthMat);
+  plinthMesh.rotation.x = -Math.PI / 2;
+  plinthMesh.position.y = 0.0;
+  plinthMesh.castShadow = true;
+  plinthMesh.receiveShadow = true;
+  stoneFacadeGroup.add(plinthMesh);
+
+  // Main curved/chamfered white sintered-stone outer shell (y ∈ [0.08, 0.935])
+  const mainShellShape = createCurvedCounterShellShape(0.78, 0.45, 0.17, -0.37, 0.24, 0.15);
+  const mainShellGeo = trackGeo(
+    new THREE.ExtrudeGeometry(mainShellShape, {
+      depth: 0.84,
+      bevelEnabled: true,
+      bevelThickness: 0.012,
+      bevelSize: 0.012,
+      bevelSegments: 3,
+      curveSegments: 24,
+    }),
+  );
+  const mainShellMesh = new THREE.Mesh(mainShellGeo, whiteSinteredStoneMat);
+  mainShellMesh.rotation.x = -Math.PI / 2;
+  mainShellMesh.position.y = 0.092;
+  mainShellMesh.castShadow = true;
+  mainShellMesh.receiveShadow = true;
+  stoneFacadeGroup.add(mainShellMesh);
+
+  // Dark recessed shadow-gap collar right beneath the transaction cap (y ∈ [0.935, 0.96])
+  const shadowGapShape = createCurvedCounterShellShape(0.745, 0.42, 0.16, -0.06, 0.22, 0.14);
+  const shadowGapGeo = trackGeo(
+    new THREE.ExtrudeGeometry(shadowGapShape, {
+      depth: 0.032,
+      bevelEnabled: false,
+      curveSegments: 20,
+    }),
+  );
+  const shadowGapMesh = new THREE.Mesh(shadowGapGeo, obsidianPlinthMat);
+  shadowGapMesh.rotation.x = -Math.PI / 2;
+  shadowGapMesh.position.y = 0.932;
+  stoneFacadeGroup.add(shadowGapMesh);
+
+  // Chamfered curved white sintered-stone visitor transaction top cap (y ∈ [0.962, 1.012])
+  const topCapShape = createCurvedCounterShellShape(0.785, 0.455, 0.17, -0.06, 0.245, 0.24);
+  const topCapGeo = trackGeo(
+    new THREE.ExtrudeGeometry(topCapShape, {
+      depth: 0.036,
+      bevelEnabled: true,
+      bevelThickness: 0.008,
+      bevelSize: 0.008,
+      bevelSegments: 3,
+      curveSegments: 24,
+    }),
+  );
+  const topCapMesh = new THREE.Mesh(topCapGeo, whiteSinteredStoneMat);
+  topCapMesh.rotation.x = -Math.PI / 2;
+  topCapMesh.position.y = 0.968;
+  topCapMesh.castShadow = true;
+  topCapMesh.receiveShadow = true;
+  stoneFacadeGroup.add(topCapMesh);
+
+  receptionGroup.add(stoneFacadeGroup);
+
+  // 2. Curved Emissive LED Accent Strips (under-counter cyan toe-kick + warm-white top reveal, zero extra dynamic lights)
+  const ledStripGroup = new THREE.Group();
+  ledStripGroup.name = 'reception-led-strips';
+  ledStripGroup.position.set(9.05, 0, 3.85);
+
+  const buildOuterContourCurve = (y: number, scaleX: number, scaleZ: number, tailZ: number) =>
+    new THREE.CatmullRomCurve3(
+      [
+        new THREE.Vector3(-0.77 * scaleX, y, tailZ),
+        new THREE.Vector3(-0.77 * scaleX, y, -0.17 * scaleZ),
+        new THREE.Vector3(-0.69 * scaleX, y, -0.34 * scaleZ),
+        new THREE.Vector3(-0.50 * scaleX, y, -0.425 * scaleZ),
+        new THREE.Vector3(0, y, -0.455 * scaleZ),
+        new THREE.Vector3(0.50 * scaleX, y, -0.425 * scaleZ),
+        new THREE.Vector3(0.69 * scaleX, y, -0.34 * scaleZ),
+        new THREE.Vector3(0.77 * scaleX, y, -0.17 * scaleZ),
+        new THREE.Vector3(0.77 * scaleX, y, tailZ),
+      ],
+      false,
+      'catmullrom',
+      0.35,
+    );
+
+  // Under-counter cyan LED toe-kick guide strip (flows cleanly around the outer curved base)
+  const toeKickLedCurve = buildOuterContourCurve(0.068, 1.005, 1.005, 0.35);
+  const toeKickLedMesh = new THREE.Mesh(
+    trackGeo(new THREE.TubeGeometry(toeKickLedCurve, 40, 0.015, 8, false)),
     cyanLedMat,
   );
-  secDeskLed.position.set(9.05, 0.92, 3.455);
-  receptionGroup.add(secDeskLed);
+  ledStripGroup.add(toeKickLedMesh);
 
-  // Receptionist monitor (reusing static a11yMonitor texture — zero dynamic redraws)
+  // Top reveal warm-white LED strip seated along the outer shadow-gap beneath the curved transaction cap
+  const topRevealLedCurve = buildOuterContourCurve(0.95, 1.022, 1.022, 0.06);
+  const topRevealLedMesh = new THREE.Mesh(
+    trackGeo(new THREE.TubeGeometry(topRevealLedCurve, 40, 0.014, 8, false)),
+    warmWhiteLedMat,
+  );
+  ledStripGroup.add(topRevealLedMesh);
+
+  receptionGroup.add(ledStripGroup);
+
+  // 3. Recessed Dark Inner Workstation Desktop (open knee-well underneath, exact keyboard alignment for receptionist)
+  const innerDeskGroup = new THREE.Group();
+  innerDeskGroup.name = 'reception-inner-desk';
+
+  const recMainDesk = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(1.25, 0.05, 0.61)),
+    darkDeskMat,
+  );
+  recMainDesk.position.set(9.05, 0.75, 3.905);
+  recMainDesk.castShadow = true;
+  recMainDesk.receiveShadow = true;
+  innerDeskGroup.add(recMainDesk);
+
+  // Sleek dark desk pad flush on the recessed inner desktop under keyboard & mouse
+  const recDeskPad = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.68, 0.006, 0.28)),
+    obsidianPlinthMat,
+  );
+  recDeskPad.position.set(9.08, 0.778, 4.06);
+  recDeskPad.receiveShadow = true;
+  innerDeskGroup.add(recDeskPad);
+
+  // Receptionist monitor tucked neatly on the inner dark desktop facing +Z toward receptionist (static texture)
   const recStand = new THREE.Mesh(monStandGeo, brushedMetalMat);
-  recStand.position.set(8.85, 0.86, 3.74);
-  receptionGroup.add(recStand);
+  recStand.position.set(8.92, 0.86, 3.76);
+  innerDeskGroup.add(recStand);
 
   const recMonBody = new THREE.Mesh(monBodyGeo, screenBezelMat);
-  recMonBody.position.set(8.85, 1.03, 3.74);
+  recMonBody.position.set(8.92, 1.03, 3.76);
   recMonBody.castShadow = true;
-  receptionGroup.add(recMonBody);
+  innerDeskGroup.add(recMonBody);
 
   const recMonScr = new THREE.Mesh(monScreenGeo, codeScreenMat);
-  recMonScr.position.set(8.85, 1.03, 3.772);
-  receptionGroup.add(recMonScr);
+  recMonScr.position.set(8.92, 1.03, 3.792);
+  innerDeskGroup.add(recMonScr);
 
+  // Receptionist keyboard (kept at exact (9.05, 0.785, 4.08) so seated hands align directly over keys)
   const recKb = new THREE.Mesh(kbGeo, screenBezelMat);
   recKb.position.set(9.05, 0.785, 4.08);
-  receptionGroup.add(recKb);
+  innerDeskGroup.add(recKb);
   proceduralKeyboards.push({
     mesh: recKb,
     x: 9.05,
@@ -1831,6 +2208,207 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     z: 4.08,
     facingY: 0,
   });
+
+  // Compact wireless mouse beside keyboard
+  const recMouse = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.058, 0.022, 0.095)),
+    screenBezelMat,
+  );
+  recMouse.position.set(9.31, 0.788, 4.08);
+  innerDeskGroup.add(recMouse);
+
+  receptionGroup.add(innerDeskGroup);
+
+  // 4. Access-Control RFID Badge Reader Pad (门禁刷卡感应区) on entrance-facing counter top
+  const badgeReaderGroup = new THREE.Group();
+  badgeReaderGroup.name = 'reception-badge-reader';
+  badgeReaderGroup.position.set(9.48, 1.012, 3.53);
+  badgeReaderGroup.rotation.y = 0.2;
+
+  const badgeBase = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.15, 0.022, 0.185)),
+    obsidianPlinthMat,
+  );
+  badgeBase.position.set(0, 0.011, 0);
+  badgeBase.castShadow = true;
+  badgeReaderGroup.add(badgeBase);
+
+  // Subtle brushed aluminum bezel rim
+  const badgeRim = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.156, 0.01, 0.191)),
+    brushedMetalMat,
+  );
+  badgeRim.position.set(0, 0.006, 0);
+  badgeReaderGroup.add(badgeRim);
+
+  // Top contactless RFID sensor glass face with static CanvasTexture
+  const rfidTex = trackTex(createRfidReaderTexture());
+  const rfidFaceMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: rfidTex,
+      roughness: 0.24,
+      metalness: 0.12,
+    }),
+  );
+  const rfidFace = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.132, 0.165)), rfidFaceMat);
+  rfidFace.rotation.x = -Math.PI / 2;
+  rfidFace.rotation.z = Math.PI;
+  rfidFace.position.set(0, 0.023, 0);
+  badgeReaderGroup.add(rfidFace);
+
+  // Subtle glowing emerald-cyan status indicator LED bar along visitor-facing lip
+  const badgeStatusLed = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.11, 0.008, 0.012)),
+    badgeStatusLedMat,
+  );
+  badgeStatusLed.position.set(0, 0.016, -0.092);
+  badgeReaderGroup.add(badgeStatusLed);
+
+  receptionGroup.add(badgeReaderGroup);
+
+  // 5. Visitor Check-In Display (访客屏幕) angled cleanly toward the entrance doorway (static CanvasTexture)
+  const visitorDisplayGroup = new THREE.Group();
+  visitorDisplayGroup.name = 'reception-visitor-display';
+  visitorDisplayGroup.position.set(8.62, 1.012, 3.55);
+  // Orient normal toward north-east (+X, -Z) facing visitors entering through right-side glass entrance door
+  visitorDisplayGroup.rotation.y = Math.PI - 0.36;
+
+  const kioskFoot = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.058, 0.068, 0.016, 16)),
+    brushedMetalMat,
+  );
+  kioskFoot.position.set(0, 0.008, 0);
+  kioskFoot.castShadow = true;
+  visitorDisplayGroup.add(kioskFoot);
+
+  const kioskStem = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.014, 0.018, 0.115, 10)),
+    brushedMetalMat,
+  );
+  kioskStem.position.set(0, 0.068, -0.015);
+  kioskStem.rotation.x = -0.18;
+  visitorDisplayGroup.add(kioskStem);
+
+  const kioskHead = new THREE.Group();
+  kioskHead.position.set(0, 0.145, 0);
+  kioskHead.rotation.x = -0.34;
+
+  const kioskBezel = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.28, 0.19, 0.016)),
+    screenBezelMat,
+  );
+  kioskBezel.castShadow = true;
+  kioskHead.add(kioskBezel);
+
+  const visitorScreenTex = trackTex(createVisitorCheckInTexture());
+  const visitorScreenMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: visitorScreenTex,
+      emissive: 0x0e2a3a,
+      emissiveIntensity: 0.45,
+      roughness: 0.22,
+      metalness: 0.08,
+    }),
+  );
+  const kioskScreen = new THREE.Mesh(
+    trackGeo(new THREE.PlaneGeometry(0.26, 0.17)),
+    visitorScreenMat,
+  );
+  kioskScreen.position.set(0, 0, 0.009);
+  kioskHead.add(kioskScreen);
+  visitorDisplayGroup.add(kioskHead);
+
+  receptionGroup.add(visitorDisplayGroup);
+
+  // 6. Small Desk Calendar & File Organizer (小型台历 / 文件架) on inner desk clear of keyboard & receptionist arms
+  const deskOrganizerGroup = new THREE.Group();
+  deskOrganizerGroup.name = 'reception-desk-organizer';
+  deskOrganizerGroup.position.set(9.48, 0.775, 3.86);
+
+  // Mini A-frame tent desk calendar
+  const calGroup = new THREE.Group();
+  calGroup.position.set(-0.04, 0, 0.08);
+  calGroup.rotation.y = -0.22;
+
+  const calStand = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.008, 0.062, 0.11, 3)),
+    obsidianPlinthMat,
+  );
+  calStand.scale.set(1.35, 1, 0.75);
+  calStand.position.set(0, 0.055, 0);
+  calStand.castShadow = true;
+  calGroup.add(calStand);
+
+  const calTex = trackTex(createMiniCalendarTexture());
+  const calPageMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: calTex,
+      roughness: 0.65,
+      metalness: 0.02,
+    }),
+  );
+  const calPage = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.115, 0.09)), calPageMat);
+  calPage.position.set(0, 0.058, 0.024);
+  calPage.rotation.x = -0.32;
+  calGroup.add(calPage);
+
+  // Metallic spiral spine bar at top of desk calendar
+  const calSpine = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.006, 0.006, 0.115, 8)),
+    brushedMetalMat,
+  );
+  calSpine.rotation.z = Math.PI / 2;
+  calSpine.position.set(0, 0.106, 0.006);
+  calGroup.add(calSpine);
+  deskOrganizerGroup.add(calGroup);
+
+  // Compact 2-slot vertical file organizer with neatly stacked colored folders
+  const organizerRack = new THREE.Group();
+  organizerRack.position.set(0.065, 0, -0.05);
+
+  const rackBase = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.13, 0.012, 0.16)),
+    obsidianPlinthMat,
+  );
+  rackBase.position.set(0, 0.006, 0);
+  organizerRack.add(rackBase);
+
+  const dividerGeo = trackGeo(new THREE.BoxGeometry(0.008, 0.145, 0.155));
+  for (const dx of [-0.06, 0, 0.06]) {
+    const divider = new THREE.Mesh(dividerGeo, brushedMetalMat);
+    divider.position.set(dx, 0.078, 0);
+    divider.castShadow = true;
+    organizerRack.add(divider);
+  }
+  const rackBack = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.128, 0.12, 0.008)),
+    obsidianPlinthMat,
+  );
+  rackBack.position.set(0, 0.066, -0.076);
+  organizerRack.add(rackBack);
+
+  const folderSpecs: Array<{ x: number; h: number; color: number }> = [
+    { x: -0.032, h: 0.155, color: 0x38bdf8 },
+    { x: -0.018, h: 0.142, color: 0xe2e8f0 },
+    { x: 0.028, h: 0.162, color: 0x334155 },
+  ];
+  for (const f of folderSpecs) {
+    const folderMat = trackMat(
+      new THREE.MeshStandardMaterial({
+        color: f.color,
+        roughness: 0.62,
+        metalness: 0.04,
+      }),
+    );
+    const folderMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.014, f.h, 0.132)),
+      folderMat,
+    );
+    folderMesh.position.set(f.x, 0.012 + f.h / 2, 0.004);
+    organizerRack.add(folderMesh);
+  }
+  deskOrganizerGroup.add(organizerRack);
+  receptionGroup.add(deskOrganizerGroup);
 
   root.add(receptionGroup);
   addOfficeChair(9.05, 4.58, Math.PI);

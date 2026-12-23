@@ -178,8 +178,8 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
   { id: 'server-rack-2', zone: 'server-room', minX: 8.65, maxX: 9.45, minZ: -5.65, maxZ: -4.75 },
   { id: 'server-rack-3', zone: 'server-room', minX: 9.55, maxX: 10.35, minZ: -5.65, maxZ: -4.75 },
 
-  // Zone 8: Entrance Reception & Security Checkpoint Counter + Chair (positioned south of doorway, never blocks entrance)
-  { id: 'security-desk', zone: 'security', minX: 8.35, maxX: 9.75, minZ: 3.45, maxZ: 4.25 },
+  // Zone 8: Entrance Reception & Security Checkpoint Counter + Chair (curved sintered-stone welcome counter south of doorway, never blocks entrance)
+  { id: 'security-desk', zone: 'security', minX: 8.25, maxX: 9.85, minZ: 3.38, maxZ: 4.25 },
   { id: 'reception-chair', zone: 'security', minX: 8.75, maxX: 9.35, minZ: 4.3, maxZ: 4.86 },
 
   // Office Life Easter Egg Props (cleanly tucked along perimeter walls with zero corridor obstruction)
