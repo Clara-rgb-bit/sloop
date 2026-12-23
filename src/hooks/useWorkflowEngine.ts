@@ -30,6 +30,8 @@ export interface UseWorkflowEngineOptions {
   latestCommit?: GitHubCommitSummary | null;
   drivenTask: KanbanTask | null;
   stepIntervalMs?: number;
+  enablePassiveFallback?: boolean;
+  pollIntervalMs?: number;
 }
 
 export interface UseWorkflowEngineResult {
@@ -41,11 +43,14 @@ export interface UseWorkflowEngineResult {
   hasManualOverride: boolean;
   claraSyncPulse: boolean;
   claraSyncSeq: number;
+  refreshWorkflow: () => Promise<void>;
 }
 
 const DEFAULT_STEP_INTERVAL_MS = 2600;
 const CLARA_SYNC_PULSE_MS = 1800;
-export const WORKFLOW_POLL_INTERVAL_MS = 90_000;
+// State changes are driven by Clara updating /api/workflow when departments/Loops report to her.
+// Frontend uses initial load + tab focus/visibility when stale + manual refresh + 3m passive fallback.
+export const WORKFLOW_POLL_INTERVAL_MS = 180_000;
 
 function getWorkflowSnapshotSignature(snapshot: WorkflowStateSnapshot): string {
   return [
@@ -68,6 +73,8 @@ export function useWorkflowEngine({
   latestCommit = null,
   drivenTask,
   stepIntervalMs = DEFAULT_STEP_INTERVAL_MS,
+  enablePassiveFallback,
+  pollIntervalMs = WORKFLOW_POLL_INTERVAL_MS,
 }: UseWorkflowEngineOptions): UseWorkflowEngineResult {
   const [fallbackState, setFallbackState] = useState<WorkflowStateSnapshot>(
     DEFAULT_WORKFLOW_STATE,
@@ -80,73 +87,81 @@ export function useWorkflowEngine({
   const [claraSyncSeq, setClaraSyncSeq] = useState(0);
 
   const mountedRef = useRef(true);
+  const activeControllerRef = useRef<AbortController | null>(null);
   const lastDrivenTaskIdRef = useRef<string | null>(null);
   const lastSyncSignatureRef = useRef<string | null>(null);
   const lastPollAtRef = useRef<number>(0);
 
-  // Fetch /api/workflow or public/workflow-state.json on mount + lightweight visibility-aware polling
+  const loadWorkflowSnapshot = useCallback(async () => {
+    activeControllerRef.current?.abort();
+    const controller = new AbortController();
+    activeControllerRef.current = controller;
+    lastPollAtRef.current = Date.now();
+
+    try {
+      const snapshot = await fetchWorkflowState(controller.signal);
+      if (mountedRef.current && !controller.signal.aborted) {
+        setFallbackState((prev) =>
+          getWorkflowSnapshotSignature(prev) ===
+          getWorkflowSnapshotSignature(snapshot)
+            ? prev
+            : snapshot,
+        );
+      }
+    } catch {
+      // Falls back cleanly to current or DEFAULT_WORKFLOW_STATE
+    }
+  }, []);
+
+  const refreshWorkflow = useCallback(async () => {
+    if (!shouldTryEdgeWorkflowApi()) {
+      return;
+    }
+    await loadWorkflowSnapshot();
+  }, [loadWorkflowSnapshot]);
+
+  // Initial load of Clara's /api/workflow signal (or workflow-state.json) + passive focus/3m fallback
   useEffect(() => {
     mountedRef.current = true;
-    let activeController: AbortController | null = null;
+    void loadWorkflowSnapshot();
 
-    const pollWorkflow = () => {
-      activeController?.abort();
-      const controller = new AbortController();
-      activeController = controller;
-      lastPollAtRef.current = Date.now();
-
-      fetchWorkflowState(controller.signal)
-        .then((snapshot) => {
-          if (mountedRef.current && !controller.signal.aborted) {
-            setFallbackState((prev) =>
-              getWorkflowSnapshotSignature(prev) ===
-              getWorkflowSnapshotSignature(snapshot)
-                ? prev
-                : snapshot,
-            );
-          }
-        })
-        .catch(() => {
-          // Falls back cleanly to current or DEFAULT_WORKFLOW_STATE
-        });
-    };
-
-    pollWorkflow();
-
-    // Only schedule periodic edge polling when deployed against /api/workflow (avoids noisy timers in localhost/tests)
-    if (!shouldTryEdgeWorkflowApi()) {
+    const shouldEnablePassiveSync =
+      enablePassiveFallback ?? shouldTryEdgeWorkflowApi();
+    if (!shouldEnablePassiveSync) {
       return () => {
         mountedRef.current = false;
-        activeController?.abort();
+        activeControllerRef.current?.abort();
       };
     }
+
+    const refreshIfStale = () => {
+      if (
+        typeof document !== 'undefined' &&
+        !document.hidden &&
+        Date.now() - lastPollAtRef.current >= pollIntervalMs
+      ) {
+        void loadWorkflowSnapshot();
+      }
+    };
 
     const intervalId = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) {
         return;
       }
-      pollWorkflow();
-    }, WORKFLOW_POLL_INTERVAL_MS);
+      void loadWorkflowSnapshot();
+    }, pollIntervalMs);
 
-    const handleVisibilityChange = () => {
-      if (
-        typeof document !== 'undefined' &&
-        !document.hidden &&
-        Date.now() - lastPollAtRef.current >= WORKFLOW_POLL_INTERVAL_MS
-      ) {
-        pollWorkflow();
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('visibilitychange', refreshIfStale);
+    window.addEventListener('focus', refreshIfStale);
 
     return () => {
       mountedRef.current = false;
-      activeController?.abort();
+      activeControllerRef.current?.abort();
       window.clearInterval(intervalId);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('visibilitychange', refreshIfStale);
+      window.removeEventListener('focus', refreshIfStale);
     };
-  }, []);
+  }, [loadWorkflowSnapshot, enablePassiveFallback, pollIntervalMs]);
 
   // When a new task is submitted via "+ 新建研发任务", kick off the 7-stage progression
   useEffect(() => {
@@ -339,5 +354,6 @@ export function useWorkflowEngine({
     hasManualOverride: manualStage !== null,
     claraSyncPulse,
     claraSyncSeq,
+    refreshWorkflow,
   };
 }
