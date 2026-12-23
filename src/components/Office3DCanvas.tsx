@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -11,6 +11,7 @@ import {
   loadFlagshipCharacterRigAdapter,
   ProceduralRigAdapter,
   type CharacterRigAdapter,
+  type RigPoseUpdateOptions,
 } from '../three/rigAdapter';
 import {
   CAMERA_PRESETS,
@@ -24,6 +25,7 @@ import {
   deconflictTargetStations,
   stepCharacterNavigation,
   type NavAgentState,
+  type NavStepResult,
 } from '../three/characterNavigation';
 import type { SpeechBeatRole } from '../three/handoffDialogue';
 import {
@@ -156,16 +158,185 @@ function getResponsivePresetCamera(
   return { pos, target };
 }
 
+interface OverlayRect {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+export interface LayoutOverlayScratch {
+  sorted: ProjectedOverlayItem[];
+  placed: OverlayRect[];
+  out: ProjectedOverlayItem[];
+}
+
+export interface TagDomStyleCache {
+  x: number;
+  y: number;
+  initialized: boolean;
+  lastTransform: string;
+  lastVisible: boolean | null;
+  lastEl: HTMLButtonElement | null;
+}
+
+const COMPACT_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [0, -28],
+  [28, 0],
+  [-28, 0],
+  [0, 28],
+  [28, -28],
+  [-28, -28],
+  [28, 28],
+  [-28, 28],
+  [0, -56],
+  [56, 0],
+  [-56, 0],
+  [0, 56],
+  [28, -56],
+  [-28, -56],
+  [56, -28],
+  [-56, -28],
+  [56, 28],
+  [-56, 28],
+  [28, 56],
+  [-28, 56],
+];
+
+const EXPANDED_COMPACT_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [0, -28],
+  [0, 30],
+  [-24, -28],
+  [24, -28],
+  [0, -54],
+];
+
+const EXPANDED_DESKTOP_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [0, -28],
+  [0, 32],
+  [0, -56],
+  [0, 60],
+  [-32, -28],
+  [32, -28],
+  [-32, 32],
+  [32, 32],
+];
+
+function overlayPriority(it: ProjectedOverlayItem): number {
+  return (
+    (it.isHovered ? 16 : 0) +
+    (it.isSelected ? 12 : 0) +
+    (it.isSpeaking ? 8 : 0) +
+    (it.isWorkingRole ? 6 : 0) +
+    (it.isClara ? 4 : 0) +
+    ((it.taskCount ?? 0) > 0 ? 1 : 0)
+  );
+}
+
+function compareOverlayItems(a: ProjectedOverlayItem, b: ProjectedOverlayItem): number {
+  const diff = overlayPriority(b) - overlayPriority(a);
+  if (diff !== 0) return diff;
+  return a.screenY - b.screenY;
+}
+
+function hasOverlapWithPlaced(
+  left: number,
+  right: number,
+  top: number,
+  bottom: number,
+  placed: OverlayRect[],
+  placedCount: number,
+): boolean {
+  for (let i = 0; i < placedCount; i++) {
+    const other = placed[i];
+    if (left < other.right && right > other.left && top < other.bottom && bottom > other.top) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Dirty-checked DOM style writer for projected 3D overlay tags.
+ * Skips redundant style & attribute assignments when coordinates and visibility are unchanged,
+ * while preserving WCAG 2.2 culled-tag `visibility: hidden` and `tabIndex = -1`.
+ */
+export function applyOverlayTagStyle(
+  el: HTMLButtonElement,
+  state: TagDomStyleCache,
+  x: number,
+  y: number,
+  visible: boolean,
+): boolean {
+  const elChanged = state.lastEl !== el;
+  let wroteAny = false;
+
+  if (!visible) {
+    if (elChanged || state.lastVisible !== false) {
+      el.style.opacity = '0';
+      el.style.visibility = 'hidden';
+      el.style.pointerEvents = 'none';
+      el.tabIndex = -1;
+      state.lastVisible = false;
+      state.lastEl = el;
+      wroteAny = true;
+    }
+    return wroteAny;
+  }
+
+  const nextTransform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+  if (elChanged || state.lastTransform !== nextTransform) {
+    el.style.transform = nextTransform;
+    state.lastTransform = nextTransform;
+    wroteAny = true;
+  }
+  if (elChanged || state.lastVisible !== true) {
+    el.style.opacity = '1';
+    el.style.visibility = 'visible';
+    el.style.pointerEvents = 'auto';
+    el.tabIndex = 0;
+    state.lastVisible = true;
+    wroteAny = true;
+  }
+  state.lastEl = el;
+  return wroteAny;
+}
+
+/**
+ * Builds a deterministic structural signature for character station sync so `syncCharacters`
+ * skips `deconflictTargetStations` and per-rig target checks when stations & lifecyclePhase
+ * have not changed.
+ */
+export function buildCharactersStationSignature(
+  list: Office3DCharacterInput[],
+  lifecyclePhase: LifecyclePhaseId,
+): string {
+  let sig = `${lifecyclePhase}|${list.length}`;
+  for (let i = 0; i < list.length; i++) {
+    const c = list[i];
+    const st = c.station;
+    sig += `|${c.id}:${c.kind}:${c.roleKey}:${st.x.toFixed(3)},${st.z.toFixed(3)},${st.pose},${st.facingY.toFixed(3)}`;
+  }
+  return sig;
+}
+
 /**
  * Clamps projected HUD badges/nameplates strictly inside the canvas safe area and runs an
  * exact bottom-anchored 2D bounding-box collision-avoidance pass so minimal dots, expanded
  * nameplates, and speech bubbles never overlap or clip off-screen on desktop or mobile.
+ *
+ * When `scratch` is provided (from the 60fps RAF loop), reuses scratch arrays & rect objects
+ * to avoid per-frame allocations. When omitted, stays pure and never mutates input items.
  */
 export function layoutProjectedOverlays(
   items: ProjectedOverlayItem[],
   width: number,
   height: number,
   hasRightDrawerOpen = false,
+  scratch?: LayoutOverlayScratch,
 ): ProjectedOverlayItem[] {
   const isCompact = width < 560;
   const topSafe = isCompact ? 76 : 56;
@@ -173,53 +344,34 @@ export function layoutProjectedOverlays(
   const leftSafe = isCompact ? 10 : 12;
   const rightSafe = !isCompact && hasRightDrawerOpen ? 316 : isCompact ? 10 : 12;
 
-  // Priority order: hovered > selected > actively speaking > Clara > others
-  const sorted = items
-    .filter((it) => it.visible)
-    .map((it) => ({
-      ...it,
-      // On narrow mobile viewports, keep speech bubbles to selected, hovered, speaking, or active working roles
-      showBubble: isCompact
-        ? Boolean(
-            it.showBubble &&
-              it.isExpanded &&
-              (it.isSelected || it.isHovered || it.isSpeaking || it.isWorkingRole),
-          )
-        : Boolean(it.showBubble && it.isExpanded),
-    }))
-    .sort((a, b) => {
-      const pa =
-        (a.isHovered ? 16 : 0) +
-        (a.isSelected ? 12 : 0) +
-        (a.isSpeaking ? 8 : 0) +
-        (a.isWorkingRole ? 6 : 0) +
-        (a.isClara ? 4 : 0) +
-        ((a.taskCount ?? 0) > 0 ? 1 : 0);
-      const pb =
-        (b.isHovered ? 16 : 0) +
-        (b.isSelected ? 12 : 0) +
-        (b.isSpeaking ? 8 : 0) +
-        (b.isWorkingRole ? 6 : 0) +
-        (b.isClara ? 4 : 0) +
-        ((b.taskCount ?? 0) > 0 ? 1 : 0);
-      if (pb !== pa) return pb - pa;
-      return a.screenY - b.screenY;
-    });
-
-  interface Rect {
-    left: number;
-    right: number;
-    top: number;
-    bottom: number;
+  const sorted = scratch ? scratch.sorted : [];
+  sorted.length = 0;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (!it.visible) continue;
+    const nextShowBubble = isCompact
+      ? Boolean(
+          it.showBubble &&
+            it.isExpanded &&
+            (it.isSelected || it.isHovered || it.isSpeaking || it.isWorkingRole),
+        )
+      : Boolean(it.showBubble && it.isExpanded);
+    if (scratch) {
+      it.showBubble = nextShowBubble;
+      sorted.push(it);
+    } else {
+      sorted.push({ ...it, showBubble: nextShowBubble });
+    }
   }
+  sorted.sort(compareOverlayItems);
 
-  const overlaps = (a: Rect, b: Rect): boolean =>
-    a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  const placed = scratch ? scratch.placed : [];
+  let placedCount = 0;
+  const result = scratch ? scratch.out : [];
+  result.length = 0;
 
-  const placed: Rect[] = [];
-  const result: ProjectedOverlayItem[] = [];
-
-  for (const it of sorted) {
+  for (let i = 0; i < sorted.length; i++) {
+    const it = sorted[i];
     let boxW: number;
     let boxH: number;
 
@@ -241,73 +393,30 @@ export function layoutProjectedOverlays(
       boxH = it.showBubble ? (isCompact ? 52 : 60) : (isCompact ? 26 : 30);
     }
 
-    const minX = boxW * 0.5 + leftSafe;
-    const maxX = Math.max(minX, width - boxW * 0.5 - rightSafe);
+    const halfW = boxW * 0.5;
+    const minX = halfW + leftSafe;
+    const maxX = Math.max(minX, width - halfW - rightSafe);
     const minY = topSafe + boxH;
     const maxY = Math.max(minY, height - bottomSafe);
 
     const baseX = Math.max(minX, Math.min(maxX, it.screenX));
     const baseY = Math.max(minY, Math.min(maxY, it.screenY));
 
-    const offsets: [number, number][] = !it.isExpanded
-      ? [
-          [0, 0],
-          [0, -28],
-          [28, 0],
-          [-28, 0],
-          [0, 28],
-          [28, -28],
-          [-28, -28],
-          [28, 28],
-          [-28, 28],
-          [0, -56],
-          [56, 0],
-          [-56, 0],
-          [0, 56],
-          [28, -56],
-          [-28, -56],
-          [56, -28],
-          [-56, -28],
-          [56, 28],
-          [-56, 28],
-          [28, 56],
-          [-28, 56],
-        ]
+    const offsets = !it.isExpanded
+      ? COMPACT_OVERLAY_OFFSETS
       : isCompact
-        ? [
-            [0, 0],
-            [0, -28],
-            [0, 30],
-            [-24, -28],
-            [24, -28],
-            [0, -54],
-          ]
-        : [
-            [0, 0],
-            [0, -28],
-            [0, 32],
-            [0, -56],
-            [0, 60],
-            [-32, -28],
-            [32, -28],
-            [-32, 32],
-            [32, 32],
-          ];
+        ? EXPANDED_COMPACT_OVERLAY_OFFSETS
+        : EXPANDED_DESKTOP_OVERLAY_OFFSETS;
 
     let chosenX = baseX;
     let chosenY = baseY;
     let foundClean = false;
 
-    for (const [dx, dy] of offsets) {
-      const cx = Math.max(minX, Math.min(maxX, baseX + dx));
-      const cy = Math.max(minY, Math.min(maxY, baseY + dy));
-      const rect: Rect = {
-        left: cx - boxW * 0.5,
-        right: cx + boxW * 0.5,
-        top: cy - boxH,
-        bottom: cy,
-      };
-      if (!placed.some((other) => overlaps(rect, other))) {
+    for (let j = 0; j < offsets.length; j++) {
+      const off = offsets[j];
+      const cx = Math.max(minX, Math.min(maxX, baseX + off[0]));
+      const cy = Math.max(minY, Math.min(maxY, baseY + off[1]));
+      if (!hasOverlapWithPlaced(cx - halfW, cx + halfW, cy - boxH, cy, placed, placedCount)) {
         chosenX = cx;
         chosenY = cy;
         foundClean = true;
@@ -320,18 +429,30 @@ export function layoutProjectedOverlays(
       continue;
     }
 
-    const finalRect: Rect = {
-      left: chosenX - boxW * 0.5,
-      right: chosenX + boxW * 0.5,
-      top: chosenY - boxH,
-      bottom: chosenY,
-    };
-    placed.push(finalRect);
-    result.push({
-      ...it,
-      screenX: Math.round(chosenX),
-      screenY: Math.round(chosenY),
-    });
+    let rect = placed[placedCount];
+    if (!rect) {
+      rect = { left: 0, right: 0, top: 0, bottom: 0 };
+      placed[placedCount] = rect;
+    }
+    rect.left = chosenX - halfW;
+    rect.right = chosenX + halfW;
+    rect.top = chosenY - boxH;
+    rect.bottom = chosenY;
+    placedCount++;
+
+    const roundedX = Math.round(chosenX);
+    const roundedY = Math.round(chosenY);
+    if (scratch) {
+      it.screenX = roundedX;
+      it.screenY = roundedY;
+      result.push(it);
+    } else {
+      result.push({
+        ...it,
+        screenX: roundedX,
+        screenY: roundedY,
+      });
+    }
   }
 
   return result;
@@ -360,7 +481,7 @@ export const OFFICE_RENDER_STABILITY = {
   pointLightCount: 4,
 } as const;
 
-export function Office3DCanvas({
+export const Office3DCanvas = memo(function Office3DCanvas({
   characters,
   wallScreensSnapshot,
   isEntranceActive,
@@ -393,9 +514,7 @@ export function Office3DCanvas({
 
   // Direct DOM refs for 2D projected HUD tags so 60fps position updates bypass React re-renders completely
   const tagDomRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const tagScreenPosRef = useRef<Map<string, { x: number; y: number; initialized: boolean }>>(
-    new Map(),
-  );
+  const tagScreenPosRef = useRef<Map<string, TagDomStyleCache>>(new Map());
 
   // Structural/text overlay metadata lives in React (changes only when characters/selection/hover/speech change)
   const overlayMeta = useMemo(() => {
@@ -753,11 +872,19 @@ export function Office3DCanvas({
         // Keep instant procedural fallback active on load failure
       });
 
-    // 6. Articulated 3D Character Registry (instant frame-0 ProceduralRigAdapter + async VRM hot-swap)
+    // 6. Articulated 3D Character Registry (instant frame-0 ProceduralRigAdapter + async GLB hot-swap)
     const simMap = simMapRef.current;
     simMap.clear();
     const vrmUpgradeRequested = new Set<string>();
+    const hitProxies: THREE.Mesh[] = [];
+    const rebuildHitProxies = () => {
+      hitProxies.length = 0;
+      for (const sim of simMap.values()) {
+        hitProxies.push(sim.rig.hitProxy);
+      }
+    };
     let lastSyncedPhase: LifecyclePhaseId = initP.lifecyclePhase;
+    let lastStationSyncSignature = '';
 
     const commitStationTarget = (sim: CharacterSimState, nextStation: CharacterStation3D) => {
       const moved =
@@ -783,6 +910,21 @@ export function Office3DCanvas({
     };
 
     const syncCharacters = (list: Office3DCharacterInput[], currentPhase: LifecyclePhaseId) => {
+      // Structural guard: if IDs, stations, poses, and lifecyclePhase are unchanged,
+      // only refresh per-character UI metadata (`sim.input`) and skip deconflictTargetStations.
+      const nextStationSignature = buildCharactersStationSignature(list, currentPhase);
+      if (nextStationSignature === lastStationSyncSignature) {
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          const existing = simMap.get(item.id);
+          if (existing) {
+            existing.input = item;
+          }
+        }
+        return;
+      }
+      lastStationSyncSignature = nextStationSignature;
+
       const transition = classifyLifecycleTransition(lastSyncedPhase, currentPhase);
       if (transition !== 'steady') {
         lastSyncedPhase = currentPhase;
@@ -793,6 +935,7 @@ export function Office3DCanvas({
         list.map((c) => ({ id: c.id, station: c.station })),
       );
 
+      let proxiesDirty = false;
       const nextIds = new Set(list.map((c) => c.id));
       // Remove departed characters
       for (const [id, sim] of simMap.entries()) {
@@ -801,6 +944,7 @@ export function Office3DCanvas({
           sim.rig.dispose();
           simMap.delete(id);
           tagScreenPosRef.current.delete(id);
+          proxiesDirty = true;
         }
       }
       // Add or update active characters
@@ -826,6 +970,7 @@ export function Office3DCanvas({
             standupDelayRemaining: 0,
             input: item,
           });
+          proxiesDirty = true;
 
           // Asynchronously hot-swap flagship pilot characters (Clara & Dev Lead) to custom Mixamo GLB rigs
           if (FLAGSHIP_CHARACTER_CONFIGS[item.roleKey] && !vrmUpgradeRequested.has(item.id)) {
@@ -848,6 +993,7 @@ export function Office3DCanvas({
                 scene.add(glbRig.root);
                 liveSim.rig = glbRig;
                 oldRig.dispose();
+                rebuildHitProxies();
                 setLoadedGlbRigs((prev) =>
                   prev.includes(roleKey) ? prev : [...prev, roleKey],
                 );
@@ -882,34 +1028,51 @@ export function Office3DCanvas({
           }
         }
       }
+      if (proxiesDirty) {
+        rebuildHitProxies();
+      }
     };
     syncCharactersRef.current = syncCharacters;
     syncCharacters(propsRef.current.characters, propsRef.current.lifecyclePhase);
 
-    // 7. Raycasting for Click-to-Inspect & Hover
+    // 7. Non-Recursive Proxy Hitbox Raycasting + Cached Canvas Rect + RAF-Coalesced Hover
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     let downX = 0;
     let downY = 0;
+    let cachedCanvasRect: DOMRect | null = null;
+    let canvasRectDirty = true;
+    let hoverRafId = 0;
+    let pendingHoverX = 0;
+    let pendingHoverY = 0;
+
+    const markCanvasRectDirty = () => {
+      canvasRectDirty = true;
+    };
+
+    const getCanvasRect = (): DOMRect => {
+      if (!cachedCanvasRect || canvasRectDirty) {
+        cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+        canvasRectDirty = false;
+      }
+      return cachedCanvasRect;
+    };
 
     const findHitCharacter = (clientX: number, clientY: number) => {
-      const rect = renderer.domElement.getBoundingClientRect();
+      if (hitProxies.length === 0) return null;
+      const rect = getCanvasRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
-      const targets = Array.from(simMap.values()).map((s) => s.rig.root);
-      const hits = raycaster.intersectObjects(targets, true);
-      for (const hit of hits) {
-        let obj: THREE.Object3D | null = hit.object;
-        while (obj) {
-          if (obj.userData?.characterId) {
-            return {
-              id: obj.userData.characterId as string,
-              kind: obj.userData.kind as 'permanent' | 'temp' | 'ambient',
-            };
-          }
-          obj = obj.parent;
-        }
+      const hits = raycaster.intersectObjects(hitProxies, false);
+      if (hits.length === 0) return null;
+      const ud = hits[0].object.userData;
+      if (ud?.characterId) {
+        return {
+          id: ud.characterId as string,
+          kind: ud.kind as 'permanent' | 'temp' | 'ambient',
+        };
       }
       return null;
     };
@@ -933,17 +1096,43 @@ export function Office3DCanvas({
     };
     const onPointerMove = (e: PointerEvent) => {
       if (e.buttons !== 0) {
+        if (hoverRafId !== 0) {
+          window.cancelAnimationFrame(hoverRafId);
+          hoverRafId = 0;
+        }
         renderer.domElement.style.cursor = 'grabbing';
         return;
       }
-      const hit = findHitCharacter(e.clientX, e.clientY);
-      renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
-      setHoveredCharId((prev) => (prev === (hit?.id ?? null) ? prev : (hit?.id ?? null)));
+      if (propsRef.current.isPaused) {
+        return;
+      }
+      pendingHoverX = e.clientX;
+      pendingHoverY = e.clientY;
+      if (hoverRafId === 0) {
+        hoverRafId = window.requestAnimationFrame(() => {
+          hoverRafId = 0;
+          if (isDisposed || propsRef.current.isPaused) return;
+          const hit = findHitCharacter(pendingHoverX, pendingHoverY);
+          renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
+          setHoveredCharId((prev) => (prev === (hit?.id ?? null) ? prev : (hit?.id ?? null)));
+        });
+      }
+    };
+    const onPointerLeave = () => {
+      if (hoverRafId !== 0) {
+        window.cancelAnimationFrame(hoverRafId);
+        hoverRafId = 0;
+      }
+      renderer.domElement.style.cursor = 'grab';
+      setHoveredCharId((prev) => (prev === null ? prev : null));
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
     renderer.domElement.addEventListener('pointermove', onPointerMove);
+    renderer.domElement.addEventListener('pointerleave', onPointerLeave);
+    window.addEventListener('resize', markCanvasRectDirty, { passive: true });
+    window.addEventListener('scroll', markCanvasRectDirty, { passive: true, capture: true });
 
     // 8. Responsive ResizeObserver (caches dimensions to avoid per-frame layout reflows)
     const resizeObserver = new ResizeObserver((entries) => {
@@ -951,6 +1140,7 @@ export function Office3DCanvas({
         const w = Math.max(Math.floor(entry.contentRect.width), 280);
         const h = Math.max(Math.floor(entry.contentRect.height), 280);
         canvasSizeRef.current = { width: w, height: h };
+        markCanvasRectDirty();
         const nextAspect = w / h;
         camera.aspect = nextAspect;
         camera.fov = getResponsiveFov(nextAspect);
@@ -972,6 +1162,20 @@ export function Office3DCanvas({
     let elapsedSec = 0;
     const projVec = new THREE.Vector3();
     const targetQuat = new THREE.Quaternion();
+
+    // Preallocated scratch buffers reused across every 60fps frame (zero steady-state allocations)
+    const allSimsBuf: CharacterSimState[] = [];
+    const navAgentsBuf: NavAgentState[] = [];
+    const navResultsBuf = new Map<string, NavStepResult>();
+    const rawProjectedPool: ProjectedOverlayItem[] = [];
+    const rawProjectedBuf: ProjectedOverlayItem[] = [];
+    const layoutScratch: LayoutOverlayScratch = { sorted: [], placed: [], out: [] };
+    const laidOutMapBuf = new Map<string, ProjectedOverlayItem>();
+    const poseOptsScratch: RigPoseUpdateOptions = {
+      hasCoffeeCup: false,
+      reducedMotion: false,
+      isSeated: false,
+    };
 
     const renderFrame = (now: number, advanceSimulation: boolean) => {
       if (isDisposed) return;
@@ -1006,13 +1210,19 @@ export function Office3DCanvas({
         }
         controls.update();
 
-        const allSims = Array.from(simMap.values());
+        allSimsBuf.length = 0;
+        navAgentsBuf.length = 0;
+        for (const sim of simMap.values()) {
+          allSimsBuf.push(sim);
+          navAgentsBuf.push(sim.nav);
+        }
 
         if (advanceSimulation) {
           // Update characters: staggered reaction queue + dynamic avoidance navigation + quaternion slerp + velocity-synced stride
           const baseSpeed = curProps.isBreakMode ? BREAK_WALK_SPEED : WALK_SPEED;
 
-          for (const sim of allSims) {
+          for (let i = 0; i < allSimsBuf.length; i++) {
+            const sim = allSimsBuf[i];
             // Tick staggered human reaction delay (错峰接力) before committing queued move/pose
             if (sim.pendingStation) {
               sim.reactionDelayRemaining -= dt;
@@ -1033,12 +1243,17 @@ export function Office3DCanvas({
           }
 
           const navResults = stepCharacterNavigation(
-            allSims.map((s) => s.nav),
+            navAgentsBuf,
             dt,
             baseSpeed,
+            navResultsBuf,
           );
 
-          for (const sim of allSims) {
+          const isReduced = Boolean(curProps.reducedMotion);
+          const animTime = isReduced ? 0 : elapsedSec;
+
+          for (let i = 0; i < allSimsBuf.length; i++) {
+            const sim = allSimsBuf[i];
             const stepOut = navResults.get(sim.nav.id);
             const pose = stepOut?.pose ?? sim.nav.targetStation.pose;
             const desiredHeading = stepOut?.desiredHeading ?? sim.nav.targetStation.facingY;
@@ -1046,37 +1261,38 @@ export function Office3DCanvas({
             // Frame-rate-independent quaternion slerp for silky-smooth yaw turns
             const turnLambda = sim.nav.waypoints.length > 0 ? 9.0 : 6.8;
             targetQuat.setFromAxisAngle(UP_AXIS, desiredHeading);
-            const turnAlpha = curProps.reducedMotion ? 1 : 1 - Math.exp(-turnLambda * dt);
+            const turnAlpha = isReduced ? 1 : 1 - Math.exp(-turnLambda * dt);
             sim.facingQuat.slerp(targetQuat, turnAlpha);
             sim.nav.facingY = desiredHeading;
 
             sim.rig.root.position.set(sim.nav.x, 0, sim.nav.z);
             sim.rig.root.quaternion.copy(sim.facingQuat);
 
+            poseOptsScratch.hasCoffeeCup = Boolean(sim.input.hasCoffeeCup);
+            poseOptsScratch.reducedMotion = isReduced;
+            poseOptsScratch.isSeated = Boolean(sim.input.isSeatedStation);
+
             sim.rig.updatePose(
               pose,
               sim.nav.currentSpeed,
-              curProps.reducedMotion ? 0 : elapsedSec,
+              animTime,
               dt,
               sim.input.isSelected || curProps.hoveredCharId === sim.input.id,
               Boolean(sim.input.isSyncPulsing),
-              {
-                hasCoffeeCup: Boolean(sim.input.hasCoffeeCup),
-                reducedMotion: Boolean(curProps.reducedMotion),
-                isSeated: Boolean(sim.input.isSeatedStation),
-              },
+              poseOptsScratch,
             );
           }
 
           // Ambient server LEDs & entrance/holo animations (calmed under prefers-reduced-motion)
           officeScene.updateAmbient(
-            curProps.reducedMotion ? 0 : elapsedSec,
+            animTime,
             curProps.isEntranceActive,
             curProps.isHoloActive,
           );
         } else {
           // Static frame while paused: keep rig transforms synced without advancing timers or idle cycles
-          for (const sim of allSims) {
+          for (let i = 0; i < allSimsBuf.length; i++) {
+            const sim = allSimsBuf[i];
             sim.rig.root.position.set(sim.nav.x, 0, sim.nav.z);
             sim.rig.root.quaternion.copy(sim.facingQuat);
           }
@@ -1084,11 +1300,12 @@ export function Office3DCanvas({
 
         renderer.render(scene, camera);
 
-        // Direct GPU-composited DOM transform update at full 60fps — ZERO React setState & ZERO layout reflows!
+        // Direct GPU-composited DOM transform update at full 60fps — ZERO React setState, ZERO per-frame allocations & dirty-checked DOM writes!
         const { width: w, height: h } = canvasSizeRef.current;
         if (w > 0 && h > 0) {
-          const rawProjected: ProjectedOverlayItem[] = [];
-          for (const sim of allSims) {
+          rawProjectedBuf.length = 0;
+          for (let i = 0; i < allSimsBuf.length; i++) {
+            const sim = allSimsBuf[i];
             sim.rig.headWorldAnchor.getWorldPosition(projVec);
             projVec.project(camera);
             const visible =
@@ -1106,60 +1323,94 @@ export function Office3DCanvas({
             const isExpanded = Boolean(
               sim.input.isSelected || isHovered || isSpeaking || isWorkingRole,
             );
-            rawProjected.push({
-              id: sim.input.id,
-              kind: sim.input.kind,
-              dispatchedByLoopId: sim.input.dispatchedByLoopId,
-              displayName: sim.input.displayName,
-              accent: sim.input.accent,
-              bubble: sim.input.bubble,
-              isExpanded,
-              showBubble: Boolean(sim.input.bubble && isExpanded),
-              isSelected: sim.input.isSelected,
-              isHovered,
-              isSpeaking,
-              isWorkingRole,
-              isClara: sim.input.isClara,
-              taskCount: sim.input.taskCount,
-              screenX: sx,
-              screenY: sy,
-              visible,
-            });
+
+            let slot = rawProjectedPool[i];
+            if (!slot) {
+              slot = {
+                id: sim.input.id,
+                kind: sim.input.kind,
+                dispatchedByLoopId: sim.input.dispatchedByLoopId,
+                displayName: sim.input.displayName,
+                accent: sim.input.accent,
+                bubble: sim.input.bubble,
+                isExpanded,
+                showBubble: Boolean(sim.input.bubble && isExpanded),
+                isSelected: sim.input.isSelected,
+                isHovered,
+                isSpeaking,
+                isWorkingRole,
+                isClara: sim.input.isClara,
+                taskCount: sim.input.taskCount,
+                screenX: sx,
+                screenY: sy,
+                visible,
+              };
+              rawProjectedPool[i] = slot;
+            } else {
+              slot.id = sim.input.id;
+              slot.kind = sim.input.kind;
+              slot.dispatchedByLoopId = sim.input.dispatchedByLoopId;
+              slot.displayName = sim.input.displayName;
+              slot.accent = sim.input.accent;
+              slot.bubble = sim.input.bubble;
+              slot.isExpanded = isExpanded;
+              slot.showBubble = Boolean(sim.input.bubble && isExpanded);
+              slot.isSelected = sim.input.isSelected;
+              slot.isHovered = isHovered;
+              slot.isSpeaking = isSpeaking;
+              slot.isWorkingRole = isWorkingRole;
+              slot.isClara = sim.input.isClara;
+              slot.taskCount = sim.input.taskCount;
+              slot.screenX = sx;
+              slot.screenY = sy;
+              slot.visible = visible;
+            }
+            rawProjectedBuf.push(slot);
           }
 
           const laidOut = layoutProjectedOverlays(
-            rawProjected,
+            rawProjectedBuf,
             w,
             h,
             Boolean(curProps.hasRightDrawerOpen),
+            layoutScratch,
           );
-          const laidOutMap = new Map(laidOut.map((item) => [item.id, item]));
+          laidOutMapBuf.clear();
+          for (let i = 0; i < laidOut.length; i++) {
+            laidOutMapBuf.set(laidOut[i].id, laidOut[i]);
+          }
 
           for (const [id, el] of tagDomRefs.current.entries()) {
-            const placed = laidOutMap.get(id);
+            const placed = laidOutMapBuf.get(id);
+            let posState = tagScreenPosRef.current.get(id);
+            if (!posState) {
+              posState = {
+                x: 0,
+                y: 0,
+                initialized: false,
+                lastTransform: '',
+                lastVisible: null,
+                lastEl: null,
+              };
+              tagScreenPosRef.current.set(id, posState);
+            }
+
             if (!placed || !placed.visible) {
-              el.style.opacity = '0';
-              el.style.visibility = 'hidden';
-              el.style.pointerEvents = 'none';
-              el.tabIndex = -1;
+              applyOverlayTagStyle(el, posState, posState.x, posState.y, false);
               continue;
             }
 
-            let posState = tagScreenPosRef.current.get(id);
-            if (!posState || !posState.initialized || !advanceSimulation || curProps.reducedMotion) {
-              posState = { x: placed.screenX, y: placed.screenY, initialized: true };
-              tagScreenPosRef.current.set(id, posState);
+            if (!posState.initialized || !advanceSimulation || curProps.reducedMotion) {
+              posState.x = placed.screenX;
+              posState.y = placed.screenY;
+              posState.initialized = true;
             } else {
               // Smoothly damp screen coordinates so badges track heads cleanly without jitter
               posState.x = expDamp(posState.x, placed.screenX, 24, dt);
               posState.y = expDamp(posState.y, placed.screenY, 24, dt);
             }
 
-            el.style.transform = `translate3d(${posState.x.toFixed(1)}px, ${posState.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-            el.style.opacity = '1';
-            el.style.visibility = 'visible';
-            el.style.pointerEvents = 'auto';
-            el.tabIndex = 0;
+            applyOverlayTagStyle(el, posState, posState.x, posState.y, true);
           }
         }
       } finally {
@@ -1253,6 +1504,9 @@ export function Office3DCanvas({
       if (pausedRenderRafId !== 0) {
         window.cancelAnimationFrame(pausedRenderRafId);
       }
+      if (hoverRafId !== 0) {
+        window.cancelAnimationFrame(hoverRafId);
+      }
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       intersectionObserver?.disconnect();
       resizeObserver.disconnect();
@@ -1261,6 +1515,10 @@ export function Office3DCanvas({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('pointermove', onPointerMove);
+      renderer.domElement.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('resize', markCanvasRectDirty);
+      window.removeEventListener('scroll', markCanvasRectDirty, true);
+      hitProxies.length = 0;
       for (const sim of simMap.values()) {
         sim.rig.dispose();
       }
@@ -1300,16 +1558,28 @@ export function Office3DCanvas({
             ref={(el) => {
               if (el) {
                 tagDomRefs.current.set(item.id, el);
-                const cached = tagScreenPosRef.current.get(item.id);
-                if (cached?.initialized) {
-                  el.style.transform = `translate3d(${cached.x.toFixed(1)}px, ${cached.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
-                  el.style.opacity = '1';
-                  el.style.visibility = 'visible';
-                  el.style.pointerEvents = 'auto';
-                  el.tabIndex = 0;
-                } else {
-                  el.style.visibility = 'hidden';
-                  el.tabIndex = -1;
+                let cached = tagScreenPosRef.current.get(item.id);
+                if (!cached) {
+                  cached = {
+                    x: 0,
+                    y: 0,
+                    initialized: false,
+                    lastTransform: '',
+                    lastVisible: null,
+                    lastEl: null,
+                  };
+                  tagScreenPosRef.current.set(item.id, cached);
+                }
+                if (cached.lastEl !== el) {
+                  // Reset dirty cache when React mounts a fresh button element
+                  cached.lastEl = null;
+                  cached.lastTransform = '';
+                  cached.lastVisible = null;
+                  if (cached.initialized) {
+                    applyOverlayTagStyle(el, cached, cached.x, cached.y, true);
+                  } else {
+                    applyOverlayTagStyle(el, cached, 0, 0, false);
+                  }
                 }
               } else {
                 tagDomRefs.current.delete(item.id);
@@ -1432,4 +1702,4 @@ export function Office3DCanvas({
       </div>
     </div>
   );
-}
+});

@@ -71,11 +71,44 @@ export interface NavStepResult {
   desiredHeading: number;
 }
 
+function clampToStudioInto(x: number, z: number, out: Vec2XZ): Vec2XZ {
+  out.x = Math.max(WALK_MIN_X, Math.min(WALK_MAX_X, x));
+  out.z = Math.max(WALK_MIN_Z, Math.min(WALK_MAX_Z, z));
+  return out;
+}
+
 function clampToStudio(pt: Vec2XZ): Vec2XZ {
   return {
     x: Math.max(WALK_MIN_X, Math.min(WALK_MAX_X, pt.x)),
     z: Math.max(WALK_MIN_Z, Math.min(WALK_MAX_Z, pt.z)),
   };
+}
+
+// Module-level reusable scratch buffers for the 60fps stepCharacterNavigation hot loop
+const _navDesiredDirs = new Map<string, Vec2XZ>();
+const _navDirPool: Vec2XZ[] = [];
+const _navCurPos: Vec2XZ = { x: 0, z: 0 };
+const _navCandFull: Vec2XZ = { x: 0, z: 0 };
+const _navCandX: Vec2XZ = { x: 0, z: 0 };
+const _navCandZ: Vec2XZ = { x: 0, z: 0 };
+const _navDirectCand: Vec2XZ = { x: 0, z: 0 };
+const _navRightProbe: Vec2XZ = { x: 0, z: 0 };
+const _navLeftProbe: Vec2XZ = { x: 0, z: 0 };
+const _navSepCand: Vec2XZ = { x: 0, z: 0 };
+
+function setStepResult(
+  results: Map<string, NavStepResult>,
+  id: string,
+  pose: CharacterPoseType,
+  desiredHeading: number,
+): void {
+  const existing = results.get(id);
+  if (existing) {
+    existing.pose = pose;
+    existing.desiredHeading = desiredHeading;
+  } else {
+    results.set(id, { pose, desiredHeading });
+  }
 }
 
 function isSeatedPose(pose: CharacterPoseType): boolean {
@@ -304,25 +337,37 @@ export function stepCharacterNavigation(
   agents: NavAgentState[],
   dt: number,
   baseSpeed: number,
+  outResults?: Map<string, NavStepResult>,
 ): Map<string, NavStepResult> {
   const clampedDt = Math.max(0.001, Math.min(dt, 0.08));
-  const results = new Map<string, NavStepResult>();
+  const results = outResults ?? new Map<string, NavStepResult>();
 
-  // Precompute normalized desired direction for each agent (used for head-on detection)
-  const desiredDirs = new Map<string, Vec2XZ>();
-  for (const agent of agents) {
+  // Precompute normalized desired direction for each agent (reusing pooled Vec2XZ entries)
+  _navDesiredDirs.clear();
+  let dirPoolIdx = 0;
+  for (let i = 0; i < agents.length; i++) {
+    const agent = agents[i];
     if (!agent.isStandingUp && agent.waypoints.length > 0) {
       const wp = agent.waypoints[0];
       const dx = wp.x - agent.x;
       const dz = wp.z - agent.z;
       const len = Math.hypot(dx, dz);
       if (len > 1e-4) {
-        desiredDirs.set(agent.id, { x: dx / len, z: dz / len });
+        let vec = _navDirPool[dirPoolIdx];
+        if (!vec) {
+          vec = { x: 0, z: 0 };
+          _navDirPool[dirPoolIdx] = vec;
+        }
+        dirPoolIdx++;
+        vec.x = dx / len;
+        vec.z = dz / len;
+        _navDesiredDirs.set(agent.id, vec);
       }
     }
   }
 
-  for (const agent of agents) {
+  for (let aIdx = 0; aIdx < agents.length; aIdx++) {
+    const agent = agents[aIdx];
     let pose: CharacterPoseType = agent.targetStation.pose;
     let desiredHeading = agent.targetStation.facingY;
 
@@ -333,7 +378,7 @@ export function stepCharacterNavigation(
         const wp = agent.waypoints[0];
         desiredHeading = Math.atan2(wp.x - agent.x, wp.z - agent.z);
       }
-      results.set(agent.id, { pose, desiredHeading });
+      setStepResult(results, agent.id, pose, desiredHeading);
       continue;
     }
 
@@ -350,35 +395,39 @@ export function stepCharacterNavigation(
         const homeDz = agent.targetStation.z - agent.z;
         const homeDist = Math.hypot(homeDx, homeDz);
         if (homeDist > 0.14) {
-          const slotBlocked = agents.some(
-            (o) =>
+          let slotBlocked = false;
+          const minClearSlot = NAV_CONSTANTS.minCharClearance * 0.92;
+          for (let j = 0; j < agents.length; j++) {
+            const o = agents[j];
+            if (
               o !== agent &&
-              Math.hypot(o.x - agent.targetStation.x, o.z - agent.targetStation.z) <
-                NAV_CONSTANTS.minCharClearance * 0.92,
-          );
+              Math.hypot(o.x - agent.targetStation.x, o.z - agent.targetStation.z) < minClearSlot
+            ) {
+              slotBlocked = true;
+              break;
+            }
+          }
           if (!slotBlocked) {
             const returnSpeed = Math.min(baseSpeed * 0.75, Math.max(0.45, homeDist * 1.6));
             agent.currentSpeed = expDampScalar(agent.currentSpeed, returnSpeed, 8.5, clampedDt);
             const step = Math.min(homeDist, agent.currentSpeed * clampedDt);
-            const cand = clampToStudio({
-              x: agent.x + (homeDx / homeDist) * step,
-              z: agent.z + (homeDz / homeDist) * step,
-            });
+            const cand = clampToStudioInto(
+              agent.x + (homeDx / homeDist) * step,
+              agent.z + (homeDz / homeDist) * step,
+              _navCandFull,
+            );
             if (isWalkablePoint(cand, false, 0.14)) {
               agent.x = cand.x;
               agent.z = cand.z;
             }
-            results.set(agent.id, {
-              pose: 'walk',
-              desiredHeading: Math.atan2(homeDx, homeDz),
-            });
+            setStepResult(results, agent.id, 'walk', Math.atan2(homeDx, homeDz));
             continue;
           }
         }
       }
 
       agent.currentSpeed = expDampScalar(agent.currentSpeed, 0, 11.0, clampedDt);
-      results.set(agent.id, { pose, desiredHeading });
+      setStepResult(results, agent.id, pose, desiredHeading);
       continue;
     }
 
@@ -391,8 +440,10 @@ export function stepCharacterNavigation(
       const wp = agent.waypoints[0];
       const nextWp = agent.waypoints[1];
       const dWp = Math.hypot(wp.x - agent.x, wp.z - agent.z);
+      _navCurPos.x = agent.x;
+      _navCurPos.z = agent.z;
       const canSeeNext = !segmentIntersectsObstacles(
-        { x: agent.x, z: agent.z },
+        _navCurPos,
         nextWp,
         0.16,
         isSeatedPose(agent.targetStation.pose) ? CHAIR_AABB_IDS : undefined,
@@ -405,14 +456,19 @@ export function stepCharacterNavigation(
         agent.waypoints.shift();
         continue;
       }
-      const wpOccupied =
-        dWp < 1.5 &&
-        canSeeNext &&
-        agents.some(
-          (o) =>
+      let wpOccupied = false;
+      if (dWp < 1.5 && canSeeNext) {
+        for (let j = 0; j < agents.length; j++) {
+          const o = agents[j];
+          if (
             o !== agent &&
-            Math.hypot(o.x - wp.x, o.z - wp.z) < NAV_CONSTANTS.minCharClearance,
-        );
+            Math.hypot(o.x - wp.x, o.z - wp.z) < NAV_CONSTANTS.minCharClearance
+          ) {
+            wpOccupied = true;
+            break;
+          }
+        }
+      }
       if (wpOccupied) {
         agent.waypoints.shift();
         continue;
@@ -441,10 +497,12 @@ export function stepCharacterNavigation(
         agent.stuckCount = 0;
         agent.progressTimer = 0;
         agent.sidestepTimer = 0;
-        results.set(agent.id, {
-          pose: agent.targetStation.pose,
-          desiredHeading: agent.targetStation.facingY,
-        });
+        setStepResult(
+          results,
+          agent.id,
+          agent.targetStation.pose,
+          agent.targetStation.facingY,
+        );
         continue;
       }
     }
@@ -471,17 +529,20 @@ export function stepCharacterNavigation(
         : 1;
 
     // Allow chair AABBs when close to starting or ending seated chair
+    _navCurPos.x = agent.x;
+    _navCurPos.z = agent.z;
     const allowChairs =
       (isSeatedPose(agent.targetStation.pose) && distToGoal < 1.1) ||
-      pointIntersectsFurniture({ x: agent.x, z: agent.z }, 0.16) &&
-        !pointIntersectsFurniture({ x: agent.x, z: agent.z }, 0.16, CHAIR_AABB_IDS);
+      (pointIntersectsFurniture(_navCurPos, 0.16) &&
+        !pointIntersectsFurniture(_navCurPos, 0.16, CHAIR_AABB_IDS));
 
     // 1. Dynamic Inter-Character Avoidance (Right-hand passing + Yield priority + Stationary routing)
     let steerX = 0;
     let steerZ = 0;
     let speedFactor = 1.0;
 
-    for (const other of agents) {
+    for (let j = 0; j < agents.length; j++) {
+      const other = agents[j];
       if (other === agent) continue;
       const toOtherX = other.x - agent.x;
       const toOtherZ = other.z - agent.z;
@@ -491,22 +552,18 @@ export function stepCharacterNavigation(
       const ahead = toOtherX * dirX + toOtherZ * dirZ;
       const lateral = toOtherX * rightX + toOtherZ * rightZ;
       const proximity = (NAV_CONSTANTS.avoidanceRadius - od) / NAV_CONSTANTS.avoidanceRadius;
-      const otherDir = desiredDirs.get(other.id);
+      const otherDir = _navDesiredDirs.get(other.id);
       const otherIsStationary = !otherDir || other.isSeated;
 
       // Only apply directional sidestep if the other character is ahead or closely alongside
       if (ahead > -0.3) {
         // Check if right-hand sidestep is clear of walls/furniture (using segment check so probes never jump thin glass walls)
-        const rightProbe = {
-          x: agent.x + rightX * 0.58,
-          z: agent.z + rightZ * 0.58,
-        };
-        const leftProbe = {
-          x: agent.x - rightX * 0.58,
-          z: agent.z - rightZ * 0.58,
-        };
-        const rightClear = isWalkableStep({ x: agent.x, z: agent.z }, rightProbe, allowChairs, 0.18);
-        const leftClear = isWalkableStep({ x: agent.x, z: agent.z }, leftProbe, allowChairs, 0.18);
+        _navRightProbe.x = agent.x + rightX * 0.58;
+        _navRightProbe.z = agent.z + rightZ * 0.58;
+        _navLeftProbe.x = agent.x - rightX * 0.58;
+        _navLeftProbe.z = agent.z - rightZ * 0.58;
+        const rightClear = isWalkableStep(_navCurPos, _navRightProbe, allowChairs, 0.18);
+        const leftClear = isWalkableStep(_navCurPos, _navLeftProbe, allowChairs, 0.18);
 
         let sideSign = 1; // Default right-hand passing rule
         if (otherIsStationary) {
@@ -583,27 +640,29 @@ export function stepCharacterNavigation(
     const moveZ = (vz / normV) * stepDist;
 
     // 3. Furniture- & wall-safe movement clamping with axis-sliding fallback
-    const curPos = { x: agent.x, z: agent.z };
-    const candFull = clampToStudio({ x: agent.x + moveX, z: agent.z + moveZ });
-    if (isWalkableStep(curPos, candFull, allowChairs)) {
+    _navCurPos.x = agent.x;
+    _navCurPos.z = agent.z;
+    const candFull = clampToStudioInto(agent.x + moveX, agent.z + moveZ, _navCandFull);
+    if (isWalkableStep(_navCurPos, candFull, allowChairs)) {
       agent.x = candFull.x;
       agent.z = candFull.z;
     } else {
-      const candX = clampToStudio({ x: agent.x + moveX, z: agent.z });
-      const candZ = clampToStudio({ x: agent.x, z: agent.z + moveZ });
-      const xOk = isWalkableStep(curPos, candX, allowChairs);
-      const zOk = isWalkableStep(curPos, candZ, allowChairs);
+      const candX = clampToStudioInto(agent.x + moveX, agent.z, _navCandX);
+      const candZ = clampToStudioInto(agent.x, agent.z + moveZ, _navCandZ);
+      const xOk = isWalkableStep(_navCurPos, candX, allowChairs);
+      const zOk = isWalkableStep(_navCurPos, candZ, allowChairs);
       if (xOk && (!zOk || Math.abs(moveX) >= Math.abs(moveZ))) {
         agent.x = candX.x;
       } else if (zOk) {
         agent.z = candZ.z;
       } else {
         // Fallback: gently step directly toward active waypoint only if segment stays strictly clear
-        const directCand = clampToStudio({
-          x: agent.x + dirX * stepDist * 0.6,
-          z: agent.z + dirZ * stepDist * 0.6,
-        });
-        if (isWalkableStep(curPos, directCand, allowChairs, 0.14)) {
+        const directCand = clampToStudioInto(
+          agent.x + dirX * stepDist * 0.6,
+          agent.z + dirZ * stepDist * 0.6,
+          _navDirectCand,
+        );
+        if (isWalkableStep(_navCurPos, directCand, allowChairs, 0.14)) {
           agent.x = directCand.x;
           agent.z = directCand.z;
         }
@@ -625,9 +684,13 @@ export function stepCharacterNavigation(
         agent.stuckCount += 1;
         if (agent.stuckCount === 1) {
           // Level 1 recovery: clean lateral sidestep impulse on the clearest side
+          _navCurPos.x = agent.x;
+          _navCurPos.z = agent.z;
+          _navRightProbe.x = agent.x + rightX * 0.6;
+          _navRightProbe.z = agent.z + rightZ * 0.6;
           const rightOpen = isWalkableStep(
-            { x: agent.x, z: agent.z },
-            { x: agent.x + rightX * 0.6, z: agent.z + rightZ * 0.6 },
+            _navCurPos,
+            _navRightProbe,
             allowChairs,
             0.16,
           );
@@ -650,7 +713,7 @@ export function stepCharacterNavigation(
 
     pose = 'walk';
     desiredHeading = Math.atan2(vx, vz);
-    results.set(agent.id, { pose, desiredHeading });
+    setStepResult(results, agent.id, pose, desiredHeading);
   }
 
   // 5. Furniture-safe runtime pairwise separation enforcement
@@ -693,28 +756,22 @@ export function stepCharacterNavigation(
 
       if (shareA > 0) {
         const allowChairA = isSeatedPose(a.targetStation.pose);
-        const na = clampOutsideForAgent(
-          clampToStudio({
-            x: a.x - nx * overlap * shareA,
-            z: a.z - nz * overlap * shareA,
-          }),
-          allowChairA,
-        );
-        if (isWalkableStep({ x: a.x, z: a.z }, na, allowChairA, 0.16)) {
+        _navCurPos.x = a.x;
+        _navCurPos.z = a.z;
+        clampToStudioInto(a.x - nx * overlap * shareA, a.z - nz * overlap * shareA, _navSepCand);
+        const na = clampOutsideForAgent(_navSepCand, allowChairA);
+        if (isWalkableStep(_navCurPos, na, allowChairA, 0.16)) {
           a.x = na.x;
           a.z = na.z;
         }
       }
       if (shareB > 0) {
         const allowChairB = isSeatedPose(b.targetStation.pose);
-        const nb = clampOutsideForAgent(
-          clampToStudio({
-            x: b.x + nx * overlap * shareB,
-            z: b.z + nz * overlap * shareB,
-          }),
-          allowChairB,
-        );
-        if (isWalkableStep({ x: b.x, z: b.z }, nb, allowChairB, 0.16)) {
+        _navCurPos.x = b.x;
+        _navCurPos.z = b.z;
+        clampToStudioInto(b.x + nx * overlap * shareB, b.z + nz * overlap * shareB, _navSepCand);
+        const nb = clampOutsideForAgent(_navSepCand, allowChairB);
+        if (isWalkableStep(_navCurPos, nb, allowChairB, 0.16)) {
           b.x = nb.x;
           b.z = nb.z;
         }

@@ -858,16 +858,30 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     for (const role of allRoles) {
       const rig = buildArticulatedHuman(`integrity-${role}`, 'permanent', role);
       let meshCount = 0;
+      let totalTriangles = 0;
+      const countTriangles = (group: THREE.Object3D): number => {
+        let tris = 0;
+        group.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const g = obj.geometry;
+            tris += g.index ? g.index.count / 3 : (g.getAttribute('position')?.count ?? 0) / 3;
+          }
+        });
+        return tris;
+      };
       rig.root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           meshCount += 1;
         }
       });
+      totalTriangles = countTriangles(rig.root);
 
-      // Upgraded sculpted rigs (chest + waist + yoke + cuffs + sculpted footwear + multi-part hair/layers)
-      expect(meshCount, `Role "${role}" should have rich sculpted mesh detail`).toBeGreaterThanOrEqual(34);
-      expect(rig.head.children.length, `Role "${role}" head should include facial features + multi-part hair/headwear`).toBeGreaterThanOrEqual(10);
-      expect(rig.spine.children.length, `Role "${role}" spine should include tailored torso layers & limbs`).toBeGreaterThanOrEqual(8);
+      // Merged bone-group rigs preserve full sculpted geometry detail while keeping mesh count batched
+      expect(meshCount, `Role "${role}" should batch static sub-meshes per bone group`).toBeGreaterThanOrEqual(11);
+      expect(meshCount, `Role "${role}" should stay within merged mesh budget`).toBeLessThanOrEqual(22);
+      expect(totalTriangles, `Role "${role}" should preserve rich sculpted geometry`).toBeGreaterThanOrEqual(1200);
+      expect(countTriangles(rig.head), `Role "${role}" head should preserve facial + hair geometry`).toBeGreaterThanOrEqual(300);
+      expect(countTriangles(rig.spine), `Role "${role}" spine should preserve tailored torso + limb geometry`).toBeGreaterThanOrEqual(400);
       expect(rig.standingPelvisY).toBeGreaterThan(0.84);
       expect(rig.standingPelvisY).toBeLessThan(1.0);
       expect(rig.headWorldAnchor.position.y).toBeGreaterThanOrEqual(0.32 * 0.95);

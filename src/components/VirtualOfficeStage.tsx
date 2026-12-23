@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowRightLeft,
@@ -223,13 +223,14 @@ function useCharacterMotion(
   walkDurationMs: number,
   walkOnMount = false,
   initialFacing: 'left' | 'right' = 'right',
+  enabled = true,
 ): CharacterMotionState {
-  const [isWalking, setIsWalking] = useState(walkOnMount);
+  const [isWalking, setIsWalking] = useState(enabled && walkOnMount);
   const [facing, setFacing] = useState<'left' | 'right'>(initialFacing);
   const prevPosRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
-    if (!walkOnMount) return;
+    if (!enabled || !walkOnMount) return;
     const timer = window.setTimeout(() => {
       setIsWalking(false);
     }, walkDurationMs);
@@ -239,6 +240,10 @@ function useCharacterMotion(
   }, []);
 
   useEffect(() => {
+    if (!enabled) {
+      prevPosRef.current = { x, y };
+      return;
+    }
     if (prevPosRef.current === null) {
       prevPosRef.current = { x, y };
       return;
@@ -261,9 +266,9 @@ function useCharacterMotion(
       setIsWalking(false);
     }, walkDurationMs);
     return () => window.clearTimeout(timer);
-  }, [x, y, walkDurationMs]);
+  }, [x, y, walkDurationMs, enabled]);
 
-  return { isWalking, facing };
+  return { isWalking: enabled ? isWalking : false, facing };
 }
 
 interface CharacterSpriteProps {
@@ -563,14 +568,25 @@ export function VirtualOfficeStage({
   const stageDef =
     WORKFLOW_STAGES.find((item) => item.id === workflow.stage) ??
     WORKFLOW_STAGES[0];
-  const loopById = new Map(loops.map((loop) => [loop.id, loop]));
+  const loopById = useMemo(
+    () => new Map(loops.map((loop) => [loop.id, loop])),
+    [loops],
+  );
 
-  const activeTempCollaborators = TEMPORARY_COLLABORATORS.filter((collab) =>
-    stageDef.activeTempIds.includes(collab.id),
+  const activeTempCollaborators = useMemo(
+    () =>
+      TEMPORARY_COLLABORATORS.filter((collab) =>
+        stageDef.activeTempIds.includes(collab.id),
+      ),
+    [stageDef.activeTempIds],
   );
   // Execution specialists not currently dispatched still occupy their ambient stations so all 10 roles remain alive
-  const ambientResidents = TEMPORARY_COLLABORATORS.filter(
-    (collab) => !stageDef.activeTempIds.includes(collab.id),
+  const ambientResidents = useMemo(
+    () =>
+      TEMPORARY_COLLABORATORS.filter(
+        (collab) => !stageDef.activeTempIds.includes(collab.id),
+      ),
+    [stageDef.activeTempIds],
   );
   const showEntranceGlow =
     stageDef.collaboratorPresence === 'active' ||
@@ -801,10 +817,16 @@ export function VirtualOfficeStage({
     claraSyncPulse,
   ]);
 
+  const webglReady = useMemo(() => isWebGLAvailable(), []);
   const prevClaraPosRef = useRef<string | null>(null);
   const claraPosSignature = `${claraMotion.position.x},${claraMotion.position.y}`;
 
+  // 2D sprite walking timer is only needed in non-WebGL fallback mode; in 3D mode Office3DCanvas drives walking directly.
   useEffect(() => {
+    if (webglReady) {
+      prevClaraPosRef.current = claraPosSignature;
+      return;
+    }
     if (prevClaraPosRef.current === null) {
       prevClaraPosRef.current = claraPosSignature;
       return;
@@ -818,7 +840,7 @@ export function VirtualOfficeStage({
       setIsClaraWalking(false);
     }, CLARA_WALK_STEP_MS);
     return () => window.clearTimeout(timer);
-  }, [claraPosSignature]);
+  }, [claraPosSignature, webglReady]);
 
   const claraTetherTargetPos =
     claraMotion.showTether && claraMotion.targetLoopId
@@ -828,7 +850,23 @@ export function VirtualOfficeStage({
       : null;
 
   const claraPatrolStatus = claraMotion.patrolStatus;
-  const webglReady = useMemo(() => isWebGLAvailable(), []);
+
+  const handleSelect3DCharacter = useCallback(
+    (
+      id: string,
+      kind: 'permanent' | 'temp' | 'ambient',
+      dispatchedByLoopId?: string,
+    ) => {
+      if (kind === 'permanent') {
+        onSelectLoop(id);
+      } else if (kind === 'temp') {
+        onSelectCollaborator(id);
+      } else if (dispatchedByLoopId) {
+        onSelectLoop(dispatchedByLoopId);
+      }
+    },
+    [onSelectLoop, onSelectCollaborator],
+  );
 
   // Crisp sequential two-beat Q&A speech bubble exchange (Sender -> Receiver "收到" -> Auto-dismiss)
   const handoffExchange = useMemo(
@@ -1881,15 +1919,7 @@ export function VirtualOfficeStage({
                 hasRightDrawerOpen={Boolean(focusedDetail)}
                 reducedMotion={prefersReducedMotion}
                 isPaused={isMotionPaused}
-                onSelectCharacter={(id, kind, dispatchedByLoopId) => {
-                  if (kind === 'permanent') {
-                    onSelectLoop(id);
-                  } else if (kind === 'temp') {
-                    onSelectCollaborator(id);
-                  } else if (dispatchedByLoopId) {
-                    onSelectLoop(dispatchedByLoopId);
-                  }
-                }}
+                onSelectCharacter={handleSelect3DCharacter}
                 onResetFocus={onClearSelection}
               />
             </Suspense>

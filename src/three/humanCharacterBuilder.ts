@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
 import type { CharacterPoseType } from './officeLayout';
 
@@ -317,6 +318,217 @@ export interface ArticulatedHumanRig {
   dispose: () => void;
 }
 
+// ============================================================================
+// Module-Level Shared Resource Pool (Never Disposed by Individual Rigs)
+// ============================================================================
+
+interface SharedProceduralCharResources {
+  shadowDiscGeo: THREE.CircleGeometry;
+  shadowDiscMat: THREE.MeshBasicMaterial;
+  selectionRingGeo: THREE.RingGeometry;
+  syncPulseRingGeo: THREE.RingGeometry;
+  matteMergedMat: THREE.MeshStandardMaterial;
+  metallicMergedMat: THREE.MeshStandardMaterial;
+  coffeeMugGeo: THREE.BufferGeometry;
+  coffeeMugMat: THREE.MeshStandardMaterial;
+}
+
+let sharedCharPool: SharedProceduralCharResources | null = null;
+
+function prepareGeometryForMerge(
+  source: THREE.BufferGeometry,
+  localMatrix: THREE.Matrix4,
+  vertexColor: THREE.Color | null,
+): THREE.BufferGeometry {
+  const geo = source.index ? source.toNonIndexed() : source.clone();
+  geo.applyMatrix4(localMatrix);
+
+  // Normalize attributes so all primitives (Box, Cylinder, Sphere, Capsule, Torus, Cone, Dodecahedron)
+  // have matching position + normal (+ optional color) attributes and never fail mergeGeometries.
+  for (const attrName of Object.keys(geo.attributes)) {
+    if (attrName !== 'position' && attrName !== 'normal') {
+      geo.deleteAttribute(attrName);
+    }
+  }
+  if (!geo.getAttribute('normal')) {
+    geo.computeVertexNormals();
+  }
+
+  if (vertexColor) {
+    const posAttr = geo.getAttribute('position');
+    const colors = new Float32Array(posAttr.count * 3);
+    const r = vertexColor.r;
+    const g = vertexColor.g;
+    const b = vertexColor.b;
+    for (let i = 0; i < posAttr.count; i++) {
+      colors[i * 3] = r;
+      colors[i * 3 + 1] = g;
+      colors[i * 3 + 2] = b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+
+  return geo;
+}
+
+function getSharedCharPool(): SharedProceduralCharResources {
+  if (sharedCharPool) return sharedCharPool;
+
+  // Build one shared unit-scale merged coffee mug geometry (body + coffee + handle)
+  const mugBodyRaw = new THREE.CylinderGeometry(0.036, 0.032, 0.082, 12);
+  const mugCoffeeRaw = new THREE.CylinderGeometry(0.031, 0.031, 0.008, 10);
+  const mugHandleRaw = new THREE.TorusGeometry(0.022, 0.006, 6, 10, Math.PI);
+  const mIdent = new THREE.Matrix4();
+  const mCoffee = new THREE.Matrix4().makeTranslation(0, 0.036, 0);
+  const mHandle = new THREE.Matrix4()
+    .makeTranslation(0.036, 0, 0)
+    .multiply(new THREE.Matrix4().makeRotationZ(-Math.PI / 2));
+
+  const mugParts = [
+    prepareGeometryForMerge(mugBodyRaw, mIdent, new THREE.Color(0xf1f5f9)),
+    prepareGeometryForMerge(mugCoffeeRaw, mCoffee, new THREE.Color(0x3b2314)),
+    prepareGeometryForMerge(mugHandleRaw, mHandle, new THREE.Color(0xe2e8f0)),
+  ];
+  const mergedMug = mergeGeometries(mugParts, false);
+  mugBodyRaw.dispose();
+  mugCoffeeRaw.dispose();
+  mugHandleRaw.dispose();
+  mugParts.forEach((g) => g.dispose());
+
+  sharedCharPool = {
+    shadowDiscGeo: new THREE.CircleGeometry(0.32, 20),
+    shadowDiscMat: new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+    selectionRingGeo: new THREE.RingGeometry(0.36, 0.44, 28),
+    syncPulseRingGeo: new THREE.RingGeometry(0.42, 0.49, 32),
+    matteMergedMat: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.68,
+      metalness: 0.05,
+    }),
+    metallicMergedMat: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.25,
+      metalness: 0.8,
+    }),
+    coffeeMugGeo: mergedMug ?? new THREE.CylinderGeometry(0.036, 0.032, 0.082, 12),
+    coffeeMugMat: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.32,
+      metalness: 0.08,
+    }),
+  };
+
+  return sharedCharPool;
+}
+
+/**
+ * Merges all static direct-child `THREE.Mesh` objects inside an articulated bone group
+ * into 1–2 vertex-colored draw calls (matte + optional metallic, plus any transparent/emissive
+ * detail bucket) while leaving child bone groups and runtime-toggled props untouched.
+ */
+function mergeStaticBoneGroup(
+  group: THREE.Group,
+  pool: SharedProceduralCharResources,
+  ownedGeometries: THREE.BufferGeometry[],
+  ownedMaterials: THREE.Material[],
+  userData: Record<string, unknown>,
+  shadowOpts: { castShadow: boolean; receiveShadow?: boolean },
+): void {
+  const staticMeshes: THREE.Mesh[] = [];
+  for (const child of group.children) {
+    if (child instanceof THREE.Mesh) {
+      staticMeshes.push(child);
+    }
+  }
+  if (staticMeshes.length === 0) return;
+
+  const matteGeos: THREE.BufferGeometry[] = [];
+  const metallicGeos: THREE.BufferGeometry[] = [];
+  const specialBuckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+
+  for (const mesh of staticMeshes) {
+    mesh.updateMatrix();
+    const mat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    if (!mat) continue;
+
+    const isTransparent = Boolean(mat.transparent);
+    const isEmissive =
+      mat instanceof THREE.MeshStandardMaterial &&
+      mat.emissiveIntensity > 0.01 &&
+      (mat.emissive.r > 0 || mat.emissive.g > 0 || mat.emissive.b > 0);
+
+    if (isTransparent || isEmissive) {
+      let list = specialBuckets.get(mat);
+      if (!list) {
+        list = [];
+        specialBuckets.set(mat, list);
+      }
+      list.push(prepareGeometryForMerge(mesh.geometry, mesh.matrix, null));
+    } else if (mat instanceof THREE.MeshStandardMaterial && mat.metalness >= 0.5) {
+      metallicGeos.push(prepareGeometryForMerge(mesh.geometry, mesh.matrix, mat.color));
+    } else {
+      const color =
+        mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshBasicMaterial
+          ? mat.color
+          : new THREE.Color(0xffffff);
+      matteGeos.push(prepareGeometryForMerge(mesh.geometry, mesh.matrix, color));
+    }
+
+    group.remove(mesh);
+  }
+
+  if (matteGeos.length > 0) {
+    const merged = mergeGeometries(matteGeos, false);
+    matteGeos.forEach((g) => g.dispose());
+    if (merged) {
+      ownedGeometries.push(merged);
+      const mergedMesh = new THREE.Mesh(merged, pool.matteMergedMat);
+      mergedMesh.castShadow = shadowOpts.castShadow;
+      mergedMesh.receiveShadow = Boolean(shadowOpts.receiveShadow);
+      mergedMesh.userData = { ...userData };
+      group.add(mergedMesh);
+    }
+  }
+
+  if (metallicGeos.length > 0) {
+    const merged = mergeGeometries(metallicGeos, false);
+    metallicGeos.forEach((g) => g.dispose());
+    if (merged) {
+      ownedGeometries.push(merged);
+      const mergedMesh = new THREE.Mesh(merged, pool.metallicMergedMat);
+      mergedMesh.castShadow = false;
+      mergedMesh.receiveShadow = false;
+      mergedMesh.userData = { ...userData };
+      group.add(mergedMesh);
+    }
+  }
+
+  for (const [mat, geos] of specialBuckets.entries()) {
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    if (merged) {
+      ownedGeometries.push(merged);
+      ownedMaterials.push(mat);
+      const mergedMesh = new THREE.Mesh(merged, mat);
+      mergedMesh.castShadow = false;
+      mergedMesh.receiveShadow = false;
+      mergedMesh.userData = { ...userData };
+      group.add(mergedMesh);
+    }
+  }
+}
+
 /**
  * Builds a semi-realistic 3D articulated human character with 7–7.5 head-to-body ratio,
  * clean anatomical silhouettes, spherical joint caps (zero detachment), and feet grounded at y = 0.
@@ -328,15 +540,24 @@ export function buildArticulatedHuman(
 ): ArticulatedHumanRig {
   const cfg = ROLE_APPEARANCES[role];
   const s = cfg.heightScale;
+  const pool = getSharedCharPool();
 
-  const geometries: THREE.BufferGeometry[] = [];
-  const materials: THREE.Material[] = [];
+  // Temporary unmerged geometries & materials disposed immediately after bone-group merging
+  const tempGeometries: THREE.BufferGeometry[] = [];
+  const tempMaterials: THREE.Material[] = [];
+  // Character-owned merged geometries & ring/special materials disposed on rig.dispose()
+  const ownedGeometries: THREE.BufferGeometry[] = [];
+  const ownedMaterials: THREE.Material[] = [];
   const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-    geometries.push(g);
+    tempGeometries.push(g);
     return g;
   };
   const trackMat = <T extends THREE.Material>(m: T): T => {
-    materials.push(m);
+    tempMaterials.push(m);
+    return m;
+  };
+  const trackOwnedMat = <T extends THREE.Material>(m: T): T => {
+    ownedMaterials.push(m);
     return m;
   };
 
@@ -432,30 +653,17 @@ export function buildArticulatedHuman(
   root.name = `human-${characterId}`;
   root.userData = { characterId, kind, role };
 
-  // Soft contact shadow disc grounded cleanly above floor (0.00) and rugs (0.014)
-  const shadowDisc = new THREE.Mesh(
-    trackGeo(new THREE.CircleGeometry(0.32, 20)),
-    trackMat(
-      new THREE.MeshBasicMaterial({
-        color: 0x000000,
-        transparent: true,
-        opacity: 0.34,
-        depthWrite: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      }),
-    ),
-  );
+  // Soft contact shadow disc grounded cleanly above floor (0.00) and rugs (0.014) — pooled across all rigs
+  const shadowDisc = new THREE.Mesh(pool.shadowDiscGeo, pool.shadowDiscMat);
   shadowDisc.rotation.x = -Math.PI / 2;
   shadowDisc.position.y = 0.02;
   shadowDisc.renderOrder = 1;
   root.add(shadowDisc);
 
-  // Selection ring on floor
+  // Selection ring on floor (shared ring geometry, character-owned accent material)
   const selectionRing = new THREE.Mesh(
-    trackGeo(new THREE.RingGeometry(0.36, 0.44, 28)),
-    trackMat(
+    pool.selectionRingGeo,
+    trackOwnedMat(
       new THREE.MeshBasicMaterial({
         color: cfg.accentColor,
         transparent: true,
@@ -474,12 +682,12 @@ export function buildArticulatedHuman(
   selectionRing.visible = false;
   root.add(selectionRing);
 
-  // Clara sync pulse ring
+  // Clara sync pulse ring (shared ring geometry, Clara-owned animated-opacity material)
   let syncPulseRing: THREE.Mesh | null = null;
   if (role === 'clara') {
     syncPulseRing = new THREE.Mesh(
-      trackGeo(new THREE.RingGeometry(0.42, 0.49, 32)),
-      trackMat(
+      pool.syncPulseRingGeo,
+      trackOwnedMat(
         new THREE.MeshBasicMaterial({
           color: 0x22d3ee,
           transparent: true,
@@ -1395,28 +1603,14 @@ export function buildArticulatedHuman(
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
 
-  // Subtle held ceramic coffee mug prop on right hand (shown during desk coffee sips & break chats)
+  // Subtle held ceramic coffee mug prop on right hand (shared pooled geometry & material across all rigs)
   const coffeeMug = new THREE.Group();
   coffeeMug.position.set(0.01 * s, -forearmLen - 0.035 * s, 0.055 * s);
   coffeeMug.rotation.x = 0.25;
-  const mugBody = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.036 * s, 0.032 * s, 0.082 * s, 12)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.32, metalness: 0.08 })),
-  );
-  coffeeMug.add(mugBody);
-  const mugCoffee = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.031 * s, 0.031 * s, 0.008 * s, 10)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0x3b2314, roughness: 0.2, metalness: 0.1 })),
-  );
-  mugCoffee.position.y = 0.036 * s;
-  coffeeMug.add(mugCoffee);
-  const mugHandle = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.022 * s, 0.006 * s, 6, 10, Math.PI)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35 })),
-  );
-  mugHandle.position.set(0.036 * s, 0, 0);
-  mugHandle.rotation.z = -Math.PI / 2;
-  coffeeMug.add(mugHandle);
+  coffeeMug.scale.setScalar(s);
+  const mugMesh = new THREE.Mesh(pool.coffeeMugGeo, pool.coffeeMugMat);
+  mugMesh.userData = { characterId, kind, role };
+  coffeeMug.add(mugMesh);
   coffeeMug.visible = false;
   rightArm.elbow.add(coffeeMug);
 
@@ -1495,6 +1689,55 @@ export function buildArticulatedHuman(
   const leftLeg = buildLeg(-1);
   const rightLeg = buildLeg(1);
 
+  // Merge static sub-meshes within each of the 11 articulated bone groups to slash draw calls
+  // while preserving every role's silhouette, hair, facial details, and joint hierarchy.
+  // Restrict shadow casting to the 5 primary coarse body groups (pelvis, spine, head, left/right thighs).
+  const charMeta = { characterId, kind, role };
+  mergeStaticBoneGroup(pelvis, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: true,
+    receiveShadow: true,
+  });
+  mergeStaticBoneGroup(spine, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: true,
+    receiveShadow: true,
+  });
+  mergeStaticBoneGroup(head, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: true,
+  });
+  mergeStaticBoneGroup(leftArm.shoulder, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: false,
+  });
+  mergeStaticBoneGroup(leftArm.elbow, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: false,
+  });
+  mergeStaticBoneGroup(rightArm.shoulder, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: false,
+  });
+  mergeStaticBoneGroup(rightArm.elbow, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: false,
+  });
+  mergeStaticBoneGroup(leftLeg.hip, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: true,
+  });
+  mergeStaticBoneGroup(leftLeg.knee, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: false,
+  });
+  mergeStaticBoneGroup(rightLeg.hip, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: true,
+  });
+  mergeStaticBoneGroup(rightLeg.knee, pool, ownedGeometries, ownedMaterials, charMeta, {
+    castShadow: false,
+  });
+
+  // Dispose temporary unmerged geometries and unused temporary materials immediately
+  const retainedMaterials = new Set(ownedMaterials);
+  tempGeometries.forEach((g) => g.dispose());
+  tempMaterials.forEach((m) => {
+    if (!retainedMaterials.has(m)) {
+      m.dispose();
+    }
+  });
+
   return {
     root,
     pelvis,
@@ -1519,8 +1762,9 @@ export function buildArticulatedHuman(
     standingPelvisY,
     role,
     dispose() {
-      geometries.forEach((g) => g.dispose());
-      materials.forEach((m) => m.dispose());
+      // Only dispose character-owned merged geometries and materials; never dispose shared pool resources
+      ownedGeometries.forEach((g) => g.dispose());
+      ownedMaterials.forEach((m) => m.dispose());
     },
   };
 }
