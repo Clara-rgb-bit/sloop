@@ -121,6 +121,137 @@ const LazyOffice3DCanvas = lazy(() =>
   import('./Office3DCanvas').then((mod) => ({ default: mod.Office3DCanvas })),
 );
 
+export interface BuildWallScreensSnapshotParams {
+  workflow: Pick<
+    ResolvedWorkflowState,
+    | 'stage'
+    | 'stageIndex'
+    | 'stageLabel'
+    | 'lifecyclePhase'
+    | 'roles'
+    | 'activeRoles'
+    | 'source'
+    | 'requirementId'
+    | 'requirementTitle'
+    | 'ciStatus'
+  >;
+  stageDef: {
+    label: string;
+    activeRoles: string[];
+  };
+  metrics?: OverviewMetricsData;
+  isBreakMode: boolean;
+  activePrCiTone: 'emerald' | 'cyan' | 'amber' | 'red' | 'slate';
+  activePrCiLabel: string;
+}
+
+/**
+ * Pure builder for the event-driven wall screens snapshot (productWall, meetingTv, perfWall).
+ * When a pre-PR stage is active without explicit per-role `workflow.roles` entries, falls back
+ * to `workflow.activeRoles` (or `stageDef.activeRoles` when empty) so the Product Command Wall
+ * reflects active loops instead of `0 / 8 LOOPS`.
+ */
+export function buildWallScreensSnapshot({
+  workflow,
+  stageDef,
+  metrics,
+  isBreakMode,
+  activePrCiTone,
+  activePrCiLabel,
+}: BuildWallScreensSnapshotParams): WallScreensSnapshot {
+  const canUseActiveRoleFallback =
+    !isBreakMode &&
+    workflow.lifecyclePhase !== 'idle' &&
+    (workflow.stage as string) !== 'idle';
+  const fallbackActiveRoleIds = canUseActiveRoleFallback
+    ? workflow.activeRoles.length > 0
+      ? workflow.activeRoles
+      : stageDef.activeRoles
+    : [];
+  const fallbackActiveRoleSet = new Set(fallbackActiveRoleIds);
+
+  const stageProgressFallback = Math.round(
+    ((workflow.stageIndex + 1) / WORKFLOW_STAGES.length) * 100,
+  );
+  const fallbackStageLabel = workflow.stageLabel || stageDef.label;
+
+  const roleStatuses = PERMANENT_ORDER.map((loopId) => {
+    const char = PERMANENT_OFFICE_CHARACTERS[loopId];
+    const roleState = resolveRoleStateForCharacter(
+      workflow.roles,
+      loopId,
+      char?.roleKey,
+    );
+    const isWorkingFromRoleState = Boolean(roleState && roleState.stage !== 'idle');
+    const isWorkingFromFallback =
+      !roleState &&
+      canUseActiveRoleFallback &&
+      (fallbackActiveRoleSet.has(loopId) ||
+        (char?.roleKey ? fallbackActiveRoleSet.has(char.roleKey) : false));
+    const isWorking = isWorkingFromRoleState || isWorkingFromFallback;
+
+    return {
+      roleId: char?.roleKey ?? loopId,
+      name: char?.displayName ?? loopId,
+      isWorking,
+      stageLabel: isWorking
+        ? isWorkingFromRoleState && roleState
+          ? roleState.stageLabel
+          : fallbackStageLabel
+        : '待命',
+      progress: isWorking
+        ? isWorkingFromRoleState && roleState
+          ? roleState.progress
+          : stageProgressFallback
+        : 0,
+    };
+  });
+
+  const activeWorkingRoles = roleStatuses.filter((r) => r.isWorking).length;
+  const isSynced =
+    workflow.source === 'live_github' ||
+    workflow.source === 'edge_asset' ||
+    Boolean(metrics?.isLiveMetrics);
+
+  const overallProgress =
+    activeWorkingRoles > 0
+      ? Math.round(
+          roleStatuses
+            .filter((r) => r.isWorking)
+            .reduce((sum, r) => sum + r.progress, 0) / activeWorkingRoles,
+        )
+      : metrics?.sprintProgress ?? stageProgressFallback;
+
+  const latestBuildStatus: WallScreensSnapshot['latestBuildStatus'] =
+    workflow.ciStatus === 'failing' || activePrCiTone === 'red'
+      ? 'failing'
+      : workflow.ciStatus === 'running' || activePrCiTone === 'cyan'
+        ? 'running'
+        : workflow.ciStatus === 'passing' || activePrCiTone === 'emerald'
+          ? 'passing'
+          : 'idle';
+
+  return {
+    requirementId: workflow.requirementId || 'SLOOP',
+    requirementTitle: workflow.requirementTitle || '',
+    overallProgress,
+    prMergeRate: metrics?.prMergeRate ?? 0,
+    openPrCount: metrics?.openPrCount ?? 0,
+    mergedPrCount: metrics?.mergedPrCount ?? 0,
+    activeWorkingRoles,
+    totalRoles: roleStatuses.length,
+    isSynced,
+    roles: roleStatuses,
+    stageLabel: isBreakMode ? '茶歇待机中' : workflow.stageLabel || stageDef.label,
+    ciPassRate: metrics?.ciPassRate ?? (latestBuildStatus === 'failing' ? 0 : 100),
+    latestBuildStatus,
+    latestBuildLabel: activePrCiLabel || 'STANDBY',
+    efficiencyIndex: metrics?.efficiencyIndex ?? 0,
+    passingCiCount: metrics?.passingCiCount ?? 0,
+    totalCiPipelines: metrics?.totalCiPipelines ?? 0,
+  };
+}
+
 interface Office3DErrorBoundaryProps {
   onError: (error: Error) => void;
   fallback: ReactNode;
@@ -1224,84 +1355,25 @@ export function VirtualOfficeStage({
 
   // Event-driven snapshot for the 3 wall-mounted big screens (productWall, meetingTv, perfWall).
   // Recomputed only when workflow/metrics/roles change; Office3DCanvas checks per-screen signatures.
-  const wallScreensSnapshot = useMemo<WallScreensSnapshot>(() => {
-    const roleStatuses = PERMANENT_ORDER.map((loopId) => {
-      const char = PERMANENT_OFFICE_CHARACTERS[loopId];
-      const roleState = resolveRoleStateForCharacter(
-        workflow.roles,
-        loopId,
-        char?.roleKey,
-      );
-      const isWorking = Boolean(roleState && roleState.stage !== 'idle');
-      return {
-        roleId: char?.roleKey ?? loopId,
-        name: char?.displayName ?? loopId,
-        isWorking,
-        stageLabel: isWorking && roleState ? roleState.stageLabel : '待命',
-        progress: isWorking && roleState ? roleState.progress : 0,
-      };
-    });
-
-    const activeWorkingRoles = roleStatuses.filter((r) => r.isWorking).length;
-    const isSynced =
-      workflow.source === 'live_github' ||
-      workflow.source === 'edge_asset' ||
-      Boolean(metrics?.isLiveMetrics);
-
-    const stageProgressFallback = Math.round(
-      ((workflow.stageIndex + 1) / WORKFLOW_STAGES.length) * 100,
-    );
-    const overallProgress =
-      activeWorkingRoles > 0
-        ? Math.round(
-            roleStatuses
-              .filter((r) => r.isWorking)
-              .reduce((sum, r) => sum + r.progress, 0) / activeWorkingRoles,
-          )
-        : metrics?.sprintProgress ?? stageProgressFallback;
-
-    const latestBuildStatus: WallScreensSnapshot['latestBuildStatus'] =
-      workflow.ciStatus === 'failing' || activePrCiTone === 'red'
-        ? 'failing'
-        : workflow.ciStatus === 'running' || activePrCiTone === 'cyan'
-          ? 'running'
-          : workflow.ciStatus === 'passing' || activePrCiTone === 'emerald'
-            ? 'passing'
-            : 'idle';
-
-    return {
-      requirementId: workflow.requirementId || 'SLOOP',
-      requirementTitle: workflow.requirementTitle || '',
-      overallProgress,
-      prMergeRate: metrics?.prMergeRate ?? 0,
-      openPrCount: metrics?.openPrCount ?? 0,
-      mergedPrCount: metrics?.mergedPrCount ?? 0,
-      activeWorkingRoles,
-      totalRoles: roleStatuses.length,
-      isSynced,
-      roles: roleStatuses,
-      stageLabel: isBreakMode ? '茶歇待机中' : workflow.stageLabel || stageDef.label,
-      ciPassRate: metrics?.ciPassRate ?? (latestBuildStatus === 'failing' ? 0 : 100),
-      latestBuildStatus,
-      latestBuildLabel: activePrCiLabel || 'STANDBY',
-      efficiencyIndex: metrics?.efficiencyIndex ?? 0,
-      passingCiCount: metrics?.passingCiCount ?? 0,
-      totalCiPipelines: metrics?.totalCiPipelines ?? 0,
-    };
-  }, [
-    workflow.roles,
-    workflow.source,
-    workflow.stageIndex,
-    workflow.requirementId,
-    workflow.requirementTitle,
-    workflow.stageLabel,
-    workflow.ciStatus,
-    metrics,
-    isBreakMode,
-    stageDef.label,
-    activePrCiTone,
-    activePrCiLabel,
-  ]);
+  const wallScreensSnapshot = useMemo<WallScreensSnapshot>(
+    () =>
+      buildWallScreensSnapshot({
+        workflow,
+        stageDef,
+        metrics,
+        isBreakMode,
+        activePrCiTone,
+        activePrCiLabel,
+      }),
+    [
+      workflow,
+      stageDef,
+      metrics,
+      isBreakMode,
+      activePrCiTone,
+      activePrCiLabel,
+    ],
+  );
 
   const focusedCharacterId = useMemo(() => {
     if (selectedCollaboratorId) return selectedCollaboratorId;

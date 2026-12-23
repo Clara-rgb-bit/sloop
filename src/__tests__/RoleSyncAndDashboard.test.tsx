@@ -3,7 +3,11 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ActiveSprintCard } from '../components/ActiveSprintCard';
 import { LivePrStreamCard } from '../components/LivePrStreamCard';
 import { SecurityGatewayCard } from '../components/SecurityGatewayCard';
-import { VirtualOfficeStage } from '../components/VirtualOfficeStage';
+import {
+  buildWallScreensSnapshot,
+  VirtualOfficeStage,
+} from '../components/VirtualOfficeStage';
+import { WORKFLOW_STAGES } from '../data/officeCharacters';
 import { SEED_LOOPS, SEED_TASKS } from '../data/seedData';
 import {
   DEFAULT_WORKFLOW_STATE,
@@ -362,5 +366,125 @@ describe('Lower Bento Dashboard Cards Per-Role & Gateway Integration', () => {
     expect(screen.getByTestId('gateway-loop-val-Z5RnqIOqgY4')).toHaveTextContent(
       '0 告警',
     );
+  });
+});
+
+describe('Product Command Wall activeWorkingRoles fallback (pre-PR stages)', () => {
+  const getStageDef = (id: string) => {
+    const found = WORKFLOW_STAGES.find((s) => s.id === id);
+    if (!found) throw new Error(`Unknown stage: ${id}`);
+    return found;
+  };
+
+  it('falls back to workflow.activeRoles during active pre-PR stages when workflow.roles is empty', () => {
+    const stageDef = getStageDef('pm_analysis');
+    const workflow = makeWorkflow({
+      stage: 'pm_analysis',
+      stageIndex: 1,
+      lifecyclePhase: 'dispatch',
+      stageLabel: '产品分析与拆解',
+      roles: {},
+      activeRoles: ['nOMWV1Hacco', 'yEfP99g5IZw'],
+    });
+
+    const snapshot = buildWallScreensSnapshot({
+      workflow,
+      stageDef,
+      isBreakMode: false,
+      activePrCiTone: 'slate',
+      activePrCiLabel: 'STANDBY',
+    });
+
+    expect(snapshot.totalRoles).toBe(8);
+    expect(snapshot.activeWorkingRoles).toBe(2);
+    expect(snapshot.roles.filter((r) => r.isWorking).map((r) => r.roleId)).toEqual([
+      'clara',
+      'pm',
+    ]);
+    expect(snapshot.roles.find((r) => r.roleId === 'pm')?.stageLabel).toBe(
+      '产品分析与拆解',
+    );
+  });
+
+  it('falls back to stageDef.activeRoles when both workflow.roles and workflow.activeRoles are empty', () => {
+    const stageDef = getStageDef('dev_dispatch');
+    const workflow = makeWorkflow({
+      stage: 'dev_dispatch',
+      stageIndex: 2,
+      lifecyclePhase: 'working',
+      stageLabel: '研发派发与编码',
+      roles: {},
+      activeRoles: [],
+    });
+
+    const snapshot = buildWallScreensSnapshot({
+      workflow,
+      stageDef,
+      isBreakMode: false,
+      activePrCiTone: 'slate',
+      activePrCiLabel: 'STANDBY',
+    });
+
+    expect(snapshot.activeWorkingRoles).toBe(stageDef.activeRoles.length);
+    expect(snapshot.activeWorkingRoles).toBeGreaterThan(0);
+    expect(snapshot.roles.filter((r) => r.isWorking).map((r) => r.roleId)).toEqual([
+      'dev-lead',
+      'qa-lead',
+    ]);
+  });
+
+  it('preserves explicit idle role overrides and keeps 0 active working roles during break mode or idle lifecycle', () => {
+    const pmStage = getStageDef('pm_analysis');
+    const workflowWithExplicitIdle = makeWorkflow({
+      stage: 'pm_analysis',
+      stageIndex: 1,
+      lifecyclePhase: 'dispatch',
+      stageLabel: '产品分析与拆解',
+      roles: {
+        pm: SAMPLE_ROLES.pm, // explicit idle
+      },
+      activeRoles: ['nOMWV1Hacco', 'yEfP99g5IZw'],
+    });
+
+    const partialSnapshot = buildWallScreensSnapshot({
+      workflow: workflowWithExplicitIdle,
+      stageDef: pmStage,
+      isBreakMode: false,
+      activePrCiTone: 'slate',
+      activePrCiLabel: 'STANDBY',
+    });
+    // pm has explicit idle state, so only clara falls back to working
+    expect(partialSnapshot.activeWorkingRoles).toBe(1);
+    expect(partialSnapshot.roles.find((r) => r.roleId === 'pm')?.isWorking).toBe(false);
+
+    const breakSnapshot = buildWallScreensSnapshot({
+      workflow: makeWorkflow({
+        stage: 'pm_analysis',
+        stageIndex: 1,
+        lifecyclePhase: 'dispatch',
+        roles: {},
+        activeRoles: ['nOMWV1Hacco', 'yEfP99g5IZw'],
+      }),
+      stageDef: pmStage,
+      isBreakMode: true,
+      activePrCiTone: 'slate',
+      activePrCiLabel: 'STANDBY',
+    });
+    expect(breakSnapshot.activeWorkingRoles).toBe(0);
+
+    const idleSnapshot = buildWallScreensSnapshot({
+      workflow: makeWorkflow({
+        stage: 'intake_translate',
+        stageIndex: 0,
+        lifecyclePhase: 'idle',
+        roles: {},
+        activeRoles: ['nOMWV1Hacco'],
+      }),
+      stageDef: getStageDef('intake_translate'),
+      isBreakMode: false,
+      activePrCiTone: 'slate',
+      activePrCiLabel: 'STANDBY',
+    });
+    expect(idleSnapshot.activeWorkingRoles).toBe(0);
   });
 });

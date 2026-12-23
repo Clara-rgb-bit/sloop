@@ -19,6 +19,7 @@ import {
   RECEPTIONIST_REF_WALK_SPEED,
 } from './receptionistAnimations';
 import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from './perfAnimations';
+import { buildBoneLookup } from './mixamoAnimationFactory';
 
 export interface RigPoseUpdateOptions {
   hasCoffeeCup?: boolean;
@@ -247,20 +248,6 @@ export const UAL_TO_MIXAMO_BONE_MAP: Record<string, string> = {
 
 function sanitizeBoneKey(name: string): string {
   return THREE.PropertyBinding.sanitizeNodeName(name);
-}
-
-function buildBoneLookup(root: THREE.Object3D): Map<string, THREE.Object3D> {
-  const map = new Map<string, THREE.Object3D>();
-  root.traverse((obj) => {
-    if (!obj.name) return;
-    map.set(obj.name, obj);
-    map.set(sanitizeBoneKey(obj.name), obj);
-    // Support colon-prefixed Mixamo exports (`mixamorig:Hips` -> `mixamorigHips`)
-    if (obj.name.includes(':')) {
-      map.set(obj.name.replace(/:/g, ''), obj);
-    }
-  });
-  return map;
 }
 
 const ARM_ALIGNMENT_PAIRS: ReadonlyArray<{
