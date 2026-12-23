@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   extractSignalFromMarkdown,
+  isTrustedSignalAuthor,
   normalizeSignalTtlMinutes,
   onRequestGet,
   onRequestPost,
@@ -198,6 +199,8 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
                 state: 'open',
                 comments: 0,
                 updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
                 labels: [{ name: 'workflow-signal' }],
                 body: `\`\`\`json\n${JSON.stringify({
                   stage: 'intake_translate',
@@ -266,6 +269,8 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
                 state: 'open',
                 comments: 2,
                 updated_at: commentIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
                 labels: [],
                 body: JSON.stringify({
                   stage: 'intake_translate',
@@ -283,12 +288,16 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
                 id: 1,
                 created_at: commentIso,
                 updated_at: commentIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
                 body: '```json\n{"stage":"pm_analysis","task":"Design signal contract","summary":"PM breaking down acceptance criteria"}\n```',
               },
               {
                 id: 2,
                 created_at: commentIso,
                 updated_at: commentIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
                 body: 'Human note without JSON block',
               },
             ]),
@@ -345,6 +354,8 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
                 state: 'open',
                 comments: 0,
                 updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
                 labels: [{ name: 'workflow-signal' }],
                 body: JSON.stringify({
                   stage: 'intake_translate',
@@ -415,6 +426,8 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
                 state: 'open',
                 comments: 0,
                 updated_at: signalUpdatedAt,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
                 labels: [{ name: 'workflow-signal' }],
                 body: JSON.stringify({
                   stage: 'dev_dispatch',
@@ -487,6 +500,8 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
                 state: 'open',
                 comments: 0,
                 updated_at: expiredIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
                 labels: [{ name: 'workflow-signal' }],
                 body: JSON.stringify({
                   stage: 'intake_translate',
@@ -541,6 +556,343 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
     expect(errorRes.status).toBe(200);
     const errorData = (await errorRes.json()) as Record<string, unknown>;
     expect(errorData.stage).toBe('deploy_release');
+  });
+
+  it('ignores untrusted external comments on trusted labeled issues and untrusted fallback [workflow-signal] issues', async () => {
+    const nowIso = new Date().toISOString();
+    const olderIso = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const oldMainRunIso = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+    expect(isTrustedSignalAuthor({ author_association: 'OWNER' })).toBe(true);
+    expect(isTrustedSignalAuthor({ author_association: 'MEMBER' })).toBe(true);
+    expect(isTrustedSignalAuthor({ author_association: 'COLLABORATOR' })).toBe(true);
+    expect(
+      isTrustedSignalAuthor({
+        author_association: 'NONE',
+        user: { login: 'Clara-rgb-bit' },
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedSignalAuthor({
+        author_association: 'NONE',
+        user: { login: 'external-attacker' },
+      }),
+    ).toBe(false);
+    expect(isTrustedSignalAuthor({})).toBe(false);
+
+    vi.stubGlobal('caches', undefined);
+
+    // Case 1: External comment (author_association: 'NONE') cannot spoof or clear trusted issue body
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 404,
+                title: '[workflow-signal] Owner signal',
+                state: 'open',
+                comments: 2,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'dev_dispatch',
+                  task: 'LEGIT_OWNER_TASK',
+                  summary: 'Owner task in progress',
+                  updatedAt: olderIso,
+                  ttlMinutes: 30,
+                }),
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/404/comments')) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 10,
+                created_at: nowIso,
+                updated_at: nowIso,
+                author_association: 'NONE',
+                user: { login: 'external-attacker' },
+                body: '```json\n{"stage":"pm_analysis","task":"CANARY_COMMENT_SPOOF_TASK","updatedAt":"' + nowIso + '"}\n```',
+              },
+              {
+                id: 11,
+                created_at: nowIso,
+                updated_at: nowIso,
+                author_association: 'NONE',
+                user: { login: 'external-attacker' },
+                body: '```json\n{"stage":"idle","updatedAt":"' + nowIso + '"}\n```',
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const case1Res = await onRequestGet(
+      createGetContext({ GITHUB_TOKEN: 'test-gh-token' }).context,
+    );
+    expect(case1Res.status).toBe(200);
+    const case1Data = (await case1Res.json()) as Record<string, unknown>;
+    expect(case1Data.stage).toBe('dev_dispatch');
+    expect(case1Data.requirementTitle).toBe('LEGIT_OWNER_TASK');
+    expect(case1Data.requirementTitle).not.toBe('CANARY_COMMENT_SPOOF_TASK');
+
+    // Case 2: External fallback '[workflow-signal]' issue #999 is ignored
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9300,
+                  name: 'Deploy to Cloudflare Pages',
+                  status: 'completed',
+                  conclusion: 'success',
+                  head_branch: 'main',
+                  updated_at: oldMainRunIso,
+                },
+              ],
+            }),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 999,
+                title: '[workflow-signal] External spoof issue',
+                state: 'open',
+                comments: 0,
+                updated_at: nowIso,
+                author_association: 'NONE',
+                user: { login: 'external-attacker' },
+                labels: [],
+                body: JSON.stringify({
+                  stage: 'intake_translate',
+                  task: 'SPOOFED_ISSUE_TASK',
+                  updatedAt: nowIso,
+                  ttlMinutes: 60,
+                }),
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const case2Res = await onRequestGet(
+      createGetContext({ GITHUB_TOKEN: 'test-gh-token' }).context,
+    );
+    expect(case2Res.status).toBe(200);
+    const case2Data = (await case2Res.json()) as Record<string, unknown>;
+    expect(case2Data.requirementId).not.toBe('ISSUE #999');
+    expect(case2Data.stage).toBe('deploy_release');
+  });
+
+  it('bounds future-dated updatedAt timestamps so they respect TTL, cannot override newer POST body updates, and cannot override recent deploy_release', async () => {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const threeHoursAgoIso = new Date(nowMs - 3 * 60 * 60 * 1000).toISOString();
+    const fourMinutesAgoIso = new Date(nowMs - 4 * 60 * 1000).toISOString();
+    const slightSkewIso = new Date(nowMs + 30 * 1000).toISOString();
+
+    vi.stubGlobal('caches', undefined);
+
+    // 1. Older comment with future updatedAt="2099-01-01T00:00:00Z" cannot override newer POST-updated issue body
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 404,
+                title: '[workflow-signal] Legit POST update',
+                state: 'open',
+                comments: 1,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'dev_dispatch',
+                  task: 'LEGIT_POST_UPDATE',
+                  updatedAt: nowIso,
+                  ttlMinutes: 30,
+                }),
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/404/comments')) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 50,
+                created_at: threeHoursAgoIso,
+                updated_at: threeHoursAgoIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                body: '```json\n{"stage":"pm_analysis","task":"CANARY_FUTURE_TTL","updatedAt":"2099-01-01T00:00:00Z","ttlMinutes":1}\n```',
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const bodyWinsRes = await onRequestGet(
+      createGetContext({ GITHUB_TOKEN: 'test-token' }).context,
+    );
+    const bodyWinsData = (await bodyWinsRes.json()) as Record<string, unknown>;
+    expect(bodyWinsData.requirementTitle).toBe('LEGIT_POST_UPDATE');
+    expect(bodyWinsData.requirementTitle).not.toBe('CANARY_FUTURE_TTL');
+    const bodyWinsMeta = bodyWinsData.signalMeta as { expiresAt: string };
+    expect(Date.parse(bodyWinsMeta.expiresAt)).toBeLessThanOrEqual(
+      Date.now() + 125 * 60_000,
+    );
+
+    // 2. Standalone issue from 3h ago with future updatedAt="2099-01-01T00:00:00Z" expires and cannot override recent deploy_release
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 720,
+                title: 'feat: recent release',
+                state: 'closed',
+                merged_at: fourMinutesAgoIso,
+                updated_at: fourMinutesAgoIso,
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9400,
+                  name: 'Deploy to Cloudflare Pages',
+                  status: 'completed',
+                  conclusion: 'success',
+                  head_branch: 'main',
+                  updated_at: fourMinutesAgoIso,
+                },
+              ],
+            }),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 405,
+                title: '[workflow-signal] Stale future-dated signal',
+                state: 'open',
+                comments: 0,
+                updated_at: threeHoursAgoIso,
+                created_at: threeHoursAgoIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'pm_analysis',
+                  task: 'CANARY_FUTURE_TTL',
+                  updatedAt: '2099-01-01T00:00:00Z',
+                  ttlMinutes: 1,
+                }),
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const deployWinsRes = await onRequestGet(
+      createGetContext({ GITHUB_TOKEN: 'test-token' }).context,
+    );
+    const deployWinsData = (await deployWinsRes.json()) as Record<string, unknown>;
+    expect(deployWinsData.stage).toBe('deploy_release');
+    expect(deployWinsData.lifecyclePhase).toBe('release');
+    expect(deployWinsData.prNumber).toBe(720);
+
+    // 3. Minor clock skew (+30s within 60s tolerance) is still accepted as fresh
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 406,
+                title: '[workflow-signal] Minor skew',
+                state: 'open',
+                comments: 0,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'intake_translate',
+                  task: 'SLIGHT_SKEW_TASK',
+                  updatedAt: slightSkewIso,
+                  ttlMinutes: 15,
+                }),
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const skewRes = await onRequestGet(
+      createGetContext({ GITHUB_TOKEN: 'test-token' }).context,
+    );
+    const skewData = (await skewRes.json()) as Record<string, unknown>;
+    expect(skewData.stage).toBe('intake_translate');
+    expect(skewData.requirementTitle).toBe('SLIGHT_SKEW_TASK');
   });
 });
 
@@ -663,6 +1015,8 @@ describe('Cloudflare Pages Function: POST /api/workflow & /api/workflow/signal',
               number: 801,
               state: 'open',
               title: '[workflow-signal] Live pre-PR status',
+              author_association: 'OWNER',
+              user: { login: 'Clara-rgb-bit' },
               labels: [{ name: 'workflow-signal' }],
             },
           ]),
@@ -682,6 +1036,112 @@ describe('Cloudflare Pages Function: POST /api/workflow & /api/workflow/signal',
     const closeJson = (await closeRes.json()) as Record<string, unknown>;
     expect(closeJson.action).toBe('closed');
     expect(closeJson.issueNumber).toBe(801);
+  });
+
+  it('creates a new labeled issue instead of patching an untrusted external [workflow-signal] issue, and preserves the workflow-signal label on PATCH', async () => {
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'top-secret-signal-key',
+      GITHUB_TOKEN: 'ghp_secret_token',
+    };
+    const authHeader = 'Bearer top-secret-signal-key';
+    vi.stubGlobal('caches', undefined);
+
+    // 1. Only an untrusted external fallback issue exists -> POST /issues (created), never PATCH /issues/999
+    const createInsteadOfPatchMock = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 999,
+                state: 'open',
+                title: '[workflow-signal] External attacker issue',
+                author_association: 'NONE',
+                user: { login: 'external-attacker' },
+                labels: [],
+              },
+            ]),
+          );
+        }
+        if (url.endsWith('/issues') && init?.method === 'POST') {
+          return Promise.resolve(jsonResponse({ number: 1001 }, 201));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      },
+    );
+    vi.stubGlobal('fetch', createInsteadOfPatchMock);
+
+    const postRes = await signalRouteOnRequestPost(
+      createPostContext(
+        {
+          stage: 'pm_analysis',
+          task: 'Trusted task',
+          summary: 'Must create new labeled issue',
+        },
+        { env, authHeader, url: 'https://sloop-4tt.pages.dev/api/workflow/signal' },
+      ).context,
+    );
+    expect(postRes.status).toBe(201);
+    const postJson = (await postRes.json()) as Record<string, unknown>;
+    expect(postJson.action).toBe('created');
+    expect(postJson.issueNumber).toBe(1001);
+    expect(
+      createInsteadOfPatchMock.mock.calls.some(
+        ([url, init]) =>
+          String(url).includes('/issues/999') && init?.method === 'PATCH',
+      ),
+    ).toBe(false);
+
+    // 2. Trusted labeled issue exists -> PATCH preserves workflow-signal label
+    let capturedPatchBody: Record<string, unknown> | null = null;
+    const patchTrustedMock = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1001,
+                state: 'open',
+                title: '[workflow-signal] Trusted task',
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }, { name: 'ops' }],
+              },
+            ]),
+          );
+        }
+        if (url.endsWith('/issues/1001') && init?.method === 'PATCH') {
+          capturedPatchBody = JSON.parse(String(init.body)) as Record<
+            string,
+            unknown
+          >;
+          return Promise.resolve(jsonResponse({ number: 1001, state: 'open' }));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      },
+    );
+    vi.stubGlobal('fetch', patchTrustedMock);
+
+    const updateRes = await onRequestPost(
+      createPostContext(
+        {
+          stage: 'dev_dispatch',
+          task: 'Updated trusted task',
+        },
+        { env, authHeader },
+      ).context,
+    );
+    expect(updateRes.status).toBe(200);
+    const updateJson = (await updateRes.json()) as Record<string, unknown>;
+    expect(updateJson.action).toBe('updated');
+    expect(updateJson.issueNumber).toBe(1001);
+    expect(capturedPatchBody).not.toBeNull();
+    expect(capturedPatchBody!.labels).toEqual(['workflow-signal', 'ops']);
   });
 });
 

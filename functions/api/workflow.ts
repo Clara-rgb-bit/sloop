@@ -1,3 +1,5 @@
+import { API_SECURITY_HEADERS } from './_middleware';
+
 export interface WorkflowEnv {
   GITHUB_TOKEN?: string;
   WORKFLOW_SIGNAL_SECRET?: string;
@@ -97,8 +99,17 @@ export const WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL = `${GITHUB_API_BASE}/issu
 
 const DEFAULT_SIGNAL_TTL_MINUTES = 30;
 const MAX_SIGNAL_TTL_MINUTES = 120;
+const MAX_CLOCK_SKEW_MS = 60_000;
 const MAX_SUMMARY_LENGTH = 140;
 const MAX_TASK_LENGTH = 120;
+const TRUSTED_AUTHOR_ASSOCIATIONS: ReadonlySet<string> = new Set([
+  'OWNER',
+  'MEMBER',
+  'COLLABORATOR',
+]);
+const TRUSTED_AUTHOR_LOGINS: ReadonlySet<string> = new Set([
+  GITHUB_REPO.split('/')[0].toLowerCase(),
+]);
 const PRE_PR_STAGE_ALLOWLIST: ReadonlySet<string> = new Set<PrePrWorkflowStageId>([
   'intake_translate',
   'pm_analysis',
@@ -272,6 +283,8 @@ interface RawGitHubIssue {
   comments?: unknown;
   labels?: unknown;
   pull_request?: unknown;
+  user?: { login?: unknown };
+  author_association?: unknown;
 }
 
 interface RawGitHubIssueComment {
@@ -279,6 +292,8 @@ interface RawGitHubIssueComment {
   body?: unknown;
   created_at?: unknown;
   updated_at?: unknown;
+  user?: { login?: unknown };
+  author_association?: unknown;
 }
 
 export interface ParsedWorkflowSignal {
@@ -484,6 +499,31 @@ function hasSignalTitlePrefix(issue: RawGitHubIssue): boolean {
     .startsWith(WORKFLOW_SIGNAL_TITLE_PREFIX);
 }
 
+export function isTrustedSignalAuthor(
+  item:
+    | {
+        user?: { login?: unknown };
+        author_association?: unknown;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!item) return false;
+  if (typeof item.author_association === 'string') {
+    const association = item.author_association.trim().toUpperCase();
+    if (TRUSTED_AUTHOR_ASSOCIATIONS.has(association)) {
+      return true;
+    }
+  }
+  if (typeof item.user?.login === 'string') {
+    const login = item.user.login.trim().toLowerCase();
+    if (TRUSTED_AUTHOR_LOGINS.has(login)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function selectSignalIssue(
   issues: RawGitHubIssue[] | null,
   requireTitlePrefix = false,
@@ -493,7 +533,8 @@ function selectSignalIssue(
     if (
       typeof issue.number !== 'number' ||
       issue.state !== 'open' ||
-      issue.pull_request !== undefined
+      issue.pull_request !== undefined ||
+      !isTrustedSignalAuthor(issue)
     ) {
       continue;
     }
@@ -516,15 +557,63 @@ function cleanIssueTitle(title: unknown): string {
   return sanitizeShortText(stripped, MAX_TASK_LENGTH) ?? '';
 }
 
+function resolveBoundedSignalTimestamp(
+  explicitIso: string | undefined,
+  githubIso: string | undefined,
+  nowMs: number,
+): { iso: string; ms: number } | null {
+  const explicitMs = explicitIso ? Date.parse(explicitIso) : Number.NaN;
+  const githubMs = githubIso ? Date.parse(githubIso) : Number.NaN;
+  const hasExplicit = !Number.isNaN(explicitMs);
+  const hasGithub = !Number.isNaN(githubMs);
+
+  if (!hasExplicit && !hasGithub) {
+    return null;
+  }
+
+  if (hasGithub) {
+    const trustedServerMs = Math.min(githubMs, nowMs);
+    if (!hasExplicit) {
+      const boundedGithubMs =
+        githubMs > nowMs + MAX_CLOCK_SKEW_MS ? nowMs : githubMs;
+      return {
+        iso: new Date(boundedGithubMs).toISOString(),
+        ms: boundedGithubMs,
+      };
+    }
+    const upperBoundMs = trustedServerMs + MAX_CLOCK_SKEW_MS;
+    const boundedMs = explicitMs > upperBoundMs ? trustedServerMs : explicitMs;
+    return {
+      iso: new Date(boundedMs).toISOString(),
+      ms: boundedMs,
+    };
+  }
+
+  const boundedMs =
+    explicitMs > nowMs + MAX_CLOCK_SKEW_MS ? nowMs : explicitMs;
+  return {
+    iso: new Date(boundedMs).toISOString(),
+    ms: boundedMs,
+  };
+}
+
 function resolveSignalFromIssueAndComments(
   issue: RawGitHubIssue,
   comments: RawGitHubIssueComment[] | null,
+  nowMs: number = Date.now(),
 ): ParsedWorkflowSignal | null {
-  if (typeof issue.number !== 'number') return null;
+  if (typeof issue.number !== 'number' || !isTrustedSignalAuthor(issue)) {
+    return null;
+  }
 
   const bodySignal = extractSignalFromMarkdown(issue.body);
   const issueFallbackIso =
     parseIsoTimestamp(issue.updated_at) ?? parseIsoTimestamp(issue.created_at);
+  const bodyBoundedTimestamp = resolveBoundedSignalTimestamp(
+    bodySignal?.updatedAt,
+    issueFallbackIso,
+    nowMs,
+  );
 
   let latestCommentSignal: {
     signal: ExtractedRawSignal;
@@ -535,31 +624,36 @@ function resolveSignalFromIssueAndComments(
   if (Array.isArray(comments) && comments.length > 0) {
     for (let i = comments.length - 1; i >= 0; i -= 1) {
       const comment = comments[i];
+      if (!isTrustedSignalAuthor(comment)) continue;
       const extracted = extractSignalFromMarkdown(comment?.body);
       if (!extracted) continue;
-      const effectiveIso =
-        extracted.updatedAt ??
+      const commentGithubIso =
         parseIsoTimestamp(comment.updated_at) ??
         parseIsoTimestamp(comment.created_at) ??
         issueFallbackIso;
-      if (!effectiveIso) continue;
+      const boundedCommentTimestamp = resolveBoundedSignalTimestamp(
+        extracted.updatedAt,
+        commentGithubIso,
+        nowMs,
+      );
+      if (!boundedCommentTimestamp) continue;
       latestCommentSignal = {
         signal: extracted,
-        effectiveIso,
-        effectiveMs: Date.parse(effectiveIso),
+        effectiveIso: boundedCommentTimestamp.iso,
+        effectiveMs: boundedCommentTimestamp.ms,
       };
       break;
     }
   }
 
   let chosenSignal: ExtractedRawSignal | null = bodySignal;
-  let chosenUpdatedAt: string | undefined =
-    bodySignal?.updatedAt ?? issueFallbackIso;
+  let chosenUpdatedAt: string | undefined = bodyBoundedTimestamp?.iso;
 
   if (latestCommentSignal) {
-    const bodyExplicitMs = bodySignal?.updatedAt
-      ? Date.parse(bodySignal.updatedAt)
-      : Number.NaN;
+    const bodyExplicitMs =
+      bodySignal?.updatedAt && bodyBoundedTimestamp
+        ? bodyBoundedTimestamp.ms
+        : Number.NaN;
     if (
       Number.isNaN(bodyExplicitMs) ||
       latestCommentSignal.effectiveMs >= bodyExplicitMs
@@ -602,6 +696,7 @@ function resolveSignalFromIssueAndComments(
 
 async function fetchLatestPrePrSignal(
   headers: Record<string, string>,
+  nowMs: number = Date.now(),
 ): Promise<ParsedWorkflowSignal | null> {
   const labeledIssues = await fetchJsonSafe<RawGitHubIssue[]>(
     WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
@@ -635,7 +730,7 @@ async function fetchLatestPrePrSignal(
     );
   }
 
-  return resolveSignalFromIssueAndComments(matchedIssue, comments);
+  return resolveSignalFromIssueAndComments(matchedIssue, comments, nowMs);
 }
 
 function buildPrePrSignalPayload(
@@ -696,7 +791,8 @@ function isSignalFresh(
   nowMs: number,
 ): signal is ParsedWorkflowSignal {
   if (!signal) return false;
-  return nowMs - signal.updatedAtMs <= signal.ttlMinutes * 60_000;
+  const ageMs = nowMs - signal.updatedAtMs;
+  return ageMs >= -MAX_CLOCK_SKEW_MS && ageMs <= signal.ttlMinutes * 60_000;
 }
 
 function isDeployWorkflowName(name: string): boolean {
@@ -1088,7 +1184,7 @@ export async function onRequestGet(
       headers,
     ),
     fetchJsonSafe<RawGitHubCommit[]>(WORKFLOW_GITHUB_COMMITS_URL, headers),
-    fetchLatestPrePrSignal(headers),
+    fetchLatestPrePrSignal(headers, nowMs),
   ]);
 
   const recentCommit = parseLatestCommit(rawCommits);
@@ -1109,6 +1205,7 @@ export async function onRequestGet(
       const response = new Response(JSON.stringify(livePayload), {
         status: 200,
         headers: {
+          ...API_SECURITY_HEADERS,
           'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': LIVE_CACHE_CONTROL,
         },
@@ -1287,6 +1384,31 @@ function buildSignalIssueBody(signalJson: Record<string, unknown>): string {
   ].join('\n');
 }
 
+function buildPreservedSignalLabels(issue: RawGitHubIssue): string[] {
+  const labels: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(issue.labels)) {
+    for (const label of issue.labels) {
+      const name =
+        typeof label === 'string'
+          ? label.trim()
+          : label &&
+              typeof label === 'object' &&
+              typeof (label as RawGitHubIssueLabel).name === 'string'
+            ? ((label as RawGitHubIssueLabel).name as string).trim()
+            : '';
+      if (name && !seen.has(name.toLowerCase())) {
+        seen.add(name.toLowerCase());
+        labels.push(name);
+      }
+    }
+  }
+  if (!seen.has(WORKFLOW_SIGNAL_LABEL)) {
+    labels.push(WORKFLOW_SIGNAL_LABEL);
+  }
+  return labels;
+}
+
 async function findOpenSignalIssue(
   headers: Record<string, string>,
 ): Promise<RawGitHubIssue | null> {
@@ -1295,13 +1417,16 @@ async function findOpenSignalIssue(
     headers,
   );
   const matched = selectSignalIssue(labeled, false);
-  if (matched) return matched;
+  if (matched && hasSignalLabel(matched)) return matched;
   if (Array.isArray(labeled) && labeled.length === 0) {
     const fallback = await fetchJsonSafe<RawGitHubIssue[]>(
       WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
       headers,
     );
-    return selectSignalIssue(fallback, true);
+    const fallbackMatched = selectSignalIssue(fallback, true);
+    if (fallbackMatched && hasSignalLabel(fallbackMatched)) {
+      return fallbackMatched;
+    }
   }
   return null;
 }
@@ -1402,6 +1527,7 @@ export async function onRequestPost(
           headers: ghHeaders,
           body: JSON.stringify({
             state: 'closed',
+            labels: buildPreservedSignalLabels(existingIssue),
             body: buildSignalIssueBody({
               stage: 'idle',
               updatedAt: nowIso,
@@ -1463,6 +1589,7 @@ export async function onRequestPost(
             title: issueTitle,
             body: issueBody,
             state: 'open',
+            labels: buildPreservedSignalLabels(existingIssue),
           }),
           ...(signal ? { signal } : {}),
         },

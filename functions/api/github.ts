@@ -1,3 +1,5 @@
+import { API_SECURITY_HEADERS } from './_middleware';
+
 export interface Env {
   GITHUB_TOKEN?: string;
 }
@@ -282,6 +284,7 @@ export async function onRequestGet(
   const response = new Response(JSON.stringify(payload), {
     status: 200,
     headers: {
+      ...API_SECURITY_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': partial ? PARTIAL_CACHE_CONTROL : FULL_CACHE_CONTROL,
     },
