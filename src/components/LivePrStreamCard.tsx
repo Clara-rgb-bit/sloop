@@ -50,29 +50,29 @@ export function LivePrStreamCard({
   const isMerged = pipeline?.prStatus === 'merged';
 
   const diffPreview = pipeline?.diffPreview ?? {
-    filePath: `src/tasks/${activePrTask?.id.toLowerCase() ?? 'pipeline'}.ts`,
-    additions: 12,
-    deletions: 3,
+    filePath: pipeline?.branch ?? `pr/${activePrTask?.id.toLowerCase() ?? 'live'}`,
+    additions: pipeline?.checks.filter((c) => c.status === 'passed').length ?? 0,
+    deletions: pipeline?.checks.filter((c) => c.status === 'failed').length ?? 0,
     lines: [
       {
         type: 'context' as const,
         lineNumber: 1,
-        content: `// ${pipeline?.branch ?? 'stitch/feature-branch'}`,
+        content: `PR: #${pipeline?.prNumber ?? '-'} · ${pipeline?.prTitle ?? activePrTask?.title ?? ''}`,
       },
       {
-        type: 'remove' as const,
+        type: 'context' as const,
         lineNumber: 2,
-        content: 'const legacyMode = true;',
-      },
-      {
-        type: 'add' as const,
-        lineNumber: 2,
-        content: 'const autonomousPipeline = createVerifiedLoop();',
+        content: `Branch: ${pipeline?.branch ?? 'main'} · Status: ${pipeline?.prStatus ?? 'open'}`,
       },
       {
         type: 'add' as const,
         lineNumber: 3,
-        content: 'export const status = await autonomousPipeline.verify();',
+        content: `CI Checks: ${pipeline?.checks.map((c) => `${c.name}=${c.status}`).join(', ') || 'pending'}`,
+      },
+      {
+        type: 'context' as const,
+        lineNumber: 4,
+        content: `Updated: ${activePrTask?.updatedAt ?? '刚刚'} · ${pipeline?.prUrl ?? ''}`,
       },
     ],
   };

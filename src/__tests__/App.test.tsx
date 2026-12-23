@@ -1,12 +1,24 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { clearGitHubCache } from '../services/github';
 import { STORAGE_KEY } from '../utils/storage';
 
 describe('Stitch Loop · Dark Interactive Bento Showcase (7 Loops)', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    clearGitHubCache();
+    // Isolate offline fallback UI tests from live api.github.com network flakiness
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.reject(new Error('offline in unit test'))),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearGitHubCache();
   });
 
   it('renders the 5 asymmetric Bento modules and all 7 active Loops (excluding deleted execution Loops)', () => {

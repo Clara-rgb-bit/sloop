@@ -16,8 +16,10 @@ import { TaskDetailDrawer } from './components/TaskDetailDrawer';
 import { TopNavbar, type NavSectionId } from './components/TopNavbar';
 import { KANBAN_STAGES, SEED_LOOPS, SEED_TASKS } from './data/seedData';
 import { useGitHubLiveData } from './hooks/useGitHubLiveData';
+import { useWorkflowEngine } from './hooks/useWorkflowEngine';
 import { formatRelativeTime } from './services/github';
 import type { KanbanStage, KanbanTask, TaskFilters } from './types/stitch';
+import { deriveLiveTasksFromGitHubAndWorkflow } from './utils/liveTasks';
 import {
   computeOverviewMetrics,
   filterTasks,
@@ -25,9 +27,12 @@ import {
 } from './utils/metrics';
 import {
   clearTasksStorage,
+  clearUserTasksStorage,
   isSafeHttpUrl,
   loadTasksFromStorage,
+  loadUserTasksFromStorage,
   saveTasksToStorage,
+  saveUserTasksToStorage,
 } from './utils/storage';
 
 const INITIAL_FILTERS: TaskFilters = {
@@ -39,12 +44,18 @@ const INITIAL_FILTERS: TaskFilters = {
 };
 
 export function App() {
-  const [tasks, setTasks] = useState<KanbanTask[]>(() =>
+  const [offlineTasks, setOfflineTasks] = useState<KanbanTask[]>(() =>
     loadTasksFromStorage(),
   );
+  const [userTasks, setUserTasks] = useState<KanbanTask[]>(() =>
+    loadUserTasksFromStorage(),
+  );
+  const [liveTaskOverrides, setLiveTaskOverrides] = useState<
+    Record<string, Partial<KanbanTask>>
+  >({});
   const [filters, setFilters] = useState<TaskFilters>(INITIAL_FILTERS);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
-  const [activePrTaskId, setActivePrTaskId] = useState<string | null>('SL-408');
+  const [activePrTaskId, setActivePrTaskId] = useState<string | null>(null);
   const [drivenTask, setDrivenTask] = useState<KanbanTask | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -57,8 +68,17 @@ export function App() {
     data: githubSnapshot,
     fallbackReason: githubFallbackReason,
     errorMessage: githubErrorMessage,
+    lastSyncedAt: githubLastSyncedAt,
     refresh: refreshGitHub,
   } = useGitHubLiveData();
+
+  const workflowEngine = useWorkflowEngine({
+    githubSource,
+    githubPulls: githubSnapshot.pulls,
+    workflowRuns: githubSnapshot.workflowRuns,
+    latestCommit: githubSnapshot.latestCommit,
+    drivenTask,
+  });
 
   const handleManualRefreshGitHub = useCallback(async () => {
     setAnnouncement('正在强制刷新 GitHub 仓库实时数据...');
@@ -71,8 +91,34 @@ export function App() {
   }, [refreshGitHub]);
 
   useEffect(() => {
-    saveTasksToStorage(tasks);
-  }, [tasks]);
+    saveTasksToStorage(offlineTasks);
+  }, [offlineTasks]);
+
+  useEffect(() => {
+    saveUserTasksToStorage(userTasks);
+  }, [userTasks]);
+
+  const liveDerivedTasks = useMemo(
+    () =>
+      deriveLiveTasksFromGitHubAndWorkflow({
+        githubSnapshot,
+        workflow: workflowEngine.workflow,
+      }),
+    [githubSnapshot, workflowEngine.workflow],
+  );
+
+  // When GitHub live data is connected, never inject fake SEED_TASKS (e.g. SL-408).
+  // Combine any user-created local tasks with live GitHub PRs / Actions / workflow signals.
+  const tasks = useMemo<KanbanTask[]>(() => {
+    if (githubSource !== 'live') {
+      return offlineTasks;
+    }
+    const mergedLive = liveDerivedTasks.map((task) => {
+      const override = liveTaskOverrides[task.id];
+      return override ? { ...task, ...override } : task;
+    });
+    return [...userTasks, ...mergedLive];
+  }, [githubSource, offlineTasks, userTasks, liveDerivedTasks, liveTaskOverrides]);
 
   // Global keyboard shortcuts: ⌘K / Ctrl+K / /
   useEffect(() => {
@@ -119,8 +165,20 @@ export function App() {
   );
 
   const overviewMetrics = useMemo(
-    () => computeOverviewMetrics(SEED_LOOPS, tasks),
-    [tasks],
+    () =>
+      computeOverviewMetrics(SEED_LOOPS, tasks, {
+        githubSource,
+        pulls: githubSnapshot.pulls,
+        workflowRuns: githubSnapshot.workflowRuns,
+        workflow: workflowEngine.workflow,
+      }),
+    [
+      tasks,
+      githubSource,
+      githubSnapshot.pulls,
+      githubSnapshot.workflowRuns,
+      workflowEngine.workflow,
+    ],
   );
 
   const taskCountByLoop = useMemo(() => {
@@ -184,39 +242,61 @@ export function App() {
 
   const handleMoveStage = useCallback(
     (taskId: string, nextStage: KanbanStage) => {
-      setTasks((prev) =>
-        prev.map((task) => {
-          if (task.id !== taskId || task.stage === nextStage) return task;
-          const stageLabel =
-            KANBAN_STAGES.find((s) => s.id === nextStage)?.label ?? nextStage;
-          setAnnouncement(`已将任务「${task.title}」流转至${stageLabel}`);
-          return {
-            ...task,
-            stage: nextStage,
-            progress: getStageProgress(nextStage),
-            updatedAt: '刚刚',
-            pipeline:
-              task.pipeline && nextStage === 'done'
-                ? {
-                    ...task.pipeline,
-                    codingStatus: 'completed',
-                    prStatus: 'merged',
-                    checks: task.pipeline.checks.map((c) => ({
-                      ...c,
-                      status: 'passed',
-                    })),
-                  }
-                : task.pipeline,
-          };
-        }),
-      );
+      const applyStageMove = (task: KanbanTask): KanbanTask => {
+        if (task.id !== taskId || task.stage === nextStage) return task;
+        const stageLabel =
+          KANBAN_STAGES.find((s) => s.id === nextStage)?.label ?? nextStage;
+        setAnnouncement(`已将任务「${task.title}」流转至${stageLabel}`);
+        return {
+          ...task,
+          stage: nextStage,
+          progress: getStageProgress(nextStage),
+          updatedAt: '刚刚',
+          pipeline:
+            task.pipeline && nextStage === 'done'
+              ? {
+                  ...task.pipeline,
+                  codingStatus: 'completed',
+                  prStatus: 'merged',
+                  checks: task.pipeline.checks.map((c) => ({
+                    ...c,
+                    status: 'passed',
+                  })),
+                }
+              : task.pipeline,
+        };
+      };
+
+      if (githubSource === 'live') {
+        const isUserTask = userTasks.some((t) => t.id === taskId);
+        if (isUserTask) {
+          setUserTasks((prev) => prev.map(applyStageMove));
+        } else {
+          const target = tasks.find((t) => t.id === taskId);
+          if (target) {
+            const updated = applyStageMove(target);
+            setLiveTaskOverrides((prev) => ({
+              ...prev,
+              [taskId]: {
+                stage: updated.stage,
+                progress: updated.progress,
+                updatedAt: updated.updatedAt,
+                pipeline: updated.pipeline,
+              },
+            }));
+          }
+        }
+        return;
+      }
+
+      setOfflineTasks((prev) => prev.map(applyStageMove));
     },
-    [],
+    [githubSource, userTasks, tasks],
   );
 
-  const handleMergePr = useCallback((taskId: string) => {
-    setTasks((prev) =>
-      prev.map((task) => {
+  const handleMergePr = useCallback(
+    (taskId: string) => {
+      const applyMerge = (task: KanbanTask): KanbanTask => {
         if (task.id !== taskId || !task.pipeline) return task;
         setAnnouncement(
           `已合并 PR #${task.pipeline.prNumber ?? task.id} 至 main，任务已标记为已完成`,
@@ -236,28 +316,74 @@ export function App() {
             })),
           },
         };
-      }),
-    );
-  }, []);
+      };
 
-  const handleCreateTask = useCallback((newTask: KanbanTask) => {
-    setTasks((prev) => [newTask, ...prev]);
-    setDrivenTask(newTask);
-    if (newTask.pipeline?.prNumber) {
-      setActivePrTaskId(newTask.id);
-    }
-    setAnnouncement(`已创建新研发任务「${newTask.title}」，虚拟办公室已启动 7 阶段全流程推进`);
-  }, []);
+      if (githubSource === 'live') {
+        const isUserTask = userTasks.some((t) => t.id === taskId);
+        if (isUserTask) {
+          setUserTasks((prev) => prev.map(applyMerge));
+        } else {
+          const target = tasks.find((t) => t.id === taskId);
+          if (target) {
+            const updated = applyMerge(target);
+            setLiveTaskOverrides((prev) => ({
+              ...prev,
+              [taskId]: {
+                stage: updated.stage,
+                progress: updated.progress,
+                updatedAt: updated.updatedAt,
+                pipeline: updated.pipeline,
+              },
+            }));
+          }
+        }
+        return;
+      }
+
+      setOfflineTasks((prev) => prev.map(applyMerge));
+    },
+    [githubSource, userTasks, tasks],
+  );
+
+  const handleCreateTask = useCallback(
+    (newTask: KanbanTask) => {
+      if (githubSource === 'live') {
+        setUserTasks((prev) => [newTask, ...prev]);
+      } else {
+        setOfflineTasks((prev) => [newTask, ...prev]);
+      }
+      setDrivenTask(newTask);
+      if (newTask.pipeline?.prNumber) {
+        setActivePrTaskId(newTask.id);
+      }
+      setAnnouncement(
+        `已创建新研发任务「${newTask.title}」，虚拟办公室已启动 7 阶段全流程推进`,
+      );
+    },
+    [githubSource],
+  );
 
   const handleResetDemoData = useCallback(() => {
+    if (githubSource === 'live') {
+      clearUserTasksStorage();
+      setUserTasks([]);
+      setLiveTaskOverrides({});
+      setDrivenTask(null);
+      setFilters(INITIAL_FILTERS);
+      setSelectedTaskId(null);
+      setActivePrTaskId(null);
+      setAnnouncement('已清空本地任务并恢复 GitHub 实时数据视图');
+      void refreshGitHub(true);
+      return;
+    }
     clearTasksStorage();
-    setTasks(SEED_TASKS);
+    setOfflineTasks(SEED_TASKS);
     setDrivenTask(null);
     setFilters(INITIAL_FILTERS);
     setSelectedTaskId(null);
-    setActivePrTaskId('SL-408');
+    setActivePrTaskId(null);
     setAnnouncement('已重置为初始 7-Loop 演示数据');
-  }, []);
+  }, [githubSource, refreshGitHub]);
 
   const handleSelectTaskRow = useCallback((task: KanbanTask) => {
     setSelectedTaskId(task.id);
@@ -281,6 +407,8 @@ export function App() {
 
       <TopNavbar
         activeSection={activeSection}
+        githubSource={githubSource}
+        metrics={overviewMetrics}
         onNavigateSection={handleNavigateSection}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
         onOpenCreateModal={() => setIsCreateModalOpen(true)}
@@ -417,11 +545,12 @@ export function App() {
             loops={SEED_LOOPS}
             tasks={tasks}
             activePrTask={activePrTask}
-            drivenTask={drivenTask}
+            workflowEngine={workflowEngine}
+            metrics={overviewMetrics}
             githubPulls={githubSnapshot.pulls}
             workflowRuns={githubSnapshot.workflowRuns}
-            latestCommit={githubSnapshot.latestCommit}
             githubSource={githubSource}
+            lastSyncedAt={githubLastSyncedAt}
             selectedLoopId={filters.loopId}
             taskCountByLoop={taskCountByLoop}
             closureRate={overviewMetrics.closureRate}
@@ -456,6 +585,7 @@ export function App() {
             filters={filters}
             loopMap={loopMap}
             activePrTaskId={activePrTask?.id ?? null}
+            githubSource={githubSource}
             highlighted={activeSection === 'active-sprint'}
             onChangeFilters={setFilters}
             onResetFilters={() => {
@@ -505,6 +635,7 @@ export function App() {
         isOpen={isCommandPaletteOpen}
         tasks={tasks}
         loops={SEED_LOOPS}
+        githubSource={githubSource}
         onClose={() => setIsCommandPaletteOpen(false)}
         onSelectTask={handleSelectTaskRow}
         onFilterByLoop={handleSelectLoop}
