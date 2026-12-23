@@ -12,6 +12,7 @@ import {
   loadSharedOfficeAnimations,
   type SharedAnimationLibrary,
 } from './glbAssetLoader';
+import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from './claraAnimations';
 
 export interface RigPoseUpdateOptions {
   hasCoffeeCup?: boolean;
@@ -520,10 +521,12 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
 
 const CROSSFADE_SEC = 0.25;
 /**
- * Calibrated to `office-anims.glb` (`Walk_Loop` / `Walk_Formal_Loop`: duration = 1.333s,
- * fullStride = 1.323m -> natural ground speed 0.993 m/s) to eliminate foot-sliding.
+ * Calibrated walk reference speeds (m/s) to eliminate foot-sliding:
+ * - Female (Clara): calibrated to Clara's custom `Walk_Formal_Loop` on her 1.68 m Mixamo rig.
+ * - Male (Dev Lead): calibrated to `office-anims.glb` (`Walk_Loop`: duration = 1.333s,
+ *   fullStride = 1.323m -> natural ground speed ~1.02 m/s on 1.78 m rig).
  */
-export const REF_WALK_SPEED_FEMALE = 0.96;
+export const REF_WALK_SPEED_FEMALE = CLARA_REF_WALK_SPEED;
 export const REF_WALK_SPEED_MALE = 1.02;
 export const WALK_TIMESCALE_MIN = 0.55;
 export const WALK_TIMESCALE_MAX = 1.85;
@@ -553,7 +556,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     kind: 'permanent' | 'temp' | 'ambient',
     config: FlagshipCharacterConfig,
     modelScene: THREE.Group,
-    animLib: SharedAnimationLibrary,
+    animLib?: SharedAnimationLibrary,
   ) {
     this.role = config.role;
     this.gender = config.gender;
@@ -639,14 +642,25 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       this.syncPulseRing = null;
     }
 
-    // Build AnimationMixer & retarget all 10 shared office clips onto Mixamo bones
+    // Build AnimationMixer & register clips:
+    // Clara uses custom persona-aligned Mixamo clips authored directly for her skeleton;
+    // Dev Lead (and other flagship rigs) retarget shared CC0 office-anims.glb clips.
     this.mixer = new THREE.AnimationMixer(modelScene);
-    for (const clip of animLib.clips) {
-      const clipName = clip.name as OfficeAnimClipName;
-      const retargeted = retargetUalClipToMixamo(clip, animLib.scene, modelScene);
-      const action = this.mixer.clipAction(retargeted);
-      action.setLoop(THREE.LoopRepeat, Infinity);
-      this.actions.set(clipName, action);
+    if (config.role === 'clara') {
+      const customClips = buildClaraCustomClips(modelScene);
+      for (const [clipName, clip] of customClips) {
+        const action = this.mixer.clipAction(clip);
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        this.actions.set(clipName, action);
+      }
+    } else if (animLib) {
+      for (const clip of animLib.clips) {
+        const clipName = clip.name as OfficeAnimClipName;
+        const retargeted = retargetUalClipToMixamo(clip, animLib.scene, modelScene);
+        const action = this.mixer.clipAction(retargeted);
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        this.actions.set(clipName, action);
+      }
     }
 
     // Start immediately in Idle_Loop so frame 0 after hot-swap is never A/T-posed
@@ -769,6 +783,11 @@ export async function loadFlagshipCharacterRigAdapter(
 ): Promise<GlbSkinnedRigAdapter | null> {
   const config = FLAGSHIP_CHARACTER_CONFIGS[role];
   if (!config) return null;
+
+  if (role === 'clara') {
+    const modelScene = await loadCharacterGlb(config.modelPath);
+    return new GlbSkinnedRigAdapter(characterId, kind, config, modelScene);
+  }
 
   const [modelScene, animLib] = await Promise.all([
     loadCharacterGlb(config.modelPath),
