@@ -34,6 +34,12 @@ import {
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { computeTimeOfDayMood } from '../three/officeMood';
 import {
+  computeIndividualMicroHabitInto,
+  createMicroHabitScratch,
+  PasserbyReactivityTracker,
+  shortestAngleDelta,
+} from '../three/socialMicroHabits';
+import {
   createOfficeScreenTextures,
   DEFAULT_WALL_SCREENS_SNAPSHOT,
   type WallScreensSnapshot,
@@ -897,7 +903,14 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       hasCoffeeCup: false,
       reducedMotion: false,
       isSeated: false,
+      glanceYawOffset: 0,
+      nodPitchOffset: 0,
+      headRollOffset: 0,
+      waveWeight: 0,
+      stretchBoost: 0,
     };
+    const passerbyTracker = new PasserbyReactivityTracker();
+    const microHabitScratch = createMicroHabitScratch();
 
     const renderFrame = (now: number, advanceSimulation: boolean) => {
       if (isDisposed || isContextLost) return;
@@ -974,6 +987,9 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           const isReduced = Boolean(curProps.reducedMotion);
           const animTime = isReduced ? 0 : elapsedSec;
 
+          // Zero-alloc passerby proximity awareness (navAgentsBuf satisfies PasserbyAgentSnapshot[])
+          passerbyTracker.step(navAgentsBuf, animTime, dt, isReduced);
+
           for (let i = 0; i < allSimsBuf.length; i++) {
             const sim = allSimsBuf[i];
             const stepOut = navResults.get(sim.nav.id);
@@ -990,12 +1006,62 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             sim.rig.root.position.set(sim.nav.x, 0, sim.nav.z);
             sim.rig.root.quaternion.copy(sim.facingQuat);
 
+            // Subtle speaker-tracking glance for listeners in nearby chat clusters (zero-alloc)
+            let speakerLookYaw = 0;
+            if (
+              !isReduced &&
+              !sim.input.isSpeaking &&
+              (pose === 'chat_listen' || pose === 'idle')
+            ) {
+              let bestDistSq = 3.6 * 3.6;
+              let bestSpeakerX = 0;
+              let bestSpeakerZ = 0;
+              let foundSpeaker = false;
+              for (let j = 0; j < allSimsBuf.length; j++) {
+                if (j === i) continue;
+                const other = allSimsBuf[j];
+                if (!other.input.isSpeaking) continue;
+                const dx = other.nav.x - sim.nav.x;
+                const dz = other.nav.z - sim.nav.z;
+                const dSq = dx * dx + dz * dz;
+                if (dSq > 0.04 && dSq < bestDistSq) {
+                  bestDistSq = dSq;
+                  bestSpeakerX = dx;
+                  bestSpeakerZ = dz;
+                  foundSpeaker = true;
+                }
+              }
+              if (foundSpeaker) {
+                const angleToSpeaker = Math.atan2(bestSpeakerX, bestSpeakerZ);
+                speakerLookYaw = shortestAngleDelta(sim.nav.facingY, angleToSpeaker);
+              }
+            }
+
+            computeIndividualMicroHabitInto(
+              sim.input.id,
+              sim.input.roleKey,
+              animTime,
+              pose,
+              Boolean(sim.input.isSpeaking),
+              speakerLookYaw,
+              isReduced,
+              microHabitScratch,
+            );
+            if (!isReduced) {
+              passerbyTracker.readReactionInto(sim.input.id, microHabitScratch);
+            }
+
             poseOptsScratch.hasCoffeeCup = Boolean(sim.input.hasCoffeeCup);
             poseOptsScratch.reducedMotion = isReduced;
             poseOptsScratch.isSeated =
               Boolean(sim.input.isSeatedStation) &&
               sim.nav.waypoints.length === 0 &&
               !sim.nav.isStandingUp;
+            poseOptsScratch.glanceYawOffset = microHabitScratch.glanceYawOffset;
+            poseOptsScratch.nodPitchOffset = microHabitScratch.nodPitchOffset;
+            poseOptsScratch.headRollOffset = microHabitScratch.headRollOffset;
+            poseOptsScratch.waveWeight = microHabitScratch.waveWeight;
+            poseOptsScratch.stretchBoost = microHabitScratch.stretchBoost;
 
             sim.rig.updatePose(
               pose,
@@ -1008,11 +1074,12 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             );
           }
 
-          // Ambient server LEDs & entrance/holo animations (calmed under prefers-reduced-motion)
+          // Ambient server LEDs, entrance/holo & zero-alloc environmental life (calmed under prefers-reduced-motion)
           officeScene.updateAmbient(
             animTime,
             curProps.isEntranceActive,
             curProps.isHoloActive,
+            isReduced,
           );
         } else {
           // Static frame while paused: keep rig transforms synced without advancing timers or idle cycles

@@ -67,6 +67,15 @@ import {
   type OfficeModeOverride,
 } from '../three/socialBreakMode';
 import {
+  buildRandomOfficeEvent,
+  canTriggerRandomOfficeEvent,
+  evaluateRandomOfficeEventBeat,
+  getNextRandomEventCooldownMs,
+  getRandomEventDurationMs,
+  selectNextRandomOfficeEventId,
+  type RandomOfficeEventFrame,
+} from '../three/randomOfficeEvents';
+import {
   getLifecyclePhaseById,
   getLifecyclePhaseIndex,
   LIFECYCLE_PHASES,
@@ -631,6 +640,9 @@ export function VirtualOfficeStage({
   const [breakSessionSeed, setBreakSessionSeed] = useState<number>(() =>
     createRandomBreakSeed(),
   );
+  const [activeRandomEvent, setActiveRandomEvent] =
+    useState<RandomOfficeEventFrame | null>(null);
+  const randomEventStepRef = useRef(0);
   const [officeModeOverride, setOfficeModeOverride] =
     useState<OfficeModeOverride>('auto');
   const [releaseWrapupComplete, setReleaseWrapupComplete] = useState(false);
@@ -847,6 +859,85 @@ export function VirtualOfficeStage({
     };
   }, [isBreakMode, isMotionPaused, prefersReducedMotion]);
 
+  // Lightweight Random Office Events scheduler (Idle / Social Break Mode ONLY).
+  // Immediately yields & clears whenever any real workflow stage, replay, alert, or pause arrives.
+  const canRunRandomEvents = canTriggerRandomOfficeEvent({
+    isBreakMode,
+    isReplaying,
+    isIssueAlert,
+    workflowMode: workflow.mode,
+    isMotionPaused,
+    prefersReducedMotion,
+  });
+
+  useEffect(() => {
+    if (!canRunRandomEvents) {
+      setActiveRandomEvent((prev) => (prev === null ? prev : null));
+      return;
+    }
+
+    let cancelled = false;
+    const activeTimers: number[] = [];
+
+    const clearAllTimers = () => {
+      while (activeTimers.length > 0) {
+        const id = activeTimers.pop();
+        if (id !== undefined) window.clearTimeout(id);
+      }
+    };
+
+    const scheduleNextEvent = () => {
+      const cooldownMs = getNextRandomEventCooldownMs();
+      const cooldownTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        // Skip triggering while tab is hidden; reschedule cleanly
+        if (typeof document !== 'undefined' && document.hidden) {
+          scheduleNextEvent();
+          return;
+        }
+        const step = randomEventStepRef.current++;
+        const eventId = selectNextRandomOfficeEventId(step, breakSessionSeed);
+        const durationMs = getRandomEventDurationMs();
+        const event = buildRandomOfficeEvent(
+          eventId,
+          step,
+          breakSessionSeed,
+          durationMs,
+        );
+
+        setActiveRandomEvent(evaluateRandomOfficeEventBeat(event, 0));
+
+        const beat1Timer = window.setTimeout(() => {
+          if (cancelled) return;
+          setActiveRandomEvent(evaluateRandomOfficeEventBeat(event, 1));
+        }, Math.round(durationMs / 3));
+        activeTimers.push(beat1Timer);
+
+        const beat2Timer = window.setTimeout(() => {
+          if (cancelled) return;
+          setActiveRandomEvent(evaluateRandomOfficeEventBeat(event, 2));
+        }, Math.round((durationMs * 2) / 3));
+        activeTimers.push(beat2Timer);
+
+        const endTimer = window.setTimeout(() => {
+          if (cancelled) return;
+          setActiveRandomEvent(null);
+          scheduleNextEvent();
+        }, durationMs);
+        activeTimers.push(endTimer);
+      }, cooldownMs);
+      activeTimers.push(cooldownTimer);
+    };
+
+    scheduleNextEvent();
+
+    return () => {
+      cancelled = true;
+      clearAllTimers();
+      setActiveRandomEvent((prev) => (prev === null ? prev : null));
+    };
+  }, [canRunRandomEvents, breakSessionSeed]);
+
   useEffect(() => {
     if (!isAmbientIdlePatrol || isMotionPaused || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
@@ -1015,6 +1106,7 @@ export function VirtualOfficeStage({
         isReleaseBeat,
         breakTick,
         breakSessionSeed,
+        activeRandomEvent: canRunRandomEvents ? activeRandomEvent : null,
         activeBeatBubbles,
         strollTick,
         selectedLoopId,
@@ -1037,6 +1129,8 @@ export function VirtualOfficeStage({
       isReleaseBeat,
       breakTick,
       breakSessionSeed,
+      canRunRandomEvents,
+      activeRandomEvent,
       activeBeatBubbles,
       strollTick,
       selectedLoopId,

@@ -25,6 +25,11 @@ export interface RigPoseUpdateOptions {
   hasCoffeeCup?: boolean;
   reducedMotion?: boolean;
   isSeated?: boolean;
+  glanceYawOffset?: number;
+  nodPitchOffset?: number;
+  headRollOffset?: number;
+  waveWeight?: number;
+  stretchBoost?: number;
 }
 
 /**
@@ -179,7 +184,7 @@ export function selectOfficeAnimClip(
     case 'chat_talk':
       return isSeated ? 'Sitting_Talking_Loop' : 'Idle_Talking_Loop';
     case 'stretch':
-      return 'Interact';
+      return isSeated ? 'Sitting_Talking_Loop' : 'Interact';
     case 'celebrate':
       return isSeated ? 'Sitting_Talking_Loop' : 'Dance_Loop';
     case 'patrol':
@@ -637,6 +642,10 @@ export const REF_WALK_SPEED_MALE = DEV_LEAD_REF_WALK_SPEED;
 export const WALK_TIMESCALE_MIN = 0.55;
 export const WALK_TIMESCALE_MAX = 1.85;
 
+// Zero-alloc scratch objects for additive GLB head micro-habits
+const _glbHeadMicroEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _glbHeadMicroQuat = new THREE.Quaternion();
+
 export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   readonly root: THREE.Group;
   readonly headWorldAnchor: THREE.Object3D;
@@ -645,6 +654,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   readonly role: HumanRoleKey;
 
   private readonly modelScene: THREE.Group;
+  private readonly headBone: THREE.Object3D | null;
   private readonly standingHeightM: number;
   private readonly gender: CharacterGender;
   private readonly mixer: THREE.AnimationMixer;
@@ -705,6 +715,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.headWorldAnchor.name = 'head-world-anchor';
     const boneLookup = buildBoneLookup(modelScene);
     const headBone = boneLookup.get('mixamorigHead') ?? null;
+    this.headBone = headBone;
     if (headBone) {
       const headWorldScale = headBone.getWorldScale(new THREE.Vector3());
       const localOffsetY = 0.34 / Math.max(0.01, headWorldScale.y);
@@ -889,6 +900,22 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     // 3. Advance AnimationMixer
     if (!opts?.reducedMotion && clampedDt > 0) {
       this.mixer.update(clampedDt);
+    }
+
+    // 3b. Subtle additive head glance/nod/roll micro-habits on Mixamo head bone (zero-alloc)
+    if (!opts?.reducedMotion && this.headBone && opts) {
+      const yaw = opts.glanceYawOffset ?? 0;
+      const pitch = opts.nodPitchOffset ?? 0;
+      const roll = opts.headRollOffset ?? 0;
+      if (
+        Math.abs(yaw) > 0.002 ||
+        Math.abs(pitch) > 0.002 ||
+        Math.abs(roll) > 0.002
+      ) {
+        _glbHeadMicroEuler.set(pitch, yaw, roll, 'YXZ');
+        _glbHeadMicroQuat.setFromEuler(_glbHeadMicroEuler);
+        this.headBone.quaternion.multiply(_glbHeadMicroQuat);
+      }
     }
 
     // 4. Selection & Clara Sync Pulse floor rings

@@ -36,6 +36,7 @@ import {
   computeBreakCharacterState,
   type OfficeModeOverride,
 } from '../../three/socialBreakMode';
+import type { RandomOfficeEventFrame } from '../../three/randomOfficeEvents';
 import { getReleaseCelebrationBubble } from '../../three/lifecycleChoreography';
 import type { ActiveSpeechBubble } from '../../three/handoffDialogue';
 import type { HumanRoleKey } from '../HumanCharacter3D';
@@ -286,6 +287,7 @@ export interface BuildCharacters3DParams {
   isReleaseBeat: boolean;
   breakTick: number;
   breakSessionSeed?: number;
+  activeRandomEvent?: RandomOfficeEventFrame | null;
   activeBeatBubbles: Record<string, ActiveSpeechBubble>;
   strollTick: number;
   selectedLoopId: string | 'ALL';
@@ -309,6 +311,7 @@ export function buildCharacters3D({
   isReleaseBeat,
   breakTick,
   breakSessionSeed = 0,
+  activeRandomEvent = null,
   activeBeatBubbles,
   strollTick,
   selectedLoopId,
@@ -347,6 +350,29 @@ export function buildCharacters3D({
         bubble = breakState.bubble ?? bubble;
         isSpeaking = breakState.isSpeaking;
         hasCoffeeCup = breakState.hasCoffeeCup;
+      }
+      const eventOverride =
+        !isIssueAlert && !isReleaseBeat
+          ? activeRandomEvent?.overridesByCharId[loop.id]
+          : undefined;
+      if (eventOverride) {
+        if (eventOverride.station) {
+          station = eventOverride.station;
+        } else if (eventOverride.pose) {
+          const keepSeated = isStationSeated(station);
+          station = {
+            ...station,
+            pose: eventOverride.pose,
+            ...(keepSeated ? { isSeated: true } : {}),
+          };
+        }
+        if (eventOverride.bubble) {
+          bubble = eventOverride.bubble;
+        }
+        isSpeaking = eventOverride.isSpeaking;
+        if (typeof eventOverride.hasCoffeeCup === 'boolean') {
+          hasCoffeeCup = eventOverride.hasCoffeeCup;
+        }
       }
     } else if (isReleaseBeat) {
       // Release wrap-up celebration beat at stations before staggered stand-up to Idle
@@ -453,6 +479,29 @@ export function buildCharacters3D({
         bubble = breakState.bubble ?? bubble;
         isSpeaking = breakState.isSpeaking;
         hasCoffeeCup = breakState.hasCoffeeCup;
+      }
+      const eventOverride =
+        !isIssueAlert && !isReleaseBeat
+          ? activeRandomEvent?.overridesByCharId[collab.id]
+          : undefined;
+      if (eventOverride) {
+        if (eventOverride.station) {
+          station = eventOverride.station;
+        } else if (eventOverride.pose) {
+          const keepSeated = isStationSeated(station);
+          station = {
+            ...station,
+            pose: eventOverride.pose,
+            ...(keepSeated ? { isSeated: true } : {}),
+          };
+        }
+        if (eventOverride.bubble) {
+          bubble = eventOverride.bubble;
+        }
+        isSpeaking = eventOverride.isSpeaking;
+        if (typeof eventOverride.hasCoffeeCup === 'boolean') {
+          hasCoffeeCup = eventOverride.hasCoffeeCup;
+        }
       }
     } else if (isReleaseBeat) {
       station = {
