@@ -12,6 +12,7 @@ import {
   GlbSkinnedRigAdapter,
   loadFlagshipCharacterRigAdapter,
   ProceduralRigAdapter,
+  REF_WALK_SPEED_ARTIST,
   REF_WALK_SPEED_FEMALE,
   REF_WALK_SPEED_MALE,
   retargetUalClipToMixamo,
@@ -22,6 +23,7 @@ import {
 } from '../three/rigAdapter';
 import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from '../three/claraAnimations';
 import { buildDevLeadCustomClips, DEV_LEAD_REF_WALK_SPEED } from '../three/devLeadAnimations';
+import { buildArtistCustomClips, ARTIST_REF_WALK_SPEED } from '../three/artistAnimations';
 import {
   CORRIDOR_NODES,
   FURNITURE_AABBS,
@@ -473,8 +475,12 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(claraCfg.targetHeightM).toBe(1.68);
     expect(FLAGSHIP_CHARACTER_CONFIGS['dev-lead']?.modelPath).toBe('models/characters/dev-lead.glb');
     expect(FLAGSHIP_CHARACTER_CONFIGS['dev-lead']?.targetHeightM).toBe(1.78);
+    expect(FLAGSHIP_CHARACTER_CONFIGS.artist?.modelPath).toBe('models/characters/artist.glb');
+    expect(FLAGSHIP_CHARACTER_CONFIGS.artist?.targetHeightM).toBe(1.66);
     expect(REF_WALK_SPEED_FEMALE).toBe(CLARA_REF_WALK_SPEED);
     expect(REF_WALK_SPEED_FEMALE).toBe(0.94);
+    expect(REF_WALK_SPEED_ARTIST).toBe(ARTIST_REF_WALK_SPEED);
+    expect(REF_WALK_SPEED_ARTIST).toBe(0.85);
     expect(REF_WALK_SPEED_MALE).toBe(DEV_LEAD_REF_WALK_SPEED);
     expect(REF_WALK_SPEED_MALE).toBe(1.05);
 
@@ -652,11 +658,83 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     devAdapter.updatePose('celebrate', 0, 3.5, 0.033, false, false, { isSeated: false });
     expect(devAdapter.getActiveClipName()).toBe('Dance_Loop');
     devAdapter.dispose();
+
+    // Artist (美工妹子) custom persona-aligned Mixamo clips
+    const { scene: artistScene, hips: artistHips } = createMockMixamoCharacter();
+    const artistClips = buildArtistCustomClips(artistScene);
+
+    const expectedArtistClips = [
+      'Idle_Loop',
+      'Idle_Talking_Loop',
+      'Walk_Formal_Loop',
+      'Walk_Loop',
+      'Sitting_Idle_Loop',
+      'Sitting_Talking_Loop',
+      'Interact',
+      'Dance_Loop',
+    ] as const;
+
+    for (const clipName of expectedArtistClips) {
+      const clip = artistClips.get(clipName);
+      expect(clip, `missing custom Artist clip ${clipName}`).toBeDefined();
+      expect(clip!.duration).toBeGreaterThan(0.5);
+      expect(clip!.tracks.length).toBeGreaterThan(0);
+
+      for (const track of clip!.tracks) {
+        expect(track.name).toMatch(/^mixamorig/);
+        if (track instanceof THREE.QuaternionKeyframeTrack) {
+          for (let i = 0; i < track.values.length; i += 4) {
+            const x = track.values[i];
+            const y = track.values[i + 1];
+            const z = track.values[i + 2];
+            const w = track.values[i + 3];
+            expect(Number.isFinite(x)).toBe(true);
+            expect(Number.isFinite(y)).toBe(true);
+            expect(Number.isFinite(z)).toBe(true);
+            expect(Number.isFinite(w)).toBe(true);
+            expect(Math.hypot(x, y, z, w)).toBeCloseTo(1, 4);
+          }
+        } else if (track instanceof THREE.VectorKeyframeTrack) {
+          for (let i = 0; i < track.values.length; i++) {
+            expect(Number.isFinite(track.values[i])).toBe(true);
+          }
+        }
+      }
+    }
+
+    // Artist sitting clip lowers hips Y cleanly scaled by armature parent scale (1.42)
+    const artistSitClip = artistClips.get('Sitting_Idle_Loop')!;
+    const artistSitHipsPos = artistSitClip.tracks.find((t) => t.name === 'mixamorigHips.position')!;
+    expect(artistSitHipsPos).toBeDefined();
+    expect(artistSitHipsPos.values[1]).toBeLessThan(artistHips.position.y - 0.2);
+
+    // Artist GlbSkinnedRigAdapter initializes standalone without external animLib
+    const artistAdapter = new GlbSkinnedRigAdapter(
+      '5lVbOYZ1IK4',
+      'permanent',
+      FLAGSHIP_CHARACTER_CONFIGS.artist!,
+      artistScene,
+    );
+    expect(artistAdapter.getActiveClipName()).toBe('Idle_Loop');
+    artistAdapter.updatePose('walk', 1.48, 1.0, 0.033, false, false);
+    expect(artistAdapter.getActiveClipName()).toBe('Walk_Formal_Loop');
+    expect(artistAdapter.getActiveTimeScale()).toBeCloseTo(1.48 / ARTIST_REF_WALK_SPEED, 3);
+    artistAdapter.updatePose('walk', 1.12, 1.2, 0.033, false, false);
+    expect(artistAdapter.getActiveTimeScale()).toBeCloseTo(1.12 / ARTIST_REF_WALK_SPEED, 3);
+    artistAdapter.updatePose('sit_type', 0, 2.0, 0.033, false, false, { isSeated: true });
+    expect(artistAdapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    artistAdapter.updatePose('chat_talk', 0, 2.5, 0.033, false, false, { isSeated: true });
+    expect(artistAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+    artistAdapter.updatePose('stretch', 0, 3.0, 0.033, false, false, { isSeated: false });
+    expect(artistAdapter.getActiveClipName()).toBe('Interact');
+    artistAdapter.updatePose('celebrate', 0, 3.5, 0.033, false, false, { isSeated: false });
+    expect(artistAdapter.getActiveClipName()).toBe('Dance_Loop');
+    artistAdapter.dispose();
   });
 
-  it('returns null for non-pilot roles so remaining 8 characters remain on ProceduralRigAdapter', async () => {
+  it('returns null for non-pilot roles so remaining 7 characters remain on ProceduralRigAdapter', async () => {
     const result = await loadFlagshipCharacterRigAdapter('yEfP99g5IZw', 'permanent', 'pm');
     expect(result).toBeNull();
-    expect(Object.keys(FLAGSHIP_CHARACTER_CONFIGS).sort()).toEqual(['clara', 'dev-lead']);
+    expect(Object.keys(FLAGSHIP_CHARACTER_CONFIGS).sort()).toEqual(['artist', 'clara', 'dev-lead']);
   });
 });
