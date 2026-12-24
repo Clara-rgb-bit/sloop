@@ -1152,10 +1152,11 @@ export async function loadFlagshipCharacterRigAdapter(
   characterId: string,
   kind: 'permanent' | 'temp' | 'ambient',
   role: HumanRoleKey,
+  signal?: AbortSignal,
 ): Promise<GlbSkinnedRigAdapter | null> {
   const config = FLAGSHIP_CHARACTER_CONFIGS[role];
   if (!config) return null;
 
-  const modelScene = await loadCharacterGlb(config.modelPath);
+  const modelScene = await loadCharacterGlb(config.modelPath, signal);
   return new GlbSkinnedRigAdapter(characterId, kind, config, modelScene);
 }

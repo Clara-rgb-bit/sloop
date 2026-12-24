@@ -263,7 +263,7 @@ function HumanCharacterFallback({
   );
 }
 
-interface VirtualOfficeStageProps {
+export interface VirtualOfficeStageProps {
   loops: LoopAgent[];
   selectedLoopId: string | 'ALL';
   selectedCollaboratorId: string | null;
@@ -899,7 +899,9 @@ export function VirtualOfficeStage({
     const scheduleNextTick = () => {
       timerId = window.setTimeout(() => {
         if (cancelled) return;
-        setBreakTick((prev) => prev + 1);
+        if (typeof document === 'undefined' || !document.hidden) {
+          setBreakTick((prev) => prev + 1);
+        }
         scheduleNextTick();
       }, getNextBreakTickDelayMs());
     };
@@ -993,6 +995,7 @@ export function VirtualOfficeStage({
   useEffect(() => {
     if (!isAmbientIdlePatrol || isMotionPaused || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setPatrolIndex((prev) => (prev + 1) % CLARA_PATROL_LOOP.length);
     }, CLARA_PATROL_INTERVAL_MS);
     return () => window.clearInterval(timer);
@@ -1004,6 +1007,7 @@ export function VirtualOfficeStage({
   useEffect(() => {
     if (webglReady || !isAmbientIdlePatrol || isMotionPaused || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setStrollTick((prev) => prev + 1);
     }, AMBIENT_STROLL_INTERVAL_MS);
     return () => window.clearInterval(timer);

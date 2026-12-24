@@ -68,23 +68,21 @@ export const MEETING_CHAIR_SEAT_Y = 0.45;
  * and meeting room chair without floating or excessive sinking.
  */
 export function resolveSeatSurfaceY(pt: Vec2XZ, glbFurnitureLoaded = true): number {
-  const loungeChair = FURNITURE_AABBS.find((b) => b.id === 'lounge-chair');
   if (
-    loungeChair &&
-    pt.x >= loungeChair.minX - 0.15 &&
-    pt.x <= loungeChair.maxX + 0.15 &&
-    pt.z >= loungeChair.minZ - 0.15 &&
-    pt.z <= loungeChair.maxZ + 0.15
+    LOUNGE_CHAIR_AABB &&
+    pt.x >= LOUNGE_CHAIR_AABB.minX - 0.15 &&
+    pt.x <= LOUNGE_CHAIR_AABB.maxX + 0.15 &&
+    pt.z >= LOUNGE_CHAIR_AABB.minZ - 0.15 &&
+    pt.z <= LOUNGE_CHAIR_AABB.maxZ + 0.15
   ) {
     return glbFurnitureLoaded ? LOUNGE_ACCENT_CHAIR_SEAT_Y : OFFICE_CHAIR_SEAT_Y;
   }
-  const loungeSofa = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa');
   if (
-    loungeSofa &&
-    pt.x >= loungeSofa.minX &&
-    pt.x <= loungeSofa.maxX &&
-    pt.z >= loungeSofa.minZ &&
-    pt.z <= loungeSofa.maxZ
+    LOUNGE_SOFA_AABB &&
+    pt.x >= LOUNGE_SOFA_AABB.minX &&
+    pt.x <= LOUNGE_SOFA_AABB.maxX &&
+    pt.z >= LOUNGE_SOFA_AABB.minZ &&
+    pt.z <= LOUNGE_SOFA_AABB.maxZ
   ) {
     return glbFurnitureLoaded ? LOUNGE_SOFA_SEAT_Y : PROCEDURAL_SOFA_SEAT_Y;
   }
@@ -254,6 +252,9 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
   { id: 'office-plant-east-nook', zone: 'pantry', minX: 10.25, maxX: 10.85, minZ: -2.55, maxZ: -1.95 },
   { id: 'office-plant-sw-corner', zone: 'lounge', minX: -10.65, maxX: -10.05, minZ: 5.45, maxZ: 6.05 },
 ];
+
+const LOUNGE_CHAIR_AABB = FURNITURE_AABBS.find((b) => b.id === 'lounge-chair');
+const LOUNGE_SOFA_AABB = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa');
 
 /**
  * Outer perimeter wall AABBs at X = ±11, Z = ±6.5 so pathfinding and steering

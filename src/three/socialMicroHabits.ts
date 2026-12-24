@@ -332,6 +332,29 @@ const ROLE_QUIRK_PROFILES: Record<HumanRoleKey, RoleQuirkProfile> = {
   },
 };
 
+interface CharacterHabitSeeds {
+  phaseUnit: number;
+  dirSeed: 1 | -1;
+}
+
+const MAX_HABIT_SEED_CACHE_SIZE = 256;
+const characterHabitSeedCache = new Map<string, CharacterHabitSeeds>();
+
+function getCharacterHabitSeeds(charId: string): CharacterHabitSeeds {
+  let seeds = characterHabitSeedCache.get(charId);
+  if (!seeds) {
+    if (characterHabitSeedCache.size >= MAX_HABIT_SEED_CACHE_SIZE) {
+      characterHabitSeedCache.clear();
+    }
+    seeds = {
+      phaseUnit: hashToUnit(charId, 0x517cc1b7),
+      dirSeed: hashToUnit(charId, 0x27d4eb2d) > 0.5 ? 1 : -1,
+    };
+    characterHabitSeedCache.set(charId, seeds);
+  }
+  return seeds;
+}
+
 /**
  * Computes desynchronized per-character idle micro-habits (look-around, nod, subtle head tilt,
  * stretch micro-motion, and cluster speaker glance) into `out` with ZERO heap allocations.
@@ -357,8 +380,8 @@ export function computeIndividualMicroHabitInto(
   }
 
   const profile = ROLE_QUIRK_PROFILES[roleKey] ?? ROLE_QUIRK_PROFILES.clara;
-  const phaseOffset = hashToUnit(charId, 0x517cc1b7) * profile.periodSec;
-  const dirSeed = hashToUnit(charId, 0x27d4eb2d) > 0.5 ? 1 : -1;
+  const { phaseUnit, dirSeed } = getCharacterHabitSeeds(charId);
+  const phaseOffset = phaseUnit * profile.periodSec;
 
   const localT = (elapsedSec + phaseOffset) % profile.periodSec;
   const u = localT / profile.periodSec;

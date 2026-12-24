@@ -2480,11 +2480,11 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       isHoloActive: boolean,
       reducedMotion = false,
     ) {
-      // Gentle, flicker-free status breathing on server rack LEDs (throttled to ~12 Hz)
+      // Gentle, flicker-free status breathing on server rack LEDs (throttled to ~12 Hz; uploaded once under reducedMotion)
       if (
         lastLedUpdateSec < 0 ||
-        elapsedSec === 0 ||
-        Math.abs(elapsedSec - lastLedUpdateSec) >= LED_UPDATE_INTERVAL_SEC
+        (!reducedMotion &&
+          Math.abs(elapsedSec - lastLedUpdateSec) >= LED_UPDATE_INTERVAL_SEC)
       ) {
         lastLedUpdateSec = elapsedSec;
         for (let i = 0; i < totalLeds; i++) {

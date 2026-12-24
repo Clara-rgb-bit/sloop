@@ -9,6 +9,7 @@ interface MinimalFs {
   existsSync(path: string): boolean;
   readdirSync(path: string): string[];
   readFileSync(path: string, encoding: string): string;
+  readFileSync(path: string): Uint8Array;
 }
 
 interface MinimalPath {
@@ -104,5 +105,61 @@ describe('Build & static asset slimming regression checks', () => {
       expect(content).not.toMatch(/new URL\([^)]*libs\/draco\/draco_/);
       expect(content).not.toMatch(/draco_decoder-[^"']*\.js/);
     }
+  });
+
+  it('keeps index-*.js under 100 KiB gzip, splits react-vendor and async stage/overlay chunks, and routes three/examples/jsm into three-*.js', async () => {
+    const { fs, path, cwd } = await loadNodeFsAndPath();
+    const distAssetsDir = path.resolve(cwd, 'dist/assets');
+    if (!fs.existsSync(distAssetsDir)) {
+      return;
+    }
+
+    const zlibSpecifier = 'node:zlib';
+    const zlib = (await import(/* @vite-ignore */ zlibSpecifier)) as {
+      gzipSync(data: Uint8Array, options?: { level?: number }): Uint8Array;
+    };
+
+    const assets = fs.readdirSync(distAssetsDir);
+    const entryChunk = assets.find((name) => /^index-.*\.js$/.test(name));
+    expect(entryChunk).toBeDefined();
+
+    const entryRaw = fs.readFileSync(path.resolve(distAssetsDir, entryChunk!));
+    const entryGzipBytes = zlib.gzipSync(entryRaw, { level: 9 }).byteLength;
+    expect(entryGzipBytes).toBeLessThan(100 * 1024);
+
+    // Vendor & lazy-loaded async chunks
+    expect(assets.some((name) => /^react-vendor-.*\.js$/.test(name))).toBe(true);
+    expect(assets.some((name) => /^three-.*\.js$/.test(name))).toBe(true);
+    expect(assets.some((name) => /^VirtualOfficeStage-.*\.js$/.test(name))).toBe(true);
+    expect(assets.some((name) => /^CommandPalette-.*\.js$/.test(name))).toBe(true);
+    expect(assets.some((name) => /^TaskDetailDrawer-.*\.js$/.test(name))).toBe(true);
+    expect(assets.some((name) => /^CreateTaskModal-.*\.js$/.test(name))).toBe(true);
+
+    // Entry chunk must not eagerly bundle virtual office stage choreography or closed overlays
+    const entryContent = fs.readFileSync(
+      path.resolve(distAssetsDir, entryChunk!),
+      'utf8',
+    );
+    expect(entryContent).not.toContain('CLARA_PATROL_LOOP');
+    expect(entryContent).not.toContain('office-3d-detail-drawer');
+
+    // three/examples/jsm/* addons (GLTFLoader, OrbitControls, DRACOLoader) must live in three-*.js, not Office3DCanvas-*.js
+    const threeChunk = assets.find((name) => /^three-.*\.js$/.test(name));
+    const officeChunk = assets.find((name) => /^Office3DCanvas-.*\.js$/.test(name));
+    expect(threeChunk).toBeDefined();
+    expect(officeChunk).toBeDefined();
+
+    const threeContent = fs.readFileSync(
+      path.resolve(distAssetsDir, threeChunk!),
+      'utf8',
+    );
+    const officeContent = fs.readFileSync(
+      path.resolve(distAssetsDir, officeChunk!),
+      'utf8',
+    );
+    expect(threeContent).toContain('THREE.GLTFLoader');
+    expect(threeContent).toContain('THREE.DRACOLoader');
+    expect(officeContent).not.toContain('THREE.GLTFLoader');
+    expect(officeContent).not.toContain('THREE.DRACOLoader');
   });
 });

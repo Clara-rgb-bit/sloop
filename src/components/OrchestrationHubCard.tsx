@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import { ArrowUpRight, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import {
   PERMANENT_OFFICE_CHARACTERS,
@@ -20,7 +20,7 @@ import type { KanbanTask, LoopAgent } from '../types/stitch';
 import {
   getLifecyclePhaseById,
   resolveLifecyclePhase,
-} from '../three/lifecycleChoreography';
+} from '../three/lifecyclePhases';
 import { isWebGLAvailable } from '../three/webglSupport';
 import {
   deriveLiveLoopTelemetry,
@@ -29,7 +29,11 @@ import {
 import type { OverviewMetricsData } from '../utils/metrics';
 import { BentoCard } from './BentoCard';
 import { CharacterAvatarBadge } from './CharacterAvatarBadge';
-import { VirtualOfficeStage } from './VirtualOfficeStage';
+import { Office3DSkeleton } from './Office3DSkeleton';
+import {
+  getSyncVirtualOfficeStage,
+  LazyVirtualOfficeStage,
+} from './VirtualOfficeStageLoader';
 
 interface OrchestrationHubCardProps {
   loops: LoopAgent[];
@@ -262,6 +266,39 @@ export function OrchestrationHubCard({
     }
   };
 
+  const SyncVirtualOfficeStage = getSyncVirtualOfficeStage();
+  const virtualOfficeStageProps = {
+    loops,
+    selectedLoopId,
+    selectedCollaboratorId,
+    workflow,
+    metrics,
+    githubSource,
+    loopTelemetryById,
+    isReplaying,
+    hasManualOverride,
+    claraSyncPulse,
+    taskCountByLoop,
+    activePrNumber: handoffTelemetry.prNumber,
+    activePrCiLabel: handoffTelemetry.ciLabel,
+    activePrCiTone: handoffTelemetry.ciTone,
+    githubActionsSummary: handoffTelemetry.actionsSummary,
+    onToggleReplay: toggleReplay,
+    onSelectStage: selectStageOverride,
+    onClearStageOverride: clearManualOverride,
+    singleKeyShortcutsEnabled,
+    onToggleSingleKeyShortcuts,
+    onSelectLoop: handleSelectPermanentLoop,
+    onSelectCollaborator: handleSelectCollaborator,
+    onClearSelection: handleClearSelection,
+    onOpenInspectedTask:
+      activeInspectedTask && onOpenTaskDetail
+        ? () => onOpenTaskDetail(activeInspectedTask)
+        : undefined,
+    inspectedTaskId: activeInspectedTask?.id ?? null,
+    onInspectPrHandoff: onJumpToPrStream,
+  };
+
   return (
     <BentoCard
       id="orchestration-hub"
@@ -313,38 +350,13 @@ export function OrchestrationHubCard({
       </div>
 
       {/* Unified Live Workflow-Driven 2.5D Virtual Office Stage */}
-      <VirtualOfficeStage
-        loops={loops}
-        selectedLoopId={selectedLoopId}
-        selectedCollaboratorId={selectedCollaboratorId}
-        workflow={workflow}
-        metrics={metrics}
-        githubSource={githubSource}
-        loopTelemetryById={loopTelemetryById}
-        isReplaying={isReplaying}
-        hasManualOverride={hasManualOverride}
-        claraSyncPulse={claraSyncPulse}
-        taskCountByLoop={taskCountByLoop}
-        activePrNumber={handoffTelemetry.prNumber}
-        activePrCiLabel={handoffTelemetry.ciLabel}
-        activePrCiTone={handoffTelemetry.ciTone}
-        githubActionsSummary={handoffTelemetry.actionsSummary}
-        onToggleReplay={toggleReplay}
-        onSelectStage={selectStageOverride}
-        onClearStageOverride={clearManualOverride}
-        singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
-        onToggleSingleKeyShortcuts={onToggleSingleKeyShortcuts}
-        onSelectLoop={handleSelectPermanentLoop}
-        onSelectCollaborator={handleSelectCollaborator}
-        onClearSelection={handleClearSelection}
-        onOpenInspectedTask={
-          activeInspectedTask && onOpenTaskDetail
-            ? () => onOpenTaskDetail(activeInspectedTask)
-            : undefined
-        }
-        inspectedTaskId={activeInspectedTask?.id ?? null}
-        onInspectPrHandoff={onJumpToPrStream}
-      />
+      {SyncVirtualOfficeStage ? (
+        <SyncVirtualOfficeStage {...virtualOfficeStageProps} />
+      ) : (
+        <Suspense fallback={<Office3DSkeleton />}>
+          <LazyVirtualOfficeStage {...virtualOfficeStageProps} />
+        </Suspense>
+      )}
 
       {/* Selected / Inspected Character or Loop Inspector Strip */}
       {inspectedCollaborator ? (

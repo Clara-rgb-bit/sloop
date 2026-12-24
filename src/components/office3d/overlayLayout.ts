@@ -203,6 +203,58 @@ export function applyOverlayTagStyle(
 }
 
 /**
+ * Returns a stable per-character ref callback cached in `callbacks` so React only invokes
+ * `ref(null)` on real button unmounts (preventing 1-frame tag invisibility flickers on
+ * parent rerenders) while handling React StrictMode double-invocations cleanly.
+ */
+export function getCachedTagRefCallback(
+  id: string,
+  callbacks: Map<string, (el: HTMLButtonElement | null) => void>,
+  domRefs: Map<string, HTMLButtonElement>,
+  screenPosRefs: Map<string, TagDomStyleCache>,
+): (el: HTMLButtonElement | null) => void {
+  let cb = callbacks.get(id);
+  if (!cb) {
+    cb = (el: HTMLButtonElement | null) => {
+      if (el) {
+        // Re-store callback so React StrictMode ref(el)->ref(null)->ref(el) preserves identity
+        callbacks.set(id, cb!);
+        domRefs.set(id, el);
+        let cached = screenPosRefs.get(id);
+        if (!cached) {
+          cached = {
+            x: 0,
+            y: 0,
+            initialized: false,
+            lastTransform: '',
+            lastVisible: null,
+            lastEl: null,
+          };
+          screenPosRefs.set(id, cached);
+        }
+        if (cached.lastEl !== el) {
+          // Reset dirty cache when React mounts a fresh button element
+          cached.lastEl = null;
+          cached.lastTransform = '';
+          cached.lastVisible = null;
+          if (cached.initialized) {
+            applyOverlayTagStyle(el, cached, cached.x, cached.y, true);
+          } else {
+            applyOverlayTagStyle(el, cached, 0, 0, false);
+          }
+        }
+      } else {
+        domRefs.delete(id);
+        screenPosRefs.delete(id);
+        callbacks.delete(id);
+      }
+    };
+    callbacks.set(id, cb);
+  }
+  return cb;
+}
+
+/**
  * Builds a deterministic structural signature for character station sync so `syncCharacters`
  * skips `deconflictTargetStations` and per-rig target checks when stations & lifecyclePhase
  * have not changed.

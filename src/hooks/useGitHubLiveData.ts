@@ -49,32 +49,37 @@ export function useGitHubLiveData(
     enableAutoPolling,
     pollIntervalMs = GITHUB_POLL_INTERVAL_MS,
   } = options;
-  const initialCached = readGitHubCache();
-  const [source, setSource] = useState<GitHubDataSource>(
-    initialCached ? 'live' : 'demo',
-  );
-  const [loading, setLoading] = useState<boolean>(!initialCached);
-  const [data, setData] = useState<GitHubLiveSnapshot>(
-    initialCached ?? DEMO_GITHUB_SNAPSHOT,
-  );
+  const [initialBootstrap] = useState(() => {
+    const cached = readGitHubCache();
+    const snapshot = cached ?? DEMO_GITHUB_SNAPSHOT;
+    return {
+      source: (cached ? 'live' : 'demo') as GitHubDataSource,
+      loading: !cached,
+      data: snapshot,
+      lastSyncedAt: cached ? cached.fetchedAt : null,
+      lastPollAt: cached ? cached.fetchedAt : 0,
+      lastSignature: getGitHubSnapshotSignature(snapshot),
+    };
+  });
+  const [source, setSource] = useState<GitHubDataSource>(initialBootstrap.source);
+  const [loading, setLoading] = useState<boolean>(initialBootstrap.loading);
+  const [data, setData] = useState<GitHubLiveSnapshot>(initialBootstrap.data);
   const [fallbackReason, setFallbackReason] =
     useState<GitHubFallbackReason>(null);
   const [errorMessage, setErrorMessage] = useState<string | undefined>(
     undefined,
   );
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(
-    initialCached ? initialCached.fetchedAt : null,
+    initialBootstrap.lastSyncedAt,
   );
 
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
-  const sourceRef = useRef<GitHubDataSource>(initialCached ? 'live' : 'demo');
+  const sourceRef = useRef<GitHubDataSource>(initialBootstrap.source);
   const nextRequestIdRef = useRef<number>(0);
   const activeManualRequestIdRef = useRef<number | null>(null);
-  const lastPollAtRef = useRef<number>(initialCached ? initialCached.fetchedAt : 0);
-  const lastSignatureRef = useRef<string>(
-    getGitHubSnapshotSignature(initialCached ?? DEMO_GITHUB_SNAPSHOT),
-  );
+  const lastPollAtRef = useRef<number>(initialBootstrap.lastPollAt);
+  const lastSignatureRef = useRef<string>(initialBootstrap.lastSignature);
 
   const load = useCallback(
     async (forceRefresh = false, silent = false) => {
@@ -186,7 +191,11 @@ export function useGitHubLiveData(
     };
 
     const intervalId = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) {
+      if (
+        (typeof document !== 'undefined' && document.hidden) ||
+        activeManualRequestIdRef.current !== null ||
+        Date.now() - lastPollAtRef.current < pollIntervalMs
+      ) {
         return;
       }
       void load(true, true);

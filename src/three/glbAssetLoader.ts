@@ -385,6 +385,34 @@ let sharedDracoLoader: DRACOLoader | null = null;
 let sharedGltfLoader: GLTFLoader | null = null;
 
 const glbTemplateCache = new Map<string, Promise<GLTF>>();
+const characterGlbBufferCache = new Map<string, Promise<ArrayBuffer>>();
+
+function createAbortError(): DOMException {
+  return new DOMException('The operation was aborted.', 'AbortError');
+}
+
+function raceWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? createAbortError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason ?? createAbortError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
 
 function getDracoLoader(): DRACOLoader {
   if (!sharedDracoLoader) {
@@ -447,12 +475,14 @@ export function loadCachedGlb(relativePath: string): Promise<GLTF> {
   if (cached) return cached;
 
   const resourceBase = url.slice(0, url.lastIndexOf('/') + 1);
+  // Kick off Draco JS/WASM preload before fetch so decoder download overlaps GLB transfer
+  const loader = getSharedGltfLoader();
   const promise = fetch(url)
     .then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
       return res.arrayBuffer();
     })
-    .then((buf) => getSharedGltfLoader().parseAsync(buf, resourceBase))
+    .then((buf) => loader.parseAsync(buf, resourceBase))
     .then((gltf) => {
       stripEmbeddedLightsAndCameras(gltf.scene);
       return gltf;
@@ -571,17 +601,53 @@ export function applyPaddedSkinnedFrustumCulling(
 /**
  * Loads a fresh skinned `.glb` character instance via `GLTFLoader` + `DRACOLoader`
  * (each character instance gets its own independent skeleton and scene graph so multiple
- * animations never collide).
+ * animations never collide). Raw `ArrayBuffer` payloads are cached per URL so remounts
+ * avoid refetching multi-megabyte assets, while passing a cloned buffer (`buf.slice(0)`)
+ * to `parseAsync` so Draco worker transfers never detach the cached buffer.
  */
-export async function loadCharacterGlb(relativePath: string): Promise<THREE.Group> {
+export async function loadCharacterGlb(
+  relativePath: string,
+  signal?: AbortSignal,
+): Promise<THREE.Group> {
+  if (signal?.aborted) {
+    throw signal.reason ?? createAbortError();
+  }
+
   const url = resolvePublicAssetUrl(relativePath);
   const resourceBase = url.slice(0, url.lastIndexOf('/') + 1);
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} fetching ${url}`);
+  // Kick off Draco JS/WASM preload before fetch so decoder download overlaps GLB transfer
+  const loader = getSharedGltfLoader();
+
+  let bufferPromise = characterGlbBufferCache.get(url);
+  if (!bufferPromise) {
+    bufferPromise = fetch(url)
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} fetching ${url}`);
+        }
+        return res.arrayBuffer();
+      })
+      .catch((err) => {
+        characterGlbBufferCache.delete(url);
+        throw err;
+      });
+    characterGlbBufferCache.set(url, bufferPromise);
   }
-  const buf = await res.arrayBuffer();
-  const gltf = await getSharedGltfLoader().parseAsync(buf, resourceBase);
+
+  const buf = await raceWithAbortSignal(bufferPromise, signal);
+  if (signal?.aborted) {
+    throw signal.reason ?? createAbortError();
+  }
+
+  const gltf = await raceWithAbortSignal(
+    loader.parseAsync(buf.slice(0), resourceBase),
+    signal,
+  );
+  if (signal?.aborted) {
+    disposeObject3DResources(gltf.scene);
+    throw signal.reason ?? createAbortError();
+  }
+
   stripEmbeddedLightsAndCameras(gltf.scene);
   gltf.scene.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
@@ -641,6 +707,7 @@ export function disposeObject3DResources(root: THREE.Object3D): void {
 export async function disposeGlbTemplateCache(): Promise<void> {
   const entries = Array.from(glbTemplateCache.values());
   glbTemplateCache.clear();
+  characterGlbBufferCache.clear();
   const settled = await Promise.allSettled(entries);
   for (const result of settled) {
     if (result.status === 'fulfilled' && result.value?.scene) {
@@ -654,4 +721,11 @@ export async function disposeGlbTemplateCache(): Promise<void> {
  */
 export function getGlbTemplateCacheSize(): number {
   return glbTemplateCache.size;
+}
+
+/**
+ * Returns the current number of cached character GLB ArrayBuffer entries (useful for diagnostics and tests).
+ */
+export function getCharacterGlbBufferCacheSize(): number {
+  return characterGlbBufferCache.size;
 }
