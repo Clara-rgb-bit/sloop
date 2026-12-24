@@ -1,7 +1,9 @@
 import { pickFromShuffleBag } from './dialogueSelector';
 import {
   ALL_BREAK_CHARACTER_IDS,
+  ARTIST_LOOP_ID,
   computeFacingAngle,
+  DEV_LEAD_LOOP_ID,
   SOCIAL_BREAK_ZONES,
 } from './socialBreakMode';
 import type { CharacterPoseType, CharacterStation3D } from './officeLayout';
@@ -12,7 +14,9 @@ export type RandomOfficeEventId =
   | 'flash_brainstorm'
   | 'coffee_snack_rush'
   | 'llm_hot_topic'
-  | 'wellness_stretch';
+  | 'wellness_stretch'
+  | 'secret_pantry_note'
+  | 'newyear_candy_share';
 
 export const RANDOM_OFFICE_EVENT_IDS: readonly RandomOfficeEventId[] = [
   'boba_delivery',
@@ -20,6 +24,8 @@ export const RANDOM_OFFICE_EVENT_IDS: readonly RandomOfficeEventId[] = [
   'coffee_snack_rush',
   'llm_hot_topic',
   'wellness_stretch',
+  'secret_pantry_note',
+  'newyear_candy_share',
 ] as const;
 
 export const RECEPTIONIST_LOOP_ID = 'Z5RnqIOqgY4';
@@ -275,12 +281,69 @@ const WELLNESS_STRETCH_SCRIPTS: readonly RandomEventScript[] = [
   },
 ];
 
+const SECRET_PANTRY_NOTE_SCRIPTS: readonly RandomEventScript[] = [
+  {
+    beats: [
+      [
+        { participantIndex: 0, text: '茶水间这份小甜点留给你的', pose: 'chat_talk' },
+        { participantIndex: 1, text: '嘘，手写便利贴我收好啦～', pose: 'chat_talk' },
+      ],
+      [{ participantIndex: 2, text: '咦，你们俩也在聊新需求？', pose: 'chat_talk' }],
+      [
+        { participantIndex: 0, text: '嗯！正在严抠圆角和光影！', pose: 'present_discuss' },
+        { participantIndex: 1, text: '对对，纯对齐渲染管线精度', pose: 'chat_talk' },
+      ],
+    ],
+  },
+  {
+    beats: [
+      [
+        { participantIndex: 1, text: '刚散会，今晚去看插画展吗', pose: 'chat_talk' },
+        { participantIndex: 0, text: '好，七点老地方，别说漏嘴', pose: 'chat_talk' },
+      ],
+      [{ participantIndex: 2, text: '前台说刚到两份神秘甜点哦', pose: 'chat_talk' }],
+      [
+        { participantIndex: 0, text: '咳，Shader 精度马上发你', pose: 'present_discuss' },
+        { participantIndex: 1, text: '收到，立刻按规范改材质！', pose: 'chat_talk' },
+      ],
+    ],
+  },
+];
+
+const NEWYEAR_CANDY_SHARE_SCRIPTS: readonly RandomEventScript[] = [
+  {
+    beats: [
+      [{ participantIndex: 0, text: '新年糖果和小金桔到啦～', pose: 'celebrate' }],
+      [
+        { participantIndex: 1, text: '这颗橘子糖给你悄悄留着啦', pose: 'chat_talk' },
+        { participantIndex: 2, text: '谢啦，跨年暗号没忘吧？', pose: 'chat_talk' },
+      ],
+      [
+        { participantIndex: 3, text: '前台这盒喜糖甜度超标呀！', pose: 'celebrate' },
+        { participantIndex: 0, text: '祝大家新年全绿零故障！', pose: 'celebrate' },
+      ],
+    ],
+  },
+  {
+    beats: [
+      [{ participantIndex: 0, text: '来前台领新年红包糖沾喜气！', pose: 'celebrate' }],
+      [
+        { participantIndex: 1, text: '新年 Flag：60fps 零告警！', pose: 'celebrate' },
+        { participantIndex: 2, text: '顺便许愿跨年天气晴朗～', pose: 'chat_talk' },
+      ],
+      [{ participantIndex: 3, text: '金桔大吉，今年年终奖稳了', pose: 'celebrate' }],
+    ],
+  },
+];
+
 const EVENT_LABELS: Record<RandomOfficeEventId, string> = {
   boba_delivery: '下午茶奶茶到了',
   flash_brainstorm: '2 分钟快闪头脑风暴',
   coffee_snack_rush: '咖啡机补货零食局',
   llm_hot_topic: '大模型热搜八卦',
   wellness_stretch: '护眼伸懒腰微休',
+  secret_pantry_note: '茶水间神秘甜点便利贴',
+  newyear_candy_share: '前台新年糖果与跨年彩蛋',
 };
 
 /** Exports all scripted bubbles for automated length & quality verification. */
@@ -291,6 +354,8 @@ export function getAllRandomEventBubbles(): string[] {
     ...COFFEE_SNACK_SCRIPTS,
     ...LLM_HOT_TOPIC_SCRIPTS,
     ...WELLNESS_STRETCH_SCRIPTS,
+    ...SECRET_PANTRY_NOTE_SCRIPTS,
+    ...NEWYEAR_CANDY_SHARE_SCRIPTS,
   ];
   const bubbles: string[] = [];
   for (const script of allScripts) {
@@ -486,6 +551,98 @@ export function buildRandomOfficeEvent(
       LLM_HOT_TOPIC_SCRIPTS,
       step,
       `llm-topic-script:${sessionSeed}`,
+    );
+
+    return {
+      id: eventId,
+      label: EVENT_LABELS[eventId],
+      step,
+      sessionSeed,
+      durationMs,
+      participantIds,
+      stationByParticipant,
+      basePoseByParticipant,
+      coffeeCupByParticipant,
+      beats: script.beats,
+    };
+  }
+
+  if (eventId === 'secret_pantry_note') {
+    // Main CP (`dev-lead` × `artist`) quietly exchanging a snack/sticky note at pantry,
+    // interrupted by a colleague (`qa-lead` or `sec`/前台) triggering an instant cover-up.
+    const observerPool = ['KLtMgzvhtP8', RECEPTIONIST_LOOP_ID] as const;
+    const observerId = pickFromShuffleBag(
+      observerPool,
+      step,
+      `secret-pantry-observer:${sessionSeed}`,
+    );
+    const participantIds = [DEV_LEAD_LOOP_ID, ARTIST_LOOP_ID, observerId];
+    participantIds.forEach((id, idx) => {
+      const slot = PANTRY_ZONE.slots[idx];
+      stationByParticipant[id] = {
+        x: slot.x,
+        z: slot.z,
+        facingY: computeFacingAngle({ x: slot.x, z: slot.z }, PANTRY_FOCAL),
+        pose: 'chat_listen',
+      };
+      basePoseByParticipant[id] = 'chat_listen';
+      coffeeCupByParticipant[id] = false;
+    });
+
+    const script = pickFromShuffleBag(
+      SECRET_PANTRY_NOTE_SCRIPTS,
+      step,
+      `secret-pantry-script:${sessionSeed}`,
+    );
+
+    return {
+      id: eventId,
+      label: EVENT_LABELS[eventId],
+      step,
+      sessionSeed,
+      durationMs,
+      participantIds,
+      stationByParticipant,
+      basePoseByParticipant,
+      coffeeCupByParticipant,
+      beats: script.beats,
+    };
+  }
+
+  if (eventId === 'newyear_candy_share') {
+    // Receptionist (`前台`) hosts New Year candy & kumquat sharing with `dev-lead` × `artist` crossover + 1 colleague.
+    const extraPool = ALL_BREAK_CHARACTER_IDS.filter(
+      (id) =>
+        id !== RECEPTIONIST_LOOP_ID &&
+        id !== DEV_LEAD_LOOP_ID &&
+        id !== ARTIST_LOOP_ID,
+    );
+    const extraGuest = pickDistinctParticipants(
+      extraPool,
+      1,
+      step,
+      `newyear-candy-guest:${sessionSeed}`,
+    )[0];
+    const participantIds = [
+      RECEPTIONIST_LOOP_ID,
+      DEV_LEAD_LOOP_ID,
+      ARTIST_LOOP_ID,
+      extraGuest,
+    ];
+    stationByParticipant[RECEPTIONIST_LOOP_ID] = BOBA_RECEPTION_HOST_STATION;
+    basePoseByParticipant[RECEPTIONIST_LOOP_ID] = 'chat_talk';
+    coffeeCupByParticipant[RECEPTIONIST_LOOP_ID] = false;
+
+    [DEV_LEAD_LOOP_ID, ARTIST_LOOP_ID, extraGuest].forEach((id, idx) => {
+      stationByParticipant[id] = BOBA_VISITOR_SLOTS[idx];
+      basePoseByParticipant[id] = 'chat_listen';
+      coffeeCupByParticipant[id] = false;
+    });
+
+    const script = pickFromShuffleBag(
+      NEWYEAR_CANDY_SHARE_SCRIPTS,
+      step,
+      `newyear-candy-script:${sessionSeed}`,
     );
 
     return {

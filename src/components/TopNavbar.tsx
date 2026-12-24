@@ -127,6 +127,16 @@ export function TopNavbar({
             <span className="brand-name">Stitch Loop</span>
           </a>
 
+          <span
+            className="newyear-hud-badge"
+            data-testid="newyear-hud-badge"
+            title="新春贺岁 · 祝团队新年快乐、万事顺遂"
+            aria-label="新春贺岁"
+          >
+            <span className="newyear-hud-dot" aria-hidden="true" />
+            <span className="newyear-hud-label">新春</span>
+          </span>
+
           <button
             ref={mobileNavToggleRef}
             type="button"

@@ -41,20 +41,52 @@ export function computeFacingAngle(from: Vec2XZ, target: Vec2XZ): number {
   return Math.atan2(target.x - from.x, target.z - from.z);
 }
 
+export const DEV_LEAD_LOOP_ID = 'bJ12_be9kYk';
+export const ARTIST_LOOP_ID = '5lVbOYZ1IK4';
+export const ROMANCE_CP_IDS = [DEV_LEAD_LOOP_ID, ARTIST_LOOP_ID] as const;
+
+/**
+ * Dedicated secret-romance banter for `dev-lead` (index 0) × `artist` (index 1)
+ * when alone together in a 2-person idle/break cluster (zero handheld props, <= 22 chars).
+ */
+export const CP_SECRET_ROMANCE_CONVERSATIONS: SocialConversation[] = [
+  { topic: 'life', initiatorIndex: 0, lines: ['「今晚七点老地方，别加班啦」', '「嗯，顺路去逛那个新插画展」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「茶水间刚留了份提拉米苏」', '「嘘，手写便利贴我收好啦」'] },
+  { topic: 'life', initiatorIndex: 1, lines: ['「你工位那颗橘子糖挺甜的」', '「就知道你喜欢，留了一小把」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「跨年那天…老地方看烟花？」', '「暗号收到，别被大家发现～」'] },
+  { topic: 'life', initiatorIndex: 1, lines: ['「等下一起下楼吃那家日料？」', '「好，我先装作去拿快递～」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「新年糖盒我挑了你爱的口味」', '「谢谢，一会儿悄悄塞我抽屉」'] },
+  { topic: 'gossip', initiatorIndex: 1, lines: ['「前台刚才好像在偷看我们」', '「淡定，装作聊着色器精度！」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「周末美术馆门票我已经订好」', '「太棒啦，记得保密别说漏嘴」'] },
+];
+
+/**
+ * Instant deadpan cover-up banter when `dev-lead` × `artist` are in a 3-person cluster
+ * with another colleague (e.g. `qa-lead` or `sec`/前台) nearby.
+ */
+export const CP_COVERUP_CONVERSATIONS: SocialConversation[] = [
+  { topic: 'work', initiatorIndex: 0, lines: ['「嗯！这个圆角和光影再调下」', '「对对，刚才在对齐渲染管线」'] },
+  { topic: 'work', initiatorIndex: 1, lines: ['「Shader 精度确实得严抠下」', '「纯工作沟通，绝无摸鱼！」'] },
+  { topic: 'work', initiatorIndex: 0, lines: ['「边框 1px 像素对齐很关键」', '「没错，咱们技术讨论很严肃」'] },
+  { topic: 'work', initiatorIndex: 1, lines: ['「下个版本的材质参数稳了」', '「好，我回去马上按规格改」'] },
+  { topic: 'work', initiatorIndex: 0, lines: ['「PBR 粗糙度再降 0.05 试试」', '「收到，立刻同步设计规范！」'] },
+  { topic: 'work', initiatorIndex: 1, lines: ['「光照衰减曲线我待会发你」', '「行，纯粹为了帧率稳定！」'] },
+];
+
 const LOUNGE_COFFEE_CONVERSATIONS: SocialConversation[] = [
   { topic: 'gossip', initiatorIndex: 0, lines: ['「下午茶拼单奶茶，有人上车吗？」', '「来杯少冰三分糖，续命！」'] },
   { topic: 'gossip', initiatorIndex: 0, lines: ['「零食架冻干草莓怎么秒没了？」', '「别看我，刚见测试路过～」'] },
   { topic: 'gossip', initiatorIndex: 1, lines: ['「git blame 一下明天揭晓」', '「昨晚三点谁还在偷偷 commit？」'] },
-  { topic: 'gossip', initiatorIndex: 0, lines: ['「空调 24 度是不是有点太冷了」', '「我工位都披上小毯子了」'] },
+  { topic: 'gossip', initiatorIndex: 0, lines: ['「总觉得有人最近老偶遇呀」', '「嘘，看破不说破，吃瓜就好」'] },
   { topic: 'gossip', initiatorIndex: 0, lines: ['「周五下午感觉全员心已飞走」', '「摸鱼倒计时，千万别发版」'] },
   { topic: 'ai', initiatorIndex: 1, lines: ['「Tab 键是不是又按冒烟了」', '「AI 写代码两分钟我改半小时」'] },
   { topic: 'ai', initiatorIndex: 0, lines: ['「新大模型又屠榜，你试了吗？」', '「跑分第一，写 CSS 照样翻车」'] },
   { topic: 'ai', initiatorIndex: 1, lines: ['「看一眼账单心跳都快了」', '「今天 Token 烧得比电费还快」'] },
   { topic: 'ai', initiatorIndex: 1, lines: ['「重构的时候可别哭着找我」', '「Vibe Coding 一时爽啊」'] },
   { topic: 'ai', initiatorIndex: 0, lines: ['「大模型刚一本正经编了个 API」', '「经典幻觉，装得跟真的一样」'] },
-  { topic: 'life', initiatorIndex: 0, lines: ['「下班去吃火锅吗，我来订位」', '「算我一个，微辣牛油锅！」'] },
-  { topic: 'life', initiatorIndex: 1, lines: ['「难怪今天靠双份美式续命」', '「昨晚又刷修狗视频到两点」'] },
-  { topic: 'life', initiatorIndex: 0, lines: ['「周末打算躺平还是出去逛？」', '「先睡到自然醒再说吧」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「新年 Flag 立好了吗今年？」', '「先实现零线上故障再暴富！」'] },
+  { topic: 'life', initiatorIndex: 1, lines: ['「桌上这盆小金桔好喜庆呀」', '「讨个大吉大利，顺手沾喜气」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「跨年打算去哪玩还是躺平？」', '「先等年终奖到账再定机票！」'] },
   { topic: 'life', initiatorIndex: 1, lines: ['「怪不得今天工位这么安静」', '「新换的静音轴敲着真解压」'] },
   { topic: 'work', initiatorIndex: 0, lines: ['「这波 PR 合得太丝滑啦」', '「60fps 丝滑得像抹了油」'] },
   { topic: 'work', initiatorIndex: 0, lines: ['「大家辛苦啦，先喘口气～」', '「饮水机接杯温水溜达下」'] },
@@ -100,16 +132,16 @@ const MEETING_ROOM_CONVERSATIONS: SocialConversation[] = [
 
 const PANTRY_CORRIDOR_CONVERSATIONS: SocialConversation[] = [
   { topic: 'gossip', initiatorIndex: 1, lines: ['「我去喊大家过来领快乐水」', '「前台刚堆了六杯拼单奶茶」'] },
-  { topic: 'gossip', initiatorIndex: 0, lines: ['「茶水间最后一包海苔谁拿了」', '「监控可不能用来查零食哈」'] },
+  { topic: 'gossip', initiatorIndex: 0, lines: ['「怎么老有人借口对齐圆角呀」', '「前台说最近收好多双份甜点」'] },
   { topic: 'gossip', initiatorIndex: 1, lines: ['「研发那排人均三把机械键盘」', '「今天快递架又被键帽占满了」'] },
-  { topic: 'gossip', initiatorIndex: 0, lines: ['「角落那盆绿植最近长挺好」', '「我每天顺手浇水，护眼～」'] },
+  { topic: 'gossip', initiatorIndex: 0, lines: ['「前台那盒新年糖果超好吃！」', '「快去抓两颗，橘子味最抢手」'] },
   { topic: 'ai', initiatorIndex: 1, lines: ['「网关规则我刚顺手加固了」', '「最近 Prompt 注入套路真多」'] },
   { topic: 'ai', initiatorIndex: 0, lines: ['「机房要是能塞满 GPU 就爽了」', '「先算算电费和散热预算吧」'] },
   { topic: 'ai', initiatorIndex: 1, lines: ['「能提速，但高危还得人复核」', '「大模型能帮忙审安全日志吗」'] },
   { topic: 'ai', initiatorIndex: 0, lines: ['「AI 自动写部署脚本还挺顺」', '「上线前权限最小化别忘查」'] },
-  { topic: 'life', initiatorIndex: 1, lines: ['「小孩子才做选择，先去火锅」', '「下班去吃火锅还是烧烤呀」'] },
-  { topic: 'life', initiatorIndex: 0, lines: ['「昨晚云吸布偶猫停不下来」', '「等下发我，我也想看猫片」'] },
-  { topic: 'life', initiatorIndex: 1, lines: ['「记得查天气预报别淋雨啦」', '「周末想去郊外露营吹吹风」'] },
+  { topic: 'life', initiatorIndex: 1, lines: ['「小孩子才做选择，先去火锅」', '「跨年聚餐吃火锅还是烧烤呀」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「挂上小红灯笼瞬间有年味了」', '「配咱黑金风还挺高级的嘛！」'] },
+  { topic: 'life', initiatorIndex: 1, lines: ['「听说今年年终奖提前发呢」', '「真的吗？先许愿新年全绿！」'] },
   { topic: 'life', initiatorIndex: 0, lines: ['「昨晚十二点前睡，太难得了」', '「今天气色看着确实精神！」'] },
   { topic: 'work', initiatorIndex: 0, lines: ['「Pages 部署秒绿，收工！」', '「前台门禁零告警，提前打卡」'] },
   { topic: 'work', initiatorIndex: 0, lines: ['「CSP 响应头已经全配齐啦」', '「邮箱 PII 也全部脱敏了」'] },
@@ -314,17 +346,17 @@ export const BREAK_STROLL_BUBBLES: string[] = [
   '「伸个懒腰，腰终于活过来了」',
   '「走廊溜达两步活动活动」',
   '「CI 全绿，摸鱼真香」',
-  '「去零食架顺一包坚果回来」',
-  '「新添的绿植看着眼睛好舒服」',
+  '「去零食架顺一颗新年橘子糖」',
+  '「走廊小红灯笼挂得真有年味」',
   '「刚抓到个偶现 Bug，深藏功与名」',
   '「冻干草莓真不是我吃光的！」',
   '「AI 写的测试居然漏了空值」',
   '「新模型跑分再高也得过回归」',
   '「今天步数全靠茶水间来回刷」',
-  '「听说晚上有火锅局，冲！」',
-  '「空调风口正对工位，出来缓下」',
+  '「新年 Flag：早睡早起零告警」',
+  '「听说茶水间有人悄悄留甜点」',
   '「周五下午千万别手滑合大改」',
-  '「今晚回家开黑上分去～」',
+  '「跨年倒计时，期待年终奖！」',
   '「云吸了十分钟小猫，电量满格」',
 ];
 
@@ -605,6 +637,33 @@ function buildCandidateFormation(
   const baseSizes: number[] = rng() < 0.7 ? [3, 3, 2, 2] : [3, 2, 2, 2];
   const clusterSizes = shuffleWithRng(baseSizes, rng);
 
+  // Subtle secret-romance CP co-location bias (~42% of initial/fallback formations):
+  // gently pair `dev-lead` × `artist` at `pantry_corridor` or `lounge_coffee` without disturbing balance.
+  const cpRng = createSeededRng(
+    hashSeed(sessionSeed + 71, epochIndex * 53 + attempt * 131, 0x517cc1b7),
+  );
+  if (cpRng() < 0.42) {
+    const preferredZoneId: SocialBreakCluster['id'] =
+      cpRng() < 0.55 ? 'pantry_corridor' : 'lounge_coffee';
+    const targetZoneIdx = shuffledZones.findIndex((z) => z.id === preferredZoneId);
+    if (targetZoneIdx !== -1 && clusterSizes[targetZoneIdx] >= 2) {
+      let startOffset = 0;
+      for (let i = 0; i < targetZoneIdx; i++) startOffset += clusterSizes[i];
+      const devIdx = shuffledChars.indexOf(DEV_LEAD_LOOP_ID);
+      if (devIdx !== -1 && devIdx !== startOffset) {
+        const tmp = shuffledChars[startOffset];
+        shuffledChars[startOffset] = shuffledChars[devIdx];
+        shuffledChars[devIdx] = tmp;
+      }
+      const artIdx = shuffledChars.indexOf(ARTIST_LOOP_ID);
+      if (artIdx !== -1 && artIdx !== startOffset + 1) {
+        const tmp = shuffledChars[startOffset + 1];
+        shuffledChars[startOffset + 1] = shuffledChars[artIdx];
+        shuffledChars[artIdx] = tmp;
+      }
+    }
+  }
+
   const clusters: ActiveBreakCluster[] = [];
   let charCursor = 0;
 
@@ -768,11 +827,40 @@ function buildCalmNextFormation(
     }
   }
 
-  // Assign each incoming character to an open cluster slot, preferring a different zone than they just left
+  // Assign each incoming character to an open cluster slot, preferring a different zone than they just left.
+  // Subtle secret-romance bias: when one half of `dev-lead` × `artist` is settled in pantry or lounge
+  // and the other is incoming, gently prefer joining that same zone (~65% chance).
   const assignedToCluster = new Map<SocialBreakCluster['id'], string[]>();
   const availableSlots = [...openClusterIds];
+  const cpRomanticZones: ReadonlyArray<SocialBreakCluster['id']> = [
+    'pantry_corridor',
+    'lounge_coffee',
+  ];
   for (const person of shuffledIncoming) {
-    let pickIdx = availableSlots.findIndex((cid) => cid !== person.avoidClusterId);
+    let pickIdx = -1;
+    if (
+      (person.id === DEV_LEAD_LOOP_ID || person.id === ARTIST_LOOP_ID) &&
+      rng() < 0.65
+    ) {
+      const partnerId =
+        person.id === DEV_LEAD_LOOP_ID ? ARTIST_LOOP_ID : DEV_LEAD_LOOP_ID;
+      for (const rz of cpRomanticZones) {
+        if (rz === person.avoidClusterId) continue;
+        const partnerSettledHere =
+          (settledByCluster.get(rz)?.some((m) => m.id === partnerId) ?? false) ||
+          (assignedToCluster.get(rz)?.includes(partnerId) ?? false);
+        if (partnerSettledHere) {
+          const matchIdx = availableSlots.indexOf(rz);
+          if (matchIdx !== -1) {
+            pickIdx = matchIdx;
+            break;
+          }
+        }
+      }
+    }
+    if (pickIdx === -1) {
+      pickIdx = availableSlots.findIndex((cid) => cid !== person.avoidClusterId);
+    }
     if (pickIdx === -1) pickIdx = 0;
     const chosenClusterId = availableSlots.splice(pickIdx, 1)[0];
     if (!chosenClusterId) continue;
@@ -922,18 +1010,60 @@ export function computeBreakCharacterState(
       const clusterShowsBubble = cyclePos === 0 || cyclePos === 1;
       const roundIdx = Math.floor((safeTick + cIdx) / 4);
 
-      const conv = pickFromShuffleBag(
-        cluster.conversations,
-        roundIdx,
-        `break-cluster:${cluster.id}:${sessionSeed}`,
-      );
-
       // For 3-person clusters, rotate the active speaking pair each round so all 3 talk
       const memberCount = cluster.members.length;
       const slotA = memberCount === 3 ? roundIdx % 3 : 0;
       const slotB = memberCount === 3 ? (roundIdx + 1) % 3 : 1;
-      const openerIdx = (conv.initiatorIndex ?? 0) === 0 ? slotA : slotB;
-      const responderIdx = openerIdx === slotA ? slotB : slotA;
+
+      // Secret-romance CP easter egg (`dev-lead` × `artist`) in idle/break mode:
+      // - Alone together (2-person cluster): restrained secret romance & NYE crossover lines
+      // - With a 3rd colleague nearby (3-person cluster): instant deadpan "lighting & border-radius" cover-up!
+      const idA = cluster.members[slotA]?.id;
+      const idB = cluster.members[slotB]?.id;
+      const isCpPairSpeaking =
+        (idA === DEV_LEAD_LOOP_ID && idB === ARTIST_LOOP_ID) ||
+        (idA === ARTIST_LOOP_ID && idB === DEV_LEAD_LOOP_ID);
+
+      let conv: SocialConversation;
+      let openerIdx: number;
+      let responderIdx: number;
+      let bubble: string;
+
+      if (isCpPairSpeaking) {
+        const cpPool =
+          memberCount === 2
+            ? CP_SECRET_ROMANCE_CONVERSATIONS
+            : CP_COVERUP_CONVERSATIONS;
+        conv = pickFromShuffleBag(
+          cpPool,
+          roundIdx,
+          `break-cp:${memberCount === 2 ? 'private' : 'coverup'}:${cluster.id}:${sessionSeed}`,
+        );
+        const devSlot = idA === DEV_LEAD_LOOP_ID ? slotA : slotB;
+        const artSlot = idA === ARTIST_LOOP_ID ? slotA : slotB;
+        openerIdx = (conv.initiatorIndex ?? 0) === 0 ? devSlot : artSlot;
+        responderIdx = openerIdx === devSlot ? artSlot : devSlot;
+        bubble =
+          memberIdx === devSlot
+            ? conv.lines[0]
+            : memberIdx === artSlot
+              ? conv.lines[1]
+              : conv.lines[1];
+      } else {
+        conv = pickFromShuffleBag(
+          cluster.conversations,
+          roundIdx,
+          `break-cluster:${cluster.id}:${sessionSeed}`,
+        );
+        openerIdx = (conv.initiatorIndex ?? 0) === 0 ? slotA : slotB;
+        responderIdx = openerIdx === slotA ? slotB : slotA;
+        bubble =
+          memberIdx === openerIdx
+            ? conv.lines[0]
+            : memberIdx === responderIdx
+              ? conv.lines[1]
+              : conv.lines[1];
+      }
 
       const activeSpeakerIdx = cyclePos === 0 ? openerIdx : responderIdx;
       const isSpeaker = memberIdx === activeSpeakerIdx;
@@ -943,12 +1073,6 @@ export function computeBreakCharacterState(
         cluster.center,
       );
       const pose: CharacterPoseType = isSpeaker ? 'chat_talk' : 'chat_listen';
-      const bubble =
-        memberIdx === openerIdx
-          ? conv.lines[0]
-          : memberIdx === responderIdx
-            ? conv.lines[1]
-            : conv.lines[1];
 
       return {
         station: {
