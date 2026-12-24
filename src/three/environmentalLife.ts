@@ -218,15 +218,19 @@ export function createEnvironmentalLife(): EnvironmentalLifeRig {
     const isLounge = i < 6;
     const localIdx = isLounge ? i : i - 6;
     const angle = (localIdx / 6) * Math.PI * 2;
-    const radial = 0.06 + (localIdx % 3) * 0.05;
+    const radial = isLounge
+      ? 0.06 + (localIdx % 3) * 0.05
+      : 0.02 + (localIdx % 3) * 0.015;
     steamSeeds.push({
-      originX: (isLounge ? -7.85 : 10.3) + Math.cos(angle) * radial,
+      originX: (isLounge ? -7.85 : 10.12) + Math.cos(angle) * radial,
       originY: isLounge ? 0.5 : 0.84,
-      originZ: (isLounge ? 1.0 : -0.55) + Math.sin(angle) * radial,
+      originZ: (isLounge ? 1.0 : -0.61) + Math.sin(angle) * radial,
       phase: localIdx / 6,
       speed: 0.22 + (localIdx % 3) * 0.045,
       riseHeight: 0.52 + (localIdx % 2) * 0.14,
-      swayRadius: 0.045 + (localIdx % 3) * 0.015,
+      swayRadius: isLounge
+        ? 0.045 + (localIdx % 3) * 0.015
+        : 0.025 + (localIdx % 3) * 0.01,
       baseScale: 0.72 + (localIdx % 3) * 0.22,
     });
   }

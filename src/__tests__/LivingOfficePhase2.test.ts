@@ -480,5 +480,42 @@ describe('Phase 2: Living Human Office + Random Office Events + Environmental Li
       built.dispose();
       textures.dispose();
     });
+
+    it('keeps all east pantry steam wisps strictly west of coolerRecess and coolerBase across animation timestamps and reducedMotion', () => {
+      const env = createEnvironmentalLife();
+      const m = new THREE.Matrix4();
+      const pos = new THREE.Vector3();
+      // coolerRecess starts at X = 10.32, coolerBase starts at X = 10.34
+      const COOLER_RECESS_MIN_X = 10.32;
+      const COOLER_BASE_MIN_X = 10.34;
+
+      const sampleTimestamps = [0, 0.35, 0.75, 1.25, 2.0, 3.1, 4.5, 6.2, 8.8, 12.4];
+      for (const t of sampleTimestamps) {
+        env.update(t, false);
+        for (let i = 6; i < COFFEE_STEAM_COUNT; i++) {
+          env.steamMesh.getMatrixAt(i, m);
+          pos.setFromMatrixPosition(m);
+          expect(
+            pos.x,
+            `East pantry steam wisp #${i} at t=${t}s (x=${pos.x.toFixed(4)}) intersects coolerRecess`,
+          ).toBeLessThan(COOLER_RECESS_MIN_X);
+          expect(pos.x).toBeLessThan(COOLER_BASE_MIN_X);
+        }
+      }
+
+      // reducedMotion static pose (t = 0.35) must also stay strictly west of cooler
+      env.update(5.0, true);
+      for (let i = 6; i < COFFEE_STEAM_COUNT; i++) {
+        env.steamMesh.getMatrixAt(i, m);
+        pos.setFromMatrixPosition(m);
+        expect(
+          pos.x,
+          `Reduced-motion east pantry steam wisp #${i} (x=${pos.x.toFixed(4)}) intersects coolerRecess`,
+        ).toBeLessThan(COOLER_RECESS_MIN_X);
+        expect(pos.x).toBeLessThan(COOLER_BASE_MIN_X);
+      }
+
+      env.dispose();
+    });
   });
 });
