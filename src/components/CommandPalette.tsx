@@ -325,7 +325,7 @@ export function CommandPalette({
             role="combobox"
             aria-expanded={items.length > 0}
             aria-autocomplete="list"
-            aria-controls="command-palette-listbox"
+            aria-controls={items.length > 0 ? 'command-palette-listbox' : undefined}
             aria-activedescendant={items.length > 0 ? activeOptionId : undefined}
             className="command-search-input"
             placeholder={`搜索任务编号、PR、${loops.length} 个 Loop 或输入快捷命令...`}
@@ -348,13 +348,14 @@ export function CommandPalette({
         </div>
 
         <div
-          id="command-palette-listbox"
+          id={items.length > 0 ? 'command-palette-listbox' : undefined}
           className="command-results-list"
-          role="listbox"
-          aria-label="命令结果"
+          role={items.length > 0 ? 'listbox' : undefined}
+          aria-label={items.length > 0 ? '命令结果' : undefined}
+          tabIndex={-1}
         >
           {items.length === 0 ? (
-            <div className="command-empty-state">
+            <div className="command-empty-state" role="status">
               未找到匹配「{query}」的任务、Loop 或快捷命令
             </div>
           ) : (

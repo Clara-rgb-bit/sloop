@@ -704,3 +704,102 @@ export function buildFocusedCharacterDetail({
     metrics: (loopTelemetryById?.get(loop.id)?.metrics ?? loop.metrics).slice(0, 3),
   };
 }
+
+export interface Mobile2DSpriteInput {
+  id: string;
+  x: number;
+  y: number;
+  isCompact?: boolean;
+}
+
+const MOBILE_2D_BREAKPOINT_PX = 720;
+const MOBILE_2D_SEPARATION_GAP_PX = 4;
+const MOBILE_2D_MAX_ITERATIONS = 48;
+
+/**
+ * Deterministic narrow-viewport (< 720px) collision-separation pass for 2D
+ * fallback sprites so every interactive sprite button maintains >= 24x24 CSS px
+ * unobscured target area and >= 24px spacing (WCAG 2.2 SC 2.5.8, C42).
+ */
+export function resolveMobile2DSpritePositions(
+  items: readonly Mobile2DSpriteInput[],
+  stageWidth: number,
+  stageHeight: number,
+): Map<string, CharacterCoordinate> {
+  const result = new Map<string, CharacterCoordinate>();
+  if (
+    items.length === 0 ||
+    stageWidth <= 0 ||
+    stageHeight <= 0 ||
+    stageWidth >= MOBILE_2D_BREAKPOINT_PX
+  ) {
+    for (const item of items) {
+      result.set(item.id, { x: item.x, y: item.y });
+    }
+    return result;
+  }
+
+  const nodes = items.map((item, index) => {
+    const w = item.isCompact ? 62 : 70;
+    const h = item.isCompact ? 72 : 80;
+    const minX = Math.min(stageWidth * 0.45, w * 0.5 + 4);
+    const maxX = Math.max(minX, stageWidth - w * 0.5 - 4);
+    const minY = Math.min(stageHeight * 0.45, h * 0.78 + 4);
+    const maxY = Math.max(minY, stageHeight - h * 0.22 - 4);
+    const clampX = (v: number) => Math.max(minX, Math.min(maxX, v));
+    const clampY = (v: number) => Math.max(minY, Math.min(maxY, v));
+    return {
+      id: item.id,
+      index,
+      px: clampX((item.x / 100) * stageWidth),
+      py: clampY((item.y / 100) * stageHeight),
+      w,
+      h,
+      minX,
+      maxX,
+      minY,
+      maxY,
+    };
+  });
+
+  for (let iter = 0; iter < MOBILE_2D_MAX_ITERATIONS; iter += 1) {
+    let moved = false;
+    for (let i = 0; i < nodes.length; i += 1) {
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const a = nodes[i];
+        const b = nodes[j];
+        const dx = b.px - a.px;
+        const dy = b.py - a.py;
+        const reqX = (a.w + b.w) * 0.5 + MOBILE_2D_SEPARATION_GAP_PX;
+        const reqY = (a.h + b.h) * 0.5 + MOBILE_2D_SEPARATION_GAP_PX;
+        const overlapX = reqX - Math.abs(dx);
+        const overlapY = reqY - Math.abs(dy);
+
+        if (overlapX > 0.25 && overlapY > 0.25) {
+          moved = true;
+          if (overlapX <= overlapY) {
+            const sign = dx === 0 ? (a.index % 2 === 0 ? 1 : -1) : dx > 0 ? 1 : -1;
+            const shift = overlapX * 0.5 + 0.5;
+            a.px = Math.max(a.minX, Math.min(a.maxX, a.px - sign * shift));
+            b.px = Math.max(b.minX, Math.min(b.maxX, b.px + sign * shift));
+          } else {
+            const sign = dy === 0 ? (a.index % 2 === 0 ? 1 : -1) : dy > 0 ? 1 : -1;
+            const shift = overlapY * 0.5 + 0.5;
+            a.py = Math.max(a.minY, Math.min(a.maxY, a.py - sign * shift));
+            b.py = Math.max(b.minY, Math.min(b.maxY, b.py + sign * shift));
+          }
+        }
+      }
+    }
+    if (!moved) break;
+  }
+
+  for (const node of nodes) {
+    result.set(node.id, {
+      x: Math.round(((node.px / stageWidth) * 100) * 100) / 100,
+      y: Math.round(((node.py / stageHeight) * 100) * 100) / 100,
+    });
+  }
+
+  return result;
+}

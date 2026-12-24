@@ -4,7 +4,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { Office3DSkeleton } from '../components/Office3DSkeleton';
-import { useOverlayFocus } from '../hooks/useOverlayFocus';
+import { resolveMobile2DSpritePositions } from '../components/virtualOffice/officeStageHelpers';
+import { getFocusableElements, useOverlayFocus } from '../hooks/useOverlayFocus';
 import { clearGitHubCache } from '../services/github';
 import { renderApp } from '../test/renderApp';
 import {
@@ -504,6 +505,82 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
         '11 位角色编排',
       );
       unmountSkeleton();
+    });
+
+    it('traps Tab strictly between input and ESC button in CommandPalette, excludes tabindex="-1", and wraps from unlisted trailing elements', async () => {
+      const user = userEvent.setup();
+      await renderApp();
+
+      await user.click(screen.getByTestId('cmd-trigger-pill'));
+      const dialog = screen.getByRole('dialog', { name: '快速命令面板' });
+      const searchInput = within(dialog).getByRole('combobox');
+      const escBtn = dialog.querySelector<HTMLButtonElement>('.cmd-esc-btn');
+      const listbox = dialog.querySelector<HTMLElement>('.command-results-list');
+
+      expect(escBtn).not.toBeNull();
+      expect(listbox).not.toBeNull();
+      expect(listbox?.tabIndex).toBe(-1);
+
+      // getFocusableElements excludes tabindex="-1" listbox and option controls
+      const focusables = getFocusableElements(dialog);
+      expect(focusables).toEqual([searchInput, escBtn]);
+
+      // Forward Tab from ESC wraps back to searchInput
+      escBtn!.focus();
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(document.activeElement).toBe(searchInput);
+
+      // Backward Shift+Tab from searchInput wraps to ESC
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+      expect(document.activeElement).toBe(escBtn);
+
+      // Forward Tab from a non-tabbable element after last (the listbox) wraps to searchInput
+      listbox!.focus();
+      expect(document.activeElement).toBe(listbox);
+      fireEvent.keyDown(document, { key: 'Tab' });
+      expect(document.activeElement).toBe(searchInput);
+    });
+
+    it('renders 2D speech bubbles outside character buttons and separates mobile 2D sprite targets to >= 24px spacing', async () => {
+      await renderApp();
+
+      const claraBtn = screen.getByTestId('office-character-nOMWV1Hacco');
+      const claraBubble = screen.getByTestId('office-character-bubble-nOMWV1Hacco');
+      expect(claraBtn.contains(claraBubble)).toBe(false);
+      expect(claraBubble).toHaveAttribute('aria-hidden', 'true');
+      expect(
+        matchesLabelInName(
+          getVisibleTextExcludingAriaHidden(claraBtn),
+          getComputedAccessibleName(claraBtn),
+        ),
+      ).toBe(true);
+
+      // Verify deterministic mobile (< 720px) collision separation on overlapping coordinates
+      const separated = resolveMobile2DSpritePositions(
+        [
+          { id: 'dev', x: 28, y: 54 },
+          { id: 'qa-eng', x: 29, y: 55, isCompact: true },
+          { id: 'clara', x: 28, y: 54 },
+          { id: 'a11y', x: 30, y: 56, isCompact: true },
+        ],
+        358,
+        390,
+      );
+      const pts = Array.from(separated.values()).map((p) => ({
+        px: (p.x / 100) * 358,
+        py: (p.y / 100) * 390,
+      }));
+
+      for (let i = 0; i < pts.length; i += 1) {
+        expect(pts[i].px).toBeGreaterThanOrEqual(24);
+        expect(pts[i].px).toBeLessThanOrEqual(358 - 24);
+        expect(pts[i].py).toBeGreaterThanOrEqual(24);
+        expect(pts[i].py).toBeLessThanOrEqual(390 - 12);
+        for (let j = i + 1; j < pts.length; j += 1) {
+          const dist = Math.hypot(pts[i].px - pts[j].px, pts[i].py - pts[j].py);
+          expect(dist).toBeGreaterThanOrEqual(24);
+        }
+      }
     });
   });
 });

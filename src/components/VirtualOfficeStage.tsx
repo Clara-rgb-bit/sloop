@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ErrorInfo,
+  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react';
 import {
@@ -30,6 +31,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -126,6 +128,8 @@ import {
   buildWallScreensSnapshot,
   getDriveModeLabel,
   resolveClaraMotion,
+  resolveMobile2DSpritePositions,
+  type Mobile2DSpriteInput,
 } from './virtualOffice/officeStageHelpers';
 
 export {
@@ -423,8 +427,36 @@ function CharacterSprite({
     Math.round(pos.y * 0.45) +
     (isSelected ? 45 : isClaraCoordinator ? 18 : isStageActive ? 10 : 4);
 
+  const anchorClassName = `office-sprite-anchor accent-${character.accent}${
+    isSelected ? ' is-selected' : ''
+  }${isStageActive ? ' is-stage-active' : ''}${
+    isGateRole ? ' is-gate-role' : ''
+  }${isClaraCoordinator ? ' is-clara-coordinator' : ''}${
+    isClaraCoordinator && isSyncPulsing ? ' is-sync-pulsing' : ''
+  }${isClaraCoordinator && isWalking ? ' is-clara-walking' : ''}${
+    isClaraCoordinator && claraMode === 'responding'
+      ? ' is-clara-responding'
+      : ''
+  }`;
+
   return (
-    <>
+    <div
+      className={anchorClassName}
+      style={{
+        left: `${pos.x}%`,
+        top: `${pos.y}%`,
+        zIndex: depthZIndex,
+      }}
+    >
+      <span
+        className={`sprite-speech-bubble${showBubble ? ' is-visible' : ''}`}
+        data-testid={`office-character-bubble-${loop.id}`}
+        aria-hidden="true"
+      >
+        <span className={`node-status-dot accent-${character.accent}`} />
+        <span className="sprite-speech-text">{bubbleText}</span>
+      </span>
+
       <button
         type="button"
         data-testid={`office-character-${loop.id}`}
@@ -457,24 +489,11 @@ function CharacterSprite({
             ? ' is-clara-responding'
             : ''
         }`}
-        style={{
-          left: `${pos.x}%`,
-          top: `${pos.y}%`,
-          zIndex: depthZIndex,
-        }}
         aria-pressed={isSelected}
         aria-label={formatLabelInName([character.displayName, taskCount])}
         aria-describedby={`office-character-desc-${loop.id}`}
         onClick={onSelect}
       >
-        <span
-          className={`sprite-speech-bubble${showBubble ? ' is-visible' : ''}`}
-          aria-hidden="true"
-        >
-          <span className={`node-status-dot accent-${character.accent}`} />
-          <span className="sprite-speech-text">{bubbleText}</span>
-        </span>
-
         <span className="sprite-figure-wrap">
           {isClaraCoordinator && (
             <>
@@ -521,7 +540,7 @@ function CharacterSprite({
       <span id={`office-character-desc-${loop.id}`} className="sr-only">
         {`${loop.name} (${loop.id})，${character.roleTitle}，${character.stationLabel}，${bubbleText}，${taskCount} 项任务，点击查看详情`}
       </span>
-    </>
+    </div>
   );
 }
 
@@ -556,7 +575,25 @@ function TempCollaboratorSprite({
   const depthZIndex = Math.round(pos.y * 0.45) + (isSelected ? 45 : 14);
 
   return (
-    <>
+    <div
+      className={`office-sprite-anchor is-temp-collaborator accent-${collab.accent}${
+        isSelected ? ' is-selected' : ''
+      }${isExiting ? ' is-exiting' : ' is-stage-active'}`}
+      style={{
+        left: `${pos.x}%`,
+        top: `${pos.y}%`,
+        zIndex: depthZIndex,
+      }}
+    >
+      <span
+        className={`sprite-speech-bubble${isSelected ? ' is-visible' : ''}`}
+        data-testid={`temp-collaborator-bubble-${collab.id}`}
+        aria-hidden="true"
+      >
+        <span className="temp-bubble-tag">临时支援</span>
+        <span className="sprite-speech-text">{bubble}</span>
+      </span>
+
       <button
         type="button"
         data-testid={`temp-collaborator-${collab.id}`}
@@ -571,24 +608,11 @@ function TempCollaboratorSprite({
         }${isExiting ? ' is-exiting' : ' is-stage-active'}${
           motion.isWalking ? ' is-walking' : ''
         }${activePosture === 'seated' ? ' is-seated' : ''}`}
-        style={{
-          left: `${pos.x}%`,
-          top: `${pos.y}%`,
-          zIndex: depthZIndex,
-        }}
         aria-pressed={isSelected}
         aria-label={formatLabelInName(collab.name)}
         aria-describedby={`temp-collab-desc-${collab.id}`}
         onClick={onSelect}
       >
-        <span
-          className={`sprite-speech-bubble${isSelected ? ' is-visible' : ''}`}
-          aria-hidden="true"
-        >
-          <span className="temp-bubble-tag">临时支援</span>
-          <span className="sprite-speech-text">{bubble}</span>
-        </span>
-
         <span className="sprite-figure-wrap">
           <span className="sprite-floor-glow" aria-hidden="true" />
           {motion.isWalking && (
@@ -618,7 +642,7 @@ function TempCollaboratorSprite({
       <span id={`temp-collab-desc-${collab.id}`} className="sr-only">
         {`临时协作者，由${collab.dispatchedByName}派发，${bubble}`}
       </span>
-    </>
+    </div>
   );
 }
 
@@ -706,9 +730,15 @@ export function VirtualOfficeStage({
     loadSoundPreference(),
   );
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
+  const [showRosterPopover, setShowRosterPopover] = useState(false);
   const [showSubstepPopover, setShowSubstepPopover] = useState(false);
   const substepAnchorRef = useRef<HTMLDivElement | null>(null);
   const substepTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageDimensions, setStageDimensions] = useState<{
+    width: number;
+    height: number;
+  }>({ width: 0, height: 0 });
   const [cameraResetNonce, setCameraResetNonce] = useState(0);
   const [stageAnnouncement, setStageAnnouncement] = useState('');
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
@@ -1294,11 +1324,23 @@ export function VirtualOfficeStage({
     prevBubbleSigRef.current = activeBubbleSignature;
   }, [activeBubbleSignature, soundEnabled]);
 
-  // Non-modal focus entry & restoration for OfficeCharacterDrawer and ShortcutsPopover
+  // Non-modal focus entry & restoration for RosterPopover, OfficeCharacterDrawer, and ShortcutsPopover.
+  // RosterPopover is registered before OfficeCharacterDrawer so selecting a character closes the
+  // roster first and then moves focus cleanly into the newly opened detail drawer.
   const drawerRef = useRef<HTMLElement | null>(null);
   const drawerCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const shortcutsPopoverRef = useRef<HTMLDivElement | null>(null);
   const shortcutsCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const rosterAnchorRef = useRef<HTMLDivElement | null>(null);
+  const rosterPopoverRef = useRef<HTMLDivElement | null>(null);
+  const rosterCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useOverlayFocus({
+    isOpen: showRosterPopover,
+    containerRef: rosterPopoverRef,
+    initialFocusRef: rosterCloseBtnRef,
+    mode: 'non-modal',
+  });
 
   useOverlayFocus({
     isOpen: Boolean(focusedDetail),
@@ -1313,6 +1355,199 @@ export function VirtualOfficeStage({
     initialFocusRef: shortcutsCloseBtnRef,
     mode: 'non-modal',
   });
+
+  // Close the roster popover on outside pointer click
+  useEffect(() => {
+    if (!showRosterPopover) return;
+    const handlePointerDown = (event: MouseEvent | PointerEvent) => {
+      if (
+        rosterAnchorRef.current &&
+        !rosterAnchorRef.current.contains(event.target as Node)
+      ) {
+        setShowRosterPopover(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [showRosterPopover]);
+
+  // Measure the 2D stage container when !webglReady to apply mobile (< 720px) collision separation
+  useEffect(() => {
+    if (webglReady) return;
+    const el = stageRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      setStageDimensions((prev) =>
+        prev.width === rect.width && prev.height === rect.height
+          ? prev
+          : { width: rect.width, height: rect.height },
+      );
+    };
+
+    updateSize();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(() => updateSize());
+      observer.observe(el);
+      return () => observer.disconnect();
+    }
+
+    window.addEventListener('resize', updateSize);
+    return () => window.removeEventListener('resize', updateSize);
+  }, [webglReady]);
+
+  const rosterGroups = useMemo(() => {
+    const permanent = characters3D.filter((c) => c.kind === 'permanent');
+    const temp = characters3D.filter((c) => c.kind === 'temp');
+    const ambient = characters3D.filter((c) => c.kind === 'ambient');
+    const groups: Array<{
+      id: 'permanent' | 'temp' | 'ambient';
+      label: string;
+      items: Office3DCharacterInput[];
+    }> = [];
+    if (permanent.length > 0) {
+      groups.push({ id: 'permanent', label: '常驻团队', items: permanent });
+    }
+    if (temp.length > 0) {
+      groups.push({ id: 'temp', label: '临时协作', items: temp });
+    }
+    if (ambient.length > 0) {
+      groups.push({ id: 'ambient', label: '在岗值守', items: ambient });
+    }
+    return groups;
+  }, [characters3D]);
+
+  const handleSelectRosterCharacter = useCallback(
+    (char: Office3DCharacterInput) => {
+      handleSelect3DCharacter(char.id, char.kind, char.dispatchedByLoopId);
+      if (char.kind === 'permanent') {
+        const charInfo = PERMANENT_OFFICE_CHARACTERS[char.id];
+        setStageAnnouncement(
+          `已选中角色：${charInfo ? `${charInfo.displayName}（${charInfo.roleTitle}）` : char.displayName}`,
+        );
+      } else if (char.kind === 'temp') {
+        const tempInfo = TEMPORARY_COLLABORATORS.find((c) => c.id === char.id);
+        setStageAnnouncement(
+          `已选中协作角色：${tempInfo ? `${tempInfo.name}（${tempInfo.roleTitle}）` : char.displayName}`,
+        );
+      } else if (char.dispatchedByLoopId) {
+        const ownerInfo = PERMANENT_OFFICE_CHARACTERS[char.dispatchedByLoopId];
+        setStageAnnouncement(
+          `已选中在岗成员 ${char.displayName}，已打开所属主管：${ownerInfo ? `${ownerInfo.displayName}（${ownerInfo.roleTitle}）` : char.dispatchedByLoopId}`,
+        );
+      }
+      setShowRosterPopover(false);
+    },
+    [handleSelect3DCharacter],
+  );
+
+  const handleRosterPopoverKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLDivElement>) => {
+      const container = rosterPopoverRef.current;
+      if (!container) return;
+      const items = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('[data-roster-item="true"]'),
+      );
+      if (items.length === 0) return;
+      const currentIdx = items.indexOf(
+        document.activeElement as HTMLButtonElement,
+      );
+
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % items.length;
+        items[nextIdx].focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        const prevIdx =
+          currentIdx <= 0 ? items.length - 1 : currentIdx - 1;
+        items[prevIdx].focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        items[0].focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        items[items.length - 1].focus();
+      }
+    },
+    [],
+  );
+
+  const mobile2DPositions = useMemo(() => {
+    if (webglReady) return null;
+    if (stageDimensions.width <= 0 || stageDimensions.width >= 720) {
+      return null;
+    }
+
+    const inputs: Mobile2DSpriteInput[] = [];
+
+    for (const loopId of PERMANENT_ORDER) {
+      const loop = loopById.get(loopId);
+      const character = PERMANENT_OFFICE_CHARACTERS[loopId];
+      if (!loop || !character) continue;
+      const isClara = loop.id === CLARA_LOOP_ID;
+      let pos = character.stagePositions[workflow.stage];
+      if (isClara) {
+        pos = claraMotion.position;
+      } else if (
+        isAmbientIdlePatrol &&
+        character.ambientStrollWaypoints &&
+        character.ambientStrollWaypoints.length > 0
+      ) {
+        const offset = character.roleKey === 'qa-lead' ? 1 : 0;
+        pos =
+          character.ambientStrollWaypoints[
+            (strollTick + offset) % character.ambientStrollWaypoints.length
+          ];
+      }
+      inputs.push({
+        id: `perm:${loop.id}`,
+        x: pos.x,
+        y: pos.y,
+        isCompact: character.zone === 'gates',
+      });
+    }
+
+    for (const collab of activeTempCollaborators) {
+      const pos =
+        collab.stagePositions[workflow.stage] ?? collab.entrancePosition;
+      inputs.push({
+        id: `temp:${collab.id}`,
+        x: pos.x,
+        y: pos.y,
+        isCompact: true,
+      });
+    }
+
+    for (const resident of ambientResidents) {
+      const pos = resident.ambientStationPosition;
+      inputs.push({
+        id: `ambient:${resident.id}`,
+        x: pos.x,
+        y: pos.y,
+        isCompact: true,
+      });
+    }
+
+    return resolveMobile2DSpritePositions(
+      inputs,
+      stageDimensions.width,
+      stageDimensions.height || 390,
+    );
+  }, [
+    webglReady,
+    stageDimensions.width,
+    stageDimensions.height,
+    loopById,
+    workflow.stage,
+    claraMotion.position,
+    isAmbientIdlePatrol,
+    strollTick,
+    activeTempCollaborators,
+    ambientResidents,
+  ]);
 
   // Global keyboard shortcuts for camera & character switching (ignored inside inputs/modals)
   useEffect(() => {
@@ -1371,6 +1606,11 @@ export function VirtualOfficeStage({
       const key = event.key;
 
       if (key === 'Escape') {
+        if (showRosterPopover) {
+          event.preventDefault();
+          setShowRosterPopover(false);
+          return;
+        }
         if (showShortcutsHelp) {
           event.preventDefault();
           setShowShortcutsHelp(false);
@@ -1391,6 +1631,7 @@ export function VirtualOfficeStage({
 
       if (key === '?') {
         event.preventDefault();
+        setShowRosterPopover(false);
         setShowShortcutsHelp((prev) => !prev);
         return;
       }
@@ -1471,6 +1712,7 @@ export function VirtualOfficeStage({
     onClearSelection,
     onSelectCollaborator,
     onSelectLoop,
+    showRosterPopover,
     showShortcutsHelp,
     singleKeyShortcutsEnabled,
     stageDef.activeTempIds,
@@ -1603,6 +1845,110 @@ export function VirtualOfficeStage({
             {singleKeyShortcutsEnabled ? '，快捷键 P' : ''}
           </span>
 
+          <div ref={rosterAnchorRef} className="office-roster-anchor">
+            <button
+              type="button"
+              data-testid="office-roster-toggle"
+              className={`office-subtle-btn office-icon-toggle${showRosterPopover ? ' is-active' : ''}`}
+              aria-expanded={showRosterPopover}
+              aria-controls="office-roster-popover"
+              title="查看并切换 3D 办公室所有成员"
+              onClick={() => {
+                setShowShortcutsHelp(false);
+                setShowRosterPopover((prev) => !prev);
+              }}
+            >
+              <Users size={11} aria-hidden="true" />
+              <span>成员列表</span>
+            </button>
+
+            {showRosterPopover && (
+              <div
+                ref={rosterPopoverRef}
+                id="office-roster-popover"
+                role="region"
+                aria-label="3D 办公室成员列表"
+                data-testid="office-roster-popover"
+                className="office-roster-popover"
+                tabIndex={-1}
+                onKeyDown={handleRosterPopoverKeyDown}
+              >
+                <div className="office-roster-header">
+                  <strong>成员列表（{characters3D.length}）</strong>
+                  <button
+                    ref={rosterCloseBtnRef}
+                    type="button"
+                    className="office-shortcuts-close"
+                    data-testid="office-roster-close-btn"
+                    onClick={() => setShowRosterPopover(false)}
+                    aria-label="关闭成员列表"
+                  >
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="office-roster-groups">
+                  {rosterGroups.map((group) => (
+                    <div
+                      key={group.id}
+                      className="office-roster-group"
+                      role="group"
+                      aria-labelledby={`office-roster-group-${group.id}`}
+                    >
+                      <div
+                        id={`office-roster-group-${group.id}`}
+                        className="office-roster-group-title"
+                      >
+                        {group.label}
+                      </div>
+                      <div className="office-roster-list">
+                        {group.items.map((char) => {
+                          const isWorking = Boolean(
+                            char.isWorkingRole ||
+                              char.isSpeaking ||
+                              char.kind === 'temp',
+                          );
+                          return (
+                            <button
+                              key={`${char.kind}-${char.id}`}
+                              type="button"
+                              data-roster-item="true"
+                              data-testid={`office-roster-item-${char.id}`}
+                              className={`office-roster-item accent-${char.accent}${char.isSelected ? ' is-selected' : ''}`}
+                              aria-pressed={char.isSelected}
+                              aria-current={char.isSelected ? 'true' : undefined}
+                              onClick={() => handleSelectRosterCharacter(char)}
+                            >
+                              <span
+                                className={`node-status-dot accent-${char.accent}`}
+                                aria-hidden="true"
+                              />
+                              <span className="office-roster-item-name">
+                                {char.displayName}
+                              </span>
+                              <span
+                                className={`office-roster-status${isWorking ? ' is-working' : ''}`}
+                              >
+                                {isWorking ? '工作中' : '待机'}
+                              </span>
+                              {typeof char.taskCount === 'number' && (
+                                <span
+                                  className="office-roster-count mono-value"
+                                  aria-label={`${char.taskCount} 项任务`}
+                                >
+                                  {char.taskCount}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
           <div className="office-shortcuts-anchor">
             <button
               type="button"
@@ -1621,7 +1967,10 @@ export function VirtualOfficeStage({
                   ? '键盘快捷键说明 (?)'
                   : '键盘快捷键说明（单键快捷键已关闭）'
               }
-              onClick={() => setShowShortcutsHelp((prev) => !prev)}
+              onClick={() => {
+                setShowRosterPopover(false);
+                setShowShortcutsHelp((prev) => !prev);
+              }}
             >
               <Keyboard size={11} aria-hidden="true" />
               <span className="mono-value">?</span>
@@ -1751,6 +2100,7 @@ export function VirtualOfficeStage({
 
       {/* Unified 3D WebGL Virtual Office Stage (with Graceful Non-WebGL Fallback) */}
       <div
+        ref={stageRef}
         className={`virtual-office-stage stage-${workflow.stage}${
           webglReady ? ' is-webgl-3d' : ''
         }${isBreakMode ? ' is-break-mode' : ''}${
@@ -2156,6 +2506,10 @@ export function VirtualOfficeStage({
               isBreakMode,
             );
 
+            const resolvedPosOverride =
+              mobile2DPositions?.get(`perm:${loop.id}`) ??
+              (isClara ? claraMotion.position : ambientPosOverride);
+
             return (
               <CharacterSprite
                 key={loop.id}
@@ -2166,9 +2520,7 @@ export function VirtualOfficeStage({
                 isStageActive={isStageActive}
                 isClaraCoordinator={isClara}
                 isSyncPulsing={claraSyncPulse}
-                positionOverride={
-                  isClara ? claraMotion.position : ambientPosOverride
-                }
+                positionOverride={resolvedPosOverride}
                 bubbleOverride={
                   formatted2D.isWorking
                     ? formatted2D.text
@@ -2191,8 +2543,9 @@ export function VirtualOfficeStage({
 
           {/* Active Dispatched Temporary Collaborators */}
           {activeTempCollaborators.map((collab) => {
-            const pos =
+            const rawPos =
               collab.stagePositions[workflow.stage] ?? collab.entrancePosition;
+            const pos = mobile2DPositions?.get(`temp:${collab.id}`) ?? rawPos;
             const bubble =
               collab.stageBubbles[workflow.stage] ?? collab.statusBubble;
             const isSelected = selectedCollaboratorId === collab.id;
@@ -2214,22 +2567,29 @@ export function VirtualOfficeStage({
 
           {/* Ambient On-Duty Station Presence for Non-Dispatched Execution Roles (keeps all 10 roles alive) */}
           {ambientResidents.map((resident) => {
-            const pos = resident.ambientStationPosition;
+            const pos =
+              mobile2DPositions?.get(`ambient:${resident.id}`) ??
+              resident.ambientStationPosition;
             const depthZIndex = Math.round(pos.y * 0.45) + 3;
             return (
-              <div key={`ambient-${resident.id}`} style={{ display: 'contents' }}>
+              <div
+                key={`ambient-${resident.id}`}
+                className={`office-sprite-anchor is-ambient-resident accent-${resident.accent}`}
+                style={{
+                  left: `${pos.x}%`,
+                  top: `${pos.y}%`,
+                  zIndex: depthZIndex,
+                }}
+              >
                 <button
                   type="button"
                   data-testid={`ambient-resident-${resident.roleKey}`}
+                  data-x={pos.x}
+                  data-y={pos.y}
                   data-posture={resident.defaultPosture}
                   className={`office-sprite is-ambient-resident accent-${resident.accent}${
                     resident.defaultPosture === 'seated' ? ' is-seated' : ''
                   }`}
-                  style={{
-                    left: `${pos.x}%`,
-                    top: `${pos.y}%`,
-                    zIndex: depthZIndex,
-                  }}
                   aria-describedby={`ambient-resident-desc-${resident.id}`}
                   onClick={() => onSelectLoop(resident.dispatchedByLoopId)}
                 >

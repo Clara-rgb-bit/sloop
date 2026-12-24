@@ -200,7 +200,10 @@ describe('Live GitHub & Workflow Dashboard Data + Task Title + Calm Cadence', ()
     );
     await user.click(within(dialog).getByRole('button', { name: '创建任务' }));
 
-    expect(within(sprintList).getByText('本地自定义巡检任务')).toBeInTheDocument();
+    const draftList = screen.getByRole('list', {
+      name: /本地草稿（未同步 GitHub）/,
+    });
+    expect(within(draftList).getByText('本地自定义巡检任务')).toBeInTheDocument();
     expect(within(sprintList).getByTestId('sprint-task-PR-108')).toBeInTheDocument();
     expect(within(sprintList).queryByTestId('sprint-task-SL-408')).not.toBeInTheDocument();
   });

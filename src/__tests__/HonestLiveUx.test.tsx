@@ -210,7 +210,11 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
     // Draft appears in the dedicated local drafts section separated from live GitHub PRs
     const draftSection = screen.getByTestId('sprint-local-drafts-section');
     expect(draftSection).toHaveTextContent('本地草稿（未同步 GitHub）');
-    expect(screen.getByText('补充 PR 验收门禁说明')).toBeInTheDocument();
+    expect(draftSection.closest('[role="list"]')).toBeNull();
+    const draftList = screen.getByRole('list', {
+      name: /本地草稿（未同步 GitHub）/,
+    });
+    expect(within(draftList).getByText('补充 PR 验收门禁说明')).toBeInTheDocument();
 
     // Stored task has isLocalDraft: true, DRAFT-* ID, and zero fabricated pipeline/PR URLs
     const stored = loadUserTasksFromStorage();
