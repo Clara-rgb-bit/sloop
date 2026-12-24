@@ -1,4 +1,4 @@
-export type QuickLinkIcon = 'github' | 'actions' | 'design' | 'live';
+export type QuickLinkIcon = 'github';
 
 export interface QuickLinkItem {
   id: string;
@@ -17,29 +17,5 @@ export const QUICK_LINKS: QuickLinkItem[] = [
     description: '访问 Clara-rgb-bit/sloop 源代码与 Pull Requests',
     url: 'https://github.com/Clara-rgb-bit/sloop',
     icon: 'github',
-  },
-  {
-    id: 'quick-link-github-actions',
-    label: 'GitHub Actions',
-    shortLabel: 'Actions',
-    description: '查看 CI 验证与自动合并流水线',
-    url: 'https://github.com/Clara-rgb-bit/sloop/actions',
-    icon: 'actions',
-  },
-  {
-    id: 'quick-link-stitch-design',
-    label: 'Stitch Design 画板',
-    shortLabel: 'Stitch',
-    description: '打开 Stitch Design 项目设计稿与视觉原型',
-    url: 'https://stitch.google.com/projects/7799964267428118560',
-    icon: 'design',
-  },
-  {
-    id: 'quick-link-live-site',
-    label: '线上地址',
-    shortLabel: '线上',
-    description: '打开 Cloudflare Pages 部署的实时展示台站点',
-    url: 'https://sloop-4tt.pages.dev/',
-    icon: 'live',
   },
 ];

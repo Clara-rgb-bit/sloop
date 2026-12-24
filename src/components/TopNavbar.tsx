@@ -1,13 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Activity,
   Github,
-  Globe,
   Keyboard,
   Menu,
   Network,
-  Palette,
-  Search,
   X,
 } from 'lucide-react';
 import { QUICK_LINKS, type QuickLinkIcon } from '../data/quickLinks';
@@ -28,7 +24,6 @@ interface TopNavbarProps {
   singleKeyShortcutsEnabled?: boolean;
   onToggleSingleKeyShortcuts?: () => void;
   onNavigateSection: (sectionId: NavSectionId) => void;
-  onOpenCommandPalette: () => void;
   onOpenCreateModal: () => void;
 }
 
@@ -44,12 +39,6 @@ function QuickLinkIconGlyph({ icon }: { icon: QuickLinkIcon }) {
   switch (icon) {
     case 'github':
       return <Github size={14} aria-hidden="true" />;
-    case 'actions':
-      return <Activity size={14} aria-hidden="true" />;
-    case 'design':
-      return <Palette size={14} aria-hidden="true" />;
-    case 'live':
-      return <Globe size={14} aria-hidden="true" />;
   }
 }
 
@@ -60,7 +49,6 @@ export function TopNavbar({
   singleKeyShortcutsEnabled = true,
   onToggleSingleKeyShortcuts,
   onNavigateSection,
-  onOpenCommandPalette,
   onOpenCreateModal,
 }: TopNavbarProps) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -124,18 +112,8 @@ export function TopNavbar({
             <span className="brand-icon-box" aria-hidden="true">
               <Network size={16} />
             </span>
-            <span className="brand-name">Stitch Loop</span>
+            <span className="brand-name">AI Office</span>
           </a>
-
-          <span
-            className="newyear-hud-badge"
-            data-testid="newyear-hud-badge"
-            title="新春贺岁 · 祝团队新年快乐、万事顺遂"
-            aria-label="新春贺岁"
-          >
-            <span className="newyear-hud-dot" aria-hidden="true" />
-            <span className="newyear-hud-label">新春</span>
-          </span>
 
           <button
             ref={mobileNavToggleRef}
@@ -172,25 +150,6 @@ export function TopNavbar({
           </nav>
         </div>
 
-        <div className="navbar-center">
-          <button
-            type="button"
-            className="cmd-trigger-pill"
-            data-testid="cmd-trigger-pill"
-            onClick={onOpenCommandPalette}
-            aria-describedby="cmd-trigger-pill-hint"
-          >
-            <Search size={14} className="cmd-trigger-icon" aria-hidden="true" />
-            <span>⌘K 快速命令</span>
-            {singleKeyShortcutsEnabled && <kbd className="cmd-kbd">/</kbd>}
-          </button>
-          <span id="cmd-trigger-pill-hint" className="sr-only">
-            {singleKeyShortcutsEnabled
-              ? '打开快速命令面板，支持 ⌘K 或 / 快捷键'
-              : '打开快速命令面板，支持 ⌘K 快捷键（单键快捷键已关闭）'}
-          </span>
-        </div>
-
         <div className="navbar-right">
           {onToggleSingleKeyShortcuts && (
             <>
@@ -203,8 +162,8 @@ export function TopNavbar({
                 onClick={onToggleSingleKeyShortcuts}
                 title={
                   singleKeyShortcutsEnabled
-                    ? '单键快捷键已开启（/、?、M、P、R、[、]、0-9、-），点击关闭'
-                    : '单键快捷键已关闭（⌘K 与 Esc 仍可用），点击开启'
+                    ? '单键快捷键已开启（?、M、P、R、[、]、0-9、-），点击关闭'
+                    : '单键快捷键已关闭（Esc 仍可用），点击开启'
                 }
               >
                 <Keyboard size={13} aria-hidden="true" />
@@ -212,7 +171,7 @@ export function TopNavbar({
               </button>
               <span id="navbar-shortcuts-toggle-hint" className="sr-only">
                 {singleKeyShortcutsEnabled
-                  ? '关闭全局单键快捷键，⌘K 与 Esc 始终可用'
+                  ? '关闭全局单键快捷键，Esc 始终可用'
                   : '开启全局单键快捷键'}
               </span>
             </>

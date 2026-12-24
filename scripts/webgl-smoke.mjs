@@ -1078,13 +1078,6 @@ async function runDesktopChecks(browser, baseUrl) {
       );
     }
 
-    await page.keyboard.press('Control+k');
-    const commandPalette = page.locator('.command-palette-panel[role="dialog"]');
-    await commandPalette.waitFor({ state: 'visible', timeout: 5_000 });
-    await page.locator('#command-palette-listbox').waitFor({ state: 'visible', timeout: 5_000 });
-    await page.keyboard.press('Escape');
-    await commandPalette.waitFor({ state: 'hidden', timeout: 5_000 });
-
     // Gate 4: Desktop horizontal overflow check
     const overflow = await assertNoHorizontalOverflow(page, 'desktop (1280x800)');
 

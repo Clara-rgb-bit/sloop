@@ -25,6 +25,70 @@ export const CP_PASSERBY_PROXIMITY_M = 2.35;
 export const CP_PASSERBY_REACTION_DURATION_SEC = 2.25;
 export const CP_PASSERBY_WAVE_AMP = 0.38;
 
+/**
+ * Maximum world-space distance (meters) for a stationary/seated colleague to count as a real
+ * nearby conversation partner (covers 2–3 person lounge sofa-to-chair at 2.90m, meeting room
+ * pairs up to 3.16m, whiteboard & pantry clusters, and reception visits).
+ */
+export const CONVERSATION_PARTNER_MAX_DIST_M = 3.25;
+/** Maximum distance for a walking passerby to count as an in-range encounter partner. */
+export const CONVERSATION_WALKING_PARTNER_MAX_DIST_M = 2.35;
+const CONVERSATION_WALKING_SPEED_THRESHOLD_MPS = 0.35;
+
+export interface ConversationPartnerSnapshot {
+  id: string;
+  x: number;
+  z: number;
+  currentSpeed: number;
+  pose: CharacterPoseType;
+}
+
+/**
+ * Checks whether `agents[selfIndex]` has at least one real conversation partner physically
+ * nearby in world space (co-located in a multi-person social cluster, face-to-face pass-by
+ * encounter, or multi-person meeting/handoff).
+ *
+ * Strictly ignores:
+ * - distant characters beyond conversation range
+ * - seated desk workers silently typing (`sit_type`) at their own monitors
+ * - fast-walking characters outside close encounter range
+ *
+ * Performs ZERO heap allocations so it is safe in the 60fps simulation loop.
+ */
+export function hasNearbyConversationPartner(
+  agents: readonly ConversationPartnerSnapshot[],
+  selfIndex: number,
+): boolean {
+  const self = agents[selfIndex];
+  if (!self) return false;
+
+  const stationaryLimitSq =
+    CONVERSATION_PARTNER_MAX_DIST_M * CONVERSATION_PARTNER_MAX_DIST_M;
+  const walkingLimitSq =
+    CONVERSATION_WALKING_PARTNER_MAX_DIST_M * CONVERSATION_WALKING_PARTNER_MAX_DIST_M;
+
+  for (let j = 0; j < agents.length; j++) {
+    if (j === selfIndex) continue;
+    const other = agents[j];
+    if (other.id === self.id) continue;
+    // A colleague seated and typing solo at their own monitor is not an active conversation partner
+    if (other.pose === 'sit_type') continue;
+
+    const dx = other.x - self.x;
+    const dz = other.z - self.z;
+    const dSq = dx * dx + dz * dz;
+    const limitSq =
+      other.currentSpeed > CONVERSATION_WALKING_SPEED_THRESHOLD_MPS
+        ? walkingLimitSq
+        : stationaryLimitSq;
+
+    if (dSq <= limitSq) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const CP_DEV_LEAD_ID = 'bJ12_be9kYk';
 const CP_ARTIST_ID = '5lVbOYZ1IK4';
 
@@ -405,6 +469,7 @@ export function computeIndividualMicroHabitInto(
   speakerLookYaw: number,
   reducedMotion: boolean,
   out: MicroHabitScratch,
+  hasConversationPartner = true,
 ): void {
   out.glanceYawOffset = 0;
   out.nodPitchOffset = 0;
@@ -443,7 +508,11 @@ export function computeIndividualMicroHabitInto(
     if (pose === 'idle' || pose === 'sit_type' || pose === 'sip_coffee') {
       out.stretchBoost = profile.stretchAmp * w;
     }
-    if (profile.waveHintAmp > 0 && (pose === 'idle' || pose === 'patrol')) {
+    if (
+      hasConversationPartner &&
+      profile.waveHintAmp > 0 &&
+      (pose === 'idle' || pose === 'patrol')
+    ) {
       out.waveWeight = profile.waveHintAmp * w;
     }
   }

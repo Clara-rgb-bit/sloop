@@ -85,6 +85,10 @@ export interface HumanPoseOptions {
   waveWeight?: number;
   /** Subtle idle stretch micro-motion weight (0..1) */
   stretchBoost?: number;
+  /** When explicitly `false`, downgrades talking/gesturing poses to calm solo `'idle'` */
+  hasConversationPartner?: boolean;
+  /** True when seated on the lounge velvet sofa or lounge accent chair (no desk/keyboard) */
+  isLoungeSeat?: boolean;
 }
 
 /**
@@ -104,6 +108,10 @@ export function updateArticulatedHumanPose(
 ): void {
   const reducedMotion = Boolean(options?.reducedMotion);
   const keepSeated = Boolean(options?.isSeated);
+  const isLoungeSeat = Boolean(options?.isLoungeSeat);
+  const hasPartner = options?.hasConversationPartner !== false;
+  const effectivePose: CharacterPoseType =
+    !hasPartner && (pose === 'chat_talk' || pose === 'present_discuss') ? 'idle' : pose;
   const seatSurfaceY = options?.seatSurfaceY ?? OFFICE_CHAIR_SEAT_Y;
   // Pelvis center sits +0.055 m above seat cushion top so pelvis bottom & thighs rest flush on the cushion
   // while shoes remain grounded near y = 0 without sinking underground.
@@ -115,14 +123,14 @@ export function updateArticulatedHumanPose(
   const isWalking = rig.walkWeight > 0.06;
   const targetSitWeight =
     !isWalking &&
-    (pose === 'sit_type' ||
+    (effectivePose === 'sit_type' ||
       (keepSeated &&
-        (pose === 'sip_coffee' ||
-          pose === 'chat_talk' ||
-          pose === 'chat_listen' ||
-          pose === 'celebrate' ||
-          pose === 'stretch' ||
-          pose === 'idle')))
+        (effectivePose === 'sip_coffee' ||
+          effectivePose === 'chat_talk' ||
+          effectivePose === 'chat_listen' ||
+          effectivePose === 'celebrate' ||
+          effectivePose === 'stretch' ||
+          effectivePose === 'idle')))
       ? 1
       : 0;
   rig.sitWeight = expDamp(rig.sitWeight, targetSitWeight, 8.5, dt);
@@ -212,8 +220,8 @@ export function updateArticulatedHumanPose(
     const cyclePos = (t + rig.microSeed * 19.3) % 20;
     const isChillDesk = pose === 'sip_coffee';
 
-    if (isChillDesk && cyclePos < 10) {
-      // Relaxed break seated posture: leaning back comfortably with hands resting naturally (no handheld cup)
+    if (isLoungeSeat || (isChillDesk && cyclePos < 10)) {
+      // Relaxed break seated posture: leaning back comfortably with hands resting naturally (no handheld cup, no air-typing)
       const sway = Math.sin(t * 0.6 + phase);
       spinePitch = -0.02 + sway * 0.015;
       lShoulder = -0.38;
@@ -288,7 +296,7 @@ export function updateArticulatedHumanPose(
       headRoll = Math.sin(sub * Math.PI * 2) * 0.16 * stretchWeight;
       headPitch = -0.09 * stretchWeight;
     }
-  } else if (pose === 'chat_talk') {
+  } else if (effectivePose === 'chat_talk') {
     // Expressive conversational speaking with alternating hand gestures, head tilts & torso sway
     const breathe = Math.sin(t * 1.9 + phase) * 0.008;
     if (keepSeated) {
@@ -370,7 +378,7 @@ export function updateArticulatedHumanPose(
     rShoulderZ = -0.26 * stretchW;
     headPitch = -0.12 * stretchW;
     headRoll = Math.sin(t * 1.4 + phase) * 0.12 * stretchW;
-  } else if (pose === 'present_discuss') {
+  } else if (effectivePose === 'present_discuss') {
     // Expressive gesturing / presenting at dashboard or meeting table
     const breathe = Math.sin(t * 2.0 + phase) * 0.009;
     pelvisY = rig.standingPelvisY + breathe;

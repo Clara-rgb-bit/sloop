@@ -1668,10 +1668,19 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     });
     expect(PERMANENT_STATIONS_3D['5lVbOYZ1IK4'].dev_dispatch).toMatchObject({
       x: 5.85,
-      z: 3.43,
-      facingY: 0,
+      z: 4.58,
+      facingY: Math.PI,
       pose: 'sit_type',
     });
+    // Front-row alignment check: artist-desk & artist-chair align on Z with a11y & reception
+    const artistDeskBox = FURNITURE_AABBS.find((b) => b.id === 'artist-desk')!;
+    const a11yDeskBox = FURNITURE_AABBS.find((b) => b.id === 'a11y-desk')!;
+    const artistChairBox = FURNITURE_AABBS.find((b) => b.id === 'artist-chair')!;
+    const a11yChairBox = FURNITURE_AABBS.find((b) => b.id === 'a11y-chair')!;
+    expect(artistDeskBox.minZ).toBe(a11yDeskBox.minZ);
+    expect(artistDeskBox.maxZ).toBe(a11yDeskBox.maxZ);
+    expect(artistChairBox.minZ).toBe(a11yChairBox.minZ);
+    expect(artistChairBox.maxZ).toBe(a11yChairBox.maxZ);
 
     // 5. Female receptionist & female artist seated procedural rigs align hands above keyboard/pen-tablet surface (~0.79-0.86m, ~0.45-0.58m forward)
     for (const [charId, roleKey] of [

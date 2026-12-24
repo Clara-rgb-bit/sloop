@@ -11,7 +11,6 @@ import { LivePrStreamCard } from './components/LivePrStreamCard';
 import { OrchestrationHubCard } from './components/OrchestrationHubCard';
 import {
   getSyncOverlays,
-  LazyCommandPalette,
   LazyCreateTaskModal,
   LazyTaskDetailDrawer,
 } from './components/OverlayLoader';
@@ -64,7 +63,6 @@ export function App() {
   const [drivenTask, setDrivenTask] = useState<KanbanTask | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [editingDraft, setEditingDraft] = useState<KanbanTask | null>(null);
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [activeSection, setActiveSection] =
     useState<NavSectionId>('showcase-top');
   const [singleKeyShortcutsEnabled, setSingleKeyShortcutsEnabled] =
@@ -129,41 +127,6 @@ export function App() {
     }
     return [...liveDerivedTasks, ...userTasks];
   }, [githubSource, offlineTasks, userTasks, liveDerivedTasks]);
-
-  // Global keyboard shortcuts: ⌘K / Ctrl+K / /
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      const isEditable =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement ||
-        Boolean(target?.isContentEditable);
-
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        setIsCommandPaletteOpen((prev) => !prev);
-        return;
-      }
-
-      if (
-        singleKeyShortcutsEnabled &&
-        event.key === '/' &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !isEditable &&
-        !isCreateModalOpen &&
-        !selectedTaskId
-      ) {
-        event.preventDefault();
-        setIsCommandPaletteOpen(true);
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isCreateModalOpen, selectedTaskId, singleKeyShortcutsEnabled]);
 
   const loopMap = useMemo(
     () => new Map(SEED_LOOPS.map((loop) => [loop.id, loop])),
@@ -437,8 +400,8 @@ export function App() {
     saveSingleKeyShortcutsPreference(next);
     setAnnouncement(
       next
-        ? '已开启单键快捷键（/、?、M、P、R、[、]、0-9、-）；⌘K 与 Esc 始终可用'
-        : '已关闭单键快捷键；⌘K 与 Esc 仍可使用',
+        ? '已开启单键快捷键（?、M、P、R、[、]、0-9、-）；Esc 始终可用'
+        : '已关闭单键快捷键；Esc 仍可使用',
     );
   }, [singleKeyShortcutsEnabled]);
 
@@ -449,8 +412,7 @@ export function App() {
     }
   }, []);
 
-  const isAnyModalOpen =
-    isCreateModalOpen || isCommandPaletteOpen || Boolean(selectedTask);
+  const isAnyModalOpen = isCreateModalOpen || Boolean(selectedTask);
 
   return (
     <div className="showcase-root">
@@ -482,7 +444,6 @@ export function App() {
           singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
           onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
           onNavigateSection={handleNavigateSection}
-          onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
           onOpenCreateModal={() => {
             setEditingDraft(null);
             setIsCreateModalOpen(true);
@@ -605,8 +566,7 @@ export function App() {
           </div>
 
           <p className="showcase-subtitle">
-            {SEED_LOOPS.length} 个自治 Stitch Loop 协同驱动，按{' '}
-            <kbd className="inline-kbd">⌘K</kbd> 唤起命令面板
+            {SEED_LOOPS.length} 个自治 AI Office 智能体协同驱动
           </p>
         </section>
 
@@ -741,8 +701,8 @@ export function App() {
           <div className="showcase-footer-inner">
             <span data-testid="showcase-footer-status">
               {githubSource === 'live'
-                ? 'Stitch Loop · Dark Interactive Bento Showcase · 实时遥测来自 GitHub & Clara，仅本地草稿持久化至 localStorage'
-                : 'Stitch Loop · Dark Interactive Bento Showcase · 离线演示数据自动持久化至 localStorage (v3)'}
+                ? 'AI Office · Dark Interactive Bento Showcase · 实时遥测来自 GitHub & Clara，仅本地草稿持久化至 localStorage'
+                : 'AI Office · Dark Interactive Bento Showcase · 离线演示数据自动持久化至 localStorage (v3)'}
             </span>
             <span className="mono-value">
               WCAG 2.1/2.2 AA · {overviewMetrics.activeLoops}/{SEED_LOOPS.length} Loops Active
@@ -750,38 +710,6 @@ export function App() {
           </div>
         </footer>
       </div>
-
-      {isCommandPaletteOpen &&
-        (() => {
-          const SyncCommandPalette = getSyncOverlays()?.CommandPalette;
-          const commandPaletteProps = {
-            isOpen: isCommandPaletteOpen,
-            tasks,
-            loops: SEED_LOOPS,
-            githubSource,
-            onClose: () => setIsCommandPaletteOpen(false),
-            onSelectTask: handleSelectTaskRow,
-            onFilterByLoop: handleSelectLoop,
-            onClearFilters: () => {
-              setFilters(INITIAL_FILTERS);
-              setAnnouncement('已清除所有筛选条件');
-            },
-            onNavigateSection: handleNavigateSection,
-            onOpenCreateModal: () => {
-              setEditingDraft(null);
-              setIsCreateModalOpen(true);
-            },
-            onResetDemoData: handleResetDemoData,
-            onRefreshGitHub: () => void handleManualRefreshGitHub(),
-          };
-          return SyncCommandPalette ? (
-            <SyncCommandPalette {...commandPaletteProps} />
-          ) : (
-            <Suspense fallback={null}>
-              <LazyCommandPalette {...commandPaletteProps} />
-            </Suspense>
-          );
-        })()}
 
       {selectedTask &&
         (() => {

@@ -3,6 +3,7 @@ import type { OfficeAnimClipName } from './rigAdapter';
 import {
   DEG,
   MIXAMO_CORE_ANIMATED_BONES,
+  buildSittingRelaxedLoopClip,
   buildSittingStretchLoopClip,
   captureRestFrames,
   sampleClip,
@@ -616,7 +617,9 @@ export function buildQaLeadCustomClips(
     frames,
     evalSittingTalkingLoop,
   );
-  const sittingStretchClip = buildSittingStretchLoopClip(frames, relaxedQaLeadSeatedLegs());
+  const seatedLegs = relaxedQaLeadSeatedLegs();
+  const sittingRelaxedClip = buildSittingRelaxedLoopClip(frames, seatedLegs);
+  const sittingStretchClip = buildSittingStretchLoopClip(frames, seatedLegs);
   const interactClip = sampleClip('Interact', 2.0, 20, frames, evalInteract);
   const danceClip = sampleClip('Dance_Loop', 2.3, 24, frames, evalDanceLoop);
 
@@ -625,6 +628,7 @@ export function buildQaLeadCustomClips(
   setClipWithAlias(clips, 'Walk_Loop', walkClip, 'Walk_Formal_Loop');
   clips.set('Sitting_Idle_Loop', sittingIdleClip);
   clips.set('Sitting_Talking_Loop', sittingTalkingClip);
+  clips.set('Sitting_Relaxed_Loop', sittingRelaxedClip);
   clips.set('Sitting_Stretch_Loop', sittingStretchClip);
   clips.set('Interact', interactClip);
   clips.set('Dance_Loop', danceClip);

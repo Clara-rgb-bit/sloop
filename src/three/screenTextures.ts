@@ -178,39 +178,6 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function drawNewYearWallBadge(
-  ctx: CanvasRenderingContext2D,
-  centerX: number,
-  topY: number,
-  label: string,
-) {
-  const badgeW = 216;
-  const badgeH = 30;
-  const x = centerX - badgeW / 2;
-
-  drawRoundedRect(ctx, x, topY, badgeW, badgeH, 15);
-  const grad = ctx.createLinearGradient(x, topY, x + badgeW, topY);
-  grad.addColorStop(0, 'rgba(136, 20, 32, 0.90)');
-  grad.addColorStop(1, 'rgba(90, 22, 32, 0.90)');
-  ctx.fillStyle = grad;
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(226, 192, 128, 0.72)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  // Warm champagne-gold lantern dot
-  ctx.fillStyle = '#f5d28b';
-  ctx.beginPath();
-  ctx.arc(x + 18, topY + badgeH / 2, 4.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = '#fdecc8';
-  ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(label, centerX + 7, topY + 20);
-  ctx.textAlign = 'left';
-}
-
 function drawProductWall(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -237,10 +204,6 @@ function drawProductWall(
   ctx.fillStyle = '#38bdf8';
   ctx.font = 'bold 20px ui-monospace, SFMono-Regular, monospace';
   ctx.fillText('SLOOP · PRODUCT & LOOP COMMAND', 24, 36);
-
-  if (snapshot.isBreakMode) {
-    drawNewYearWallBadge(ctx, 646, 14, '新春贺岁 · 团队欢聚');
-  }
 
   const syncColor = snapshot.isSynced ? '#34d399' : '#94a3b8';
   const syncLabel = snapshot.isSynced ? '● LIVE SYNC' : '○ STANDBY MODE';
@@ -435,10 +398,6 @@ function drawMeetingTv(
   ctx.font = 'bold 21px ui-monospace, SFMono-Regular, monospace';
   ctx.fillText('MEETING HUB · 8-LOOP REALTIME STATUS', 24, 39);
 
-  if (snapshot.isBreakMode) {
-    drawNewYearWallBadge(ctx, 626, 16, '新年快乐 · 顺遂常安');
-  }
-
   ctx.fillStyle = '#e2e8f0';
   ctx.font = 'bold 17px system-ui, sans-serif';
   ctx.textAlign = 'right';
@@ -524,10 +483,6 @@ function drawPerfWall(
   ctx.fillStyle = '#22d3ee';
   ctx.font = 'bold 20px ui-monospace, monospace';
   ctx.fillText('PERFORMANCE & CI TELEMETRY WALL', 24, 38);
-
-  if (snapshot.isBreakMode) {
-    drawNewYearWallBadge(ctx, 648, 16, '新春大吉 · 零障护航');
-  }
 
   const buildColor =
     snapshot.latestBuildStatus === 'passing'

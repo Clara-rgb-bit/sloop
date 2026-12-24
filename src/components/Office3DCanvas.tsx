@@ -9,6 +9,7 @@ import {
   FLAGSHIP_CHARACTER_CONFIGS,
   loadFlagshipCharacterRigAdapter,
   ProceduralRigAdapter,
+  resolveNonSoloPose,
   type CharacterRigAdapter,
   type RigPoseUpdateOptions,
 } from '../three/rigAdapter';
@@ -16,6 +17,7 @@ import {
   CAMERA_PRESETS,
   computeCharacterFocusCamera,
   computeCorridorPath,
+  isLoungeSeatPosition,
   isStationSeated,
   OFFICE_CHAIR_SEAT_Y,
   resolveSeatSurfaceY,
@@ -40,8 +42,10 @@ import { computeTimeOfDayMood } from '../three/officeMood';
 import {
   computeIndividualMicroHabitInto,
   createMicroHabitScratch,
+  hasNearbyConversationPartner,
   PasserbyReactivityTracker,
   shortestAngleDelta,
+  type ConversationPartnerSnapshot,
 } from '../three/socialMicroHabits';
 import {
   createOfficeScreenTextures,
@@ -754,8 +758,28 @@ export const Office3DCanvas = memo(function Office3DCanvas({
                 const seatSurfaceY = isSeated
                   ? resolveSeatSurfaceY(liveSim.nav, isGlbFurnitureLoaded)
                   : OFFICE_CHAIR_SEAT_Y;
-                glbRig.updatePose(
+                const liveSnapshots: ConversationPartnerSnapshot[] = [];
+                let selfIdx = -1;
+                for (const s of simMap.values()) {
+                  if (s.nav.id === liveSim.nav.id) {
+                    selfIdx = liveSnapshots.length;
+                  }
+                  liveSnapshots.push({
+                    id: s.nav.id,
+                    x: s.nav.x,
+                    z: s.nav.z,
+                    currentSpeed: s.nav.currentSpeed,
+                    pose: s.nav.targetStation.pose,
+                  });
+                }
+                const hasPartner =
+                  selfIdx >= 0 && hasNearbyConversationPartner(liveSnapshots, selfIdx);
+                const effectiveSwapPose = resolveNonSoloPose(
                   liveSim.nav.targetStation.pose,
+                  hasPartner,
+                );
+                glbRig.updatePose(
+                  effectiveSwapPose,
                   liveSim.nav.currentSpeed,
                   elapsedSec,
                   0,
@@ -766,6 +790,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
                     reducedMotion: Boolean(propsRef.current.reducedMotion),
                     isSeated,
                     seatSurfaceY,
+                    hasConversationPartner: hasPartner,
+                    isLoungeSeat: isSeated && isLoungeSeatPosition(liveSim.nav),
                   },
                 );
                 oldRig.dispose();
@@ -978,6 +1004,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const allSimsBuf: CharacterSimState[] = [];
     const navAgentsBuf: NavAgentState[] = [];
     const navResultsBuf = new Map<string, NavStepResult>();
+    const partnerSnapshotsPool: ConversationPartnerSnapshot[] = [];
+    const partnerSnapshotsBuf: ConversationPartnerSnapshot[] = [];
     const rawProjectedPool: ProjectedOverlayItem[] = [];
     const rawProjectedBuf: ProjectedOverlayItem[] = [];
     const layoutScratch: LayoutOverlayScratch = { sorted: [], placed: [], out: [] };
@@ -991,6 +1019,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       headRollOffset: 0,
       waveWeight: 0,
       stretchBoost: 0,
+      hasConversationPartner: true,
+      isLoungeSeat: false,
     };
     const passerbyTracker = new PasserbyReactivityTracker();
     const microHabitScratch = createMicroHabitScratch();
@@ -1094,10 +1124,38 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             Boolean(curProps.isBreakMode),
           );
 
+          // Populate zero-alloc conversation-partner snapshots before updating poses
+          partnerSnapshotsBuf.length = 0;
           for (let i = 0; i < allSimsBuf.length; i++) {
             const sim = allSimsBuf[i];
             const stepOut = navResults.get(sim.nav.id);
-            const pose = stepOut?.pose ?? sim.nav.targetStation.pose;
+            const rawPose = stepOut?.pose ?? sim.nav.targetStation.pose;
+            let snap = partnerSnapshotsPool[i];
+            if (!snap) {
+              snap = {
+                id: sim.nav.id,
+                x: sim.nav.x,
+                z: sim.nav.z,
+                currentSpeed: sim.nav.currentSpeed,
+                pose: rawPose,
+              };
+              partnerSnapshotsPool[i] = snap;
+            } else {
+              snap.id = sim.nav.id;
+              snap.x = sim.nav.x;
+              snap.z = sim.nav.z;
+              snap.currentSpeed = sim.nav.currentSpeed;
+              snap.pose = rawPose;
+            }
+            partnerSnapshotsBuf.push(snap);
+          }
+
+          for (let i = 0; i < allSimsBuf.length; i++) {
+            const sim = allSimsBuf[i];
+            const stepOut = navResults.get(sim.nav.id);
+            const rawPose = stepOut?.pose ?? sim.nav.targetStation.pose;
+            const hasPartner = hasNearbyConversationPartner(partnerSnapshotsBuf, i);
+            const pose = resolveNonSoloPose(rawPose, hasPartner);
             const desiredHeading = stepOut?.desiredHeading ?? sim.nav.targetStation.facingY;
 
             // Frame-rate-independent quaternion slerp for silky-smooth yaw turns
@@ -1150,6 +1208,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
               speakerLookYaw,
               isReduced,
               microHabitScratch,
+              hasPartner,
             );
             if (!isReduced) {
               passerbyTracker.readReactionInto(sim.input.id, microHabitScratch);
@@ -1170,6 +1229,9 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             poseOptsScratch.headRollOffset = microHabitScratch.headRollOffset;
             poseOptsScratch.waveWeight = microHabitScratch.waveWeight;
             poseOptsScratch.stretchBoost = microHabitScratch.stretchBoost;
+            poseOptsScratch.hasConversationPartner = hasPartner;
+            poseOptsScratch.isLoungeSeat =
+              Boolean(poseOptsScratch.isSeated) && isLoungeSeatPosition(sim.nav);
 
             sim.rig.updatePose(
               pose,

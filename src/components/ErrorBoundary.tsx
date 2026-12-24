@@ -103,7 +103,7 @@ export class ErrorBoundary extends Component<
           <div className="error-boundary-root-panel">
             <div className="error-boundary-badge">
               <AlertTriangle size={16} aria-hidden="true" />
-              <span>STITCH LOOP RECOVERY</span>
+              <span>AI OFFICE RECOVERY</span>
             </div>
             <h1 className="error-boundary-root-title">
               看板遇到意外错误，已进入安全恢复模式
