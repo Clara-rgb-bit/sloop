@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ExternalLink,
   GitCommitHorizontal,
@@ -6,14 +6,17 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { ActiveSprintCard } from './components/ActiveSprintCard';
-import { CommandPalette } from './components/CommandPalette';
-import { CreateTaskModal } from './components/CreateTaskModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LivePrStreamCard } from './components/LivePrStreamCard';
 import { OrchestrationHubCard } from './components/OrchestrationHubCard';
+import {
+  getSyncOverlays,
+  LazyCommandPalette,
+  LazyCreateTaskModal,
+  LazyTaskDetailDrawer,
+} from './components/OverlayLoader';
 import { PerformanceRadarCard } from './components/PerformanceRadarCard';
 import { SecurityGatewayCard } from './components/SecurityGatewayCard';
-import { TaskDetailDrawer } from './components/TaskDetailDrawer';
 import { TopNavbar, type NavSectionId } from './components/TopNavbar';
 import { KANBAN_STAGES, SEED_LOOPS, SEED_TASKS } from './data/seedData';
 import { useGitHubLiveData } from './hooks/useGitHubLiveData';
@@ -703,39 +706,72 @@ export function App() {
         </footer>
       </div>
 
-      <CommandPalette
-        isOpen={isCommandPaletteOpen}
-        tasks={tasks}
-        loops={SEED_LOOPS}
-        githubSource={githubSource}
-        onClose={() => setIsCommandPaletteOpen(false)}
-        onSelectTask={handleSelectTaskRow}
-        onFilterByLoop={handleSelectLoop}
-        onClearFilters={() => {
-          setFilters(INITIAL_FILTERS);
-          setAnnouncement('已清除所有筛选条件');
-        }}
-        onNavigateSection={handleNavigateSection}
-        onOpenCreateModal={() => setIsCreateModalOpen(true)}
-        onResetDemoData={handleResetDemoData}
-        onRefreshGitHub={() => void handleManualRefreshGitHub()}
-      />
+      {isCommandPaletteOpen &&
+        (() => {
+          const SyncCommandPalette = getSyncOverlays()?.CommandPalette;
+          const commandPaletteProps = {
+            isOpen: isCommandPaletteOpen,
+            tasks,
+            loops: SEED_LOOPS,
+            githubSource,
+            onClose: () => setIsCommandPaletteOpen(false),
+            onSelectTask: handleSelectTaskRow,
+            onFilterByLoop: handleSelectLoop,
+            onClearFilters: () => {
+              setFilters(INITIAL_FILTERS);
+              setAnnouncement('已清除所有筛选条件');
+            },
+            onNavigateSection: handleNavigateSection,
+            onOpenCreateModal: () => setIsCreateModalOpen(true),
+            onResetDemoData: handleResetDemoData,
+            onRefreshGitHub: () => void handleManualRefreshGitHub(),
+          };
+          return SyncCommandPalette ? (
+            <SyncCommandPalette {...commandPaletteProps} />
+          ) : (
+            <Suspense fallback={null}>
+              <LazyCommandPalette {...commandPaletteProps} />
+            </Suspense>
+          );
+        })()}
 
-      <TaskDetailDrawer
-        task={selectedTask}
-        loop={selectedTask ? loopMap.get(selectedTask.loopId) : undefined}
-        githubSource={githubSource}
-        onClose={() => setSelectedTaskId(null)}
-        onMoveStage={handleMoveStage}
-        onMergePr={handleMergePr}
-      />
+      {selectedTask &&
+        (() => {
+          const SyncTaskDetailDrawer = getSyncOverlays()?.TaskDetailDrawer;
+          const drawerProps = {
+            task: selectedTask,
+            loop: loopMap.get(selectedTask.loopId),
+            githubSource,
+            onClose: () => setSelectedTaskId(null),
+            onMoveStage: handleMoveStage,
+            onMergePr: handleMergePr,
+          };
+          return SyncTaskDetailDrawer ? (
+            <SyncTaskDetailDrawer {...drawerProps} />
+          ) : (
+            <Suspense fallback={null}>
+              <LazyTaskDetailDrawer {...drawerProps} />
+            </Suspense>
+          );
+        })()}
 
-      <CreateTaskModal
-        isOpen={isCreateModalOpen}
-        loops={SEED_LOOPS}
-        onClose={() => setIsCreateModalOpen(false)}
-        onCreate={handleCreateTask}
-      />
+      {isCreateModalOpen &&
+        (() => {
+          const SyncCreateTaskModal = getSyncOverlays()?.CreateTaskModal;
+          const modalProps = {
+            isOpen: isCreateModalOpen,
+            loops: SEED_LOOPS,
+            onClose: () => setIsCreateModalOpen(false),
+            onCreate: handleCreateTask,
+          };
+          return SyncCreateTaskModal ? (
+            <SyncCreateTaskModal {...modalProps} />
+          ) : (
+            <Suspense fallback={null}>
+              <LazyCreateTaskModal {...modalProps} />
+            </Suspense>
+          );
+        })()}
     </div>
   );
 }

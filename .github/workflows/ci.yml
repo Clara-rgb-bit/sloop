@@ -90,15 +90,15 @@ jobs:
       - name: Build production bundle
         run: npm run build
 
-      - name: Verify entry JS bundle gzip size (< 200 KiB)
+      - name: Verify entry JS bundle gzip size (< 100 KiB)
         run: |
           set -euo pipefail
           ENTRY_FILE=$(ls dist/assets/index-*.js | head -n 1)
           GZIP_BYTES=$(gzip -c "${ENTRY_FILE}" | wc -c)
-          LIMIT_BYTES=204800
+          LIMIT_BYTES=102400
           echo "Entry bundle ${ENTRY_FILE}: ${GZIP_BYTES} bytes gzip (limit: ${LIMIT_BYTES} bytes)"
           if [ "${GZIP_BYTES}" -ge "${LIMIT_BYTES}" ]; then
-            echo "::error::Entry bundle ${ENTRY_FILE} exceeds 200 KiB gzip (${GZIP_BYTES} >= ${LIMIT_BYTES})"
+            echo "::error::Entry bundle ${ENTRY_FILE} exceeds 100 KiB gzip (${GZIP_BYTES} >= ${LIMIT_BYTES})"
             exit 1
           fi
 

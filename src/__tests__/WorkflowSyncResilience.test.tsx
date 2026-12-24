@@ -13,6 +13,7 @@ import { DEMO_GITHUB_SNAPSHOT } from '../services/github';
 import * as githubService from '../services/github';
 import type { GitHubLiveSnapshot } from '../types/github';
 import { useGitHubLiveData } from '../hooks/useGitHubLiveData';
+import { useWorkflowEngine } from '../hooks/useWorkflowEngine';
 import autoMergeYaml from '../../.github/workflows/auto-merge.yml?raw';
 
 type GitHubSnapshotResult = Awaited<
@@ -430,5 +431,166 @@ describe('Workstream 2: Client/Edge Workflow Engine Parity & Live-Data Resilienc
     expect(autoMergeYaml).toContain('close_stale_workflow_signal_issues');
     expect(autoMergeYaml).toContain('workflow-signal');
     expect(autoMergeYaml).toContain('[workflow-signal]');
+  });
+
+  it('calls readGitHubCache() only once on mount across repeated renders of useGitHubLiveData', async () => {
+    const readCacheSpy = vi.spyOn(githubService, 'readGitHubCache').mockReturnValue(null);
+    const fetchSpy = vi
+      .spyOn(githubService, 'fetchGitHubLiveSnapshot')
+      .mockResolvedValue({
+        source: 'demo',
+        data: DEMO_GITHUB_SNAPSHOT,
+        reason: null,
+        fromCache: false,
+      });
+
+    const { result, rerender } = renderHook(
+      ({ tick }: { tick: number }) => {
+        void tick;
+        return useGitHubLiveData({ enableAutoPolling: false });
+      },
+      { initialProps: { tick: 0 } },
+    );
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(result.current.loading).toBe(false);
+    });
+
+    rerender({ tick: 1 });
+    rerender({ tick: 2 });
+    rerender({ tick: 3 });
+
+    expect(readCacheSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips scheduled 180s GitHub poll interval when a manual refresh ran recently or is still in flight', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T12:00:00.000Z'));
+
+    let resolveInFlightManual!: (res: GitHubSnapshotResult) => void;
+    let callCount = 0;
+    const fetchSpy = vi
+      .spyOn(githubService, 'fetchGitHubLiveSnapshot')
+      .mockImplementation(() => {
+        callCount += 1;
+        if (callCount === 2) {
+          return new Promise<GitHubSnapshotResult>((resolve) => {
+            resolveInFlightManual = resolve;
+          });
+        }
+        return Promise.resolve({
+          source: 'live',
+          data: { ...DEMO_GITHUB_SNAPSHOT, fetchedAt: Date.now() },
+          reason: null,
+          fromCache: false,
+        });
+      });
+
+    const { result } = renderHook(() =>
+      useGitHubLiveData({ enableAutoPolling: true, pollIntervalMs: 10_000 }),
+    );
+
+    // Flush initial mount fetch
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Trigger manual refresh at t = 6000ms (remains in flight across t = 10000ms interval tick)
+    await act(async () => {
+      vi.advanceTimersByTime(6_000);
+    });
+    let manualPromise!: Promise<string>;
+    await act(async () => {
+      manualPromise = result.current.refresh(true);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Interval tick at t = 10000ms must NOT fire or abort the in-flight manual refresh
+    await act(async () => {
+      vi.advanceTimersByTime(4_000);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    // Resolve manual refresh at t = 10000ms; next interval at t = 20000ms fires normally (>= 10000ms since t=6000ms)
+    await act(async () => {
+      resolveInFlightManual({
+        source: 'live',
+        data: { ...DEMO_GITHUB_SNAPSHOT, fetchedAt: Date.now() },
+        reason: null,
+        fromCache: false,
+      });
+      await manualPromise;
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+      await Promise.resolve();
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('pauses useWorkflowEngine replayIndex advancement in hidden tabs and guards 180s poll interval staleness', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T12:00:00.000Z'));
+
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse({
+          requirementId: 'ISSUE #101',
+          requirementTitle: 'Timer gating',
+          stage: 'intake_translate',
+          activeRoles: ['nOMWV1Hacco'],
+          broadcast: 'Testing timer gating',
+          updatedAt: '2026-12-23T12:00:00.000Z',
+          prNumber: null,
+          runId: null,
+        }),
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+
+    const { result } = renderHook(() =>
+      useWorkflowEngine({
+        githubSource: 'demo',
+        githubPulls: [],
+        workflowRuns: [],
+        drivenTask: null,
+        stepIntervalMs: 1_000,
+        enablePassiveFallback: true,
+        pollIntervalMs: 10_000,
+      }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const initialFetches = fetchMock.mock.calls.length;
+    expect(initialFetches).toBeGreaterThanOrEqual(1);
+
+    // Enable replay mode
+    await act(async () => {
+      result.current.toggleReplay();
+    });
+    const stageAtStart = result.current.workflow.stage;
+
+    // Hide tab: replayIndex must NOT advance while hidden
+    hiddenSpy.mockReturnValue(true);
+    await act(async () => {
+      vi.advanceTimersByTime(3_500);
+    });
+    expect(result.current.workflow.stage).toBe(stageAtStart);
+
+    // Show tab: replayIndex resumes advancing
+    hiddenSpy.mockReturnValue(false);
+    await act(async () => {
+      vi.advanceTimersByTime(1_100);
+    });
+    expect(result.current.workflow.stage).not.toBe(stageAtStart);
+
+    hiddenSpy.mockRestore();
   });
 });

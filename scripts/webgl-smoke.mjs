@@ -539,6 +539,37 @@ async function assertNoCollectedErrors(errors, label) {
   }
 }
 
+async function logCollectedErrorsOnFailure(errors, label) {
+  if (!errors) return;
+  let contextLostCount = null;
+  try {
+    contextLostCount = await errors.getWebGLContextLostCount();
+  } catch {
+    // Page may already be closed or unresponsive
+  }
+  const sections = [];
+  if (contextLostCount && contextLostCount > 0) {
+    sections.push(`webglcontextlost (${contextLostCount})`);
+  }
+  if (errors.consoleErrors.length > 0) {
+    sections.push(`console.error (${errors.consoleErrors.length}):\n  ${errors.consoleErrors.join('\n  ')}`);
+  }
+  if (errors.pageErrors.length > 0) {
+    sections.push(`pageerror (${errors.pageErrors.length}):\n  ${errors.pageErrors.join('\n  ')}`);
+  }
+  if (errors.failedRequests.length > 0) {
+    sections.push(`requestfailed (${errors.failedRequests.length}):\n  ${errors.failedRequests.join('\n  ')}`);
+  }
+  if (errors.httpErrors.length > 0) {
+    sections.push(`HTTP 4xx/5xx (${errors.httpErrors.length}):\n  ${errors.httpErrors.join('\n  ')}`);
+  }
+  if (sections.length > 0) {
+    console.error(`[webgl-smoke] Collected ${label} runtime diagnostics before failure:\n${sections.join('\n')}`);
+  } else {
+    console.error(`[webgl-smoke] Collected ${label} runtime diagnostics before failure: 0 console.error, 0 pageerror, 0 requestfailed, 0 HTTP 4xx/5xx.`);
+  }
+}
+
 async function waitAnimationFrames(page, frames = 4, timeoutMs = 25_000) {
   let timer = null;
   try {
@@ -658,10 +689,11 @@ async function runDesktopChecks(browser, baseUrl) {
   });
   await context.tracing.start({ screenshots: false, snapshots: true });
   const page = await context.newPage();
+  let errors = null;
 
   try {
     await setupDeterministicRoutes(page);
-    const errors = await attachErrorCollectors(page);
+    errors = await attachErrorCollectors(page);
 
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 25_000 });
 
@@ -679,7 +711,7 @@ async function runDesktopChecks(browser, baseUrl) {
     );
 
     const canvas = page.locator('[data-testid="office-3d-canvas"] canvas').first();
-    await canvas.waitFor({ state: 'visible', timeout: 15_000 });
+    await canvas.waitFor({ state: 'visible', timeout: 30_000 });
 
     // Also bind direct webglcontextlost listener on the live canvas element
     await canvas.evaluate((el) => {
@@ -914,6 +946,7 @@ async function runDesktopChecks(browser, baseUrl) {
 
     await context.tracing.stop();
   } catch (err) {
+    await logCollectedErrorsOnFailure(errors, 'Desktop');
     await saveFailureArtifacts(context, page, 'desktop');
     throw err;
   } finally {
@@ -931,10 +964,11 @@ async function runMobileChecks(browser, baseUrl) {
   });
   await context.tracing.start({ screenshots: false, snapshots: true });
   const page = await context.newPage();
+  let errors = null;
 
   try {
     await setupDeterministicRoutes(page);
-    const errors = await attachErrorCollectors(page);
+    errors = await attachErrorCollectors(page);
 
     await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 25_000 });
 
@@ -951,7 +985,7 @@ async function runMobileChecks(browser, baseUrl) {
     );
 
     const mobileCanvas = page.locator('[data-testid="office-3d-canvas"] canvas').first();
-    await mobileCanvas.waitFor({ state: 'visible', timeout: 15_000 });
+    await mobileCanvas.waitFor({ state: 'visible', timeout: 30_000 });
 
     const mobileBox = await mobileCanvas.boundingBox();
     if (!mobileBox || mobileBox.width < 200 || mobileBox.height < 150) {
@@ -1024,6 +1058,7 @@ async function runMobileChecks(browser, baseUrl) {
 
     await context.tracing.stop();
   } catch (err) {
+    await logCollectedErrorsOnFailure(errors, 'Mobile');
     await saveFailureArtifacts(context, page, 'mobile');
     throw err;
   } finally {

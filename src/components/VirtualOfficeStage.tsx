@@ -115,6 +115,7 @@ import {
 } from './Office2DFallbackLoader';
 import type { Office3DCharacterInput } from './Office3DCanvas';
 import { Office3DSkeleton } from './Office3DSkeleton';
+import { loadOffice3DCanvas } from './VirtualOfficeStageLoader';
 import {
   AMBIENT_STROLL_INTERVAL_MS,
   CHARACTER_WALK_STEP_MS,
@@ -145,7 +146,7 @@ export type {
 } from './virtualOffice/officeStageHelpers';
 
 const LazyOffice3DCanvas = lazy(() =>
-  import('./Office3DCanvas').then((mod) => ({ default: mod.Office3DCanvas })),
+  loadOffice3DCanvas().then((mod) => ({ default: mod.Office3DCanvas })),
 );
 
 interface Office3DErrorBoundaryProps {
@@ -263,7 +264,7 @@ function HumanCharacterFallback({
   );
 }
 
-interface VirtualOfficeStageProps {
+export interface VirtualOfficeStageProps {
   loops: LoopAgent[];
   selectedLoopId: string | 'ALL';
   selectedCollaboratorId: string | null;
@@ -899,7 +900,9 @@ export function VirtualOfficeStage({
     const scheduleNextTick = () => {
       timerId = window.setTimeout(() => {
         if (cancelled) return;
-        setBreakTick((prev) => prev + 1);
+        if (typeof document === 'undefined' || !document.hidden) {
+          setBreakTick((prev) => prev + 1);
+        }
         scheduleNextTick();
       }, getNextBreakTickDelayMs());
     };
@@ -993,6 +996,7 @@ export function VirtualOfficeStage({
   useEffect(() => {
     if (!isAmbientIdlePatrol || isMotionPaused || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setPatrolIndex((prev) => (prev + 1) % CLARA_PATROL_LOOP.length);
     }, CLARA_PATROL_INTERVAL_MS);
     return () => window.clearInterval(timer);
@@ -1004,6 +1008,7 @@ export function VirtualOfficeStage({
   useEffect(() => {
     if (webglReady || !isAmbientIdlePatrol || isMotionPaused || prefersReducedMotion) return;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setStrollTick((prev) => prev + 1);
     }, AMBIENT_STROLL_INTERVAL_MS);
     return () => window.clearInterval(timer);

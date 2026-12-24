@@ -12,7 +12,7 @@ import type {
 import { getStageProgress } from '../utils/metrics';
 import { buildTaskDispatchTemplate } from '../utils/storage';
 
-interface CreateTaskModalProps {
+export interface CreateTaskModalProps {
   isOpen: boolean;
   loops: LoopAgent[];
   onClose: () => void;

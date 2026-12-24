@@ -31,7 +31,7 @@ import type {
 } from '../types/stitch';
 import { buildTaskDispatchTemplate, isSafeHttpUrl } from '../utils/storage';
 
-interface TaskDetailDrawerProps {
+export interface TaskDetailDrawerProps {
   task: KanbanTask | null;
   loop?: LoopAgent;
   githubSource?: GitHubDataSource;

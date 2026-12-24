@@ -21,7 +21,7 @@ import type { GitHubDataSource } from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import type { NavSectionId } from './TopNavbar';
 
-interface CommandPaletteProps {
+export interface CommandPaletteProps {
   isOpen: boolean;
   tasks: KanbanTask[];
   loops: LoopAgent[];

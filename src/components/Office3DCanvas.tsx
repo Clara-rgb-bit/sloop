@@ -52,6 +52,7 @@ import {
   WEBGL_CONTEXT_RESTORE_TIMEOUT_MS,
   applyOverlayTagStyle,
   buildCharactersStationSignature,
+  getCachedTagRefCallback,
   getResponsiveFov,
   getResponsivePresetCamera,
   layoutProjectedOverlays,
@@ -145,6 +146,20 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   // Direct DOM refs for 2D projected HUD tags so 60fps position updates bypass React re-renders completely
   const tagDomRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const tagScreenPosRef = useRef<Map<string, TagDomStyleCache>>(new Map());
+  const tagRefCallbacksRef = useRef<Map<string, (el: HTMLButtonElement | null) => void>>(
+    new Map(),
+  );
+
+  const getTagRefCallback = useCallback(
+    (id: string) =>
+      getCachedTagRefCallback(
+        id,
+        tagRefCallbacksRef.current,
+        tagDomRefs.current,
+        tagScreenPosRef.current,
+      ),
+    [],
+  );
 
   // Structural/text overlay metadata lives in React (only expanded overlays are rendered)
   const overlayMeta = useMemo(() => {
@@ -576,6 +591,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
 
     // Progressively upgrade core furniture & desk props with Draco/WebP .glb models
     let isEffectDisposed = false;
+    const rigLoadAbortController = new AbortController();
     let isGlbFurnitureLoaded = false;
     void officeScene
       .upgradeFurnitureWithGlbs()
@@ -697,7 +713,12 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             const charId = item.id;
             const charKind = item.kind;
             const roleKey = item.roleKey;
-            void loadFlagshipCharacterRigAdapter(charId, charKind, roleKey)
+            void loadFlagshipCharacterRigAdapter(
+              charId,
+              charKind,
+              roleKey,
+              rigLoadAbortController.signal,
+            )
               .then((glbRig) => {
                 if (!glbRig) return;
                 const liveSim = simMap.get(charId);
@@ -1167,7 +1188,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             );
             if (!isExpanded) continue;
 
-            sim.rig.headWorldAnchor.getWorldPosition(projVec);
+            projVec.setFromMatrixPosition(sim.rig.headWorldAnchor.matrixWorld);
             projVec.project(camera);
             const visible =
               projVec.z >= -1 &&
@@ -1413,6 +1434,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     return () => {
       isDisposed = true;
       isEffectDisposed = true;
+      rigLoadAbortController.abort();
       syncCharactersRef.current = null;
       syncWallScreensRef.current = null;
       updateRafPlaybackRef.current = null;
@@ -1473,37 +1495,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         {overlayMeta.map((item) => (
           <button
             key={item.id}
-            ref={(el) => {
-              if (el) {
-                tagDomRefs.current.set(item.id, el);
-                let cached = tagScreenPosRef.current.get(item.id);
-                if (!cached) {
-                  cached = {
-                    x: 0,
-                    y: 0,
-                    initialized: false,
-                    lastTransform: '',
-                    lastVisible: null,
-                    lastEl: null,
-                  };
-                  tagScreenPosRef.current.set(item.id, cached);
-                }
-                if (cached.lastEl !== el) {
-                  // Reset dirty cache when React mounts a fresh button element
-                  cached.lastEl = null;
-                  cached.lastTransform = '';
-                  cached.lastVisible = null;
-                  if (cached.initialized) {
-                    applyOverlayTagStyle(el, cached, cached.x, cached.y, true);
-                  } else {
-                    applyOverlayTagStyle(el, cached, 0, 0, false);
-                  }
-                }
-              } else {
-                tagDomRefs.current.delete(item.id);
-                tagScreenPosRef.current.delete(item.id);
-              }
-            }}
+            ref={getTagRefCallback(item.id)}
             type="button"
             data-testid={`office-3d-tag-${item.id}`}
             data-expanded="true"

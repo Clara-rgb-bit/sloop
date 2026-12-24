@@ -161,7 +161,10 @@ export function useWorkflowEngine({
     };
 
     const intervalId = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) {
+      if (
+        (typeof document !== 'undefined' && document.hidden) ||
+        Date.now() - lastPollAtRef.current < pollIntervalMs
+      ) {
         return;
       }
       void loadWorkflowSnapshot();
@@ -214,6 +217,7 @@ export function useWorkflowEngine({
   useEffect(() => {
     if (!isReplaying) return;
     const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       setReplayIndex((prev) => (prev + 1) % WORKFLOW_STAGE_ORDER.length);
     }, stepIntervalMs);
     return () => window.clearInterval(timer);

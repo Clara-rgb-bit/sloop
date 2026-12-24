@@ -104,6 +104,20 @@ describe('Cloudflare Pages public/_headers CSP & caching regression checks', () 
     expect(rootHeaders?.has('cache-control')).toBe(false);
   });
 
+  it('sets safe revalidating Cache-Control on unhashed /models/* and /workflow-state.json', () => {
+    const modelsHeaders = blocks.get('/models/*');
+    expect(modelsHeaders).toBeDefined();
+    expect(modelsHeaders?.get('cache-control')).toBe(
+      'public, max-age=3600, stale-while-revalidate=86400',
+    );
+
+    const workflowHeaders = blocks.get('/workflow-state.json');
+    expect(workflowHeaders).toBeDefined();
+    expect(workflowHeaders?.get('cache-control')).toBe(
+      'public, max-age=0, must-revalidate',
+    );
+  });
+
   it('removes the obsolete unhashed /draco/* cache block', () => {
     expect(blocks.has('/draco/*')).toBe(false);
   });

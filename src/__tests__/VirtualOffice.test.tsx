@@ -849,4 +849,48 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: '快速命令面板' })).not.toBeInTheDocument();
   });
+
+  it('pauses breakTick, patrolIndex, and strollTick state updates while document.hidden is true and resumes on tab focus', async () => {
+    vi.useFakeTimers();
+    const hiddenSpy = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+
+    try {
+      render(<App />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      const claraSprite = screen.getByTestId('office-character-nOMWV1Hacco');
+      const devLeadSprite = screen.getByTestId('office-character-bJ12_be9kYk');
+      const initialClaraPos = `${claraSprite.getAttribute('data-x')},${claraSprite.getAttribute('data-y')}`;
+      const initialDevLeadPos = `${devLeadSprite.getAttribute('data-x')},${devLeadSprite.getAttribute('data-y')}`;
+
+      // Advance well past CLARA_PATROL_INTERVAL_MS and AMBIENT_STROLL_INTERVAL_MS while hidden
+      await act(async () => {
+        vi.advanceTimersByTime(20_000);
+        await Promise.resolve();
+      });
+
+      expect(
+        `${claraSprite.getAttribute('data-x')},${claraSprite.getAttribute('data-y')}`,
+      ).toBe(initialClaraPos);
+      expect(
+        `${devLeadSprite.getAttribute('data-x')},${devLeadSprite.getAttribute('data-y')}`,
+      ).toBe(initialDevLeadPos);
+
+      // Reveal tab and verify patrol resumes
+      hiddenSpy.mockReturnValue(false);
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+        await Promise.resolve();
+      });
+
+      expect(
+        `${claraSprite.getAttribute('data-x')},${claraSprite.getAttribute('data-y')}`,
+      ).not.toBe(initialClaraPos);
+    } finally {
+      hiddenSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
 });

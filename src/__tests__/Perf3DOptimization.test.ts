@@ -1,16 +1,39 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
 import {
   applyPaddedSkinnedFrustumCulling,
   buildInstancedGlbBatch,
   computeAnalyticGlbPlacement,
+  disposeGlbTemplateCache,
   disposeObject3DResources,
+  getCharacterGlbBufferCacheSize,
   getGlbTemplateMetadata,
+  getSharedGltfLoader,
+  loadCachedGlb,
+  loadCharacterGlb,
   stripEmbeddedLightsAndCameras,
 } from '../three/glbAssetLoader';
+import {
+  LOUNGE_ACCENT_CHAIR_SEAT_Y,
+  LOUNGE_SOFA_SEAT_Y,
+  MEETING_CHAIR_SEAT_Y,
+  OFFICE_CHAIR_SEAT_Y,
+  PROCEDURAL_SOFA_SEAT_Y,
+  resolveSeatSurfaceY,
+  type CharacterStation3D,
+} from '../three/officeLayout';
+import {
+  computeIndividualMicroHabitInto,
+  createMicroHabitScratch,
+} from '../three/socialMicroHabits';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
-import { createOfficeScreenTextures } from '../three/screenTextures';
+import {
+  createOfficeScreenTextures,
+  DEFAULT_WALL_SCREENS_SNAPSHOT,
+} from '../three/screenTextures';
 import {
   buildArticulatedHuman,
   updateArticulatedHumanPose,
@@ -25,7 +48,6 @@ import {
   stepCharacterNavigation,
   type NavStepResult,
 } from '../three/characterNavigation';
-import type { CharacterStation3D } from '../three/officeLayout';
 import {
   applyOverlayTagStyle,
   buildCharactersStationSignature,
@@ -36,6 +58,7 @@ import {
   type ProjectedOverlayItem,
   type TagDomStyleCache,
 } from '../components/Office3DCanvas';
+import { getCachedTagRefCallback } from '../components/office3d/overlayLayout';
 
 function makeStation(
   x: number,
@@ -451,8 +474,8 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
     });
   });
 
-  describe('5. Zero per-frame backdrop-filter on translating 3D tags', () => {
-    it('keeps backdrop-filter off .office-3d-bubble and .office-3d-pill while preserving blur on static HUD overlays', async () => {
+  describe('5. Zero per-frame backdrop-filter on all 3D canvas overlays', () => {
+    it('keeps backdrop-filter and -webkit-backdrop-filter off all 6 canvas overlay selectors', async () => {
       const fsSpecifier = 'node:fs';
       const pathSpecifier = 'node:path';
       const [fs, path] = (await Promise.all([
@@ -479,20 +502,24 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         return matches;
       };
 
-      const bubbleRules = extractRuleBodies('.office-3d-bubble');
-      const pillRules = extractRuleBodies('.office-3d-pill');
-      expect(bubbleRules.length).toBeGreaterThan(0);
-      expect(pillRules.length).toBeGreaterThan(0);
+      const overlaySelectors = [
+        '.office-3d-bubble',
+        '.office-3d-pill',
+        '.office-camera-presets',
+        '.office-3d-detail-drawer',
+        '.office-shortcuts-popover',
+        '.workflow-substep-popover',
+      ];
 
-      for (const body of [...bubbleRules, ...pillRules]) {
-        expect(body).not.toMatch(/(?:-webkit-)?backdrop-filter\s*:/i);
+      for (const selector of overlaySelectors) {
+        const rules = extractRuleBodies(selector);
+        expect(rules.length, `${selector} should exist in global.css`).toBeGreaterThan(0);
+        for (const body of rules) {
+          expect(body, `${selector} must not use backdrop-filter`).not.toMatch(
+            /(?:-webkit-)?backdrop-filter\s*:/i,
+          );
+        }
       }
-
-      // Static non-translating overlays retain frosted-glass backdrop blur
-      const drawerRules = extractRuleBodies('.office-3d-detail-drawer');
-      const presetsRules = extractRuleBodies('.office-camera-presets');
-      expect(drawerRules.some((b) => /backdrop-filter\s*:\s*blur\(/i.test(b))).toBe(true);
-      expect(presetsRules.some((b) => /backdrop-filter\s*:\s*blur\(/i.test(b))).toBe(true);
     });
   });
 
@@ -727,6 +754,235 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       expect(geo.boundingSphere!.radius).toBeGreaterThanOrEqual(origRadius * 1.75 - 1e-5);
 
       disposeObject3DResources(root);
+    });
+  });
+
+  describe('8. Frontend Perf Batch 3 — GLB buffer cache, loop micro-optimizations & reduced-motion LED guard', () => {
+    it('caches character GLB ArrayBuffers across remounts, clones buffers for parseAsync, evicts errors, and isolates AbortSignal per caller', async () => {
+      await disposeGlbTemplateCache();
+      expect(getCharacterGlbBufferCacheSize()).toBe(0);
+
+      const preloadSpy = vi
+        .spyOn(DRACOLoader.prototype, 'preload')
+        .mockImplementation(function (this: DRACOLoader) {
+          return this;
+        });
+      const loader = getSharedGltfLoader();
+      const observedBuffers: ArrayBuffer[] = [];
+      const parseSpy = vi
+        .spyOn(loader, 'parseAsync')
+        .mockImplementation(async (data: ArrayBuffer | string) => {
+          if (data instanceof ArrayBuffer) {
+            observedBuffers.push(data);
+          }
+          return {
+            scene: new THREE.Group(),
+            scenes: [],
+            animations: [],
+            cameras: [],
+            asset: {},
+            parser: {} as GLTF['parser'],
+            userData: {},
+          } as unknown as GLTF;
+        });
+
+      const payload = new Uint8Array([1, 2, 3, 4]).buffer;
+      let fetchCalls = 0;
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+        fetchCalls += 1;
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => payload,
+        } as unknown as Response;
+      });
+
+      try {
+        // Two loads of the same character GLB should fetch only once and pass distinct cloned buffers
+        const groupA = await loadCharacterGlb('models/characters/clara-test-cache.glb');
+        const groupB = await loadCharacterGlb('models/characters/clara-test-cache.glb');
+        expect(fetchCalls).toBe(1);
+        expect(getCharacterGlbBufferCacheSize()).toBe(1);
+        expect(groupA).not.toBe(groupB);
+        expect(observedBuffers).toHaveLength(2);
+        expect(observedBuffers[0]).not.toBe(payload);
+        expect(observedBuffers[1]).not.toBe(payload);
+        expect(observedBuffers[0]).not.toBe(observedBuffers[1]);
+
+        // Disposing template cache clears character buffer cache too
+        await disposeGlbTemplateCache();
+        expect(getCharacterGlbBufferCacheSize()).toBe(0);
+
+        // Failed fetch is evicted so subsequent retries can succeed
+        fetchSpy.mockImplementationOnce(async () => ({
+          ok: false,
+          status: 503,
+          arrayBuffer: async () => payload,
+        }) as unknown as Response);
+        await expect(
+          loadCharacterGlb('models/characters/flaky-char.glb'),
+        ).rejects.toThrow(/HTTP 503/);
+        expect(getCharacterGlbBufferCacheSize()).toBe(0);
+
+        // Aborting one caller does not cancel a shared in-flight fetch for another concurrent caller
+        let resolveSharedFetch!: (res: Response) => void;
+        fetchSpy.mockImplementationOnce(
+          () =>
+            new Promise<Response>((resolve) => {
+              resolveSharedFetch = resolve;
+            }),
+        );
+        const abortController = new AbortController();
+        const abortedPromise = loadCharacterGlb(
+          'models/characters/shared-char.glb',
+          abortController.signal,
+        );
+        const survivingPromise = loadCharacterGlb('models/characters/shared-char.glb');
+
+        abortController.abort();
+        await expect(abortedPromise).rejects.toThrow(/abort/i);
+
+        resolveSharedFetch({
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => payload,
+        } as unknown as Response);
+        const survivingGroup = await survivingPromise;
+        expect(survivingGroup).toBeInstanceOf(THREE.Group);
+
+        // loadCachedGlb also pre-initializes shared loader before fetch resolves
+        let loaderReadyDuringFetch = false;
+        const parseProtoSpy = vi.spyOn(GLTFLoader.prototype, 'parseAsync');
+        fetchSpy.mockImplementationOnce(async () => {
+          loaderReadyDuringFetch = Boolean(getSharedGltfLoader().dracoLoader);
+          return {
+            ok: true,
+            status: 200,
+            arrayBuffer: async () => payload,
+          } as unknown as Response;
+        });
+        await loadCachedGlb('models/furniture/preload-order-test.glb');
+        expect(loaderReadyDuringFetch).toBe(true);
+        parseProtoSpy.mockRestore();
+      } finally {
+        preloadSpy.mockRestore();
+        parseSpy.mockRestore();
+        fetchSpy.mockRestore();
+        await disposeGlbTemplateCache();
+      }
+    });
+
+    it('resolves identical seat surface heights using hoisted lounge AABB constants', () => {
+      // Lounge chair center (-6.75, 1.0)
+      expect(resolveSeatSurfaceY({ x: -6.75, z: 1.0 }, true)).toBe(LOUNGE_ACCENT_CHAIR_SEAT_Y);
+      expect(resolveSeatSurfaceY({ x: -6.75, z: 1.0 }, false)).toBe(OFFICE_CHAIR_SEAT_Y);
+
+      // Lounge sofa center (-9.6, 1.0)
+      expect(resolveSeatSurfaceY({ x: -9.6, z: 1.0 }, true)).toBe(LOUNGE_SOFA_SEAT_Y);
+      expect(resolveSeatSurfaceY({ x: -9.6, z: 1.0 }, false)).toBe(PROCEDURAL_SOFA_SEAT_Y);
+
+      // Meeting chair inside glass room
+      expect(resolveSeatSurfaceY({ x: 1.5, z: -2.0 }, true)).toBe(MEETING_CHAIR_SEAT_Y);
+      expect(resolveSeatSurfaceY({ x: 1.5, z: -2.0 }, false)).toBe(OFFICE_CHAIR_SEAT_Y);
+
+      // Standard workstation desk chair
+      expect(resolveSeatSurfaceY({ x: -4.8, z: 4.35 }, true)).toBe(OFFICE_CHAIR_SEAT_Y);
+    });
+
+    it('returns deterministic micro-habit offsets with cached FNV-1a seeds across roles and repeated frames', () => {
+      const scratchA = createMicroHabitScratch();
+      const scratchB = createMicroHabitScratch();
+
+      computeIndividualMicroHabitInto('nOMWV1Hacco', 'clara', 3.25, 'idle', false, 0, false, scratchA);
+      computeIndividualMicroHabitInto('nOMWV1Hacco', 'clara', 3.25, 'idle', false, 0, false, scratchB);
+      expect(scratchB).toEqual(scratchA);
+
+      // Same charId paired with a different roleKey scales phaseUnit by the role profile's periodSec
+      const scratchOtherRole = createMicroHabitScratch();
+      computeIndividualMicroHabitInto('nOMWV1Hacco', 'artist', 3.25, 'idle', false, 0, false, scratchOtherRole);
+      expect(Number.isFinite(scratchOtherRole.glanceYawOffset)).toBe(true);
+      expect(Number.isFinite(scratchOtherRole.nodPitchOffset)).toBe(true);
+    });
+
+    it('uploads serverLeds.instanceColor once on initial frame under reducedMotion and resumes immediately when reducedMotion turns false', () => {
+      const textures = createOfficeScreenTextures(DEFAULT_WALL_SCREENS_SNAPSHOT);
+      const officeScene = buildOfficeScene(textures);
+      try {
+        const instanceColor = officeScene.serverLeds.instanceColor;
+        expect(instanceColor).not.toBeNull();
+
+        // First frame under reducedMotion uploads initial LED colors once
+        let needsUpdateWrites = 0;
+        let currentNeedsUpdate = false;
+        Object.defineProperty(instanceColor!, 'needsUpdate', {
+          configurable: true,
+          get: () => currentNeedsUpdate,
+          set: (val: boolean) => {
+            currentNeedsUpdate = val;
+            if (val) needsUpdateWrites += 1;
+          },
+        });
+
+        officeScene.updateAmbient(0, false, false, true);
+        expect(needsUpdateWrites).toBe(1);
+
+        // Subsequent frames under reducedMotion (elapsedSec pinned to 0) must NOT upload at 60Hz
+        for (let i = 0; i < 10; i += 1) {
+          officeScene.updateAmbient(0, false, false, true);
+        }
+        expect(needsUpdateWrites).toBe(1);
+
+        // Turning reducedMotion off resumes 12Hz updates immediately once interval elapses
+        officeScene.updateAmbient(0.1, false, false, false);
+        expect(needsUpdateWrites).toBe(2);
+      } finally {
+        officeScene.dispose();
+        textures.dispose();
+      }
+    });
+
+    it('reuses stable per-character overlay ref callbacks across rerenders, survives React StrictMode, and cleans up on real unmount', () => {
+      const callbacks = new Map<string, (el: HTMLButtonElement | null) => void>();
+      const domRefs = new Map<string, HTMLButtonElement>();
+      const screenPosRefs = new Map<string, TagDomStyleCache>();
+
+      const btn = document.createElement('button');
+      const cb1 = getCachedTagRefCallback('nOMWV1Hacco', callbacks, domRefs, screenPosRefs);
+      const cb2 = getCachedTagRefCallback('nOMWV1Hacco', callbacks, domRefs, screenPosRefs);
+      expect(cb1).toBe(cb2);
+
+      // Initial mount attaches element and initializes hidden state until first RAF projection
+      cb1(btn);
+      expect(domRefs.get('nOMWV1Hacco')).toBe(btn);
+      const cachedPos = screenPosRefs.get('nOMWV1Hacco')!;
+      expect(cachedPos).toBeDefined();
+      expect(btn.style.visibility).toBe('hidden');
+
+      // Simulate RAF projection positioning & showing the tag
+      cachedPos.x = 320;
+      cachedPos.y = 180;
+      cachedPos.initialized = true;
+      applyOverlayTagStyle(btn, cachedPos, 320, 180, true);
+      expect(btn.style.visibility).toBe('visible');
+
+      // Parent rerender requests callback for same ID -> identical function reference, no ref(null) flicker
+      const cbAfterRerender = getCachedTagRefCallback('nOMWV1Hacco', callbacks, domRefs, screenPosRefs);
+      expect(cbAfterRerender).toBe(cb1);
+      expect(btn.style.visibility).toBe('visible');
+      expect(screenPosRefs.get('nOMWV1Hacco')?.initialized).toBe(true);
+
+      // React StrictMode double-invocation: ref(null) followed by ref(btn) restores same callback identity
+      cb1(null);
+      expect(callbacks.has('nOMWV1Hacco')).toBe(false);
+      cb1(btn);
+      expect(callbacks.get('nOMWV1Hacco')).toBe(cb1);
+      expect(domRefs.get('nOMWV1Hacco')).toBe(btn);
+
+      // Real unmount clears all three maps cleanly
+      cb1(null);
+      expect(domRefs.has('nOMWV1Hacco')).toBe(false);
+      expect(screenPosRefs.has('nOMWV1Hacco')).toBe(false);
+      expect(callbacks.has('nOMWV1Hacco')).toBe(false);
     });
   });
 });
