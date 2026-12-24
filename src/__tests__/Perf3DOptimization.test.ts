@@ -629,13 +629,15 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       expect(chairMetal?.castShadow).toBe(true);
       expect(chairFabric?.castShadow).toBe(true);
 
-      // Batched workstation monitors
+      // Batched workstation monitors (8 island + 2 Artist + 1 Reception = 11 flat instanced; Clara has dedicated curved dual monitors)
       const monStands = built.root.getObjectByName('workstation-monitor-stands-instanced');
       const monBodies = built.root.getObjectByName('workstation-monitor-bodies-instanced');
+      const claraCurvedMonitors = built.root.getObjectByName('clara-curved-monitors');
       expect(monStands).toBeInstanceOf(THREE.InstancedMesh);
       expect(monBodies).toBeInstanceOf(THREE.InstancedMesh);
+      expect(claraCurvedMonitors).toBeDefined();
       expect((monStands as THREE.InstancedMesh).count).toBe(12);
-      expect((monBodies as THREE.InstancedMesh).count).toBe(13);
+      expect((monBodies as THREE.InstancedMesh).count).toBe(11);
       expect(monBodies?.castShadow).toBe(true);
 
       // Preserved named groups with pruned sub-10cm shadows

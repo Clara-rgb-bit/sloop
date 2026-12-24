@@ -979,7 +979,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       { kind: 'break', tick: 6, seed: 42, label: 'break(t=6,s=42)' },
       { kind: 'stage', stage: 'intake_translate', label: 'return:intake_translate' },
     ];
-    expect(stressSequence).toHaveLength(18);
+    expect(stressSequence).toHaveLength(13 + RANDOM_OFFICE_EVENT_IDS.length);
 
     const fpsConfigs = [
       { label: '60fps', dt: 1 / 60 },

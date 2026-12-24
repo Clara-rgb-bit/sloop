@@ -20,6 +20,21 @@ export const PASSERBY_REACTION_DURATION_SEC = 1.35;
 export const PASSERBY_MIN_WALK_SPEED_MPS = 0.15;
 export const MAX_GLANCE_YAW_RAD = 0.52;
 
+/** Subtle secret-romance CP (`dev-lead` × `artist`) passerby constants (active ONLY in break mode). */
+export const CP_PASSERBY_PROXIMITY_M = 2.35;
+export const CP_PASSERBY_REACTION_DURATION_SEC = 2.25;
+export const CP_PASSERBY_WAVE_AMP = 0.38;
+
+const CP_DEV_LEAD_ID = 'bJ12_be9kYk';
+const CP_ARTIST_ID = '5lVbOYZ1IK4';
+
+function isRomanceCpPair(idA: string, idB: string): boolean {
+  return (
+    (idA === CP_DEV_LEAD_ID && idB === CP_ARTIST_ID) ||
+    (idA === CP_ARTIST_ID && idB === CP_DEV_LEAD_ID)
+  );
+}
+
 const MAX_TRACKED_AGENTS = 16;
 
 export interface PasserbyAgentSnapshot {
@@ -111,12 +126,15 @@ export class PasserbyReactivityTracker {
   /**
    * Advances active passerby reactions and detects new close-proximity encounters.
    * Performs ZERO heap allocations in steady state.
+   * When `isBreakMode` is true, `dev-lead` × `artist` get a subtler, slightly longer
+   * lingering eye-contact & understated light-wave even when one walks past the other's desk.
    */
   step(
     agents: readonly PasserbyAgentSnapshot[],
     elapsedSec: number,
     dt: number,
     reducedMotion = false,
+    isBreakMode = true,
   ): void {
     const clampedDt = dt > 0 ? (dt < 0.1 ? dt : 0.1) : 0;
 
@@ -131,17 +149,23 @@ export class PasserbyReactivityTracker {
     if (reducedMotion || agents.length < 2) return;
 
     const proxSq = PASSERBY_PROXIMITY_M * PASSERBY_PROXIMITY_M;
+    const cpProxSq = CP_PASSERBY_PROXIMITY_M * CP_PASSERBY_PROXIMITY_M;
 
     // 2. O(N^2) proximity pass (N <= 11 => at most 55 comparisons, 0 allocations)
     for (let i = 0; i < agents.length; i++) {
       const a = agents[i];
-      if (a.isSeated) continue;
       const slotA = this.getOrAssignSlot(a.id);
       if (slotA < 0) continue;
 
       for (let j = i + 1; j < agents.length; j++) {
         const b = agents[j];
-        if (b.isSeated) continue;
+        const isCpBreakEncounter = isBreakMode && isRomanceCpPair(a.id, b.id);
+
+        // Normal passerby requires both agents non-seated; CP break encounter also triggers
+        // when one walks past the other's workstation while the other is seated.
+        if (!isCpBreakEncounter && (a.isSeated || b.isSeated)) continue;
+        if (isCpBreakEncounter && a.isSeated && b.isSeated) continue;
+
         // Require at least one character to be walking so stationary chat clusters don't spam waves
         if (
           a.currentSpeed < PASSERBY_MIN_WALK_SPEED_MPS &&
@@ -153,7 +177,8 @@ export class PasserbyReactivityTracker {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dSq = dx * dx + dz * dz;
-        if (dSq > proxSq || dSq < 1e-4) continue;
+        const limitSq = isCpBreakEncounter ? cpProxSq : proxSq;
+        if (dSq > limitSq || dSq < 1e-4) continue;
 
         const slotB = this.getOrAssignSlot(b.id);
         if (slotB < 0) continue;
@@ -185,20 +210,32 @@ export class PasserbyReactivityTracker {
           MAX_GLANCE_YAW_RAD,
         );
 
+        const reactionDur = isCpBreakEncounter
+          ? CP_PASSERBY_REACTION_DURATION_SEC
+          : PASSERBY_REACTION_DURATION_SEC;
+
         // Trigger reaction on A if not already reacting
         if (this.reactionRemaining[slotA] <= 0.05) {
-          this.reactionDuration[slotA] = PASSERBY_REACTION_DURATION_SEC;
-          this.reactionRemaining[slotA] = PASSERBY_REACTION_DURATION_SEC;
+          this.reactionDuration[slotA] = reactionDur;
+          this.reactionRemaining[slotA] = reactionDur;
           this.reactionGlanceYaw[slotA] = relYawA;
-          this.reactionWaveAmp[slotA] = a.currentSpeed > 0.15 ? 0.72 : 0.85;
+          this.reactionWaveAmp[slotA] = isCpBreakEncounter
+            ? CP_PASSERBY_WAVE_AMP
+            : a.currentSpeed > 0.15
+              ? 0.72
+              : 0.85;
         }
 
         // Trigger reaction on B if not already reacting
         if (this.reactionRemaining[slotB] <= 0.05) {
-          this.reactionDuration[slotB] = PASSERBY_REACTION_DURATION_SEC;
-          this.reactionRemaining[slotB] = PASSERBY_REACTION_DURATION_SEC;
+          this.reactionDuration[slotB] = reactionDur;
+          this.reactionRemaining[slotB] = reactionDur;
           this.reactionGlanceYaw[slotB] = relYawB;
-          this.reactionWaveAmp[slotB] = b.currentSpeed > 0.15 ? 0.65 : 0.8;
+          this.reactionWaveAmp[slotB] = isCpBreakEncounter
+            ? CP_PASSERBY_WAVE_AMP
+            : b.currentSpeed > 0.15
+              ? 0.65
+              : 0.8;
         }
       }
     }

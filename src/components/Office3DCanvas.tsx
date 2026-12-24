@@ -1086,7 +1086,13 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           const animTime = isReduced ? 0 : elapsedSec;
 
           // Zero-alloc passerby proximity awareness (navAgentsBuf satisfies PasserbyAgentSnapshot[])
-          passerbyTracker.step(navAgentsBuf, animTime, dt, isReduced);
+          passerbyTracker.step(
+            navAgentsBuf,
+            animTime,
+            dt,
+            isReduced,
+            Boolean(curProps.isBreakMode),
+          );
 
           for (let i = 0; i < allSimsBuf.length; i++) {
             const sim = allSimsBuf[i];

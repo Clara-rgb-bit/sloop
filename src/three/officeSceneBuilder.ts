@@ -1077,7 +1077,8 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   addPottedPlant(3.4, 3.9, 0.88);
 
   // =========================================================================
-  // ZONE 5B: CENTRAL CLARA L-SHAPED DARK WALNUT EXECUTIVE DESK
+  // ZONE 5B: CENTRAL CLARA L-SHAPED OBSIDIAN SMOKED-OAK EXECUTIVE DESK (SCHEME A)
+  // Rugless architectural anchor (continuous dark floor — zero outer carpet/rug).
   // Main desk AABB: X ∈ [0.85, 2.85], Z ∈ [1.53, 2.37]
   // East return wing AABB: X ∈ [2.86, 3.46], Z ∈ [0.95, 2.37]
   // Preserves open inner leg-well around clara-chair (1.85, 1.18) facing +Z
@@ -1086,49 +1087,111 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const claraDeskGroup = new THREE.Group();
   claraDeskGroup.name = 'clara-secretary-desk';
 
-  // Executive materials: deep dark walnut, brushed champagne-gold/brass, dark leather, warm lamp diffuser
-  const darkWalnutMat = trackMat(
+  // Helper to merge multiple positioned BoxGeometries into a single draw call
+  const buildMergedBoxes = (
+    parts: ReadonlyArray<{
+      w: number;
+      h: number;
+      d: number;
+      x: number;
+      y: number;
+      z: number;
+    }>,
+  ): THREE.BufferGeometry => {
+    const geos = parts.map((p) => {
+      const g = new THREE.BoxGeometry(p.w, p.h, p.d);
+      g.translate(p.x, p.y, p.z);
+      return g;
+    });
+    const merged = mergeGeometries(geos, false);
+    geos.forEach((g) => g.dispose());
+    return trackGeo(merged ?? new THREE.BoxGeometry(0.01, 0.01, 0.01));
+  };
+
+  // Helper to build a subtly curved 1500R monitor panel facing local +Z (crisp outward UVs)
+  const createCurvedMonitorPanelGeo = (
+    width: number,
+    height: number,
+    curveDepth: number,
+    segments = 8,
+  ): THREE.BufferGeometry => {
+    const geo = new THREE.PlaneGeometry(width, height, segments, 1);
+    const pos = geo.attributes.position;
+    const halfW = width / 2;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const u = halfW > 0 ? px / halfW : 0; // [-1, 1]
+      // Concave curve bending forward at outer edges (+Z) toward the seated user
+      const zCurve = curveDepth * (u * u);
+      pos.setZ(i, zCurve);
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+    return trackGeo(geo);
+  };
+
+  // Scheme A Executive Materials: matte smoked black oak, brushed titanium-gold, dark leather, warm champagne glow
+  const smokedOakMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x4a2c1a,
-      roughness: 0.38,
-      metalness: 0.07,
-    }),
-  );
-  const walnutSlatMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x613a22,
-      roughness: 0.44,
-      metalness: 0.06,
-    }),
-  );
-  const walnutRecessMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0x1c120d,
-      roughness: 0.72,
+      color: 0x201d1a,
+      roughness: 0.48,
       metalness: 0.08,
     }),
   );
-  const champagneGoldMat = trackMat(
+  const smokedOakSlatMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd4af6a,
-      roughness: 0.28,
-      metalness: 0.82,
+      color: 0x2a2622,
+      roughness: 0.52,
+      metalness: 0.07,
+    }),
+  );
+  const smokedOakRecessMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x11100f,
+      roughness: 0.74,
+      metalness: 0.1,
+    }),
+  );
+  const titaniumGoldMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xd6b779,
+      roughness: 0.25,
+      metalness: 0.86,
     }),
   );
   const leatherMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x171a21,
+      color: 0x151820,
       roughness: 0.86,
       metalness: 0.05,
     }),
   );
   const warmLampGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xfff1d0,
-      emissive: 0xffb347,
-      emissiveIntensity: 1.75,
-      roughness: 0.35,
+      color: 0xfff3d6,
+      emissive: 0xffc46b,
+      emissiveIntensity: 1.7,
+      roughness: 0.34,
       metalness: 0.04,
+    }),
+  );
+  const underDeskGlowMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf7e3bc,
+      emissive: 0xf0be6c,
+      emissiveIntensity: 1.15,
+      roughness: 0.38,
+      metalness: 0.05,
+    }),
+  );
+  const floorArchTrimMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xc9ab6d,
+      roughness: 0.3,
+      metalness: 0.84,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     }),
   );
   const ceramicCreamMat = trackMat(
@@ -1139,10 +1202,26 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     }),
   );
 
-  // 1. L-Shaped Deep Walnut Main Desktop (X ∈ [0.86, 2.86], Z ∈ [1.54, 2.36]) + East Return Wing (X ∈ [2.86, 3.45], Z ∈ [0.96, 2.36])
+  // 0. Rugless Architectural Floor Anchor: ultra-thin brushed titanium-gold floor-level perimeter trim
+  //    (NO outer carpet/rug — keeps main dark floor continuous around and inside Clara's hub)
+  const floorArchTrim = new THREE.Mesh(
+    buildMergedBoxes([
+      { w: 2.74, h: 0.005, d: 0.018, x: 2.16, y: 0.004, z: 2.43 }, // South architectural line
+      { w: 2.74, h: 0.005, d: 0.018, x: 2.16, y: 0.004, z: 0.86 }, // North architectural line
+      { w: 0.018, h: 0.005, d: 1.59, x: 0.79, y: 0.004, z: 1.645 }, // West architectural line
+      { w: 0.018, h: 0.005, d: 1.59, x: 3.53, y: 0.004, z: 1.645 }, // East architectural line
+    ]),
+    floorArchTrimMat,
+  );
+  floorArchTrim.name = 'clara-floor-arch-trim';
+  floorArchTrim.castShadow = false;
+  floorArchTrim.receiveShadow = true;
+  claraDeskGroup.add(floorArchTrim);
+
+  // 1. L-Shaped Matte Smoked Black Oak Desktop (Main: X ∈ [0.86, 2.86], Z ∈ [1.54, 2.36] + East Wing: X ∈ [2.86, 3.45], Z ∈ [0.96, 2.36])
   const claraMainTop = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(2.0, 0.052, 0.82)),
-    darkWalnutMat,
+    smokedOakMat,
   );
   claraMainTop.position.set(1.86, 0.75, 1.95);
   claraMainTop.castShadow = true;
@@ -1151,53 +1230,34 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   const claraWingTop = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.6, 0.052, 1.4)),
-    darkWalnutMat,
+    smokedOakMat,
   );
   claraWingTop.position.set(3.15, 0.75, 1.66);
   claraWingTop.castShadow = true;
   claraWingTop.receiveShadow = true;
   claraDeskGroup.add(claraWingTop);
 
-  // Brushed champagne-gold / brass edge trim wrapping the L-shaped desktop perimeter
-  const goldTrimFront = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(2.6, 0.018, 0.018)),
-    champagneGoldMat,
+  // Thin brushed titanium-gold beveled edge trim wrapping the L-shaped desktop perimeter (merged into 1 draw call)
+  const claraEdgeTrim = new THREE.Mesh(
+    buildMergedBoxes([
+      { w: 2.6, h: 0.014, d: 0.014, x: 2.155, y: 0.754, z: 2.364 }, // South bevel
+      { w: 0.014, h: 0.014, d: 0.834, x: 0.856, y: 0.754, z: 1.95 }, // West bevel
+      { w: 0.014, h: 0.014, d: 1.414, x: 3.454, y: 0.754, z: 1.66 }, // East bevel
+      { w: 0.614, h: 0.014, d: 0.014, x: 3.15, y: 0.754, z: 0.956 }, // Wing north bevel
+      { w: 2.0, h: 0.014, d: 0.012, x: 1.86, y: 0.754, z: 1.536 }, // Main north bevel
+      { w: 0.012, h: 0.014, d: 0.58, x: 2.854, y: 0.754, z: 1.246 }, // Inner L-corner bevel
+    ]),
+    titaniumGoldMat,
   );
-  goldTrimFront.position.set(2.155, 0.752, 2.364);
-  claraDeskGroup.add(goldTrimFront);
+  claraEdgeTrim.name = 'clara-titanium-edge-trim';
+  claraEdgeTrim.castShadow = false;
+  claraDeskGroup.add(claraEdgeTrim);
 
-  const goldTrimWest = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.018, 0.018, 0.836)),
-    champagneGoldMat,
-  );
-  goldTrimWest.position.set(0.856, 0.752, 1.95);
-  claraDeskGroup.add(goldTrimWest);
-
-  const goldTrimEast = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.018, 0.018, 1.416)),
-    champagneGoldMat,
-  );
-  goldTrimEast.position.set(3.454, 0.752, 1.66);
-  claraDeskGroup.add(goldTrimEast);
-
-  const goldTrimWingNorth = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.616, 0.018, 0.018)),
-    champagneGoldMat,
-  );
-  goldTrimWingNorth.position.set(3.15, 0.752, 0.956);
-  claraDeskGroup.add(goldTrimWingNorth);
-
-  const goldTrimMainNorth = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(2.0, 0.016, 0.014)),
-    champagneGoldMat,
-  );
-  goldTrimMainNorth.position.set(1.86, 0.752, 1.536);
-  claraDeskGroup.add(goldTrimMainNorth);
-
-  // 2. Sculpted West Architectural Pedestal & East Executive Return Credenza Cabinet (open center knee-well X ∈ [1.12, 2.84])
+  // 2. Sculpted West Architectural Pedestal & Sleek Floating Cantilevered East Side Cabinet
+  //    Preserves open center knee-well X ∈ [1.12, 2.84] and stays strictly within clara-desk-wing AABB
   const westPedestal = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.18, 0.70, 0.72)),
-    darkWalnutMat,
+    smokedOakMat,
   );
   westPedestal.position.set(0.98, 0.37, 1.95);
   westPedestal.castShadow = true;
@@ -1205,42 +1265,64 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   claraDeskGroup.add(westPedestal);
 
   const westPedestalPlinth = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.20, 0.04, 0.74)),
-    champagneGoldMat,
+    trackGeo(new THREE.BoxGeometry(0.19, 0.032, 0.73)),
+    titaniumGoldMat,
   );
-  westPedestalPlinth.position.set(0.98, 0.02, 1.95);
+  westPedestalPlinth.position.set(0.98, 0.016, 1.95);
   claraDeskGroup.add(westPedestalPlinth);
 
-  const eastCredenza = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.54, 0.69, 1.32)),
-    darkWalnutMat,
+  // Floating cantilevered side cabinet (suspended cleanly at y ∈ [0.18, 0.72] above recessed smoked-metal support)
+  const cantileverCabinetGroup = new THREE.Group();
+  cantileverCabinetGroup.name = 'clara-cantilever-cabinet';
+
+  const cantileverBody = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.54, 0.52, 1.30)),
+    smokedOakMat,
   );
-  eastCredenza.position.set(3.15, 0.375, 1.66);
-  eastCredenza.castShadow = true;
-  eastCredenza.receiveShadow = true;
-  claraDeskGroup.add(eastCredenza);
+  cantileverBody.position.set(3.15, 0.45, 1.66);
+  cantileverBody.castShadow = true;
+  cantileverBody.receiveShadow = true;
+  cantileverCabinetGroup.add(cantileverBody);
 
-  const eastCredenzaPlinth = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.56, 0.04, 1.34)),
-    champagneGoldMat,
+  // Slim recessed structural support column under cabinet center so floating cantilever silhouette reads cleanly
+  const cantileverSupport = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.22, 0.19, 0.58)),
+    brushedMetalMat,
   );
-  eastCredenzaPlinth.position.set(3.15, 0.02, 1.66);
-  claraDeskGroup.add(eastCredenzaPlinth);
+  cantileverSupport.position.set(3.16, 0.095, 1.72);
+  cantileverSupport.castShadow = true;
+  cantileverCabinetGroup.add(cantileverSupport);
 
-  // Champagne-gold horizontal drawer pull strips on the east credenza inner & north faces
-  for (const dy of [0.22, 0.44, 0.62]) {
-    const pull = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.016, 0.018, 0.28)),
-      champagneGoldMat,
-    );
-    pull.position.set(2.875, dy, 1.24);
-    claraDeskGroup.add(pull);
-  }
+  // Brushed titanium-gold cantilevered drawer reveals & top/bottom accent rails (merged into 1 mesh)
+  const cantileverTrim = new THREE.Mesh(
+    buildMergedBoxes([
+      { w: 0.014, h: 0.014, d: 0.32, x: 2.876, y: 0.32, z: 1.24 }, // Lower drawer pull
+      { w: 0.014, h: 0.014, d: 0.32, x: 2.876, y: 0.54, z: 1.24 }, // Upper drawer pull
+      { w: 0.548, h: 0.012, d: 1.308, x: 3.15, y: 0.194, z: 1.66 }, // Floating underside titanium-gold reveal rim
+    ]),
+    titaniumGoldMat,
+  );
+  cantileverTrim.castShadow = false;
+  cantileverCabinetGroup.add(cantileverTrim);
+  claraDeskGroup.add(cantileverCabinetGroup);
 
-  // 3. Fluted Wood Slat Modesty Panel on the viewer-facing (+Z) front face
+  // 2B. Recessed (2.5 cm inset) Subtle Warm-White / Champagne-Gold Under-Desk Glow Strip (merged into 1 mesh, zero lights)
+  const underDeskGlow = new THREE.Mesh(
+    buildMergedBoxes([
+      { w: 2.42, h: 0.014, d: 0.018, x: 2.14, y: 0.022, z: 2.295 }, // Recessed 2.5cm inside south modesty toe-kick
+      { w: 0.018, h: 0.014, d: 0.66, x: 0.905, y: 0.022, z: 1.95 }, // Recessed 2.5cm along west pedestal underside
+      { w: 0.46, h: 0.012, d: 1.22, x: 3.15, y: 0.184, z: 1.66 }, // Recessed under floating cantilevered cabinet
+    ]),
+    underDeskGlowMat,
+  );
+  underDeskGlow.name = 'clara-underdesk-glow';
+  underDeskGlow.castShadow = false;
+  claraDeskGroup.add(underDeskGlow);
+
+  // 3. Fluted Smoked-Oak Slat Modesty Panel on the viewer-facing (+Z) front face
   const claraModestyBack = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(2.44, 0.64, 0.035)),
-    walnutRecessMat,
+    smokedOakRecessMat,
   );
   claraModestyBack.position.set(2.14, 0.39, 2.31);
   claraModestyBack.castShadow = true;
@@ -1248,7 +1330,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   const claraFluteGeo = trackGeo(new THREE.BoxGeometry(0.046, 0.60, 0.028));
   const claraFluteCount = 26;
-  const claraFlutes = new THREE.InstancedMesh(claraFluteGeo, walnutSlatMat, claraFluteCount);
+  const claraFlutes = new THREE.InstancedMesh(claraFluteGeo, smokedOakSlatMat, claraFluteCount);
   for (let i = 0; i < claraFluteCount; i++) {
     const fx = 0.98 + i * (2.34 / (claraFluteCount - 1));
     dummy.position.set(fx, 0.39, 2.338);
@@ -1260,15 +1342,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   claraFlutes.castShadow = true;
   claraDeskGroup.add(claraFlutes);
 
-  // Top & bottom champagne-gold framing rails around fluted modesty panel
-  for (const ry of [0.08, 0.70]) {
-    const rail = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(2.46, 0.022, 0.036)),
-      champagneGoldMat,
-    );
-    rail.position.set(2.14, ry, 2.342);
-    claraDeskGroup.add(rail);
-  }
+  // Top & bottom brushed titanium-gold framing rails around fluted modesty panel (merged into 1 mesh)
+  const modestyRails = new THREE.Mesh(
+    buildMergedBoxes([
+      { w: 2.46, h: 0.018, d: 0.032, x: 2.14, y: 0.08, z: 2.342 },
+      { w: 2.46, h: 0.018, d: 0.032, x: 2.14, y: 0.70, z: 2.342 },
+    ]),
+    titaniumGoldMat,
+  );
+  modestyRails.castShadow = false;
+  claraDeskGroup.add(modestyRails);
 
   // 4. Dark Leather Desk Mat + Calibrated Keyboard & Mouse right beneath Clara's seated hands
   const claraDeskMat = new THREE.Mesh(
@@ -1280,10 +1363,10 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   claraDeskMat.receiveShadow = true;
   claraDeskGroup.add(claraDeskMat);
 
-  // Subtle gold stitching accent along front edge of leather mat
+  // Subtle titanium-gold stitching accent along front edge of leather mat
   const matTrim = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.88, 0.005, 0.006)),
-    champagneGoldMat,
+    titaniumGoldMat,
   );
   matTrim.position.set(1.85, 0.7805, 1.902);
   claraDeskGroup.add(matTrim);
@@ -1308,114 +1391,121 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   claraMouse.position.set(2.15, 0.793, 1.69);
   claraDeskGroup.add(claraMouse);
 
-  // 5. Dual-Monitor Floating Arm Stand (single desk clamp + central pole + twin articulated VESA arms)
+  // 5. Dual-Monitor Floating Arm Stand + Curved Dual Monitors (1500R panoramic silhouette)
   const dualArmGroup = new THREE.Group();
   dualArmGroup.name = 'clara-dual-monitor-arm';
 
-  const armClamp = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.11, 0.03, 0.10)),
-    champagneGoldMat,
-  );
-  armClamp.position.set(1.85, 0.791, 2.26);
-  dualArmGroup.add(armClamp);
+  // Batch titanium-gold arm fittings (clamp + central hub + 2 VESA joints) into 1 mesh
+  const armGoldParts: THREE.BufferGeometry[] = [];
+  const clampGeo = new THREE.BoxGeometry(0.11, 0.03, 0.10);
+  clampGeo.translate(1.85, 0.791, 2.26);
+  armGoldParts.push(clampGeo);
+  const hubGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.055, 12);
+  hubGeo.translate(1.85, 1.04, 2.26);
+  armGoldParts.push(hubGeo);
 
-  const armPole = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.024, 0.026, 0.30, 12)),
-    brushedMetalMat,
-  );
-  armPole.position.set(1.85, 0.94, 2.26);
-  dualArmGroup.add(armPole);
+  // Batch brushed-metal arm pole + 2 articulated links into 1 mesh
+  const armMetalParts: THREE.BufferGeometry[] = [];
+  const poleGeo = new THREE.CylinderGeometry(0.024, 0.026, 0.30, 12);
+  poleGeo.translate(1.85, 0.94, 2.26);
+  armMetalParts.push(poleGeo);
 
-  const armHub = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.055, 12)),
-    champagneGoldMat,
+  const curvedMonitorsGroup = new THREE.Group();
+  curvedMonitorsGroup.name = 'clara-curved-monitors';
+
+  const curvedBackGeo = createCurvedMonitorPanelGeo(0.62, 0.36, 0.036, 8);
+  const curvedScreenGeo = createCurvedMonitorPanelGeo(0.58, 0.32, 0.034, 8);
+  const curvedBezelBackMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x11161f,
+      roughness: 0.34,
+      metalness: 0.64,
+      side: THREE.DoubleSide,
+    }),
   );
-  armHub.position.set(1.85, 1.04, 2.26);
-  dualArmGroup.add(armHub);
 
   for (const [offset, yaw, mat] of [
-    [-0.32, Math.PI + 0.14, codeScreenMat],
-    [0.32, Math.PI - 0.14, qaScreenMat],
+    [-0.33, Math.PI + 0.19, codeScreenMat],
+    [0.33, Math.PI - 0.19, qaScreenMat],
   ] as const) {
     const sign = offset < 0 ? -1 : 1;
-    // Articulated floating arm segment reaching from central hub to monitor VESA mount
-    const armLink = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.32, 0.026, 0.026)),
-      brushedMetalMat,
-    );
-    armLink.position.set(1.85 + sign * 0.16, 1.04, 2.22);
-    armLink.rotation.y = sign * 0.24;
-    dualArmGroup.add(armLink);
+    const linkGeo = new THREE.BoxGeometry(0.33, 0.024, 0.024);
+    linkGeo.rotateY(sign * 0.26);
+    linkGeo.translate(1.85 + sign * 0.165, 1.04, 2.22);
+    armMetalParts.push(linkGeo);
 
-    const vesaJoint = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.07, 0.07, 0.028)),
-      champagneGoldMat,
-    );
-    vesaJoint.position.set(1.85 + offset, 1.04, 2.185);
-    vesaJoint.rotation.y = yaw;
-    dualArmGroup.add(vesaJoint);
+    const vesaGeo = new THREE.BoxGeometry(0.07, 0.07, 0.026);
+    vesaGeo.rotateY(yaw);
+    vesaGeo.translate(1.85 + offset, 1.04, 2.185);
+    armGoldParts.push(vesaGeo);
 
     const mx = 1.85 + offset;
     const mz = 2.16;
-    queueMonitorTransform(monitorBodyMatrices, mx, 1.05, mz, yaw);
-    queueMonitorScreen(
-      mat,
-      mx + Math.sin(yaw) * 0.024,
+
+    const curvedBack = new THREE.Mesh(curvedBackGeo, curvedBezelBackMat);
+    curvedBack.position.set(mx, 1.05, mz);
+    curvedBack.rotation.y = yaw;
+    curvedBack.castShadow = true;
+    curvedMonitorsGroup.add(curvedBack);
+
+    const curvedScreen = new THREE.Mesh(curvedScreenGeo, mat);
+    curvedScreen.position.set(
+      mx + Math.sin(yaw) * 0.008,
       1.05,
-      mz + Math.cos(yaw) * 0.024,
-      yaw,
+      mz + Math.cos(yaw) * 0.008,
     );
+    curvedScreen.rotation.y = yaw;
+    curvedMonitorsGroup.add(curvedScreen);
   }
+  const mergedArmGold = mergeGeometries(armGoldParts, false);
+  armGoldParts.forEach((g) => g.dispose());
+  if (mergedArmGold) {
+    dualArmGroup.add(new THREE.Mesh(trackGeo(mergedArmGold), titaniumGoldMat));
+  }
+  const mergedArmMetal = mergeGeometries(armMetalParts, false);
+  armMetalParts.forEach((g) => g.dispose());
+  if (mergedArmMetal) {
+    dualArmGroup.add(new THREE.Mesh(trackGeo(mergedArmMetal), brushedMetalMat));
+  }
+  dualArmGroup.add(curvedMonitorsGroup);
   claraDeskGroup.add(dualArmGroup);
 
-  // 6. Warm-Glow Metallic Desk Lamp on west desk corner (emissive lampshade, zero extra dynamic lights)
+  // 6. Minimalist Ring Desk Lamp on west desk corner (emissive accent only — zero extra lights)
   const claraLampGroup = new THREE.Group();
   claraLampGroup.name = 'clara-desk-lamp';
   claraLampGroup.position.set(1.06, 0.776, 2.12);
 
-  const lampFoot = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.085, 0.095, 0.024, 16)),
-    champagneGoldMat,
+  const lampFootGeo = new THREE.CylinderGeometry(0.078, 0.088, 0.018, 16);
+  lampFootGeo.translate(0, 0.009, 0);
+  const lampStemGeo = new THREE.CylinderGeometry(0.01, 0.012, 0.14, 10);
+  lampStemGeo.translate(0, 0.085, 0);
+  const lampOuterRingGeo = new THREE.TorusGeometry(0.115, 0.012, 10, 28);
+  lampOuterRingGeo.rotateY(0.42);
+  lampOuterRingGeo.translate(0, 0.265, 0);
+  const mergedLampMetal = mergeGeometries(
+    [lampFootGeo, lampStemGeo, lampOuterRingGeo],
+    false,
   );
-  lampFoot.position.y = 0.012;
-  lampFoot.castShadow = false;
-  claraLampGroup.add(lampFoot);
+  lampFootGeo.dispose();
+  lampStemGeo.dispose();
+  lampOuterRingGeo.dispose();
+  if (mergedLampMetal) {
+    const lampMetalMesh = new THREE.Mesh(trackGeo(mergedLampMetal), titaniumGoldMat);
+    lampMetalMesh.castShadow = false;
+    claraLampGroup.add(lampMetalMesh);
+  }
 
-  const lampLowerStem = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.012, 0.014, 0.28, 10)),
-    champagneGoldMat,
-  );
-  lampLowerStem.position.set(0, 0.15, 0);
-  lampLowerStem.rotation.z = -0.14;
-  claraLampGroup.add(lampLowerStem);
-
-  const lampUpperArm = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.01, 0.012, 0.18, 10)),
-    champagneGoldMat,
-  );
-  lampUpperArm.position.set(0.065, 0.31, -0.02);
-  lampUpperArm.rotation.z = -0.92;
-  claraLampGroup.add(lampUpperArm);
-
-  const lampDome = new THREE.Mesh(
-    trackGeo(new THREE.ConeGeometry(0.105, 0.09, 18)),
-    champagneGoldMat,
-  );
-  lampDome.position.set(0.135, 0.335, -0.035);
-  lampDome.rotation.z = -0.22;
-  lampDome.castShadow = true;
-  claraLampGroup.add(lampDome);
-
-  const lampDiffuser = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.082, 0.095, 0.022, 16)),
+  const lampGlowRing = new THREE.Mesh(
+    trackGeo(new THREE.TorusGeometry(0.104, 0.007, 8, 28)),
     warmLampGlowMat,
   );
-  lampDiffuser.position.set(0.138, 0.292, -0.035);
-  lampDiffuser.rotation.z = -0.22;
-  claraLampGroup.add(lampDiffuser);
+  lampGlowRing.position.set(0, 0.265, 0);
+  lampGlowRing.rotation.y = 0.42;
+  lampGlowRing.castShadow = false;
+  claraLampGroup.add(lampGlowRing);
   claraDeskGroup.add(claraLampGroup);
 
-  // 7. CLARA Metallic Nameplate (chamfered champagne-gold wedge facing +Z viewer)
+  // 7. CLARA Metallic Nameplate (chamfered brushed titanium-gold wedge facing +Z viewer)
   const claraNameplateTex = createClaraNameplateTexture();
   ownedTextures.push(claraNameplateTex);
 
@@ -1425,7 +1515,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   const plateBase = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.36, 0.018, 0.075)),
-    champagneGoldMat,
+    titaniumGoldMat,
   );
   plateBase.position.y = 0.009;
   plateBase.castShadow = false;
@@ -1433,7 +1523,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   const plateBody = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.34, 0.075, 0.022)),
-    champagneGoldMat,
+    titaniumGoldMat,
   );
   plateBody.position.set(0, 0.048, 0.004);
   plateBody.rotation.x = -0.24;
@@ -1477,14 +1567,14 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   const mugCoffee = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.008, 12)),
-    walnutRecessMat,
+    smokedOakRecessMat,
   );
   mugCoffee.position.y = 0.088;
   claraMugGroup.add(mugCoffee);
 
   const mugHandle = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(0.024, 0.007, 8, 14, Math.PI)),
-    champagneGoldMat,
+    titaniumGoldMat,
   );
   mugHandle.position.set(0.04, 0.048, 0);
   mugHandle.rotation.z = -Math.PI / 2;
@@ -1506,7 +1596,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   const miniPotRim = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.078, 0.078, 0.014, 14)),
-    champagneGoldMat,
+    titaniumGoldMat,
   );
   miniPotRim.position.y = 0.106;
   deskPlantGroup.add(miniPotRim);
@@ -2457,7 +2547,267 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   addPottedPlant(10.55, -2.25, 0.92);
   addPottedPlant(-10.35, 5.75, 1.05);
 
-  // 4. Zero-Alloc Environmental Life (coffee steam wisps, sunlit dust motes, real-time wall clock)
+  // =========================================================================
+  // 4. LIGHTWEIGHT NEW YEAR FESTIVE DECOR (Obsidian-Gold & Warm-Red Accents)
+  //    Strictly static scene decor: 0 extra GLBs, 0 shadow-casting/real-time lights,
+  //    0 handheld props, instanced/merged for minimal draw calls.
+  // =========================================================================
+  const newYearGroup = new THREE.Group();
+  newYearGroup.name = 'newyear-festive-decor';
+
+  const festiveCrimsonMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      emissive: 0xdc2626,
+      emissiveIntensity: 0.78,
+      roughness: 0.42,
+      metalness: 0.12,
+    }),
+  );
+  const festiveCrimsonMatteMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x991b1b,
+      roughness: 0.5,
+      metalness: 0.18,
+    }),
+  );
+  const festiveKumquatMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.22,
+      roughness: 0.36,
+      metalness: 0.08,
+    }),
+  );
+  const fairyBulbMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xfff3c4,
+      emissive: 0xfbbf24,
+      emissiveIntensity: 1.55,
+      roughness: 0.25,
+      metalness: 0.05,
+    }),
+  );
+
+  // 4A. Hanging Warm-Red & Gold Lanterns along meeting room colonnade beam & entrance header (6 instances, 2 draw calls)
+  const lanternPositions: ReadonlyArray<readonly [number, number, number]> = [
+    [-0.95, 2.86, -0.56],
+    [0.65, 2.86, -0.56],
+    [2.35, 2.86, -0.56],
+    [3.85, 2.86, -0.56],
+    [10.76, 2.38, 1.88],
+    [10.76, 2.38, 3.12],
+  ];
+  const lanternBodyGeo = trackGeo(new THREE.SphereGeometry(0.11, 12, 10));
+  lanternBodyGeo.scale(1.0, 0.86, 1.0);
+  const lanternBodiesInstanced = new THREE.InstancedMesh(
+    lanternBodyGeo,
+    festiveCrimsonMat,
+    lanternPositions.length,
+  );
+  lanternBodiesInstanced.name = 'newyear-lanterns-instanced';
+  lanternBodiesInstanced.castShadow = false;
+
+  const lanternCapPartTop = new THREE.CylinderGeometry(0.048, 0.056, 0.024, 10);
+  lanternCapPartTop.translate(0, 0.1, 0);
+  const lanternCapPartBot = new THREE.CylinderGeometry(0.054, 0.044, 0.024, 10);
+  lanternCapPartBot.translate(0, -0.1, 0);
+  const lanternTasselPart = new THREE.CylinderGeometry(0.008, 0.014, 0.11, 6);
+  lanternTasselPart.translate(0, -0.165, 0);
+  const lanternTrimMerged = mergeGeometries(
+    [lanternCapPartTop, lanternCapPartBot, lanternTasselPart],
+    false,
+  );
+  lanternCapPartTop.dispose();
+  lanternCapPartBot.dispose();
+  lanternTasselPart.dispose();
+  const lanternTrimGeo = trackGeo(
+    lanternTrimMerged ?? new THREE.CylinderGeometry(0.04, 0.04, 0.04, 8),
+  );
+  const lanternTrimInstanced = new THREE.InstancedMesh(
+    lanternTrimGeo,
+    titaniumGoldMat,
+    lanternPositions.length,
+  );
+  lanternTrimInstanced.name = 'newyear-lantern-trims-instanced';
+  lanternTrimInstanced.castShadow = false;
+
+  for (let i = 0; i < lanternPositions.length; i++) {
+    const [lx, ly, lz] = lanternPositions[i];
+    dummy.position.set(lx, ly, lz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    lanternBodiesInstanced.setMatrixAt(i, dummy.matrix);
+    lanternTrimInstanced.setMatrixAt(i, dummy.matrix);
+  }
+  lanternBodiesInstanced.instanceMatrix.needsUpdate = true;
+  lanternTrimInstanced.instanceMatrix.needsUpdate = true;
+  lanternBodiesInstanced.computeBoundingSphere();
+  lanternTrimInstanced.computeBoundingSphere();
+  ownedInstancedMeshes.push(lanternBodiesInstanced, lanternTrimInstanced);
+  newYearGroup.add(lanternBodiesInstanced, lanternTrimInstanced);
+
+  // 4B. Delicate Warm Fairy-Light String along upper back cove & lounge/reception walls (18 bulbs, 1 InstancedMesh)
+  const fairyCoords: Array<readonly [number, number, number]> = [];
+  // 10 gently draped bulbs along back wood-slat cove (X ∈ [-9.6, -2.4], Z = -6.28)
+  for (let i = 0; i < 10; i++) {
+    const t = i / 9;
+    const fx = -9.6 + t * 7.2;
+    const sag = Math.sin(t * Math.PI * 2) * 0.06;
+    fairyCoords.push([fx, 3.42 - Math.abs(sag), -6.28]);
+  }
+  // 8 gently draped bulbs along left lounge wood-slat cove (X = -10.86, Z ∈ [-1.2, 2.3])
+  for (let i = 0; i < 8; i++) {
+    const t = i / 7;
+    const fz = -1.2 + t * 3.5;
+    const sag = Math.sin(t * Math.PI * 2) * 0.05;
+    fairyCoords.push([-10.86, 3.42 - Math.abs(sag), fz]);
+  }
+  const fairyBulbGeo = trackGeo(new THREE.SphereGeometry(0.024, 8, 6));
+  const fairyLightsInstanced = new THREE.InstancedMesh(
+    fairyBulbGeo,
+    fairyBulbMat,
+    fairyCoords.length,
+  );
+  fairyLightsInstanced.name = 'newyear-fairy-lights-instanced';
+  fairyLightsInstanced.castShadow = false;
+  for (let i = 0; i < fairyCoords.length; i++) {
+    const [fx, fy, fz] = fairyCoords[i];
+    dummy.position.set(fx, fy, fz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    fairyLightsInstanced.setMatrixAt(i, dummy.matrix);
+  }
+  fairyLightsInstanced.instanceMatrix.needsUpdate = true;
+  fairyLightsInstanced.computeBoundingSphere();
+  ownedInstancedMeshes.push(fairyLightsInstanced);
+  newYearGroup.add(fairyLightsInstanced);
+
+  // 4C. Tabletop Static New Year Decor (Reception red-envelope fan & candy box, Lounge kumquat pot, Pantry candy tin)
+  // Reception counter ledge (center X = 9.05, Z = 3.48, top Y = 1.03, clear of RFID & visitor display)
+  const receptionFestiveGroup = new THREE.Group();
+  receptionFestiveGroup.name = 'newyear-reception-decor';
+  receptionFestiveGroup.position.set(9.04, 1.03, 3.47);
+
+  // Batch crimson candy box + 3 red envelopes into 1 mesh
+  const recCrimsonParts: THREE.BufferGeometry[] = [];
+  const candyBoxPart = new THREE.CylinderGeometry(0.072, 0.068, 0.044, 8);
+  candyBoxPart.translate(0, 0.022, 0);
+  recCrimsonParts.push(candyBoxPart);
+  for (const [ex, ez, rz] of [
+    [-0.11, 0.01, 0.22],
+    [-0.095, 0.016, 0.04],
+    [-0.08, 0.022, -0.14],
+  ] as const) {
+    const envPart = new THREE.BoxGeometry(0.052, 0.076, 0.006);
+    envPart.rotateZ(rz);
+    envPart.translate(ex, 0.038, ez);
+    recCrimsonParts.push(envPart);
+  }
+  const mergedRecCrimson = mergeGeometries(recCrimsonParts, false);
+  recCrimsonParts.forEach((g) => g.dispose());
+  if (mergedRecCrimson) {
+    const recCrimsonMesh = new THREE.Mesh(trackGeo(mergedRecCrimson), festiveCrimsonMatteMat);
+    recCrimsonMesh.castShadow = false;
+    receptionFestiveGroup.add(recCrimsonMesh);
+  }
+
+  const candyBoxRim = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.074, 0.074, 0.008, 8)),
+    titaniumGoldMat,
+  );
+  candyBoxRim.position.set(0, 0.044, 0);
+  candyBoxRim.castShadow = false;
+  receptionFestiveGroup.add(candyBoxRim);
+  newYearGroup.add(receptionFestiveGroup);
+
+  // Lounge coffee table miniature potted New Year kumquat (table top y = 0.445, center -7.85, 1.0; offset clear of coffee mug)
+  const loungeKumquatGroup = new THREE.Group();
+  loungeKumquatGroup.name = 'newyear-lounge-kumquat';
+  loungeKumquatGroup.position.set(-7.96, 0.445, 1.14);
+
+  const kPot = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.068, 0.052, 0.095, 12)),
+    festiveCrimsonMatteMat,
+  );
+  kPot.position.y = 0.048;
+  kPot.castShadow = false;
+  loungeKumquatGroup.add(kPot);
+
+  const kPotGoldBand = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.07, 0.07, 0.012, 12)),
+    titaniumGoldMat,
+  );
+  kPotGoldBand.position.y = 0.088;
+  kPotGoldBand.castShadow = false;
+  loungeKumquatGroup.add(kPotGoldBand);
+
+  const kFoliage = new THREE.Mesh(
+    trackGeo(new THREE.DodecahedronGeometry(0.095, 1)),
+    foliageDarkMat,
+  );
+  kFoliage.position.y = 0.165;
+  kFoliage.castShadow = false;
+  loungeKumquatGroup.add(kFoliage);
+
+  // 5 miniature kumquats batched in 1 InstancedMesh
+  const kumquatOffsets: ReadonlyArray<readonly [number, number, number]> = [
+    [0.068, 0.175, 0.042],
+    [-0.064, 0.16, 0.052],
+    [0.024, 0.228, -0.045],
+    [-0.042, 0.198, -0.058],
+    [0.052, 0.142, -0.054],
+  ];
+  const kumquatFruitGeo = trackGeo(new THREE.SphereGeometry(0.019, 8, 6));
+  const kumquatsInstanced = new THREE.InstancedMesh(
+    kumquatFruitGeo,
+    festiveKumquatMat,
+    kumquatOffsets.length,
+  );
+  kumquatsInstanced.name = 'newyear-kumquat-fruits-instanced';
+  kumquatsInstanced.castShadow = false;
+  for (let i = 0; i < kumquatOffsets.length; i++) {
+    const [kx, ky, kz] = kumquatOffsets[i];
+    dummy.position.set(kx, ky, kz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    kumquatsInstanced.setMatrixAt(i, dummy.matrix);
+  }
+  kumquatsInstanced.instanceMatrix.needsUpdate = true;
+  kumquatsInstanced.computeBoundingSphere();
+  ownedInstancedMeshes.push(kumquatsInstanced);
+  loungeKumquatGroup.add(kumquatsInstanced);
+  newYearGroup.add(loungeKumquatGroup);
+
+  // Pantry snack shelf New Year crimson-gold candy tin (top of snack shelf at (-2.55, 1.32, -5.9))
+  const pantryFestiveGroup = new THREE.Group();
+  pantryFestiveGroup.name = 'newyear-pantry-decor';
+  pantryFestiveGroup.position.set(-2.55, 1.56, -5.9);
+
+  const pantryTin = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.09, 12)),
+    festiveCrimsonMatteMat,
+  );
+  pantryTin.position.y = 0.045;
+  pantryTin.castShadow = false;
+  pantryFestiveGroup.add(pantryTin);
+
+  const pantryTinLid = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(0.114, 0.114, 0.016, 12)),
+    titaniumGoldMat,
+  );
+  pantryTinLid.position.y = 0.092;
+  pantryTinLid.castShadow = false;
+  pantryFestiveGroup.add(pantryTinLid);
+  newYearGroup.add(pantryFestiveGroup);
+
+  root.add(newYearGroup);
+
+  // 5. Zero-Alloc Environmental Life (coffee steam wisps, sunlit dust motes, real-time wall clock)
   const environmentalLife = createEnvironmentalLife();
   root.add(environmentalLife.root);
 
@@ -2499,10 +2849,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
         ? 1.65 + Math.sin(elapsedSec * 2.0) * 0.2
         : 1.05;
 
-      // Subtle warm desk-lamp & lounge reading-lamp breathing glow (0 extra draw calls)
+      // Subtle warm desk-lamp, lounge reading-lamp & New Year fairy-light breathing glow (0 extra draw calls)
       amberLedMat.emissiveIntensity = reducedMotion
         ? 1.85
         : 1.85 + Math.sin(elapsedSec * 0.85) * 0.12;
+      fairyBulbMat.emissiveIntensity = reducedMotion
+        ? 1.55
+        : 1.55 + Math.sin(elapsedSec * 1.35) * 0.2;
+      festiveCrimsonMat.emissiveIntensity = reducedMotion
+        ? 0.78
+        : 0.78 + Math.sin(elapsedSec * 0.95) * 0.08;
 
       holoRingMesh.visible = isHoloActive;
       if (isHoloActive) {

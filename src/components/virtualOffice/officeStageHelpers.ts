@@ -191,6 +191,7 @@ export function buildWallScreensSnapshot({
     efficiencyIndex: metrics?.efficiencyIndex ?? 0,
     passingCiCount: metrics?.passingCiCount ?? 0,
     totalCiPipelines: metrics?.totalCiPipelines ?? 0,
+    isBreakMode,
   };
 }
 
