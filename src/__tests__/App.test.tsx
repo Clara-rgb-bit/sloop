@@ -235,9 +235,11 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
       screen.queryByRole('dialog', { name: '新建研发任务' }),
     ).not.toBeInTheDocument();
 
-    const sprintList = screen.getByRole('list', { name: '冲刺研发任务列表' });
+    const draftList = screen.getByRole('list', {
+      name: /本地草稿（未同步 GitHub）/,
+    });
     expect(
-      within(sprintList).getByText('接入暗黑 Bento 实时遥测告警推送'),
+      within(draftList).getByText('接入暗黑 Bento 实时遥测告警推送'),
     ).toBeInTheDocument();
     expect(window.localStorage.getItem(USER_TASKS_STORAGE_KEY)).toContain(
       '接入暗黑 Bento 实时遥测告警推送',

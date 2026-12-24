@@ -177,10 +177,15 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
       expect(nextActiveId).not.toBe(initialActiveId);
       expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' });
 
-      // Empty search collapses aria-expanded and clears aria-activedescendant
+      // Empty search collapses aria-expanded, clears aria-activedescendant & aria-controls,
+      // omits role="listbox", and exposes empty state with role="status"
       await user.type(combobox, 'zzzz-no-match-99999');
       expect(combobox).toHaveAttribute('aria-expanded', 'false');
       expect(combobox).not.toHaveAttribute('aria-activedescendant');
+      expect(combobox).not.toHaveAttribute('aria-controls');
+      expect(within(dialog).queryByRole('listbox')).not.toBeInTheDocument();
+      const emptyStatus = within(dialog).getByRole('status');
+      expect(emptyStatus).toHaveTextContent('未找到匹配');
     });
 
     it('binds aria-required, aria-invalid, and aria-describedby on #new-task-title in CreateTaskModal', async () => {
@@ -309,6 +314,113 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
       const stage = screen.getByTestId('virtual-office-stage');
       expect(motionBtn).toHaveAttribute('aria-pressed', 'true');
       expect(stage).toHaveClass('is-motion-paused');
+    });
+  });
+
+  describe('6. SC 1.3.1 & SC 2.1.1 — Empty-state ARIA list semantics & 3D character roster popover', () => {
+    it('renders role="status" with zero role="list" containers when ActiveSprintCard filters match zero tasks', async () => {
+      const user = userEvent.setup();
+      await renderApp();
+
+      const sprintCard = document
+        .getElementById('sprint-card-heading')
+        ?.closest('article') as HTMLElement | null;
+      expect(sprintCard).not.toBeNull();
+      expect(within(sprintCard!).getAllByRole('list').length).toBeGreaterThan(0);
+
+      // Filter by "问题发现" stage + "P3" priority to produce an empty result set
+      await user.click(within(sprintCard!).getByRole('button', { name: '问题发现' }));
+      await user.click(within(sprintCard!).getByRole('button', { name: 'P3' }));
+
+      expect(within(sprintCard!).queryByRole('list')).not.toBeInTheDocument();
+      const emptyStatus = within(sprintCard!).getByRole('status');
+      expect(emptyStatus).toHaveTextContent('当前筛选条件下暂无匹配任务');
+    });
+
+    it('provides keyboard-accessible 成员列表 roster popover when single-key shortcuts are disabled, supports arrow navigation, Escape without closing drawer, and mutual exclusivity with shortcuts popover', async () => {
+      window.localStorage.setItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY, 'false');
+      const user = userEvent.setup();
+      await renderApp();
+
+      const rosterToggle = screen.getByTestId('office-roster-toggle');
+      const shortcutsToggle = screen.getByTestId('office-shortcuts-toggle');
+      const liveRegion = screen.getByTestId('office-a11y-announcer');
+
+      expect(rosterToggle).toHaveAttribute('aria-expanded', 'false');
+      expect(rosterToggle).toHaveAttribute('aria-controls', 'office-roster-popover');
+      expect(
+        matchesLabelInName(
+          getVisibleTextExcludingAriaHidden(rosterToggle),
+          getComputedAccessibleName(rosterToggle),
+        ),
+      ).toBe(true);
+
+      // Open roster popover via keyboard click/Enter even with single-key shortcuts disabled
+      rosterToggle.focus();
+      await user.click(rosterToggle);
+
+      const rosterPopover = screen.getByTestId('office-roster-popover');
+      expect(rosterToggle).toHaveAttribute('aria-expanded', 'true');
+      expect(rosterPopover).toHaveAttribute('role', 'region');
+      expect(document.activeElement).toBe(
+        screen.getByTestId('office-roster-close-btn'),
+      );
+
+      // Lists permanent loops and ambient residents
+      const rosterItems = Array.from(
+        rosterPopover.querySelectorAll<HTMLButtonElement>('[data-roster-item="true"]'),
+      );
+      expect(rosterItems.length).toBeGreaterThanOrEqual(8);
+
+      // ArrowDown / ArrowUp / End / Home navigation
+      fireEvent.keyDown(rosterPopover, { key: 'ArrowDown' });
+      expect(document.activeElement).toBe(rosterItems[0]);
+      fireEvent.keyDown(rosterPopover, { key: 'End' });
+      expect(document.activeElement).toBe(rosterItems[rosterItems.length - 1]);
+      fireEvent.keyDown(rosterPopover, { key: 'Home' });
+      expect(document.activeElement).toBe(rosterItems[0]);
+
+      // Select an idle permanent loop (e.g. Security gate Z5RnqIOqgY4)
+      const secItem = screen.getByTestId('office-roster-item-Z5RnqIOqgY4');
+      await user.click(secItem);
+      expect(
+        screen.queryByTestId('office-roster-popover'),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('office-character-drawer')).toBeInTheDocument();
+      expect(document.activeElement).toBe(
+        screen.getByTestId('office-drawer-close-btn'),
+      );
+      expect(liveRegion.textContent).toContain('安全门禁');
+
+      // Re-open roster while detail drawer is already open, then press Escape:
+      // closes roster popover and returns focus to rosterToggle WITHOUT closing detail drawer
+      rosterToggle.focus();
+      await user.click(rosterToggle);
+      expect(screen.getByTestId('office-roster-popover')).toBeInTheDocument();
+      expect(screen.getByTestId('office-roster-item-Z5RnqIOqgY4')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      expect(screen.getByTestId('office-roster-item-Z5RnqIOqgY4')).toHaveAttribute(
+        'aria-current',
+        'true',
+      );
+
+      await user.keyboard('{Escape}');
+      expect(
+        screen.queryByTestId('office-roster-popover'),
+      ).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(rosterToggle);
+      expect(screen.getByTestId('office-character-drawer')).toBeInTheDocument();
+
+      // Mutual exclusivity with shortcuts popover
+      await user.click(rosterToggle);
+      expect(screen.getByTestId('office-roster-popover')).toBeInTheDocument();
+      await user.click(shortcutsToggle);
+      expect(
+        screen.queryByTestId('office-roster-popover'),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('office-shortcuts-popover')).toBeInTheDocument();
     });
   });
 });

@@ -18,6 +18,7 @@ export function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
   return candidates.filter((el) => {
     if (el.hasAttribute('disabled')) return false;
+    if (el.getAttribute('tabindex') === '-1' || el.tabIndex < 0) return false;
     if (el.getAttribute('aria-hidden') === 'true') return false;
     if (el.closest('[inert]')) return false;
     if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
@@ -157,13 +158,46 @@ export function useOverlayFocus({
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
       const active = document.activeElement;
+      const activeIndex =
+        active instanceof HTMLElement ? focusables.indexOf(active) : -1;
+
+      if (activeIndex === -1) {
+        if (!active || !container.contains(active)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+          return;
+        }
+
+        if (event.shiftKey) {
+          const precedesFirst =
+            active === container ||
+            Boolean(
+              active.compareDocumentPosition(first) &
+                Node.DOCUMENT_POSITION_FOLLOWING,
+            );
+          if (precedesFirst) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else {
+          const followsLast = Boolean(
+            last.compareDocumentPosition(active) &
+              Node.DOCUMENT_POSITION_FOLLOWING,
+          );
+          if (followsLast) {
+            event.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
 
       if (event.shiftKey) {
-        if (active === first || !container.contains(active)) {
+        if (active === first) {
           event.preventDefault();
           last.focus();
         }
-      } else if (active === last || !container.contains(active)) {
+      } else if (active === last) {
         event.preventDefault();
         first.focus();
       }

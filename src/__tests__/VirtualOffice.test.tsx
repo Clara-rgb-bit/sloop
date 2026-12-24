@@ -557,16 +557,17 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       await renderApp();
 
       const claraSprite = screen.getByTestId('office-character-nOMWV1Hacco');
+      const claraBubble = screen.getByTestId('office-character-bubble-nOMWV1Hacco');
       expect(claraSprite).toHaveAttribute('data-clara-mode', 'patrolling');
       expect(claraSprite).toHaveAttribute('data-clara-target', 'yEfP99g5IZw');
-      expect(claraSprite).toHaveTextContent('同步各部门最新进展');
+      expect(claraBubble).toHaveTextContent('同步各部门最新进展');
 
       // Advance to Dev Lead station
       act(() => {
         vi.advanceTimersByTime(3200);
       });
       expect(claraSprite).toHaveAttribute('data-clara-target', 'bJ12_be9kYk');
-      expect(claraSprite).toHaveTextContent('正在巡检研发进度');
+      expect(claraBubble).toHaveTextContent('正在巡检研发进度');
       expect(claraSprite).toHaveAttribute('data-clara-walking', 'true');
 
       // Advance to QA Lead station
@@ -574,27 +575,27 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
         vi.advanceTimersByTime(3200);
       });
       expect(claraSprite).toHaveAttribute('data-clara-target', 'KLtMgzvhtP8');
-      expect(claraSprite).toHaveTextContent('巡检测试与 CI 验证进展');
+      expect(claraBubble).toHaveTextContent('巡检测试与 CI 验证进展');
 
       // Advance to Artist station (5lVbOYZ1IK4)
       act(() => {
         vi.advanceTimersByTime(3200);
       });
       expect(claraSprite).toHaveAttribute('data-clara-target', '5lVbOYZ1IK4');
-      expect(claraSprite).toHaveTextContent('同步视觉精修与 3D 资产进度');
+      expect(claraBubble).toHaveTextContent('同步视觉精修与 3D 资产进度');
 
       // Advance to Web Accessibility & Performance gate terminals
       act(() => {
         vi.advanceTimersByTime(3200);
       });
       expect(claraSprite).toHaveAttribute('data-clara-target', 'Up1trh_F8Hw');
-      expect(claraSprite).toHaveTextContent('查看无障碍与性能门禁状态');
+      expect(claraBubble).toHaveTextContent('查看无障碍与性能门禁状态');
 
       act(() => {
         vi.advanceTimersByTime(3200);
       });
       expect(claraSprite).toHaveAttribute('data-clara-target', '6q03Q_Kh-H4');
-      expect(claraSprite).toHaveTextContent('查看无障碍与性能门禁状态');
+      expect(claraBubble).toHaveTextContent('查看无障碍与性能门禁状态');
 
       // Advance to Security gate terminal
       act(() => {
@@ -611,30 +612,31 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     render(<App />);
 
     const claraSprite = screen.getByTestId('office-character-nOMWV1Hacco');
+    const claraBubble = screen.getByTestId('office-character-bubble-nOMWV1Hacco');
     const patrolIndicator = screen.getByTestId('clara-patrol-indicator');
 
     // Click Dev Lead -> Clara walks to Dev station with contextual bubble
     await user.click(screen.getByTestId('office-character-bJ12_be9kYk'));
     expect(claraSprite).toHaveAttribute('data-clara-mode', 'responding');
     expect(claraSprite).toHaveAttribute('data-clara-target', 'bJ12_be9kYk');
-    expect(claraSprite).toHaveTextContent('正在了解研发进度');
+    expect(claraBubble).toHaveTextContent('正在了解研发进度');
     expect(patrolIndicator).toHaveTextContent('正在了解研发进度');
     expect(screen.getByTestId('clara-coordination-tether')).toBeInTheDocument();
 
     // Click QA Lead -> Clara walks to QA station
     await user.click(screen.getByTestId('office-character-KLtMgzvhtP8'));
     expect(claraSprite).toHaveAttribute('data-clara-target', 'KLtMgzvhtP8');
-    expect(claraSprite).toHaveTextContent('已收到测试反馈，先由我协调');
+    expect(claraBubble).toHaveTextContent('已收到测试反馈，先由我协调');
 
     // Click Product Manager -> Clara walks to PM station
     await user.click(screen.getByTestId('office-character-yEfP99g5IZw'));
     expect(claraSprite).toHaveAttribute('data-clara-target', 'yEfP99g5IZw');
-    expect(claraSprite).toHaveTextContent('已对齐产品需求，正在派发');
+    expect(claraBubble).toHaveTextContent('已对齐产品需求，正在派发');
 
     // Click Security Gate -> Clara shows boss-escalation boundary bubble
     await user.click(screen.getByTestId('office-character-Z5RnqIOqgY4'));
     expect(claraSprite).toHaveAttribute('data-clara-target', 'Z5RnqIOqgY4');
-    expect(claraSprite).toHaveTextContent('仅在无法确认时升级请示老板');
+    expect(claraBubble).toHaveTextContent('仅在无法确认时升级请示老板');
 
     // Clear selection -> Clara returns smoothly to idle patrol strolling
     await user.click(screen.getByRole('button', { name: /显示全部 8 Loop/ }));

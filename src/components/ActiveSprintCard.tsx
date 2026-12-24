@@ -442,34 +442,47 @@ export function ActiveSprintCard({
       <span id="sprint-task-open-hint" className="sr-only">
         点击查看任务详情抽屉
       </span>
-      <div
-        className="sprint-task-list"
-        role="list"
-        aria-label="冲刺研发任务列表"
-      >
+      <div className="sprint-task-list">
         {tasks.length === 0 ? (
-          <div className="empty-bento-state">
+          <div className="empty-bento-state" role="status">
             当前筛选条件下暂无匹配任务，请尝试切换阶段或清除筛选条件。
           </div>
         ) : (
           <>
-            {liveTasks.map(renderTaskRow)}
-            {localDraftTasks.length > 0 && (
+            {liveTasks.length > 0 && (
               <div
-                className="sprint-local-drafts-divider"
-                data-testid="sprint-local-drafts-section"
+                className="sprint-task-list-group"
+                role="list"
+                aria-label="冲刺研发任务列表"
               >
-                <span className="local-draft-badge">
-                  本地草稿（未同步 GitHub） · {localDraftTasks.length}
-                </span>
-                <span className="sprint-local-drafts-hint">
-                  {isLive
-                    ? '仅保存在浏览器 localStorage，与实时 GitHub PR 分离显示'
-                    : '仅保存在浏览器 localStorage，切换实时/演示模式均保留'}
-                </span>
+                {liveTasks.map(renderTaskRow)}
               </div>
             )}
-            {localDraftTasks.map(renderTaskRow)}
+            {localDraftTasks.length > 0 && (
+              <>
+                <div
+                  id="sprint-local-drafts-heading"
+                  className="sprint-local-drafts-divider"
+                  data-testid="sprint-local-drafts-section"
+                >
+                  <span className="local-draft-badge">
+                    本地草稿（未同步 GitHub） · {localDraftTasks.length}
+                  </span>
+                  <span className="sprint-local-drafts-hint">
+                    {isLive
+                      ? '仅保存在浏览器 localStorage，与实时 GitHub PR 分离显示'
+                      : '仅保存在浏览器 localStorage，切换实时/演示模式均保留'}
+                  </span>
+                </div>
+                <div
+                  className="sprint-task-list-group"
+                  role="list"
+                  aria-labelledby="sprint-local-drafts-heading"
+                >
+                  {localDraftTasks.map(renderTaskRow)}
+                </div>
+              </>
+            )}
           </>
         )}
       </div>
