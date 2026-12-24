@@ -336,6 +336,7 @@ export const BREAK_DESK_CHILL_STATION: CharacterStation3D = {
   z: 4.58,
   facingY: Math.PI,
   pose: 'sip_coffee',
+  isSeated: true,
 };
 
 export const BREAK_DESK_CHILL_BUBBLES: string[] = [

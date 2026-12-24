@@ -14,6 +14,7 @@ export interface ProceduralPlantSpot {
   scale: number;
   maxRadius: number;
   maxHeight: number;
+  groundY?: number;
 }
 
 export interface ProceduralMeetingChairSpot {
@@ -135,7 +136,7 @@ export async function upgradeFurnitureWithGlbs(
           minZ: spot.z - spot.maxRadius,
           maxZ: spot.z + spot.maxRadius,
         },
-        groundY: 0,
+        groundY: spot.groundY ?? 0,
         rotationY: (spot.x * 1.7 + spot.z * 2.3) % (Math.PI * 2),
         maxHeight: spot.maxHeight,
         padding: 0.01,

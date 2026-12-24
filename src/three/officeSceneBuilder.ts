@@ -27,6 +27,8 @@ export interface BuiltOfficeScene {
   entranceGlowMat: THREE.MeshStandardMaterial;
   holoRingMesh: THREE.Mesh;
   environmentalLife: EnvironmentalLifeRig;
+  proceduralPlants: readonly ProceduralPlantSpot[];
+  proceduralKeyboards: readonly ProceduralKeyboardSpot[];
   updateAmbient: (
     elapsedSec: number,
     isEntranceActive: boolean,
@@ -278,9 +280,15 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const trunkGeo = trackGeo(new THREE.CylinderGeometry(0.035, 0.05, 0.55, 8));
   const leafBallGeo = trackGeo(new THREE.DodecahedronGeometry(0.28, 1));
 
-  function addPottedPlant(x: number, z: number, scale = 1.0, maxRadius = 0.28) {
+  function addPottedPlant(
+    x: number,
+    z: number,
+    scale = 1.0,
+    maxRadius = 0.28,
+    groundY = 0,
+  ) {
     const g = new THREE.Group();
-    g.position.set(x, 0, z);
+    g.position.set(x, groundY, z);
     const pot = new THREE.Mesh(potGeo, planterMat);
     pot.position.y = 0.19 * scale;
     pot.scale.setScalar(scale);
@@ -317,6 +325,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       scale,
       maxRadius,
       maxHeight: Math.min(1.42, 1.12 * scale),
+      groundY,
     });
   }
 
@@ -567,12 +576,13 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   // Rectangular planter divider between lounge & desk island
   const planterBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.65, 0.42, 1.5)), planterMat);
+  planterBox.name = 'lounge-planter-box';
   planterBox.position.set(-6.82, 0.21, 2.8);
   planterBox.castShadow = true;
   planterBox.receiveShadow = true;
   root.add(planterBox);
-  addPottedPlant(-6.82, 2.45, 0.9);
-  addPottedPlant(-6.82, 3.15, 1.15);
+  addPottedPlant(-6.82, 2.45, 0.9, 0.28, 0.42);
+  addPottedPlant(-6.82, 3.15, 1.15, 0.28, 0.42);
   addPottedPlant(-9.75, 3.85, 1.25);
 
   // =========================================================================
@@ -1594,6 +1604,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     trackGeo(new THREE.BoxGeometry(0.42, 0.016, 0.24)),
     screenBezelMat,
   );
+  penTabletBody.name = 'artist-pen-tablet-body';
   penTabletBody.position.set(5.85, 0.783, 3.93);
   penTabletBody.castShadow = true;
   artistDeskGroup.add(penTabletBody);
@@ -1631,15 +1642,6 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   stylusPen.rotation.y = 0.42;
   stylusPen.position.set(5.96, 0.801, 3.91);
   artistDeskGroup.add(stylusPen);
-
-  // Register pen tablet surface in proceduralKeyboards for consistent seated hand-reach verification
-  proceduralKeyboards.push({
-    mesh: penTabletBody,
-    x: 5.85,
-    y: 0.776,
-    z: 3.93,
-    facingY: Math.PI,
-  });
 
   // Warm articulated studio desk lamp on left corner (x = 5.16, z = 4.04)
   const artistLampBase = new THREE.Mesh(
@@ -2291,6 +2293,8 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     entranceGlowMat,
     holoRingMesh,
     environmentalLife,
+    proceduralPlants,
+    proceduralKeyboards,
     updateAmbient(
       elapsedSec: number,
       isEntranceActive: boolean,

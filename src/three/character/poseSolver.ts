@@ -110,9 +110,9 @@ export function updateArticulatedHumanPose(
   const targetSitWeight =
     !isWalking &&
     (pose === 'sit_type' ||
-      pose === 'sip_coffee' ||
       (keepSeated &&
-        (pose === 'chat_talk' ||
+        (pose === 'sip_coffee' ||
+          pose === 'chat_talk' ||
           pose === 'chat_listen' ||
           pose === 'celebrate' ||
           pose === 'stretch' ||
@@ -175,6 +175,26 @@ export function updateArticulatedHumanPose(
     spinePitch = 0.045 * w;
     spineRoll = -sinP * 0.025 * w;
     headYaw = Math.sin(t * 0.7 + phase) * 0.06 * w;
+  } else if (pose === 'sip_coffee' && !keepSeated) {
+    // Upright standing coffee sip in open corridors/aisles (feet grounded at y = 0, zero hip/knee bend)
+    const breathe = Math.sin(t * 1.65 + phase) * 0.006;
+    pelvisY = rig.standingPelvisY + breathe;
+    spineRoll = Math.sin(t * 0.42 + phase) * 0.032;
+
+    const cyclePos = (t + rig.microSeed * 19.3) % 20;
+    const sipArc = smoothstep(Math.sin(((cyclePos % 5) / 5) * Math.PI));
+    spinePitch = 0.01 - sipArc * 0.04;
+    lShoulder = -0.14;
+    lElbow = -0.26;
+    lShoulderZ = 0.04;
+    lShoulderY = 0.04;
+    rShoulder = -0.52 - sipArc * 0.42;
+    rElbow = -1.14 - sipArc * 0.48;
+    rShoulderZ = -0.04;
+    rShoulderY = -0.18;
+    headYaw = Math.sin(t * 0.5 + phase) * 0.14;
+    headPitch = -0.03 - sipArc * 0.08;
+    showCoffeeMug = true;
   } else if (pose === 'sit_type' || pose === 'sip_coffee') {
     // Clean seated posture on chair cushion (y = 0.515), feet planted at y = 0, hands aligned above keyboard (~0.81 m)
     const breathe = Math.sin(t * 1.65 + phase) * 0.006;

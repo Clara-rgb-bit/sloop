@@ -48,11 +48,7 @@ export interface CharacterStation3D {
 export function isStationSeated(
   station: Pick<CharacterStation3D, 'pose' | 'isSeated'>,
 ): boolean {
-  return (
-    Boolean(station.isSeated) ||
-    station.pose === 'sit_type' ||
-    station.pose === 'sip_coffee'
-  );
+  return Boolean(station.isSeated) || station.pose === 'sit_type';
 }
 
 export interface CameraPreset {

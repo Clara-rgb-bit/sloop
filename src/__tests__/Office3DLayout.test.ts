@@ -24,12 +24,16 @@ import {
   CORRIDOR_NODES,
   findNearestCorridorNode,
   FURNITURE_AABBS,
+  isStationSeated,
   NAVIGATION_OBSTACLES,
   PERMANENT_STATIONS_3D,
   pointIntersectsFurniture,
   segmentIntersectsObstacles,
 } from '../three/officeLayout';
 import {
+  BREAK_ARTIST_CHILL_STATION,
+  BREAK_DESK_CHILL_STATION,
+  BREAK_SECONDARY_STROLL_WAYPOINTS,
   BREAK_STROLL_WAYPOINTS,
   computeBreakCharacterState,
   computeFacingAngle,
@@ -427,10 +431,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     // 1. All 18 candidate zone slots & stroll waypoints stay clear of non-seat obstacles
     //    (seated lounge sofa/chair slots ignore CHAIR_AABB_IDS just like seated desk chairs)
     for (const anchor of anchors) {
-      const ignore =
-        anchor.station.isSeated || anchor.station.pose === 'sip_coffee'
-          ? CHAIR_AABB_IDS
-          : undefined;
+      const ignore = isStationSeated(anchor.station) ? CHAIR_AABB_IDS : undefined;
       expect(
         pointIntersectsFurniture(anchor.station, 0.12, ignore),
         `Break anchor for "${anchor.id}" (${anchor.station.x}, ${anchor.station.z}) clips furniture`,
@@ -1688,6 +1689,139 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
           `Floor inlay overlap between "${boxes[i].name}" and "${boxes[j].name}"`,
         ).toBe(false);
       }
+    }
+
+    built.dispose();
+    textures.dispose();
+  });
+
+  it('keeps standing sip_coffee upright in open aisles and requires every seated break waypoint to overlap a chair AABB', () => {
+    const chairBoxes = FURNITURE_AABBS.filter((b) => CHAIR_AABB_IDS.has(b.id));
+    const overlapsAnyChair = (pt: { x: number; z: number }) =>
+      chairBoxes.some(
+        (b) => pt.x >= b.minX && pt.x <= b.maxX && pt.z >= b.minZ && pt.z <= b.maxZ,
+      );
+
+    // BREAK_DESK_CHILL_STATION sits inside a11y-chair and is explicitly seated
+    expect(isStationSeated(BREAK_DESK_CHILL_STATION)).toBe(true);
+    expect(overlapsAnyChair(BREAK_DESK_CHILL_STATION)).toBe(true);
+
+    // Open-aisle sip_coffee spots must NOT be seated
+    expect(isStationSeated(BREAK_ARTIST_CHILL_STATION)).toBe(false);
+    expect(overlapsAnyChair(BREAK_ARTIST_CHILL_STATION)).toBe(false);
+    const aisleSipWp = BREAK_SECONDARY_STROLL_WAYPOINTS[2];
+    expect(aisleSipWp.pose).toBe('sip_coffee');
+    expect(isStationSeated(aisleSipWp)).toBe(false);
+    expect(overlapsAnyChair(aisleSipWp)).toBe(false);
+
+    // Every seated break waypoint/slot/anchor must sit inside a CHAIR_AABB_IDS box
+    const allBreakStations = [
+      ...getAllBreakZoneSlots().map((s) => ({ label: s.label, station: s.station })),
+      ...BREAK_STROLL_WAYPOINTS.map((st, idx) => ({ label: `stroll[${idx}]`, station: st })),
+      ...BREAK_SECONDARY_STROLL_WAYPOINTS.map((st, idx) => ({
+        label: `secondary-stroll[${idx}]`,
+        station: st,
+      })),
+      { label: 'desk-chill', station: BREAK_DESK_CHILL_STATION },
+      { label: 'artist-chill', station: BREAK_ARTIST_CHILL_STATION },
+      ...getAllBreakModeAnchors(0).map((a) => ({ label: `anchor:${a.id}`, station: a.station })),
+      ...getAllBreakModeAnchors(42).map((a) => ({ label: `anchor42:${a.id}`, station: a.station })),
+    ];
+    for (const item of allBreakStations) {
+      if (isStationSeated(item.station)) {
+        expect(
+          overlapsAnyChair(item.station),
+          `Seated break station "${item.label}" (${item.station.x}, ${item.station.z}) does not overlap any CHAIR_AABB_IDS box`,
+        ).toBe(true);
+      }
+    }
+
+    // Procedural rig with standing sip_coffee stays upright across full 20s cycle (including cyclePos >= 10)
+    const standingRig = buildArticulatedHuman('test-standing-sip', 'permanent', 'artist');
+    for (let t = 0; t <= 20; t += 0.5) {
+      updateArticulatedHumanPose(standingRig, 'sip_coffee', 0, t, 0.05, false, false, {
+        hasCoffeeCup: true,
+        isSeated: false,
+      });
+      expect(standingRig.sitWeight).toBe(0);
+      expect(standingRig.pelvis.position.y).toBeCloseTo(standingRig.standingPelvisY, 1);
+      expect(standingRig.leftHip.rotation.x).toBeCloseTo(0, 5);
+      expect(standingRig.rightHip.rotation.x).toBeCloseTo(0, 5);
+      expect(standingRig.leftKnee.rotation.x).toBeCloseTo(0, 5);
+      expect(standingRig.rightKnee.rotation.x).toBeCloseTo(0, 5);
+      expect(standingRig.coffeeMug.visible).toBe(true);
+    }
+    standingRig.dispose();
+
+    // Procedural rig with seated sip_coffee converges cleanly to seated posture
+    const seatedRig = buildArticulatedHuman('test-seated-sip', 'permanent', 'a11y');
+    for (let i = 0; i < 20; i++) {
+      updateArticulatedHumanPose(seatedRig, 'sip_coffee', 0, i * 0.1, 0.05, false, false, {
+        hasCoffeeCup: true,
+        isSeated: true,
+      });
+    }
+    expect(seatedRig.sitWeight).toBeGreaterThan(0.9);
+    expect(seatedRig.pelvis.position.y).toBeLessThan(0.6);
+    expect(seatedRig.leftKnee.rotation.x).toBeGreaterThan(1.0);
+    seatedRig.dispose();
+  });
+
+  it('prevents Artist pen tablet keyboard overlap and grounds lounge divider plants on top of planterBox (>= 0.42m)', () => {
+    const textures = createOfficeScreenTextures();
+    const built = buildOfficeScene(textures);
+    built.root.updateMatrixWorld(true);
+
+    // 1. Artist pen tablet must not overlap any proceduralKeyboards spot (which spawns mech-keyboard.glb)
+    const penTablet = built.root.getObjectByName('artist-pen-tablet-body');
+    expect(penTablet).toBeInstanceOf(THREE.Mesh);
+    const tabletBox = new THREE.Box3().setFromObject(penTablet!);
+    const tabletXZ = {
+      minX: tabletBox.min.x,
+      maxX: tabletBox.max.x,
+      minZ: tabletBox.min.z,
+      maxZ: tabletBox.max.z,
+    };
+    for (const kb of built.proceduralKeyboards) {
+      const kbXZ = {
+        minX: kb.x - 0.2,
+        maxX: kb.x + 0.2,
+        minZ: kb.z - 0.08,
+        maxZ: kb.z + 0.08,
+      };
+      expect(
+        aabbsOverlap(tabletXZ, kbXZ),
+        `Keyboard spot at (${kb.x}, ${kb.z}) overlaps Artist pen tablet`,
+      ).toBe(false);
+    }
+
+    // 2. Lounge divider planterBox spans Y in [0, 0.42] and both plants on it start at y >= 0.42
+    const planterBox = built.root.getObjectByName('lounge-planter-box');
+    expect(planterBox).toBeInstanceOf(THREE.Mesh);
+    const planterBounds = new THREE.Box3().setFromObject(planterBox!);
+    expect(planterBounds.max.y).toBeCloseTo(0.42, 3);
+
+    const dividerPlants = built.proceduralPlants.filter(
+      (spot) =>
+        spot.x >= planterBounds.min.x &&
+        spot.x <= planterBounds.max.x &&
+        spot.z >= planterBounds.min.z &&
+        spot.z <= planterBounds.max.z,
+    );
+    expect(dividerPlants.length).toBe(2);
+    for (const spot of dividerPlants) {
+      expect(spot.groundY).toBeGreaterThanOrEqual(0.42);
+      expect(spot.group.position.y).toBeGreaterThanOrEqual(0.42);
+      const plantBounds = new THREE.Box3().setFromObject(spot.group);
+      expect(plantBounds.min.y).toBeGreaterThanOrEqual(0.42 - 1e-4);
+    }
+
+    // Floor-grounded plants remain at y = 0
+    const floorPlants = built.proceduralPlants.filter((spot) => !dividerPlants.includes(spot));
+    expect(floorPlants.length).toBeGreaterThanOrEqual(4);
+    for (const spot of floorPlants) {
+      expect(spot.groundY ?? 0).toBe(0);
+      expect(spot.group.position.y).toBe(0);
     }
 
     built.dispose();
