@@ -485,7 +485,7 @@ describe('Remote MCP Endpoint: functions/api/mcp.ts', () => {
       });
       expect(createdPayload).not.toBeNull();
       expect(cacheDelete).toHaveBeenCalledTimes(1);
-      expect(waitUntilMock).not.toHaveBeenCalled();
+      expect(waitUntilMock).toHaveBeenCalledTimes(1);
     });
 
     it('surfaces validation errors and missing GITHUB_TOKEN as MCP isError: true tool results', async () => {
@@ -825,6 +825,115 @@ describe('Remote MCP Endpoint: functions/api/mcp.ts', () => {
       );
       expect(res503.status).toBe(503);
       checkHeaders(res503);
+    });
+  });
+
+  describe('P2 Edge Stability Regressions: bound waitUntil & universal JSON-RPC notifications', () => {
+    it('binds context.waitUntil to context on both get_workflow_status and push_workflow_signal', async () => {
+      const cachePut = vi.fn(async () => undefined);
+      const cacheDelete = vi.fn(async () => true);
+      vi.stubGlobal('caches', {
+        default: {
+          match: vi.fn(async () => undefined),
+          put: cachePut,
+          delete: cacheDelete,
+        },
+      });
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL || url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+            return Promise.resolve(jsonResponse([]));
+          }
+          if (url.endsWith('/issues') && init?.method === 'POST') {
+            return Promise.resolve(jsonResponse({ number: 88 }, 201));
+          }
+          if (url === WORKFLOW_GITHUB_PULLS_URL) {
+            return Promise.resolve(jsonResponse([]));
+          }
+          if (url === WORKFLOW_GITHUB_RUNS_URL) {
+            return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+          }
+          if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+            return Promise.resolve(jsonResponse([]));
+          }
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }),
+      );
+
+      class StrictExecutionContext implements WorkflowPagesContext<WorkflowEnv> {
+        request: Request;
+        env: WorkflowEnv;
+        waitUntilCalls = 0;
+
+        constructor(body: unknown) {
+          this.request = new Request('https://sloop-4tt.pages.dev/api/mcp', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: VALID_AUTH_HEADER,
+            },
+            body: JSON.stringify(body),
+          });
+          this.env = {
+            WORKFLOW_SIGNAL_SECRET: TEST_SECRET,
+            GITHUB_TOKEN: TEST_GITHUB_TOKEN,
+          };
+        }
+
+        waitUntil(promise: Promise<unknown>): void {
+          if (!(this instanceof StrictExecutionContext)) {
+            throw new TypeError('Illegal invocation');
+          }
+          this.waitUntilCalls += 1;
+          void promise;
+        }
+      }
+
+      const readCtx = new StrictExecutionContext({
+        jsonrpc: '2.0',
+        id: 101,
+        method: 'tools/call',
+        params: { name: 'get_workflow_status', arguments: {} },
+      });
+      const readRes = await onRequestPost(readCtx);
+      expect(readRes.status).toBe(200);
+      expect(readCtx.waitUntilCalls).toBeGreaterThanOrEqual(1);
+      expect(cachePut).toHaveBeenCalled();
+
+      const writeCtx = new StrictExecutionContext({
+        jsonrpc: '2.0',
+        id: 102,
+        method: 'tools/call',
+        params: {
+          name: 'push_workflow_signal',
+          arguments: { stage: 'pm_analysis', task: 'Verify bound waitUntil' },
+        },
+      });
+      const writeRes = await onRequestPost(writeCtx);
+      expect(writeRes.status).toBe(200);
+      expect(writeCtx.waitUntilCalls).toBe(1);
+      expect(cacheDelete).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns HTTP 202 with empty body and Cache-Control: no-store for every valid JSON-RPC notification without id', async () => {
+      for (const method of [
+        'notifications/roots/list_changed',
+        'notifications/progress',
+        'custom/client_event',
+      ]) {
+        const res = await onRequestPost(
+          createMcpPostContext(
+            { jsonrpc: '2.0', method, params: { ok: true } },
+            { authHeader: VALID_AUTH_HEADER },
+          ).context,
+        );
+        expect(res.status).toBe(202);
+        expect(res.headers.get('Cache-Control')).toBe('no-store');
+        expect(await res.text()).toBe('');
+      }
     });
   });
 });

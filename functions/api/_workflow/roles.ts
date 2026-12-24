@@ -4,6 +4,7 @@ import {
   ROSTER_ROLE_ID_ALIASES,
   ROSTER_ROLE_TO_LOOP_ID,
 } from '../../../shared/loopRoster';
+import { STAGE_METADATA } from '../../../shared/workflowContracts';
 import {
   DEFAULT_SIGNAL_TTL_MINUTES,
   MAX_CLOCK_SKEW_MS,
@@ -13,12 +14,10 @@ import {
   type EdgeCanonicalRoleId,
   type EdgeGatewayCheckStatus,
   type EdgeGatewayTelemetry,
-  type EdgeLifecyclePhase,
   type EdgeRoleTaskStage,
   type EdgeRoleTaskState,
   type EdgeWorkflowHandoffEvent,
   type EdgeWorkflowOwner,
-  type EdgeWorkflowStageId,
   type EdgeWorkflowStatePayload,
   type ExtractedRawRoleInput,
   type RawGitHubPull,
@@ -64,46 +63,7 @@ export const OWNER_DIRECTORY: Record<string, EdgeWorkflowOwner> = {
   ...ROSTER_OWNER_LOOKUP,
 };
 
-export const STAGE_METADATA: Record<
-  EdgeWorkflowStageId,
-  { label: string; defaultDepartment: string; lifecyclePhase: EdgeLifecyclePhase }
-> = {
-  intake_translate: {
-    label: '需求接单转译',
-    defaultDepartment: '总控统筹 · 产品规划部',
-    lifecyclePhase: 'intake',
-  },
-  pm_analysis: {
-    label: '需求分析拆解',
-    defaultDepartment: '产品规划部',
-    lifecyclePhase: 'intake',
-  },
-  dev_dispatch: {
-    label: '派发与协同开发',
-    defaultDepartment: '研发工程部',
-    lifecyclePhase: 'dispatch',
-  },
-  pr_review: {
-    label: '提交 PR 与代码审查',
-    defaultDepartment: '研发工程部 · 质量保障部',
-    lifecyclePhase: 'working',
-  },
-  qa_ci: {
-    label: '测试与 CI 验证',
-    defaultDepartment: '质量保障部',
-    lifecyclePhase: 'working',
-  },
-  gate_audit: {
-    label: '专项门禁巡检',
-    defaultDepartment: '专项门禁委员会',
-    lifecyclePhase: 'working',
-  },
-  deploy_release: {
-    label: '自动合并与部署',
-    defaultDepartment: '运维发布部 · 总控统筹',
-    lifecyclePhase: 'release',
-  },
-};
+export { STAGE_METADATA };
 
 export function resolveOwners(roleIds: readonly string[]): EdgeWorkflowOwner[] {
   const owners: EdgeWorkflowOwner[] = [];

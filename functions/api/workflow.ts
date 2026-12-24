@@ -115,6 +115,125 @@ const LIVE_CACHE_CONTROL =
 const FALLBACK_CACHE_CONTROL = 'public, max-age=15, s-maxage=30';
 const WORKFLOW_COMMENTS_PER_PAGE = 100;
 const MAX_COMMENT_PAGES_TO_SCAN = 5;
+const MAX_UPSTREAM_ETAG_ENTRIES = 32;
+
+interface InternalWorkflowOutcome {
+  status: number;
+  bodyText: string;
+  cacheControl: string;
+  etag: string;
+}
+
+interface UpstreamEtagEntry {
+  etag: string;
+  data: unknown;
+}
+
+const inFlightWorkflowResponses = new Map<
+  string,
+  Promise<InternalWorkflowOutcome>
+>();
+const upstreamEtagCache = new Map<string, UpstreamEtagEntry>();
+
+function clearUpstreamEtagCache(): void {
+  upstreamEtagCache.clear();
+}
+
+export function resetWorkflowEdgeCachesForTests(): void {
+  inFlightWorkflowResponses.clear();
+  upstreamEtagCache.clear();
+}
+
+function getUpstreamEtagKey(
+  url: string,
+  headers: Record<string, string>,
+): string {
+  const authScope = headers.Authorization ? 'auth' : 'anon';
+  return `${authScope}|${url}`;
+}
+
+function setUpstreamEtagEntry(
+  key: string,
+  etag: string,
+  data: unknown,
+): void {
+  if (upstreamEtagCache.has(key)) {
+    upstreamEtagCache.delete(key);
+  }
+  upstreamEtagCache.set(key, { etag, data });
+  while (upstreamEtagCache.size > MAX_UPSTREAM_ETAG_ENTRIES) {
+    const oldestKey = upstreamEtagCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    upstreamEtagCache.delete(oldestKey);
+  }
+}
+
+function computeDeterministicEtag(bodyText: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < bodyText.length; i += 1) {
+    const ch = bodyText.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 = Math.imul(h2 ^ ch, 0x85ebca6b);
+  }
+  const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `"wf-${hex1}${hex2}-${bodyText.length}"`;
+}
+
+function stripWeakPrefix(etag: string): string {
+  const trimmed = etag.trim();
+  return trimmed.startsWith('W/') || trimmed.startsWith('w/')
+    ? trimmed.slice(2).trim()
+    : trimmed;
+}
+
+function matchesIfNoneMatch(
+  ifNoneMatchHeader: string | null,
+  etag: string | null,
+): boolean {
+  if (!ifNoneMatchHeader || !etag) return false;
+  const trimmedHeader = ifNoneMatchHeader.trim();
+  if (!trimmedHeader) return false;
+  if (trimmedHeader === '*') return true;
+  const target = stripWeakPrefix(etag);
+  return trimmedHeader
+    .split(',')
+    .some((candidate) => stripWeakPrefix(candidate) === target);
+}
+
+function buildNotModifiedResponse(
+  etag: string,
+  cacheControl: string,
+): Response {
+  return new Response(null, {
+    status: 304,
+    headers: {
+      ...API_SECURITY_HEADERS,
+      ETag: etag,
+      'Cache-Control': cacheControl,
+    },
+  });
+}
+
+function buildWorkflowResponseFromOutcome(
+  outcome: InternalWorkflowOutcome,
+  ifNoneMatch: string | null,
+): Response {
+  if (matchesIfNoneMatch(ifNoneMatch, outcome.etag)) {
+    return buildNotModifiedResponse(outcome.etag, outcome.cacheControl);
+  }
+  return new Response(outcome.bodyText, {
+    status: outcome.status,
+    headers: {
+      ...API_SECURITY_HEADERS,
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': outcome.cacheControl,
+      ETag: outcome.etag,
+    },
+  });
+}
 
 function getDefaultEdgeCache(): Cache | null {
   const cacheStorage = (globalThis as { caches?: CloudflareCacheStorage })
@@ -155,65 +274,113 @@ async function fetchJsonSafe<T>(
   headers: Record<string, string>,
 ): Promise<T | null> {
   try {
+    const etagKey = getUpstreamEtagKey(url, headers);
+    const cached = upstreamEtagCache.get(etagKey);
+    const requestHeaders = cached
+      ? { ...headers, 'If-None-Match': cached.etag }
+      : headers;
     const signal = createAbortSignal(8000);
-    const res = await fetch(url, signal ? { headers, signal } : { headers });
+    const res = await fetch(
+      url,
+      signal ? { headers: requestHeaders, signal } : { headers: requestHeaders },
+    );
+    if (res.status === 304 && cached) {
+      return cached.data as T;
+    }
     if (!res.ok) return null;
-    return (await res.json()) as T;
+    const data = (await res.json()) as T;
+    const responseEtag = res.headers?.get('etag')?.trim();
+    if (responseEtag) {
+      setUpstreamEtagEntry(etagKey, responseEtag, data);
+    }
+    return data;
   } catch {
     return null;
   }
+}
+
+async function fetchTrustedSignalComments(
+  issue: RawGitHubIssue,
+  headers: Record<string, string>,
+): Promise<RawGitHubIssueComment[] | null> {
+  if (typeof issue.number !== 'number') {
+    return null;
+  }
+  const commentCount =
+    typeof issue.comments === 'number' ? issue.comments : 0;
+  if (commentCount <= 0) {
+    return null;
+  }
+
+  const lastPage = Math.max(
+    1,
+    Math.ceil(commentCount / WORKFLOW_COMMENTS_PER_PAGE),
+  );
+  const minPage = Math.max(1, lastPage - MAX_COMMENT_PAGES_TO_SCAN + 1);
+  const buildCommentsUrl = (page: number): string =>
+    `${GITHUB_API_BASE}/issues/${issue.number}/comments?per_page=${WORKFLOW_COMMENTS_PER_PAGE}&page=${page}`;
+
+  const lastPageComments = await fetchJsonSafe<RawGitHubIssueComment[]>(
+    buildCommentsUrl(lastPage),
+    headers,
+  );
+  if (!Array.isArray(lastPageComments)) {
+    return null;
+  }
+
+  let comments: RawGitHubIssueComment[] | null =
+    lastPageComments.length > 0 ? lastPageComments : null;
+  if (hasValidTrustedSignalComment(lastPageComments) || lastPage <= minPage) {
+    return comments;
+  }
+
+  const remainingPages: number[] = [];
+  for (let page = lastPage - 1; page >= minPage; page -= 1) {
+    remainingPages.push(page);
+  }
+
+  const fetchedPages = await Promise.all(
+    remainingPages.map((page) =>
+      fetchJsonSafe<RawGitHubIssueComment[]>(buildCommentsUrl(page), headers),
+    ),
+  );
+
+  for (const pageComments of fetchedPages) {
+    if (!Array.isArray(pageComments)) {
+      break;
+    }
+    if (comments === null && pageComments.length > 0) {
+      comments = pageComments;
+    }
+    if (hasValidTrustedSignalComment(pageComments)) {
+      return pageComments;
+    }
+  }
+
+  return comments;
 }
 
 async function fetchLatestPrePrSignal(
   headers: Record<string, string>,
   nowMs: number = Date.now(),
 ): Promise<ParsedWorkflowSignal | null> {
-  const labeledIssues = await fetchJsonSafe<RawGitHubIssue[]>(
-    WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
-    headers,
-  );
-  let matchedIssue = selectPrioritizedSignalIssue(labeledIssues);
-
-  if (!matchedIssue) {
-    const fallbackIssues = await fetchJsonSafe<RawGitHubIssue[]>(
+  const [labeledIssues, fallbackIssues] = await Promise.all([
+    fetchJsonSafe<RawGitHubIssue[]>(WORKFLOW_GITHUB_SIGNAL_ISSUES_URL, headers),
+    fetchJsonSafe<RawGitHubIssue[]>(
       WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
       headers,
-    );
-    matchedIssue = selectPrioritizedSignalIssue(fallbackIssues);
-  }
+    ),
+  ]);
+
+  const matchedIssue =
+    selectPrioritizedSignalIssue(labeledIssues) ??
+    selectPrioritizedSignalIssue(fallbackIssues);
 
   if (!matchedIssue || typeof matchedIssue.number !== 'number') {
     return null;
   }
 
-  let comments: RawGitHubIssueComment[] | null = null;
-  const commentCount =
-    typeof matchedIssue.comments === 'number' ? matchedIssue.comments : 0;
-  if (commentCount > 0) {
-    const lastPage = Math.max(
-      1,
-      Math.ceil(commentCount / WORKFLOW_COMMENTS_PER_PAGE),
-    );
-    const minPage = Math.max(1, lastPage - MAX_COMMENT_PAGES_TO_SCAN + 1);
-    for (let page = lastPage; page >= minPage; page -= 1) {
-      const commentsUrl = `${GITHUB_API_BASE}/issues/${matchedIssue.number}/comments?per_page=${WORKFLOW_COMMENTS_PER_PAGE}&page=${page}`;
-      const pageComments = await fetchJsonSafe<RawGitHubIssueComment[]>(
-        commentsUrl,
-        headers,
-      );
-      if (!Array.isArray(pageComments)) {
-        break;
-      }
-      if (comments === null && pageComments.length > 0) {
-        comments = pageComments;
-      }
-      if (hasValidTrustedSignalComment(pageComments)) {
-        comments = pageComments;
-        break;
-      }
-    }
-  }
-
+  const comments = await fetchTrustedSignalComments(matchedIssue, headers);
   return resolveSignalFromIssueAndComments(matchedIssue, comments, nowMs);
 }
 
@@ -530,28 +697,14 @@ function enrichFallbackSnapshot(
   };
 }
 
-export async function onRequestGet(
+async function computeWorkflowGetOutcome(
   context: WorkflowPagesContext<WorkflowEnv>,
-): Promise<Response> {
-  const cache = getDefaultEdgeCache();
-  const cacheKey = buildCanonicalCacheKey(context.request.url);
-
-  if (cache) {
-    try {
-      const cached = await cache.match(cacheKey);
-      if (cached) {
-        return cached;
-      }
-    } catch {
-      // Ignore edge cache lookup errors
-    }
-  }
-
+): Promise<InternalWorkflowOutcome> {
   const nowMs = Date.now();
   const syncedAtIso = new Date(nowMs).toISOString();
   const headers = buildGitHubHeaders(context.env?.GITHUB_TOKEN);
 
-  // Attempt lightweight live GitHub sync via shared snapshot helper + single open-issues signal query
+  // Attempt lightweight live GitHub sync via shared snapshot helper + concurrent signal query
   const [snapshotResult, prePrSignal] = await Promise.all([
     getSharedGitHubSnapshot(context, { parsePayloadOnCacheHit: true }),
     fetchLatestPrePrSignal(headers, nowMs),
@@ -592,22 +745,15 @@ export async function onRequestGet(
       nowMs,
     );
     if (livePayload) {
-      const response = new Response(JSON.stringify(livePayload), {
+      const bodyText = JSON.stringify(livePayload);
+      return {
         status: 200,
-        headers: {
-          ...API_SECURITY_HEADERS,
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': LIVE_CACHE_CONTROL,
-        },
-      });
-      if (cache) {
-        try {
-          context.waitUntil(cache.put(cacheKey, response.clone()));
-        } catch {
-          // Ignore edge cache storage errors
-        }
-      }
-      return response;
+        bodyText,
+        cacheControl: LIVE_CACHE_CONTROL,
+        etag: computeDeterministicEtag(
+          JSON.stringify({ ...livePayload, lastSyncedAt: '' }),
+        ),
+      };
     }
   }
 
@@ -622,22 +768,15 @@ export async function onRequestGet(
           'edge_asset',
           syncedAtIso,
         );
-        const response = new Response(JSON.stringify(enriched), {
+        const bodyText = JSON.stringify(enriched);
+        return {
           status: 200,
-          headers: {
-            ...API_SECURITY_HEADERS,
-            'Content-Type': 'application/json; charset=utf-8',
-            'Cache-Control': FALLBACK_CACHE_CONTROL,
-          },
-        });
-        if (cache) {
-          try {
-            context.waitUntil(cache.put(cacheKey, response.clone()));
-          } catch {
-            // Ignore edge cache storage errors
-          }
-        }
-        return response;
+          bodyText,
+          cacheControl: FALLBACK_CACHE_CONTROL,
+          etag: computeDeterministicEtag(
+            JSON.stringify({ ...enriched, lastSyncedAt: '' }),
+          ),
+        };
       }
     } catch {
       // Fall through to default edge workflow state
@@ -649,23 +788,70 @@ export async function onRequestGet(
     lastSyncedAt: syncedAtIso,
     recentCommit,
   };
-
-  const fallbackResponse = new Response(JSON.stringify(fallbackPayload), {
+  const bodyText = JSON.stringify(fallbackPayload);
+  return {
     status: 200,
-    headers: {
-      ...API_SECURITY_HEADERS,
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': FALLBACK_CACHE_CONTROL,
-    },
-  });
+    bodyText,
+    cacheControl: FALLBACK_CACHE_CONTROL,
+    etag: computeDeterministicEtag(
+      JSON.stringify({ ...fallbackPayload, lastSyncedAt: '' }),
+    ),
+  };
+}
+
+export async function onRequestGet(
+  context: WorkflowPagesContext<WorkflowEnv>,
+): Promise<Response> {
+  const cache = getDefaultEdgeCache();
+  const cacheKey = buildCanonicalCacheKey(context.request.url);
+  const ifNoneMatch = context.request.headers.get('If-None-Match');
+
   if (cache) {
     try {
-      context.waitUntil(cache.put(cacheKey, fallbackResponse.clone()));
+      const cached = await cache.match(cacheKey);
+      if (cached) {
+        const cachedEtag = cached.headers.get('ETag');
+        if (cachedEtag && matchesIfNoneMatch(ifNoneMatch, cachedEtag)) {
+          return buildNotModifiedResponse(
+            cachedEtag,
+            cached.headers.get('Cache-Control') ?? LIVE_CACHE_CONTROL,
+          );
+        }
+        return cached;
+      }
+    } catch {
+      // Ignore edge cache lookup errors
+    }
+  }
+
+  const token = context.env?.GITHUB_TOKEN?.trim();
+  const coalescingKey = `${cacheKey.url}|${token ? 'auth' : 'anon'}`;
+
+  let inFlight = inFlightWorkflowResponses.get(coalescingKey);
+  const isInitiator = !inFlight;
+
+  if (!inFlight) {
+    inFlight = computeWorkflowGetOutcome(context).finally(() => {
+      inFlightWorkflowResponses.delete(coalescingKey);
+    });
+    inFlightWorkflowResponses.set(coalescingKey, inFlight);
+  }
+
+  const outcome = await inFlight;
+  const fullResponse = buildWorkflowResponseFromOutcome(outcome, null);
+
+  if (isInitiator && cache) {
+    try {
+      context.waitUntil(cache.put(cacheKey, fullResponse.clone()));
     } catch {
       // Ignore edge cache storage errors
     }
   }
-  return fallbackResponse;
+
+  if (matchesIfNoneMatch(ifNoneMatch, outcome.etag)) {
+    return buildNotModifiedResponse(outcome.etag, outcome.cacheControl);
+  }
+  return fullResponse;
 }
 
 function noStoreJson(body: unknown, status: number): Response {
@@ -770,10 +956,17 @@ function collectTrustedSignalIssues(
 async function findOpenSignalIssues(
   headers: Record<string, string>,
 ): Promise<SignalIssueLookupResult> {
-  const labeledRes = await fetchJsonStrict<RawGitHubIssue[]>(
-    WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
-    headers,
-  );
+  const [labeledRes, fallbackRes] = await Promise.all([
+    fetchJsonStrict<RawGitHubIssue[]>(
+      WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
+      headers,
+    ),
+    fetchJsonStrict<RawGitHubIssue[]>(
+      WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
+      headers,
+    ),
+  ]);
+
   if (!labeledRes.ok) {
     return labeledRes;
   }
@@ -785,16 +978,26 @@ async function findOpenSignalIssues(
     };
   }
 
-  const labeledMatches = collectTrustedSignalIssues(labeledRes.data, false);
+  const labeledMatches = collectTrustedSignalIssues(labeledRes.data, true);
   if (labeledMatches.length > 0) {
+    if (fallbackRes.ok && Array.isArray(fallbackRes.data)) {
+      const seen = new Set<number>(
+        labeledMatches
+          .map((issue) => issue.number)
+          .filter((num): num is number => typeof num === 'number'),
+      );
+      const fallbackMatches = collectTrustedSignalIssues(
+        fallbackRes.data,
+        true,
+      ).filter(
+        (issue) => typeof issue.number === 'number' && !seen.has(issue.number),
+      );
+      return { ok: true, issues: [...labeledMatches, ...fallbackMatches] };
+    }
     return { ok: true, issues: labeledMatches };
   }
 
   if (labeledRes.data.length === 0) {
-    const fallbackRes = await fetchJsonStrict<RawGitHubIssue[]>(
-      WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
-      headers,
-    );
     if (!fallbackRes.ok) {
       return fallbackRes;
     }
@@ -805,6 +1008,11 @@ async function findOpenSignalIssues(
         message: 'Unexpected non-array response querying fallback open issues.',
       };
     }
+    const fallbackMatches = collectTrustedSignalIssues(fallbackRes.data, true);
+    return { ok: true, issues: fallbackMatches };
+  }
+
+  if (fallbackRes.ok && Array.isArray(fallbackRes.data)) {
     const fallbackMatches = collectTrustedSignalIssues(fallbackRes.data, true);
     return { ok: true, issues: fallbackMatches };
   }
@@ -887,15 +1095,22 @@ export async function onRequestPost(
     );
   }
   const openSignalIssues = lookupResult.issues;
-  const existingIssue =
-    openSignalIssues.find((issue) => hasSignalLabel(issue)) ?? null;
+  const existingIssue = selectPrioritizedSignalIssue(openSignalIssues);
 
   const cache = getDefaultEdgeCache();
   const cacheKey = buildCanonicalCacheKey(context.request.url);
   const invalidateCache = async (): Promise<void> => {
+    clearUpstreamEtagCache();
     if (!cache || typeof cache.delete !== 'function') return;
     try {
-      await cache.delete(cacheKey);
+      const deletePromise = Promise.resolve(cache.delete(cacheKey)).catch(() => {
+        // Ignore cache invalidation errors so successful GitHub writes still return 200/201
+      });
+      if (typeof context.waitUntil === 'function') {
+        context.waitUntil(deletePromise);
+      } else {
+        await deletePromise;
+      }
     } catch {
       // Ignore cache invalidation errors so successful GitHub writes still return 200/201
     }
@@ -926,36 +1141,42 @@ export async function onRequestPost(
     }
 
     try {
-      const closedIssueNumbers: number[] = [];
-      for (const issue of issuesToClose) {
-        const signal = createAbortSignal(8000);
-        const patchRes = await fetch(
-          `${GITHUB_API_BASE}/issues/${issue.number}`,
-          {
-            method: 'PATCH',
-            headers: ghHeaders,
-            body: JSON.stringify({
-              state: 'closed',
-              labels: buildPreservedSignalLabels(issue),
-              body: buildSignalIssueBody({
-                stage: 'idle',
-                updatedAt: nowIso,
-              }),
-            }),
-            ...(signal ? { signal } : {}),
-          },
-        );
-        if (!patchRes.ok) {
-          return noStoreJson(
+      const closeResults = await Promise.all(
+        issuesToClose.map(async (issue) => {
+          const signal = createAbortSignal(8000);
+          const patchRes = await fetch(
+            `${GITHUB_API_BASE}/issues/${issue.number}`,
             {
-              error: 'upstream_error',
-              message: `Failed to close workflow-signal GitHub issue #${issue.number}.`,
+              method: 'PATCH',
+              headers: ghHeaders,
+              body: JSON.stringify({
+                state: 'closed',
+                labels: buildPreservedSignalLabels(issue),
+                body: buildSignalIssueBody({
+                  stage: 'idle',
+                  updatedAt: nowIso,
+                }),
+              }),
+              ...(signal ? { signal } : {}),
             },
-            502,
           );
-        }
-        closedIssueNumbers.push(issue.number);
+          return {
+            issueNumber: issue.number,
+            ok: patchRes.ok,
+          };
+        }),
+      );
+      const failedClose = closeResults.find((res) => !res.ok);
+      if (failedClose) {
+        return noStoreJson(
+          {
+            error: 'upstream_error',
+            message: `Failed to close workflow-signal GitHub issue #${failedClose.issueNumber}.`,
+          },
+          502,
+        );
       }
+      const closedIssueNumbers = closeResults.map((res) => res.issueNumber);
       await invalidateCache();
       return noStoreJson(
         {
@@ -979,8 +1200,11 @@ export async function onRequestPost(
   }
 
   const nowMs = Date.parse(nowIso) || Date.now();
+  const existingComments = existingIssue
+    ? await fetchTrustedSignalComments(existingIssue, ghHeaders)
+    : null;
   const existingParsed = existingIssue
-    ? resolveSignalFromIssueAndComments(existingIssue, null, nowMs)
+    ? resolveSignalFromIssueAndComments(existingIssue, existingComments, nowMs)
     : null;
 
   let mergedRoles: Record<string, EdgeRoleTaskState> = {
@@ -1015,9 +1239,9 @@ export async function onRequestPost(
     : existingParsed?.gateway ?? undefined;
 
   const effectiveStage =
-    payload.stage && payload.stage !== 'idle'
-      ? payload.stage
-      : existingParsed?.stage;
+    payload.stage === 'idle'
+      ? undefined
+      : (payload.stage ?? existingParsed?.stage);
 
   const signalRecord: Record<string, unknown> = {
     ...(effectiveStage ? { stage: effectiveStage } : {}),

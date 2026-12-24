@@ -1286,4 +1286,62 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(mugGeoDisposed).toBe(false);
     expect(mugMatDisposed).toBe(false);
   });
+
+  it('snaps _sitWeight and evaluates Sitting_Idle_Loop immediately at weight 1 / time 0 under reducedMotion or dt === 0', () => {
+    const { scene, hips } = createMockMixamoCharacter();
+    const leftUpLeg = new THREE.Bone();
+    leftUpLeg.name = 'mixamorigLeftUpLeg';
+    hips.add(leftUpLeg);
+    const animLib = createMockAnimLibrary();
+
+    const adapter = new GlbSkinnedRigAdapter(
+      'clara-static-snap',
+      'permanent',
+      FLAGSHIP_CHARACTER_CONFIGS.clara!,
+      scene,
+      animLib,
+    );
+
+    expect(adapter.getActiveClipName()).toBe('Idle_Loop');
+    expect(adapter.sitWeight).toBe(0);
+    const standingLeftUpLegQuat = leftUpLeg.quaternion.clone();
+
+    // 1. reducedMotion: true snaps _sitWeight to 1 and evaluates Sitting_Idle_Loop at t=0
+    adapter.updatePose('sit_type', 0, 0, 0.016, false, false, {
+      isSeated: true,
+      reducedMotion: true,
+      seatSurfaceY: LOUNGE_ACCENT_CHAIR_SEAT_Y,
+    });
+
+    expect(adapter.sitWeight).toBe(1);
+    expect(adapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    expect(adapter.getActiveTimeScale()).toBe(0);
+    expect(leftUpLeg.quaternion.angleTo(standingLeftUpLegQuat)).toBeGreaterThan(0.5);
+
+    // 2. dt === 0 (paused GLB hot-swap) also snaps _sitWeight directly to targetSit without crossfade
+    const pausedChar = createMockMixamoCharacter();
+    const pausedLeftUpLeg = new THREE.Bone();
+    pausedLeftUpLeg.name = 'mixamorigLeftUpLeg';
+    pausedChar.hips.add(pausedLeftUpLeg);
+    const pausedAdapter = new GlbSkinnedRigAdapter(
+      'clara-paused-swap',
+      'permanent',
+      FLAGSHIP_CHARACTER_CONFIGS.clara!,
+      pausedChar.scene,
+      animLib,
+    );
+    const pausedStandingLegQuat = pausedLeftUpLeg.quaternion.clone();
+    pausedAdapter.updatePose('sit_type', 0, 0, 0, false, false, {
+      isSeated: true,
+      reducedMotion: false,
+      seatSurfaceY: OFFICE_CHAIR_SEAT_Y,
+    });
+
+    expect(pausedAdapter.sitWeight).toBe(1);
+    expect(pausedAdapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    expect(pausedLeftUpLeg.quaternion.angleTo(pausedStandingLegQuat)).toBeGreaterThan(0.5);
+
+    adapter.dispose();
+    pausedAdapter.dispose();
+  });
 });

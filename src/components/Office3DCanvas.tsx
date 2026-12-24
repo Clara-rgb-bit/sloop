@@ -232,6 +232,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   // Smooth camera flight target ref + live sim lookup ref for character fly-to
   const simMapRef = useRef<Map<string, CharacterSimState>>(new Map());
   const prevFocusedIdRef = useRef<string | null>(null);
+  const presetResetFocusRef = useRef(false);
   const cameraGoalRef = useRef<{
     pos: THREE.Vector3;
     target: THREE.Vector3;
@@ -250,20 +251,30 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     active: false,
   });
 
-  const handleSelectPreset = useCallback((preset: CameraPreset) => {
-    setActivePreset(preset.id);
-    const { width, height } = canvasSizeRef.current;
-    const aspect = height > 0 ? width / height : 16 / 9;
-    const { pos, target } = getResponsivePresetCamera(preset, aspect);
-    cameraGoalRef.current.pos.copy(pos);
-    cameraGoalRef.current.target.copy(target);
-    cameraGoalRef.current.active = true;
-    schedulePausedRenderRef.current?.();
-  }, []);
+  const handleSelectPreset = useCallback(
+    (preset: CameraPreset) => {
+      setActivePreset(preset.id);
+      const { width, height } = canvasSizeRef.current;
+      const aspect = height > 0 ? width / height : 16 / 9;
+      const { pos, target } = getResponsivePresetCamera(preset, aspect);
+      cameraGoalRef.current.pos.copy(pos);
+      cameraGoalRef.current.target.copy(target);
+      cameraGoalRef.current.active = true;
+      if (propsRef.current.focusedCharacterId !== null && onResetFocus) {
+        presetResetFocusRef.current = true;
+        onResetFocus();
+      }
+      schedulePausedRenderRef.current?.();
+    },
+    [onResetFocus],
+  );
 
   const handleResetOverview = useCallback(() => {
+    const hadFocus = propsRef.current.focusedCharacterId !== null;
     handleSelectPreset(CAMERA_PRESETS[0]);
-    onResetFocus?.();
+    if (!hadFocus) {
+      onResetFocus?.();
+    }
   }, [handleSelectPreset, onResetFocus]);
 
   // Trigger camera reset when keyboard shortcut 'R' increments cameraResetNonce
@@ -310,6 +321,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const aspect = height > 0 ? width / height : 16 / 9;
 
     if (focusedCharacterId) {
+      presetResetFocusRef.current = false;
       const liveSim = simMapRef.current.get(focusedCharacterId);
       const charInput = propsRef.current.characters.find(
         (c) => c.id === focusedCharacterId,
@@ -327,6 +339,10 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         schedulePausedRenderRef.current?.();
       }
     } else if (prevId !== null) {
+      if (presetResetFocusRef.current) {
+        presetResetFocusRef.current = false;
+        return;
+      }
       // Returned from focused character to overview
       const { pos, target } = getResponsivePresetCamera(CAMERA_PRESETS[0], aspect);
       cameraGoalRef.current.pos.copy(pos);
@@ -645,6 +661,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           scene.remove(sim.rig.root);
           sim.rig.dispose();
           simMap.delete(id);
+          vrmUpgradeRequested.delete(id);
           tagScreenPosRef.current.delete(id);
           proxiesDirty = true;
         }
@@ -694,6 +711,27 @@ export const Office3DCanvas = memo(function Office3DCanvas({
                 scene.remove(oldRig.root);
                 scene.add(glbRig.root);
                 liveSim.rig = glbRig;
+                const isSeated = shouldRenderSeatedPose(
+                  Boolean(liveSim.input.isSeatedStation),
+                  liveSim.nav,
+                );
+                const seatSurfaceY = isSeated
+                  ? resolveSeatSurfaceY(liveSim.nav, isGlbFurnitureLoaded)
+                  : OFFICE_CHAIR_SEAT_Y;
+                glbRig.updatePose(
+                  liveSim.nav.targetStation.pose,
+                  liveSim.nav.currentSpeed,
+                  elapsedSec,
+                  0,
+                  liveSim.input.isSelected || propsRef.current.hoveredCharId === liveSim.input.id,
+                  Boolean(liveSim.input.isSyncPulsing),
+                  {
+                    hasCoffeeCup: Boolean(liveSim.input.hasCoffeeCup),
+                    reducedMotion: Boolean(propsRef.current.reducedMotion),
+                    isSeated,
+                    seatSurfaceY,
+                  },
+                );
                 oldRig.dispose();
                 rebuildHitProxies();
                 setLoadedGlbRigs((prev) =>
@@ -702,6 +740,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
                 schedulePausedRenderRef.current?.();
               })
               .catch(() => {
+                vrmUpgradeRequested.delete(charId);
                 // Keep ProceduralRigAdapter active seamlessly on load failure
               });
           }
@@ -916,10 +955,14 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     };
     const passerbyTracker = new PasserbyReactivityTracker();
     const microHabitScratch = createMicroHabitScratch();
+    const prevCamPos = new THREE.Vector3();
+    const prevControlsTarget = new THREE.Vector3();
+    const PAUSED_DAMPING_EPSILON_SQ = 1e-8;
 
     const renderFrame = (now: number, advanceSimulation: boolean) => {
       if (isDisposed || isContextLost) return;
       isRenderingFrame = true;
+      let needsPausedDampingFrame = false;
       try {
         const curProps = propsRef.current;
         const dt = advanceSimulation
@@ -948,7 +991,17 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             }
           }
         }
+        prevCamPos.copy(camera.position);
+        prevControlsTarget.copy(controls.target);
         controls.update();
+        if (
+          !advanceSimulation &&
+          curProps.isPaused &&
+          (prevCamPos.distanceToSquared(camera.position) > PAUSED_DAMPING_EPSILON_SQ ||
+            prevControlsTarget.distanceToSquared(controls.target) > PAUSED_DAMPING_EPSILON_SQ)
+        ) {
+          needsPausedDampingFrame = true;
+        }
 
         allSimsBuf.length = 0;
         navAgentsBuf.length = 0;
@@ -1219,6 +1272,9 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         reportFatalError(error);
       } finally {
         isRenderingFrame = false;
+      }
+      if (needsPausedDampingFrame) {
+        schedulePausedRender();
       }
     };
 

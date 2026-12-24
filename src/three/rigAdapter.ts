@@ -992,10 +992,15 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.restoreAdditiveOverlays();
 
     const clampedDt = Math.max(0, Math.min(dt, 0.08));
+    const isStaticSnap = Boolean(opts?.reducedMotion) || clampedDt === 0;
     const isSeated = Boolean(opts?.isSeated) || pose === 'sit_type';
     const targetSit = isSeated && speedMps < 0.08 ? 1 : 0;
-    const sitAlpha = 1 - Math.exp(-7.5 * clampedDt);
-    this._sitWeight += (targetSit - this._sitWeight) * sitAlpha;
+    if (isStaticSnap) {
+      this._sitWeight = targetSit;
+    } else {
+      const sitAlpha = 1 - Math.exp(-7.5 * clampedDt);
+      this._sitWeight += (targetSit - this._sitWeight) * sitAlpha;
+    }
     syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this._sitWeight);
 
     // Smoothly adapt vertical root height to the actual seat cushion surface Y (e.g. 0.45m SheenChair vs 0.48m desk chair)
@@ -1005,18 +1010,29 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       : 0;
     this.modelScene.position.y = this.baseModelY + seatDeltaY * this._sitWeight;
 
-    // 1. Select & crossFade animation clip cleanly
+    // 1. Select & crossFade animation clip cleanly (or snap directly under reducedMotion / dt === 0)
     const desiredClip = selectOfficeAnimClip(pose, this.gender, speedMps, isSeated);
     const nextAction = this.actions.get(desiredClip) ?? this.actions.get('Idle_Loop');
 
     if (nextAction && desiredClip !== this.activeClipName) {
       const prevAction = this.activeClipName ? this.actions.get(this.activeClipName) : undefined;
-      const crossfadeSec = computeClipCrossfadeSec(this.activeClipName, desiredClip);
-      nextAction.reset();
-      nextAction.setEffectiveWeight(1);
-      nextAction.play();
-      if (prevAction && prevAction !== nextAction) {
-        prevAction.crossFadeTo(nextAction, crossfadeSec, false);
+      if (isStaticSnap) {
+        if (prevAction && prevAction !== nextAction) {
+          prevAction.stop();
+        }
+        nextAction.reset();
+        nextAction.enabled = true;
+        nextAction.setEffectiveWeight(1);
+        nextAction.time = 0;
+        nextAction.play();
+      } else {
+        const crossfadeSec = computeClipCrossfadeSec(this.activeClipName, desiredClip);
+        nextAction.reset();
+        nextAction.setEffectiveWeight(1);
+        nextAction.play();
+        if (prevAction && prevAction !== nextAction) {
+          prevAction.crossFadeTo(nextAction, crossfadeSec, false);
+        }
       }
       this.activeClipName = desiredClip;
     }
@@ -1050,8 +1066,10 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       }
     }
 
-    // 3. Advance AnimationMixer
-    if (!opts?.reducedMotion && clampedDt > 0) {
+    // 3. Advance AnimationMixer (evaluate static pose once at dt=0 under reducedMotion or static snap)
+    if (isStaticSnap) {
+      this.mixer.update(0);
+    } else if (clampedDt > 0) {
       this.mixer.update(clampedDt);
     }
 

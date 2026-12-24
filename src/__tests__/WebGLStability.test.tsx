@@ -251,4 +251,69 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     expect(container.querySelectorAll('.office-3d-pill')).toHaveLength(3);
     expect(container.querySelectorAll('.office-3d-bubble')).toHaveLength(3);
   });
+
+  it('clears focusedCharacterId via onResetFocus when selecting a non-overview camera preset without snapping back to overview', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onResetFocus = vi.fn();
+    const characters: Office3DCharacterInput[] = [
+      {
+        id: 'nOMWV1Hacco',
+        kind: 'permanent',
+        roleKey: 'clara',
+        displayName: 'Clara',
+        accent: 'violet',
+        station: { x: 0, z: 0, facingY: 0, pose: 'idle' },
+        bubble: '正在巡检',
+        isSelected: true,
+        isSpeaking: false,
+        isWorkingRole: true,
+        isClara: true,
+        taskCount: 2,
+      },
+    ];
+
+    const { container, rerender } = render(
+      <Office3DCanvas
+        characters={characters}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId="nOMWV1Hacco"
+        onSelectCharacter={vi.fn()}
+        onResetFocus={onResetFocus}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    const presetButtons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>('.office-camera-btn:not(.is-reset)'),
+    );
+    expect(presetButtons.length).toBeGreaterThanOrEqual(2);
+    const nonOverviewBtn = presetButtons[1];
+    nonOverviewBtn.click();
+
+    expect(onResetFocus).toHaveBeenCalledTimes(1);
+
+    // Parent responds to onResetFocus by setting focusedCharacterId={null};
+    // Office3DCanvas must keep the selected non-overview preset active rather than snapping back to overview.
+    rerender(
+      <Office3DCanvas
+        characters={characters}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onResetFocus={onResetFocus}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(nonOverviewBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(presetButtons[0].getAttribute('aria-pressed')).toBe('false');
+    });
+  });
 });

@@ -3,6 +3,7 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import {
   DEFAULT_WORKFLOW_STATE,
   deriveLiveWorkflowState,
+  fetchWorkflowState,
 } from '../services/workflowState';
 import {
   onRequestGet as workflowOnRequestGet,
@@ -225,13 +226,19 @@ describe('Workstream 2: Client/Edge Workflow Engine Parity & Live-Data Resilienc
     expect(edgeState.ciStatus).toBe(clientState.ciStatus);
   });
 
-  it('preserves prior live snapshot when a silent background poll returns demo fallback, and resets loading when a manual refresh is aborted by a silent poll', async () => {
+  it('preserves prior live snapshot on silent demo fallback, skips silent polls during active manual refresh, and cancels superseded manual refreshes', async () => {
     const liveSnapshot: GitHubLiveSnapshot = {
       ...DEMO_GITHUB_SNAPSHOT,
       fetchedAt: Date.parse('2026-12-23T08:00:00.000Z'),
     };
+    const refreshedLiveSnapshot: GitHubLiveSnapshot = {
+      ...DEMO_GITHUB_SNAPSHOT,
+      fetchedAt: Date.parse('2026-12-23T08:05:00.000Z'),
+    };
 
     let callCount = 0;
+    let resolveManualRefresh!: (value: GitHubSnapshotResult) => void;
+    let firstManualAborted = false;
 
     vi.spyOn(githubService, 'fetchGitHubLiveSnapshot').mockImplementation(
       (options) => {
@@ -245,25 +252,34 @@ describe('Workstream 2: Client/Edge Workflow Engine Parity & Live-Data Resilienc
           });
         }
         if (callCount === 2) {
-          return new Promise<GitHubSnapshotResult>((_resolve, reject) => {
+          return new Promise<GitHubSnapshotResult>((resolve, reject) => {
+            resolveManualRefresh = resolve;
             options?.signal?.addEventListener('abort', () => {
-              const err = new DOMException('Aborted', 'AbortError');
-              reject(err);
+              firstManualAborted = true;
+              reject(new DOMException('Aborted', 'AbortError'));
             });
           });
         }
+        if (callCount === 3) {
+          return Promise.resolve<GitHubSnapshotResult>({
+            data: DEMO_GITHUB_SNAPSHOT,
+            source: 'demo',
+            fromCache: false,
+            reason: 'rate_limited',
+            errorMessage: 'HTTP 429',
+          });
+        }
         return Promise.resolve<GitHubSnapshotResult>({
-          data: DEMO_GITHUB_SNAPSHOT,
-          source: 'demo',
+          data: refreshedLiveSnapshot,
+          source: 'live',
           fromCache: false,
-          reason: 'rate_limited',
-          errorMessage: 'HTTP 429',
+          reason: null,
         });
       },
     );
 
     const { result } = renderHook(() =>
-      useGitHubLiveData({ enableAutoPolling: true, pollIntervalMs: 80 }),
+      useGitHubLiveData({ enableAutoPolling: true, pollIntervalMs: 60 }),
     );
 
     await waitFor(() => {
@@ -271,27 +287,142 @@ describe('Workstream 2: Client/Edge Workflow Engine Parity & Live-Data Resilienc
       expect(result.current.loading).toBe(false);
     });
 
-    // Trigger manual refresh (sets loading = true, hangs until interval fires)
+    // 1. Trigger manual refresh; silent interval polls firing while it is active must be skipped
     let manualPromise!: Promise<unknown>;
     act(() => {
       manualPromise = result.current.refresh(true);
     });
     expect(result.current.loading).toBe(true);
 
-    // Wait for the 80ms silent interval poll to abort the manual refresh and resolve with demo fallback
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    expect(callCount).toBe(2);
+    expect(firstManualAborted).toBe(false);
+    expect(result.current.loading).toBe(true);
+
+    // Resolve the manual refresh cleanly
+    await act(async () => {
+      resolveManualRefresh({
+        data: liveSnapshot,
+        source: 'live',
+        fromCache: false,
+        reason: null,
+      });
+      await manualPromise;
+    });
+    expect(result.current.loading).toBe(false);
+
+    // 2. Next silent interval poll returns demo fallback -> prior live snapshot must be preserved
     await waitFor(
       () => {
         expect(callCount).toBeGreaterThanOrEqual(3);
-        expect(result.current.loading).toBe(false);
       },
-      { timeout: 2000 },
+      { timeout: 1000 },
     );
-    await manualPromise;
-
-    // Loading must be reset to false AND prior live snapshot must be preserved
-    expect(result.current.loading).toBe(false);
     expect(result.current.source).toBe('live');
     expect(result.current.data.fetchedAt).toBe(liveSnapshot.fetchedAt);
+  });
+
+  it('updates data and source on silent demo-to-live recovery even when live signature matches pre-fallback live signature', async () => {
+    const liveSnapshot: GitHubLiveSnapshot = {
+      ...DEMO_GITHUB_SNAPSHOT,
+      repo: {
+        ...DEMO_GITHUB_SNAPSHOT.repo,
+        pushedAt: '2026-12-23T09:00:00.000Z',
+      },
+      fetchedAt: Date.parse('2026-12-23T09:00:00.000Z'),
+    };
+
+    let shouldFail = false;
+    vi.spyOn(githubService, 'fetchGitHubLiveSnapshot').mockImplementation(() => {
+      if (shouldFail) {
+        return Promise.reject(new Error('network down'));
+      }
+      return Promise.resolve<GitHubSnapshotResult>({
+        data: liveSnapshot,
+        source: 'live',
+        fromCache: false,
+        reason: null,
+      });
+    });
+
+    const { result } = renderHook(() =>
+      useGitHubLiveData({ enableAutoPolling: true, pollIntervalMs: 80 }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.source).toBe('live');
+      expect(result.current.data.repo.pushedAt).toBe('2026-12-23T09:00:00.000Z');
+    });
+
+    // Manual refresh fails -> falls back to DEMO_GITHUB_SNAPSHOT
+    shouldFail = true;
+    await act(async () => {
+      await result.current.refresh(true);
+    });
+    expect(result.current.source).toBe('demo');
+    expect(result.current.data.repo.pushedAt).toBe(
+      DEMO_GITHUB_SNAPSHOT.repo.pushedAt,
+    );
+
+    // Silent background poll recovers with identical liveSnapshot signature
+    shouldFail = false;
+    await waitFor(
+      () => {
+        expect(result.current.source).toBe('live');
+        expect(result.current.data.repo.pushedAt).toBe(
+          '2026-12-23T09:00:00.000Z',
+        );
+      },
+      { timeout: 1000 },
+    );
+  });
+
+  it('guards malformed role updatedAt timestamps in fetchWorkflowState without throwing RangeError while preserving valid explicit expiresAt', async () => {
+    const validExplicitExpiresAt = '2026-12-23T12:30:00.000Z';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse({
+            requirementId: 'ISSUE #99',
+            requirementTitle: 'Malformed role date resilience',
+            stage: 'dev_dispatch',
+            activeRoles: ['bJ12_be9kYk'],
+            broadcast: 'Testing role timestamp parsing',
+            updatedAt: '2026-12-23T10:00:00.000Z',
+            prNumber: null,
+            runId: null,
+            roles: {
+              'dev-lead': {
+                roleId: 'dev-lead',
+                stage: 'developing',
+                progress: 60,
+                statusText: 'Coding fix',
+                updatedAt: 'not-a-valid-iso-date',
+                ttlMinutes: 30,
+              },
+              'qa-lead': {
+                roleId: 'qa-lead',
+                stage: 'testing',
+                progress: 40,
+                statusText: 'Verifying fix',
+                updatedAt: 'also-invalid',
+                expiresAt: validExplicitExpiresAt,
+                ttlMinutes: 30,
+              },
+            },
+          }),
+        ),
+      ),
+    );
+
+    const snapshot = await fetchWorkflowState();
+    expect(snapshot).not.toBeNull();
+    expect(snapshot?.requirementId).toBe('ISSUE #99');
+    expect(snapshot?.roles?.['dev-lead']).toBeDefined();
+    expect(Number.isFinite(Date.parse(snapshot!.roles!['dev-lead'].updatedAt))).toBe(true);
+    expect(Number.isFinite(Date.parse(snapshot!.roles!['dev-lead'].expiresAt))).toBe(true);
+    expect(snapshot?.roles?.['qa-lead']?.expiresAt).toBe(validExplicitExpiresAt);
   });
 
   it('auto-merge.yml grants issues: write and scopes post-merge cleanup strictly to workflow-signal issues', () => {

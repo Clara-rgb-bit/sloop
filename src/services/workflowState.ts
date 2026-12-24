@@ -5,6 +5,7 @@ import {
   ROSTER_ROLE_ID_ALIASES,
   ROSTER_ROLE_TO_LOOP_ID,
 } from '../../shared/loopRoster';
+import { STAGE_METADATA } from '../../shared/workflowContracts';
 import {
   deriveCoreWorkflowFromGitHub,
   type SharedPrePrStageId,
@@ -49,39 +50,39 @@ const STAGE_META_LOOKUP: Record<
   }
 > = {
   intake_translate: {
-    label: '需求接单转译',
-    department: '总控统筹 · 产品规划部',
-    lifecyclePhase: 'intake',
+    label: STAGE_METADATA.intake_translate.label,
+    department: STAGE_METADATA.intake_translate.defaultDepartment,
+    lifecyclePhase: STAGE_METADATA.intake_translate.lifecyclePhase,
   },
   pm_analysis: {
-    label: '需求分析拆解',
-    department: '产品规划部',
-    lifecyclePhase: 'intake',
+    label: STAGE_METADATA.pm_analysis.label,
+    department: STAGE_METADATA.pm_analysis.defaultDepartment,
+    lifecyclePhase: STAGE_METADATA.pm_analysis.lifecyclePhase,
   },
   dev_dispatch: {
-    label: '派发与协同开发',
-    department: '研发工程部',
-    lifecyclePhase: 'dispatch',
+    label: STAGE_METADATA.dev_dispatch.label,
+    department: STAGE_METADATA.dev_dispatch.defaultDepartment,
+    lifecyclePhase: STAGE_METADATA.dev_dispatch.lifecyclePhase,
   },
   pr_review: {
-    label: '提交 PR 与代码审查',
-    department: '研发工程部 · 质量保障部',
-    lifecyclePhase: 'working',
+    label: STAGE_METADATA.pr_review.label,
+    department: STAGE_METADATA.pr_review.defaultDepartment,
+    lifecyclePhase: STAGE_METADATA.pr_review.lifecyclePhase,
   },
   qa_ci: {
-    label: '测试与 CI 验证',
-    department: '质量保障部',
-    lifecyclePhase: 'working',
+    label: STAGE_METADATA.qa_ci.label,
+    department: STAGE_METADATA.qa_ci.defaultDepartment,
+    lifecyclePhase: STAGE_METADATA.qa_ci.lifecyclePhase,
   },
   gate_audit: {
-    label: '专项门禁巡检',
-    department: '专项门禁委员会',
-    lifecyclePhase: 'working',
+    label: STAGE_METADATA.gate_audit.label,
+    department: STAGE_METADATA.gate_audit.defaultDepartment,
+    lifecyclePhase: STAGE_METADATA.gate_audit.lifecyclePhase,
   },
   deploy_release: {
-    label: '自动合并与部署',
-    department: '运维发布部 · 总控统筹',
-    lifecyclePhase: 'release',
+    label: STAGE_METADATA.deploy_release.label,
+    department: STAGE_METADATA.deploy_release.defaultDepartment,
+    lifecyclePhase: STAGE_METADATA.deploy_release.lifecyclePhase,
   },
 };
 
@@ -366,10 +367,17 @@ function parseRolesMap(raw: unknown): Record<string, RoleTaskState> | undefined 
       typeof item.progress === 'number' && Number.isFinite(item.progress)
         ? Math.min(100, Math.max(0, Math.round(item.progress)))
         : 0;
-    const updatedAt =
+    const rawUpdatedAt =
       typeof item.updatedAt === 'string' && item.updatedAt.trim()
         ? item.updatedAt.trim()
-        : new Date().toISOString();
+        : '';
+    const parsedUpdatedMs = rawUpdatedAt ? Date.parse(rawUpdatedAt) : Number.NaN;
+    const effectiveUpdatedMs = Number.isFinite(parsedUpdatedMs)
+      ? parsedUpdatedMs
+      : Date.now();
+    const updatedAt = Number.isFinite(parsedUpdatedMs)
+      ? rawUpdatedAt
+      : new Date(effectiveUpdatedMs).toISOString();
     const ttlMinutes =
       typeof item.ttlMinutes === 'number' && Number.isFinite(item.ttlMinutes)
         ? Math.max(1, Math.round(item.ttlMinutes))
@@ -377,7 +385,7 @@ function parseRolesMap(raw: unknown): Record<string, RoleTaskState> | undefined 
     const expiresAt =
       typeof item.expiresAt === 'string' && item.expiresAt.trim()
         ? item.expiresAt.trim()
-        : new Date(Date.parse(updatedAt) + ttlMinutes * 60_000).toISOString();
+        : new Date(effectiveUpdatedMs + ttlMinutes * 60_000).toISOString();
     const fromRole =
       item.from === null
         ? null

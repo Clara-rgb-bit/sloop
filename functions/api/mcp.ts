@@ -478,7 +478,10 @@ async function invokeWorkflowSignalWrite(
   const response = await workflowOnRequestPost({
     request: syntheticRequest,
     env: context.env,
-    waitUntil: context.waitUntil,
+    waitUntil:
+      typeof context.waitUntil === 'function'
+        ? context.waitUntil.bind(context)
+        : () => {},
   });
 
   const body = await parseResponseBodySafe(response);
@@ -500,7 +503,10 @@ async function invokeWorkflowStatusRead(
   const response = await workflowOnRequestGet({
     request: syntheticRequest,
     env: context.env,
-    waitUntil: context.waitUntil,
+    waitUntil:
+      typeof context.waitUntil === 'function'
+        ? context.waitUntil.bind(context)
+        : () => {},
   });
 
   const body = await parseResponseBodySafe(response);
@@ -657,18 +663,19 @@ export async function onRequestPost(
   const responseId: JsonRpcId = id ?? null;
 
   try {
+    if (id === undefined) {
+      return new Response(null, {
+        status: 202,
+        headers: {
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
     if (
       method === 'notifications/initialized' ||
       method === 'notifications/cancelled'
     ) {
-      if (id === undefined) {
-        return new Response(null, {
-          status: 202,
-          headers: {
-            'Cache-Control': 'no-store',
-          },
-        });
-      }
       return jsonRpcResult(responseId, {});
     }
 
