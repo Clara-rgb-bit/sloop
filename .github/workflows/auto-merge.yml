@@ -11,20 +11,25 @@ permissions:
   issues: write
 
 concurrency:
-  group: auto-merge-${{ github.event.workflow_run.head_sha }}
+  group: auto-merge-main
   cancel-in-progress: false
 
 jobs:
   auto-merge:
     name: Verify & Auto-Merge PR
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+      merged_sha: ${{ steps.merge.outputs.merged_sha }}
 
     steps:
       - name: Validate PR safety rules and squash-merge
+        id: merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -32,6 +37,9 @@ jobs:
           WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
+
+          echo "merged=false" >> "${GITHUB_OUTPUT}"
+          echo "merged_sha=" >> "${GITHUB_OUTPUT}"
 
           echo "Inspecting PRs associated with CI run ${WORKFLOW_RUN_ID} (head SHA: ${HEAD_SHA}) in ${REPO}..."
 
@@ -204,12 +212,62 @@ jobs:
               continue
             fi
 
+            # Poll mergeable with bounded retries when GitHub returns null ("unknown").
+            MERGEABLE_ATTEMPT=0
+            MAX_MERGEABLE_ATTEMPTS=6
+            while [[ "${MERGEABLE}" == "unknown" && "${MERGEABLE_ATTEMPT}" -lt "${MAX_MERGEABLE_ATTEMPTS}" ]]; do
+              MERGEABLE_ATTEMPT=$((MERGEABLE_ATTEMPT + 1))
+              echo "PR #${PR_NUMBER} mergeable status is unknown (attempt ${MERGEABLE_ATTEMPT}/${MAX_MERGEABLE_ATTEMPTS}); waiting 5s..."
+              sleep 5
+              PR_JSON=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")
+              STATE=$(jq -r '.state // ""' <<< "${PR_JSON}")
+              MERGED=$(jq -r 'if .merged == true then "true" else "false" end' <<< "${PR_JSON}")
+              IS_DRAFT=$(jq -r 'if .draft == false then "false" else "true" end' <<< "${PR_JSON}")
+              PR_HEAD_SHA=$(jq -r '.head.sha // ""' <<< "${PR_JSON}")
+              MERGEABLE=$(jq -r 'if .mergeable == null then "unknown" else (.mergeable | tostring) end' <<< "${PR_JSON}")
+              MERGEABLE_STATE=$(jq -r '.mergeable_state // ""' <<< "${PR_JSON}")
+
+              if [[ "${MERGED}" == "true" || "${STATE}" != "open" || "${IS_DRAFT}" != "false" || "${PR_HEAD_SHA}" != "${HEAD_SHA}" ]]; then
+                echo "PR #${PR_NUMBER} state changed while polling mergeable (state=${STATE}, merged=${MERGED}, draft=${IS_DRAFT}, head=${PR_HEAD_SHA}) — skipping."
+                continue 2
+              fi
+            done
+
+            if [[ "${MERGEABLE}" == "unknown" ]]; then
+              echo "::warning::PR #${PR_NUMBER} mergeable status remained unknown after ${MAX_MERGEABLE_ATTEMPTS} retries — skipping auto-merge."
+              continue
+            fi
+
             if [[ "${MERGEABLE}" == "false" || "${MERGEABLE_STATE}" == "dirty" ]]; then
               echo "::warning::PR #${PR_NUMBER} has merge conflicts (mergeable=${MERGEABLE}, mergeable_state=${MERGEABLE_STATE}) — skipping auto-merge."
               continue
             fi
 
-            echo "All safety checks passed for PR #${PR_NUMBER} (author=${AUTHOR_LOGIN}, sha=${PR_HEAD_SHA}). Squash-merging..."
+            # Verify PR branch is up to date with current main HEAD before merging.
+            MAIN_HEAD_SHA=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha')
+            PR_BASE_SHA=$(jq -r '.base.sha // ""' <<< "${PR_JSON}")
+            COMPARE_JSON=$(gh api "repos/${REPO}/compare/${MAIN_HEAD_SHA}...${PR_HEAD_SHA}")
+            BEHIND_BY=$(jq -r '.behind_by // 0' <<< "${COMPARE_JSON}")
+            MERGE_BASE_SHA=$(jq -r '.merge_base_commit.sha // ""' <<< "${COMPARE_JSON}")
+
+            if [[ "${BEHIND_BY}" -gt 0 || "${MERGE_BASE_SHA}" != "${MAIN_HEAD_SHA}" || ( -n "${PR_BASE_SHA}" && "${PR_BASE_SHA}" != "${MAIN_HEAD_SHA}" ) ]]; then
+              echo "::notice::PR #${PR_NUMBER} is behind main (behind_by=${BEHIND_BY}, merge_base=${MERGE_BASE_SHA}, pr_base=${PR_BASE_SHA}, main=${MAIN_HEAD_SHA}). Updating PR branch so fresh CI runs..."
+              set +e
+              UPDATE_OUTPUT=$(
+                gh api -X PUT "repos/${REPO}/pulls/${PR_NUMBER}/update-branch" \
+                  -f expected_head_sha="${HEAD_SHA}" 2>&1
+              )
+              UPDATE_STATUS=$?
+              set -e
+              if [[ "${UPDATE_STATUS}" -eq 0 ]]; then
+                echo "Successfully requested branch update for PR #${PR_NUMBER}; exiting cleanly to wait for fresh CI."
+              else
+                echo "::warning::Failed to update PR #${PR_NUMBER} branch (exit ${UPDATE_STATUS}): ${UPDATE_OUTPUT}"
+              fi
+              continue
+            fi
+
+            echo "All safety checks passed for PR #${PR_NUMBER} (author=${AUTHOR_LOGIN}, sha=${PR_HEAD_SHA}, main=${MAIN_HEAD_SHA}). Squash-merging..."
 
             set +e
             MERGE_OUTPUT=$(
@@ -226,12 +284,18 @@ jobs:
 
             if [[ "${MERGE_STATUS}" -eq 0 ]]; then
               echo "Successfully squash-merged PR #${PR_NUMBER}."
-              MERGED_AT=$(
-                gh api "repos/${REPO}/pulls/${PR_NUMBER}" 2>/dev/null \
-                  | jq -r '.merged_at // empty' || true
-              )
+              MERGED_PR_JSON=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" 2>/dev/null || echo "{}")
+              MERGED_AT=$(jq -r '.merged_at // empty' <<< "${MERGED_PR_JSON}")
+              MERGED_SHA=$(jq -r '.merge_commit_sha // empty' <<< "${MERGED_PR_JSON}")
               if [[ -z "${MERGED_AT}" ]]; then
                 MERGED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+              fi
+              if [[ -z "${MERGED_SHA}" ]]; then
+                MERGED_SHA=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha' 2>/dev/null || true)
+              fi
+              if [[ -n "${MERGED_SHA}" ]]; then
+                echo "merged=true" >> "${GITHUB_OUTPUT}"
+                echo "merged_sha=${MERGED_SHA}" >> "${GITHUB_OUTPUT}"
               fi
               close_stale_workflow_signal_issues "${PR_NUMBER}" "${MERGED_AT}"
               continue
@@ -248,12 +312,20 @@ jobs:
 
             if [[ "${AFTER_MERGED}" == "true" ]]; then
               AFTER_MERGED_AT=$(jq -r '.merged_at // empty' <<< "${AFTER_JSON}")
+              AFTER_MERGED_SHA=$(jq -r '.merge_commit_sha // empty' <<< "${AFTER_JSON}")
               if [[ -z "${AFTER_MERGED_AT}" ]]; then
                 AFTER_MERGED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
               fi
               if [[ "${AFTER_MERGED_BY}" == "github-actions[bot]" ]] \
                 && ! grep -qiE "already merged|is not open" <<< "${MERGE_OUTPUT}"; then
                 echo "::notice::PR #${PR_NUMBER} was merged by github-actions[bot] (branch cleanup reported a non-fatal notice)."
+                if [[ -z "${AFTER_MERGED_SHA}" ]]; then
+                  AFTER_MERGED_SHA=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha' 2>/dev/null || true)
+                fi
+                if [[ -n "${AFTER_MERGED_SHA}" ]]; then
+                  echo "merged=true" >> "${GITHUB_OUTPUT}"
+                  echo "merged_sha=${AFTER_MERGED_SHA}" >> "${GITHUB_OUTPUT}"
+                fi
                 close_stale_workflow_signal_issues "${PR_NUMBER}" "${AFTER_MERGED_AT}"
               else
                 echo "::notice::PR #${PR_NUMBER} was already merged (merged_by=${AFTER_MERGED_BY}) — skipping."
@@ -280,3 +352,14 @@ jobs:
             echo "::error::Unexpected failure merging PR #${PR_NUMBER} (exit code ${MERGE_STATUS})."
             exit "${MERGE_STATUS}"
           done <<< "${PR_NUMBERS}"
+
+  post-merge-ci:
+    name: Post-Merge CI on main
+    needs: auto-merge
+    if: needs.auto-merge.outputs.merged == 'true' && needs.auto-merge.outputs.merged_sha != ''
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.auto-merge.outputs.merged_sha }}

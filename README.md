@@ -33,11 +33,13 @@
 
 ```bash
 npm install
-npm run dev        # 启动本地开发服务器
-npm run typecheck  # TypeScript 类型检查
-npm run lint       # ESLint 代码规范检查
-npm test           # Vitest + Testing Library 自动化测试
-npm run build      # 生产构建（默认 base: / 兼容 Cloudflare Pages）
+npm run dev                  # 启动本地开发服务器
+npm run typecheck            # TypeScript 类型检查
+npm run lint                 # ESLint 代码规范检查（覆盖 src/、shared/、functions/ 与 scripts/*.mjs）
+npm test                     # Vitest + Testing Library 自动化测试
+npm run validate:characters  # 校验 public/models/characters/ 旗舰 GLB 体积、面数与 Mixamo 骨骼预算
+npm run build                # 生产构建（默认 base: / 兼容 Cloudflare Pages）
+npm run test:webgl           # SwiftShader 无头 WebGL 与 4 项 PM 验收门禁烟雾测试
 ```
 
 ## Cloudflare Pages Deployment
@@ -58,13 +60,16 @@ npm run build      # 生产构建（默认 base: / 兼容 Cloudflare Pages）
 - **路由与 SPA 兼容（`public/_routes.json`）**：仅将 `/api/*` 路由至 Pages Functions，静态资源与 Cloudflare Pages 内置 SPA 回退不会拦截 `/api/*`。
 - **无缝降级**：在 Cloudflare Pages 或自定义域名访问时，前端优先请求同源 `/api/github`；若在本地 `vite dev` 或 `/api/github` 不可用时，会自动无缝回退至直连 GitHub REST API 与本地演示数据。
 
-## GitHub Actions 自动合并与 Cloudflare Pages 自动部署
+## GitHub Actions 阻断式门禁、串行自动合并与 Cloudflare Pages 自动部署
 
-- **自动合并工作流（`.github/workflows/auto-merge.yml`）**：监听 `CI` 工作流在 `pull_request` 事件上的 `completed` 结果，仅在 `CI` 全部通过且不检出 PR 代码的前提下，通过 GitHub API 严格校验以下条件后执行 Squash 合并并删除源分支：
+- **阻断式 CI 与 PM 验收门禁（`.github/workflows/ci.yml`）**：每次 PR（`opened` / `edited` / `synchronize` / `reopened`）均运行 `pr-acceptance`、`verify`（含 `npm run validate:characters` 与 `< 200 KiB` gzip 检查）与 `webgl-smoke`（`npm run test:webgl`）。当 PR 修改受保护路径（`src/components/`、`src/three/`、`src/styles/`、`src/App.tsx`、`public/models/`、`shared/`）时，阻断式 `pr-acceptance` 任务要求 4 项 PM 验收门禁全部勾选且禁止标记 `N/A`（详见 [`docs/product-acceptance-gates.md`](docs/product-acceptance-gates.md)）。
+- **串行自动合并与合并后 CI（`.github/workflows/auto-merge.yml`）**：监听 `CI` 工作流在 `pull_request` 事件上的 `completed` 结果，使用仓库级并发锁 `auto-merge-main`（`cancel-in-progress: false`）串行化合并，在不检出 PR 代码的前提下通过 GitHub API 严格校验以下条件后执行 Squash 合并并删除源分支：
   - PR 状态为 `OPEN` 且非草稿（`draft: false`）；
   - 目标分支为 `main`，且为同仓库 PR（拒绝 Fork）；
   - PR 作者位于白名单内（`google-labs-stitch[bot]` 或 `Clara-rgb-bit`）；
-  - PR 当前 `head.sha` 与本次通过 `CI` 的提交 SHA 完全一致（并通过 `--match-head-commit` 防止竞态）。
+  - PR 当前 `head.sha` 与本次通过 `CI` 的提交 SHA 完全一致（并通过 `--match-head-commit` 防止竞态）；
+  - 轮询 `mergeable` 状态并校验分支已与最新 `main` 同步（若落后则自动调用 GitHub API 更新分支并等待新一轮 CI）；
+  - 合并成功后通过 `workflow_call` 触发 `post-merge-ci`，对新生成的 `main` 提交 SHA 执行完整 `verify` + `webgl-smoke` 回归校验。
 - **Cloudflare Pages 自动部署**：PR 合入 `main` 分支后，Cloudflare Pages 会自动拉取最新提交并构建发布至 `https://sloop-4tt.pages.dev/`。
 
 

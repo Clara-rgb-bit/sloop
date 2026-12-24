@@ -1,3 +1,4 @@
+/* global window, document, requestAnimationFrame */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -14,6 +15,14 @@ const FAILURE_ARTIFACT_DIR = path.join(REPO_ROOT, 'test-results', 'webgl-smoke')
 const OPTIONAL_SCREENSHOT_DIR = process.env.WEBGL_SMOKE_SCREENSHOT_DIR?.trim() || '';
 
 const DETERMINISTIC_NOW_ISO = '2026-06-01T12:00:00.000Z';
+// Flagship GLB characters: clara, dev-lead, artist, receptionist (roleKey "sec"), perf
+const EXPECTED_FLAGSHIP_GLB_RIG_GROUPS = [
+  ['clara'],
+  ['dev-lead'],
+  ['artist'],
+  ['sec', 'receptionist'],
+  ['perf'],
+];
 
 const FIXTURE_WORKFLOW_RESPONSE = {
   stage: 'pr_review',
@@ -226,11 +235,21 @@ async function startVitePreview(port) {
   return { url, stop };
 }
 
+function paethPredictor(a, b, c) {
+  const p = a + b - c;
+  const pa = Math.abs(p - a);
+  const pb = Math.abs(p - b);
+  const pc = Math.abs(p - c);
+  if (pa <= pb && pa <= pc) return a;
+  if (pb <= pc) return b;
+  return c;
+}
+
 /**
- * Verifies a PNG buffer captured from the WebGL canvas is non-blank (not a solid black/empty frame).
- * Parses PNG IHDR + IDAT chunks using Node's built-in zlib and samples pixel brightness/variance.
+ * Decodes an 8-bit PNG buffer using Node's built-in zlib and standard PNG scanline
+ * unfiltering (filter types 0=None, 1=Sub, 2=Up, 3=Average, 4=Paeth).
  */
-function assertPngNonBlank(pngBuffer, label) {
+function decodePng(pngBuffer, label) {
   if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length < 2000) {
     throw new Error(
       `Canvas screenshot [${label}] is unexpectedly small (${pngBuffer?.length ?? 0} bytes), indicating a blank frame.`,
@@ -244,6 +263,7 @@ function assertPngNonBlank(pngBuffer, label) {
 
   let width = 0;
   let height = 0;
+  let bitDepth = 8;
   let colorType = 6;
   const idatChunks = [];
   let offset = 8;
@@ -256,6 +276,7 @@ function assertPngNonBlank(pngBuffer, label) {
     if (type === 'IHDR' && length >= 13) {
       width = pngBuffer.readUInt32BE(dataStart);
       height = pngBuffer.readUInt32BE(dataStart + 4);
+      bitDepth = pngBuffer[dataStart + 8];
       colorType = pngBuffer[dataStart + 9];
     } else if (type === 'IDAT') {
       idatChunks.push(pngBuffer.subarray(dataStart, dataEnd));
@@ -268,26 +289,86 @@ function assertPngNonBlank(pngBuffer, label) {
   if (width <= 0 || height <= 0 || idatChunks.length === 0) {
     throw new Error(`Canvas screenshot [${label}] has invalid PNG metadata (${width}x${height}).`);
   }
+  if (bitDepth !== 8) {
+    throw new Error(`Canvas screenshot [${label}] uses unsupported PNG bitDepth=${bitDepth}.`);
+  }
 
+  const channels =
+    colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 4 ? 2 : 1;
+  const bpp = channels;
+  const scanlineBytes = width * bpp;
+  const rawStride = 1 + scanlineBytes;
   const raw = zlib.inflateSync(Buffer.concat(idatChunks));
-  const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 1;
-  const rowStride = 1 + width * channels;
 
-  // Count non-zero filtered bytes across sampled scanlines.
-  // A solid all-black RGBA frame (0,0,0,255) has filter byte 0 and constant RGB=0 across every pixel.
+  if (raw.length < height * rawStride) {
+    throw new Error(
+      `Canvas screenshot [${label}] inflated IDAT length (${raw.length}) is smaller than expected (${height * rawStride}).`,
+    );
+  }
+
+  const pixels = Buffer.allocUnsafe(height * scanlineBytes);
+
+  for (let y = 0; y < height; y += 1) {
+    const rawRowStart = y * rawStride;
+    const filterType = raw[rawRowStart];
+    const outRowStart = y * scanlineBytes;
+    const prevRowStart = (y - 1) * scanlineBytes;
+
+    for (let i = 0; i < scanlineBytes; i += 1) {
+      const filt = raw[rawRowStart + 1 + i];
+      const left = i >= bpp ? pixels[outRowStart + i - bpp] : 0;
+      const up = y > 0 ? pixels[prevRowStart + i] : 0;
+      const upLeft = y > 0 && i >= bpp ? pixels[prevRowStart + i - bpp] : 0;
+
+      let recon;
+      switch (filterType) {
+        case 0: // None
+          recon = filt;
+          break;
+        case 1: // Sub
+          recon = (filt + left) & 0xff;
+          break;
+        case 2: // Up
+          recon = (filt + up) & 0xff;
+          break;
+        case 3: // Average
+          recon = (filt + ((left + up) >> 1)) & 0xff;
+          break;
+        case 4: // Paeth
+          recon = (filt + paethPredictor(left, up, upLeft)) & 0xff;
+          break;
+        default:
+          throw new Error(
+            `Canvas screenshot [${label}] encountered unsupported PNG filter type ${filterType} at row ${y}.`,
+          );
+      }
+      pixels[outRowStart + i] = recon;
+    }
+  }
+
+  return { width, height, channels, pixels };
+}
+
+/**
+ * Verifies a PNG buffer captured from the WebGL canvas is non-blank (not a solid black/empty frame)
+ * using decoded, unfiltered PNG scanlines.
+ */
+function assertPngNonBlank(pngBuffer, label) {
+  const { width, height, channels, pixels } = decodePng(pngBuffer, label);
+  const scanlineBytes = width * channels;
+
   let nonZeroRgbSamples = 0;
-  let distinctByteValues = new Set();
+  const distinctByteValues = new Set();
   const rowStep = Math.max(1, Math.floor(height / 40));
   const colStep = Math.max(1, Math.floor(width / 40));
 
   for (let y = 0; y < height; y += rowStep) {
-    const rowOffset = y * rowStride;
-    if (rowOffset + rowStride > raw.length) break;
+    const rowOffset = y * scanlineBytes;
     for (let x = 0; x < width; x += colStep) {
-      const pxOffset = rowOffset + 1 + x * channels;
-      const r = raw[pxOffset];
-      const g = channels >= 3 ? raw[pxOffset + 1] : r;
-      const b = channels >= 3 ? raw[pxOffset + 2] : r;
+      const pxOffset = rowOffset + x * channels;
+      const r = pixels[pxOffset];
+      const g = channels >= 3 ? pixels[pxOffset + 1] : r;
+      const b = channels >= 3 ? pixels[pxOffset + 2] : r;
       if (r > 8 || g > 8 || b > 8) {
         nonZeroRgbSamples += 1;
       }
@@ -300,6 +381,53 @@ function assertPngNonBlank(pngBuffer, label) {
   if (nonZeroRgbSamples < 10 || distinctByteValues.size < 4) {
     throw new Error(
       `Canvas screenshot [${label}] appears blank or solid-black (nonZeroRgbSamples=${nonZeroRgbSamples}, distinctColors=${distinctByteValues.size}, bytes=${pngBuffer.length}).`,
+    );
+  }
+}
+
+/**
+ * Verifies two decoded PNG frames visibly differ (used to confirm orbit drags and camera preset clicks).
+ */
+function assertPngFramesDiffer(beforePng, afterPng, label) {
+  const before = decodePng(beforePng, `${label}:before`);
+  const after = decodePng(afterPng, `${label}:after`);
+
+  if (before.width !== after.width || before.height !== after.height) {
+    return;
+  }
+
+  const rowStep = Math.max(1, Math.floor(before.height / 40));
+  const colStep = Math.max(1, Math.floor(before.width / 40));
+  const beforeStride = before.width * before.channels;
+  const afterStride = after.width * after.channels;
+
+  let totalSamples = 0;
+  let changedSamples = 0;
+  let cumulativeDelta = 0;
+
+  for (let y = 0; y < before.height; y += rowStep) {
+    for (let x = 0; x < before.width; x += colStep) {
+      const bOff = y * beforeStride + x * before.channels;
+      const aOff = y * afterStride + x * after.channels;
+      const br = before.pixels[bOff];
+      const bg = before.channels >= 3 ? before.pixels[bOff + 1] : br;
+      const bb = before.channels >= 3 ? before.pixels[bOff + 2] : br;
+      const ar = after.pixels[aOff];
+      const ag = after.channels >= 3 ? after.pixels[aOff + 1] : ar;
+      const ab = after.channels >= 3 ? after.pixels[aOff + 2] : ar;
+      const delta = Math.abs(ar - br) + Math.abs(ag - bg) + Math.abs(ab - bb);
+      totalSamples += 1;
+      cumulativeDelta += delta;
+      if (delta > 12) {
+        changedSamples += 1;
+      }
+    }
+  }
+
+  const meanDelta = totalSamples > 0 ? cumulativeDelta / totalSamples : 0;
+  if (changedSamples < 20 || meanDelta < 1.5) {
+    throw new Error(
+      `Expected rendered canvas pixels to change for [${label}], but frames were nearly identical (changedSamples=${changedSamples}/${totalSamples}, meanDelta=${meanDelta.toFixed(2)}).`,
     );
   }
 }
@@ -342,6 +470,8 @@ async function setupDeterministicRoutes(page) {
 async function attachErrorCollectors(page) {
   const consoleErrors = [];
   const pageErrors = [];
+  const failedRequests = [];
+  const httpErrors = [];
 
   await page.addInitScript(() => {
     window.__webglContextLostCount = 0;
@@ -369,30 +499,108 @@ async function attachErrorCollectors(page) {
   page.on('pageerror', (err) => {
     pageErrors.push(err?.message || String(err));
   });
+  page.on('requestfailed', (request) => {
+    const reason = request.failure()?.errorText || 'unknown network failure';
+    failedRequests.push(`${request.method()} ${request.url()} (${reason})`);
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 400) {
+      httpErrors.push(`HTTP ${response.status()} ${response.request().method()} ${response.url()}`);
+    }
+  });
 
   return {
     consoleErrors,
     pageErrors,
+    failedRequests,
+    httpErrors,
     async getWebGLContextLostCount() {
       return page.evaluate(() => Number(window.__webglContextLostCount || 0));
     },
   };
 }
 
-async function waitAnimationFrames(page, frames = 4) {
-  await page.evaluate(
-    (count) =>
-      new Promise((resolve) => {
-        let remaining = count;
-        function tick() {
-          remaining -= 1;
-          if (remaining <= 0) resolve();
-          else requestAnimationFrame(tick);
-        }
-        requestAnimationFrame(tick);
+async function assertNoCollectedErrors(errors, label) {
+  const contextLostCount = await errors.getWebGLContextLostCount();
+  if (contextLostCount > 0) {
+    throw new Error(`Detected ${contextLostCount} webglcontextlost event(s) on ${label}`);
+  }
+  if (errors.failedRequests.length > 0) {
+    throw new Error(`${label} failed network request(s):\n${errors.failedRequests.join('\n')}`);
+  }
+  if (errors.httpErrors.length > 0) {
+    throw new Error(`${label} HTTP 4xx/5xx response(s):\n${errors.httpErrors.join('\n')}`);
+  }
+  if (errors.consoleErrors.length > 0) {
+    throw new Error(`${label} console.error(s):\n${errors.consoleErrors.join('\n')}`);
+  }
+  if (errors.pageErrors.length > 0) {
+    throw new Error(`${label} pageerror(s):\n${errors.pageErrors.join('\n')}`);
+  }
+}
+
+async function waitAnimationFrames(page, frames = 4, timeoutMs = 25_000) {
+  let timer = null;
+  try {
+    await Promise.race([
+      page.evaluate(
+        (count) =>
+          new Promise((resolve) => {
+            let remaining = count;
+            function tick() {
+              remaining -= 1;
+              if (remaining <= 0) resolve();
+              else requestAnimationFrame(tick);
+            }
+            requestAnimationFrame(tick);
+          }),
+        frames,
+      ),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`Timed out after ${timeoutMs}ms waiting for ${frames} animation frame(s).`));
+        }, timeoutMs);
       }),
-    frames,
-  );
+    ]);
+  } finally {
+    if (timer) {
+      clearTimeout(timer);
+    }
+  }
+}
+
+async function assertGlbAssetsLoaded(page, label, timeoutMs = 25_000) {
+  try {
+    await page.waitForFunction(
+      (expectedRigGroups) => {
+        const el = document.querySelector('[data-testid="office-3d-canvas"]');
+        if (!el) return false;
+        const furniture = el.getAttribute('data-glb-furniture');
+        const rigs = (el.getAttribute('data-glb-rigs') || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return (
+          furniture === 'loaded' &&
+          expectedRigGroups.every((group) => group.some((rig) => rigs.includes(rig)))
+        );
+      },
+      EXPECTED_FLAGSHIP_GLB_RIG_GROUPS,
+      { timeout: timeoutMs },
+    );
+  } catch {
+    const actual = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="office-3d-canvas"]');
+      return {
+        rigs: el?.getAttribute('data-glb-rigs') ?? '<missing>',
+        furniture: el?.getAttribute('data-glb-furniture') ?? '<missing>',
+      };
+    });
+    const expectedDisplay = EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.map((g) => g.join('|')).join(', ');
+    throw new Error(
+      `GLB asset readiness check failed on ${label}: expected data-glb-rigs to include [${expectedDisplay}] and data-glb-furniture="loaded", got data-glb-rigs="${actual.rigs}", data-glb-furniture="${actual.furniture}".`,
+    );
+  }
 }
 
 async function assertNoCompactOverheadBadges(page, label) {
@@ -487,12 +695,15 @@ async function runDesktopChecks(browser, baseUrl) {
       );
     }
 
+    // Verify all 5 flagship character GLBs and furniture GLB loaded without silent fallback
+    await assertGlbAssetsLoaded(page, 'desktop (1280x800)');
+
     await waitAnimationFrames(page, 2);
 
     // Assert zero compact 26x26px role-initials badges over 3D characters
     await assertNoCompactOverheadBadges(page, 'desktop-initial');
 
-    // Assert initial canvas frame is non-blank
+    // Assert initial canvas frame is non-blank (with unfiltered PNG scanlines)
     const initialPng = await canvas.screenshot({ type: 'png' });
     assertPngNonBlank(initialPng, 'desktop-initial');
 
@@ -514,7 +725,7 @@ async function runDesktopChecks(browser, baseUrl) {
     await page.keyboard.press('Escape');
     await drawer.waitFor({ state: 'hidden', timeout: 10_000 });
 
-    // 4-step orbit pointer drag across the canvas, verifying no black-frame flicker
+    // Gate 2: 4-step orbit pointer drag across the canvas, verifying no black-frame flicker & actual frame change
     const startX = box.x + box.width * 0.45;
     const startY = box.y + box.height * 0.5;
     const dragSteps = [
@@ -524,6 +735,7 @@ async function runDesktopChecks(browser, baseUrl) {
       { x: startX - 40, y: startY + 10 },
     ];
 
+    let lastOrbitPng = initialPng;
     await page.mouse.move(startX, startY);
     await page.mouse.down();
     for (let i = 0; i < dragSteps.length; i += 1) {
@@ -536,9 +748,11 @@ async function runDesktopChecks(browser, baseUrl) {
       }
       const stepPng = await canvas.screenshot({ type: 'png' });
       assertPngNonBlank(stepPng, `orbit-step-${i + 1}`);
+      lastOrbitPng = stepPng;
     }
     await page.mouse.up();
     await waitAnimationFrames(page, 1);
+    assertPngFramesDiffer(initialPng, lastOrbitPng, 'orbit-drag');
 
     // Wheel zoom check
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
@@ -549,22 +763,24 @@ async function runDesktopChecks(browser, baseUrl) {
     const afterZoomPng = await canvas.screenshot({ type: 'png' });
     assertPngNonBlank(afterZoomPng, 'after-wheel-zoom');
 
-    // Camera preset switch + reset button check
+    // Camera preset switch + reset button check with frame-difference verification
     const presetButtons = page.locator(
       '.office-camera-presets button:not([data-testid="office-reset-camera-btn"])',
     );
     const presetCount = await presetButtons.count();
+    let presetPng = afterZoomPng;
     if (presetCount >= 2) {
       await presetButtons.nth(1).click();
-      await waitAnimationFrames(page, 2);
-      const presetPng = await canvas.screenshot({ type: 'png' });
+      await waitAnimationFrames(page, 3);
+      presetPng = await canvas.screenshot({ type: 'png' });
       assertPngNonBlank(presetPng, 'after-camera-preset');
+      assertPngFramesDiffer(afterZoomPng, presetPng, 'camera-preset-switch');
     }
 
     const resetBtn = page.locator('[data-testid="office-reset-camera-btn"]');
     await resetBtn.waitFor({ state: 'visible', timeout: 10_000 });
     await resetBtn.click();
-    await waitAnimationFrames(page, 2);
+    await waitAnimationFrames(page, 3);
 
     const modeAfterReset = await stage.getAttribute('data-render-mode');
     if (modeAfterReset !== 'webgl3d') {
@@ -572,8 +788,112 @@ async function runDesktopChecks(browser, baseUrl) {
     }
     const resetPng = await canvas.screenshot({ type: 'png' });
     assertPngNonBlank(resetPng, 'after-camera-reset');
+    if (presetCount >= 2) {
+      assertPngFramesDiffer(presetPng, resetPng, 'camera-reset');
+    }
 
-    // Desktop horizontal overflow check
+    // Gate 1: Verify all 5 lifecycle phases, sub-step popover (pm_analysis, qa_ci, gate_audit), and Break Mode (.is-break-mode)
+    const substepTrigger = page.locator('[data-testid="workflow-substep-trigger"]');
+    const substepPopover = page.locator('[data-testid="workflow-substep-popover"]');
+
+    // Phase 1: intake + pm_analysis sub-step
+    const intakeBtn = page.locator('[data-testid="lifecycle-phase-intake"]');
+    await intakeBtn.click();
+    await waitAnimationFrames(page, 2);
+    if ((await stage.getAttribute('data-lifecycle-phase')) !== 'intake') {
+      throw new Error('Expected data-lifecycle-phase="intake" after clicking intake phase button');
+    }
+    await substepTrigger.click();
+    await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
+    await page.locator('[data-testid="workflow-stage-pm_analysis"]').click();
+    await substepPopover.waitFor({ state: 'hidden', timeout: 5_000 });
+    if ((await stage.getAttribute('data-stage')) !== 'pm_analysis') {
+      throw new Error('Expected data-stage="pm_analysis" after selecting pm_analysis sub-step');
+    }
+
+    // Phase 2: dispatch
+    await page.locator('[data-testid="lifecycle-phase-dispatch"]').click();
+    await waitAnimationFrames(page, 2);
+    if ((await stage.getAttribute('data-lifecycle-phase')) !== 'dispatch') {
+      throw new Error('Expected data-lifecycle-phase="dispatch" after clicking dispatch phase button');
+    }
+
+    // Phase 3: working + qa_ci and gate_audit sub-steps + Escape closing popover
+    await page.locator('[data-testid="lifecycle-phase-working"]').click();
+    await waitAnimationFrames(page, 2);
+    if ((await stage.getAttribute('data-lifecycle-phase')) !== 'working') {
+      throw new Error('Expected data-lifecycle-phase="working" after clicking working phase button');
+    }
+    await substepTrigger.click();
+    await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
+    await page.locator('[data-testid="workflow-stage-qa_ci"]').click();
+    await substepPopover.waitFor({ state: 'hidden', timeout: 5_000 });
+    if ((await stage.getAttribute('data-stage')) !== 'qa_ci') {
+      throw new Error('Expected data-stage="qa_ci" after selecting qa_ci sub-step');
+    }
+
+    await substepTrigger.click();
+    await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
+    await page.locator('[data-testid="workflow-stage-gate_audit"]').click();
+    await substepPopover.waitFor({ state: 'hidden', timeout: 5_000 });
+    if ((await stage.getAttribute('data-stage')) !== 'gate_audit') {
+      throw new Error('Expected data-stage="gate_audit" after selecting gate_audit sub-step');
+    }
+
+    // Verify Escape closes open sub-step popover cleanly
+    await substepTrigger.click();
+    await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
+    await page.keyboard.press('Escape');
+    await substepPopover.waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // Phase 4: release
+    await page.locator('[data-testid="lifecycle-phase-release"]').click();
+    await waitAnimationFrames(page, 2);
+    if ((await stage.getAttribute('data-lifecycle-phase')) !== 'release') {
+      throw new Error('Expected data-lifecycle-phase="release" after clicking release phase button');
+    }
+
+    // Phase 5: idle -> confirm .is-break-mode is applied
+    await page.locator('[data-testid="lifecycle-phase-idle"]').click();
+    await waitAnimationFrames(page, 2);
+    const hasBreakMode = await stage.evaluate((el) => el.classList.contains('is-break-mode'));
+    if (!hasBreakMode) {
+      throw new Error('Expected [data-testid="virtual-office-stage"] to have class .is-break-mode in idle phase');
+    }
+
+    // Return to working phase for clean screenshot state
+    await page.locator('[data-testid="lifecycle-phase-working"]').click();
+    await waitAnimationFrames(page, 2);
+
+    // Gate 3: Expanded keyboard navigation checks (Tab focus movement, Control+k Command Palette, Escape close)
+    const activeBeforeTab = await page.evaluate(() => {
+      const el = document.activeElement;
+      return el ? `${el.tagName}:${el.getAttribute('data-testid') || el.className || ''}` : 'null';
+    });
+    await page.keyboard.press('Tab');
+    const activeAfterTab1 = await page.evaluate(() => {
+      const el = document.activeElement;
+      return el ? `${el.tagName}:${el.getAttribute('data-testid') || el.className || ''}` : 'null';
+    });
+    await page.keyboard.press('Tab');
+    const activeAfterTab2 = await page.evaluate(() => {
+      const el = document.activeElement;
+      return el ? `${el.tagName}:${el.getAttribute('data-testid') || el.className || ''}` : 'null';
+    });
+    if (activeBeforeTab === activeAfterTab1 && activeAfterTab1 === activeAfterTab2) {
+      throw new Error(
+        `Keyboard Tab did not move focus (activeElement remained "${activeBeforeTab}").`,
+      );
+    }
+
+    await page.keyboard.press('Control+k');
+    const commandPalette = page.locator('.command-palette-panel[role="dialog"]');
+    await commandPalette.waitFor({ state: 'visible', timeout: 5_000 });
+    await page.locator('#command-palette-listbox').waitFor({ state: 'visible', timeout: 5_000 });
+    await page.keyboard.press('Escape');
+    await commandPalette.waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // Gate 4: Desktop horizontal overflow check
     const overflow = await assertNoHorizontalOverflow(page, 'desktop (1280x800)');
 
     // Optional verification screenshot for PR attachment
@@ -585,20 +905,11 @@ async function runDesktopChecks(browser, baseUrl) {
       });
     }
 
-    // Error assertions
-    const contextLostCount = await errors.getWebGLContextLostCount();
-    if (contextLostCount > 0) {
-      throw new Error(`Detected ${contextLostCount} webglcontextlost event(s) on desktop`);
-    }
-    if (errors.consoleErrors.length > 0) {
-      throw new Error(`Desktop console.error(s):\n${errors.consoleErrors.join('\n')}`);
-    }
-    if (errors.pageErrors.length > 0) {
-      throw new Error(`Desktop pageerror(s):\n${errors.pageErrors.join('\n')}`);
-    }
+    // Error assertions (including requestfailed and HTTP 4xx/5xx)
+    await assertNoCollectedErrors(errors, 'Desktop');
 
     console.log(
-      `[webgl-smoke] Desktop 1280x800 PASS: canvas=${Math.round(box.width)}x${Math.round(box.height)}, compactBadges=0, expandedTagsOnSelect=${expandedTagCount}, drawerVerified=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
+      `[webgl-smoke] Desktop 1280x800 PASS: canvas=${Math.round(box.width)}x${Math.round(box.height)}, glbRigs=5/5, glbFurniture=loaded, lifecyclePhases=5/5, substeps=3/3, breakMode=true, keyboardNav=true, compactBadges=0, expandedTagsOnSelect=${expandedTagCount}, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
     );
 
     await context.tracing.stop();
@@ -639,7 +950,23 @@ async function runMobileChecks(browser, baseUrl) {
       { timeout: 20_000 },
     );
 
-    await waitAnimationFrames(page, 6);
+    const mobileCanvas = page.locator('[data-testid="office-3d-canvas"] canvas').first();
+    await mobileCanvas.waitFor({ state: 'visible', timeout: 15_000 });
+
+    const mobileBox = await mobileCanvas.boundingBox();
+    if (!mobileBox || mobileBox.width < 200 || mobileBox.height < 150) {
+      throw new Error(
+        `Mobile 3D WebGL canvas has invalid dimensions at 390x844: ${JSON.stringify(mobileBox)}`,
+      );
+    }
+
+    await assertGlbAssetsLoaded(page, 'mobile (390x844)');
+
+    await waitAnimationFrames(page, 4);
+
+    // Verify mobile canvas renders non-blank pixels (unfiltered PNG scanlines)
+    const mobileCanvasPng = await mobileCanvas.screenshot({ type: 'png' });
+    assertPngNonBlank(mobileCanvasPng, 'mobile-390x844');
 
     await assertNoCompactOverheadBadges(page, 'mobile (390x844)');
 
@@ -689,19 +1016,10 @@ async function runMobileChecks(browser, baseUrl) {
       });
     }
 
-    const contextLostCount = await errors.getWebGLContextLostCount();
-    if (contextLostCount > 0) {
-      throw new Error(`Detected ${contextLostCount} webglcontextlost event(s) on mobile`);
-    }
-    if (errors.consoleErrors.length > 0) {
-      throw new Error(`Mobile console.error(s):\n${errors.consoleErrors.join('\n')}`);
-    }
-    if (errors.pageErrors.length > 0) {
-      throw new Error(`Mobile pageerror(s):\n${errors.pageErrors.join('\n')}`);
-    }
+    await assertNoCollectedErrors(errors, 'Mobile');
 
     console.log(
-      `[webgl-smoke] Mobile 390x844 PASS: renderMode=webgl3d, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
+      `[webgl-smoke] Mobile 390x844 PASS: renderMode=webgl3d, canvas=${Math.round(mobileBox.width)}x${Math.round(mobileBox.height)}, glbRigs=5/5, glbFurniture=loaded, nonBlank=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
     );
 
     await context.tracing.stop();
