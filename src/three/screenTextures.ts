@@ -332,19 +332,19 @@ function drawProductWall(
   ctx.font = 'bold 28px ui-monospace, SFMono-Regular, monospace';
   ctx.fillText(`/ ${totalRoles} LOOPS`, 608, 378);
 
-  // 7-role indicator pills
-  const dotCount = Math.min(7, totalRoles);
+  // 8-role indicator pills (matches all 8 permanent Loops)
+  const dotCount = Math.min(8, totalRoles);
   for (let i = 0; i < dotCount; i++) {
-    const dx = 556 + i * 58;
+    const dx = 552 + i * 52;
     const dy = 426;
     const isActive = i < activeCount;
     ctx.fillStyle = isActive ? '#22d3ee' : 'rgba(100, 116, 139, 0.35)';
     ctx.beginPath();
-    ctx.arc(dx, dy, 12, 0, Math.PI * 2);
+    ctx.arc(dx, dy, 10, 0, Math.PI * 2);
     ctx.fill();
     if (isActive) {
       ctx.strokeStyle = 'rgba(34, 211, 238, 0.45)';
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 3.5;
       ctx.stroke();
     }
   }
@@ -382,19 +382,26 @@ function drawMeetingTv(
   ctx.lineTo(w, 62);
   ctx.stroke();
 
+  // Render all 8 permanent Loops cleanly in a 2-column × 4-row grid (4 left, 4 right)
+  const roles =
+    snapshot.roles.length > 0
+      ? snapshot.roles.slice(0, 8)
+      : DEFAULT_WALL_SCREENS_SNAPSHOT.roles.slice(0, 8);
+  const workingCount = roles.filter((r) => r.isWorking).length;
+
   ctx.fillStyle = '#38bdf8';
   ctx.font = 'bold 21px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText('MEETING HUB · 7-LOOP REALTIME STATUS', 24, 39);
+  ctx.fillText('MEETING HUB · 8-LOOP REALTIME STATUS', 24, 39);
 
   ctx.fillStyle = '#e2e8f0';
-  ctx.font = 'bold 18px system-ui, sans-serif';
+  ctx.font = 'bold 17px system-ui, sans-serif';
   ctx.textAlign = 'right';
-  ctx.fillText(truncateText(snapshot.stageLabel || '协同同步中', 18), w - 24, 39);
+  ctx.fillText(
+    `${truncateText(snapshot.stageLabel || '协同同步中', 14)} · 运行 ${workingCount}/${roles.length}`,
+    w - 24,
+    39,
+  );
   ctx.textAlign = 'left';
-
-  // Render up to 7 roles in a crisp 2-column grid (4 left, 3 right)
-  const roles =
-    snapshot.roles.length > 0 ? snapshot.roles.slice(0, 7) : DEFAULT_WALL_SCREENS_SNAPSHOT.roles;
 
   const colW = 472;
   const rowH = 92;
@@ -456,28 +463,6 @@ function drawMeetingTv(
       ctx.fill();
     }
   });
-
-  // Bottom-right summary card in slot (col 1, row 3)
-  const sumX = startX + colW + gapX;
-  const sumY = startY + 3 * (rowH + gapY);
-  drawRoundedRect(ctx, sumX, sumY, colW, rowH, 12);
-  ctx.fillStyle = 'rgba(15, 29, 50, 0.92)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(139, 92, 246, 0.45)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  const workingCount = roles.filter((r) => r.isWorking).length;
-  ctx.fillStyle = '#a78bfa';
-  ctx.font = 'bold 16px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText('SYNC SUMMARY', sumX + 20, sumY + 34);
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 22px system-ui, sans-serif';
-  ctx.fillText(
-    `运行中 ${workingCount} / 待命 ${roles.length - workingCount}`,
-    sumX + 20,
-    sumY + 70,
-  );
 }
 
 function drawPerfWall(

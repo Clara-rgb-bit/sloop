@@ -104,17 +104,17 @@ function groundedOpsStandingLegs(sway: number): {
 
 /**
  * Ergonomic seated lower-body pose for Ops Engineer (`ops`):
- * Calibrated to `ops.glb`'s 0.924 m bind-pose hip height (`hipsOffset.y = -0.415` -> 0.509 m)
- * so thighs rest cleanly on 0.48 m workstation / lounge sofa cushions (and adapt smoothly
- * to 0.45 m meeting & lounge accent chairs via `resolveSeatSurfaceY`) with rugged trail
- * sneakers planted flat at y >= 0.
+ * Calibrated to `ops.glb`'s 0.924 m bind-pose hip height (`hipsOffset.y = -0.388` -> 0.536 m hips,
+ * 0.479 m thigh centerline) so thighs rest cleanly on 0.48 m workstation / lounge sofa cushions
+ * (and adapt smoothly to 0.45 m meeting & lounge accent chairs via `resolveSeatSurfaceY`) with
+ * rugged trail sneakers planted flat at y >= 0.
  */
 function relaxedOpsSeatedLegs(): {
   hipsOffset: { x: number; y: number; z: number };
   bones: PoseMap;
 } {
   return {
-    hipsOffset: { x: 0, y: -0.415, z: 0.055 },
+    hipsOffset: { x: 0, y: -0.388, z: 0.055 },
     bones: {
       mixamorigHips: { rx: -2.2 * DEG, ry: 0, rz: 0 },
       mixamorigLeftUpLeg: { rx: -88 * DEG, ry: -1.4 * DEG, rz: -1.8 * DEG },
