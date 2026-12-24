@@ -17,10 +17,7 @@ import type {
   GitHubWorkflowRun,
 } from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
-import {
-  getLifecyclePhaseById,
-  resolveLifecyclePhase,
-} from '../three/lifecyclePhases';
+import { getLifecyclePhaseById } from '../three/lifecyclePhases';
 import { isWebGLAvailable } from '../three/webglSupport';
 import {
   deriveLiveLoopTelemetry,
@@ -89,6 +86,9 @@ export function OrchestrationHubCard({
     selectStageOverride,
     clearManualOverride,
     hasManualOverride,
+    officeModeOverride,
+    officeActivityMode,
+    setOfficeModeOverride,
     claraSyncPulse,
   } = workflowEngine;
 
@@ -96,11 +96,7 @@ export function OrchestrationHubCard({
     WORKFLOW_STAGES.find((stage) => stage.id === workflow.stage) ??
     WORKFLOW_STAGES[0];
 
-  const activeLifecyclePhaseId =
-    workflow.lifecyclePhase === 'idle'
-      ? 'idle'
-      : resolveLifecyclePhase(workflow.stage, 'work');
-  const activeLifecyclePhase = getLifecyclePhaseById(activeLifecyclePhaseId);
+  const activeLifecyclePhase = getLifecyclePhaseById(workflow.lifecyclePhase);
 
   const activeTempCount = activeStageMeta.activeTempIds.length;
 
@@ -172,11 +168,16 @@ export function OrchestrationHubCard({
         ? githubPulls.find((pr) => pr.state === 'OPEN') ?? githubPulls[0]
         : null;
 
-    const prNumber =
+    const workflowPrNumber =
+      githubSource === 'live' && workflow.source === 'default_fallback'
+        ? null
+        : workflow.prNumber;
+
+    const prNumber: number | null =
       livePr?.number ??
-      workflow.prNumber ??
+      workflowPrNumber ??
       activePrTask?.pipeline?.prNumber ??
-      1284;
+      null;
 
     if (githubSource === 'live' && featuredRuns.length > 0) {
       const hasFailed = featuredRuns.some((r) => r.conclusion === 'failure');
@@ -237,6 +238,7 @@ export function OrchestrationHubCard({
     githubPulls,
     featuredRuns,
     workflow.prNumber,
+    workflow.source,
     activePrTask,
   ]);
 
@@ -277,6 +279,9 @@ export function OrchestrationHubCard({
     loopTelemetryById,
     isReplaying,
     hasManualOverride,
+    officeModeOverride,
+    officeActivityMode,
+    onSetOfficeModeOverride: setOfficeModeOverride,
     claraSyncPulse,
     taskCountByLoop,
     activePrNumber: handoffTelemetry.prNumber,

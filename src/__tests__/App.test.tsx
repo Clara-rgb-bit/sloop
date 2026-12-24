@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearGitHubCache } from '../services/github';
 import { renderApp } from '../test/renderApp';
-import { STORAGE_KEY } from '../utils/storage';
+import { STORAGE_KEY, USER_TASKS_STORAGE_KEY } from '../utils/storage';
 
 describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
   beforeEach(() => {
@@ -239,7 +239,7 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
     expect(
       within(sprintList).getByText('接入暗黑 Bento 实时遥测告警推送'),
     ).toBeInTheDocument();
-    expect(window.localStorage.getItem(STORAGE_KEY)).toContain(
+    expect(window.localStorage.getItem(USER_TASKS_STORAGE_KEY)).toContain(
       '接入暗黑 Bento 实时遥测告警推送',
     );
   });

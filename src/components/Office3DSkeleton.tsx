@@ -1,3 +1,11 @@
+import {
+  PERMANENT_LOOP_ROSTER,
+  TEMP_COLLABORATOR_ROSTER,
+} from '../../shared/loopRoster';
+
+const TOTAL_OFFICE_CHARACTERS =
+  PERMANENT_LOOP_ROSTER.length + TEMP_COLLABORATOR_ROSTER.length;
+
 /**
  * Lightweight obsidian-themed loading skeleton shown while the lazy-loaded
  * Three.js WebGL 3D Virtual Office chunk downloads asynchronously.
@@ -19,7 +27,7 @@ export function Office3DSkeleton() {
           LOADING 3D OFFICE ENGINE
         </span>
         <span className="office-3d-skeleton-sub">
-          正在按需加载 Three.js 场景与 10 位角色编排...
+          正在按需加载 Three.js 场景与 {TOTAL_OFFICE_CHARACTERS} 位角色编排...
         </span>
       </div>
     </div>

@@ -249,6 +249,53 @@ export function clearUserTasksStorage(): void {
   }
 }
 
+export interface UnifiedInitialTasks {
+  offlineTasks: KanbanTask[];
+  userTasks: KanbanTask[];
+}
+
+/**
+ * Loads offline demo tasks and unified local drafts on startup, migrating any legacy
+ * `isLocalDraft` entries stored in `sloop_dashboard_tasks_v3` into `sloop_user_tasks_v1`
+ * without duplicate IDs and stripping any synthetic pipelines from migrated drafts.
+ */
+export function loadInitialTasksAndDrafts(): UnifiedInitialTasks {
+  const loadedOffline = loadTasksFromStorage();
+  const loadedUserTasks = loadUserTasksFromStorage();
+
+  const legacyDrafts = loadedOffline.filter((task) => Boolean(task.isLocalDraft));
+  if (legacyDrafts.length === 0) {
+    return {
+      offlineTasks: loadedOffline,
+      userTasks: loadedUserTasks,
+    };
+  }
+
+  const remainingOffline = loadedOffline.filter((task) => !task.isLocalDraft);
+  const nextOffline = remainingOffline.length > 0 ? remainingOffline : SEED_TASKS;
+
+  const existingIds = new Set(loadedUserTasks.map((task) => task.id));
+  const migratedDrafts: KanbanTask[] = [];
+  for (const draft of legacyDrafts) {
+    if (existingIds.has(draft.id)) continue;
+    existingIds.add(draft.id);
+    migratedDrafts.push({
+      ...draft,
+      isLocalDraft: true,
+      pipeline: undefined,
+    });
+  }
+
+  const nextUserTasks = [...loadedUserTasks, ...migratedDrafts];
+  saveTasksToStorage(nextOffline);
+  saveUserTasksToStorage(nextUserTasks);
+
+  return {
+    offlineTasks: nextOffline,
+    userTasks: nextUserTasks,
+  };
+}
+
 export function buildTaskDispatchTemplate(
   task: Pick<
     KanbanTask,

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
+import { Office3DSkeleton } from '../components/Office3DSkeleton';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
 import { clearGitHubCache } from '../services/github';
 import { renderApp } from '../test/renderApp';
@@ -465,6 +466,44 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
       expect(
         screen.getByRole('dialog', { name: '快速命令面板' }),
       ).toBeInTheDocument();
+    });
+
+    it('omits dead/conflicting N, R, G H, G P badges in CommandPalette, renders 11 characters in Office3DSkeleton, and includes P and - in TopNavbar/App summaries', async () => {
+      const user = userEvent.setup();
+      render(<App />);
+
+      // TopNavbar tooltip includes P and -
+      const navbarToggle = screen.getByTestId('navbar-shortcuts-toggle');
+      expect(navbarToggle).toHaveAttribute(
+        'title',
+        expect.stringContaining('/、?、M、P、R、[、]、0-9、-'),
+      );
+
+      // Toggle off and back on -> App live-region announcement includes P and -
+      await user.click(navbarToggle);
+      await user.click(navbarToggle);
+      expect(screen.getByTestId('app-a11y-announcer')).toHaveTextContent(
+        '/、?、M、P、R、[、]、0-9、-',
+      );
+
+      // Open CommandPalette -> quick actions omit N, R, G H, G P badges while external links retain ↗
+      await user.click(screen.getByTestId('cmd-trigger-pill'));
+      const palette = screen.getByRole('dialog', { name: '快速命令面板' });
+      const kbdTexts = Array.from(palette.querySelectorAll('kbd.command-item-kbd')).map(
+        (el) => el.textContent?.trim(),
+      );
+      expect(kbdTexts).not.toContain('N');
+      expect(kbdTexts).not.toContain('R');
+      expect(kbdTexts).not.toContain('G H');
+      expect(kbdTexts).not.toContain('G P');
+      expect(kbdTexts).toContain('↗');
+
+      // Office3DSkeleton renders dynamic 11-character count from shared/loopRoster.ts
+      const { unmount: unmountSkeleton } = render(<Office3DSkeleton />);
+      expect(screen.getByTestId('office-3d-skeleton')).toHaveTextContent(
+        '11 位角色编排',
+      );
+      unmountSkeleton();
     });
   });
 });

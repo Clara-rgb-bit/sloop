@@ -10,8 +10,10 @@ import {
   GitMerge,
   GitPullRequest,
   Loader2,
+  Pencil,
   ShieldCheck,
   Terminal,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -38,6 +40,8 @@ export interface TaskDetailDrawerProps {
   onClose: () => void;
   onMoveStage: (taskId: string, nextStage: KanbanStage) => void;
   onMergePr: (taskId: string) => void;
+  onEditDraft?: (task: KanbanTask) => void;
+  onDeleteDraft?: (taskId: string) => void;
 }
 
 const CODING_STATUS_LABEL: Record<string, string> = {
@@ -74,6 +78,8 @@ export function TaskDetailDrawer({
   onClose,
   onMoveStage,
   onMergePr,
+  onEditDraft,
+  onDeleteDraft,
 }: TaskDetailDrawerProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -355,7 +361,9 @@ export function TaskDetailDrawer({
               </div>
             ) : (
               <div className="detail-box detail-muted-text">
-                当前任务尚未触发自动编码流水线。流转至「编码执行」阶段后可自动创建分支与 PR 检查项。
+                {isLocalDraft
+                  ? '本地草稿仅保存在浏览器 localStorage，不会自动创建分支、GitHub PR 或 CI 检查项；可复制派发模板提交至 GitHub Issue 或 Clara。'
+                  : '当前任务尚未关联 GitHub PR 或 CI 检查项。'}
               </div>
             )}
           </div>
@@ -363,19 +371,48 @@ export function TaskDetailDrawer({
 
         <div className="panel-footer">
           {isLocalDraft && (
-            <button
-              type="button"
-              className="secondary-btn"
-              data-testid="drawer-copy-template-btn"
-              onClick={() => void handleCopyTemplate()}
-            >
-              {copiedTemplate ? (
-                <Check size={14} aria-hidden="true" />
-              ) : (
-                <Copy size={14} aria-hidden="true" />
+            <>
+              <button
+                type="button"
+                className="secondary-btn"
+                data-testid="drawer-copy-template-btn"
+                onClick={() => void handleCopyTemplate()}
+              >
+                {copiedTemplate ? (
+                  <Check size={14} aria-hidden="true" />
+                ) : (
+                  <Copy size={14} aria-hidden="true" />
+                )}
+                <span>{copiedTemplate ? '已复制派发模板' : '复制派发模板'}</span>
+              </button>
+              {onEditDraft && (
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  data-testid="drawer-edit-draft-btn"
+                  aria-label={`编辑本地草稿 ${task.title}`}
+                  onClick={() => {
+                    onClose();
+                    onEditDraft(task);
+                  }}
+                >
+                  <Pencil size={14} aria-hidden="true" />
+                  <span>编辑草稿</span>
+                </button>
               )}
-              <span>{copiedTemplate ? '已复制派发模板' : '复制派发模板'}</span>
-            </button>
+              {onDeleteDraft && (
+                <button
+                  type="button"
+                  className="secondary-btn draft-delete-btn"
+                  data-testid="drawer-delete-draft-btn"
+                  aria-label={`删除本地草稿 ${task.title}`}
+                  onClick={() => onDeleteDraft(task.id)}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  <span>删除草稿</span>
+                </button>
+              )}
+            </>
           )}
           {isLive && task.pipeline?.prNumber && (
             <>

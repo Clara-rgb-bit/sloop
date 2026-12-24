@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, X } from 'lucide-react';
 import { KANBAN_STAGES, PRIORITY_OPTIONS } from '../data/seedData';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
@@ -15,27 +15,60 @@ import { buildTaskDispatchTemplate } from '../utils/storage';
 export interface CreateTaskModalProps {
   isOpen: boolean;
   loops: LoopAgent[];
+  editingTask?: KanbanTask | null;
   onClose: () => void;
   onCreate: (task: KanbanTask) => void;
+  onUpdate?: (task: KanbanTask) => void;
 }
 
 export function CreateTaskModal({
   isOpen,
   loops,
+  editingTask = null,
   onClose,
   onCreate,
+  onUpdate,
 }: CreateTaskModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const defaultLoopId = loops[0]?.id ?? 'nOMWV1Hacco';
+  const isEditMode = Boolean(editingTask);
 
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [loopId, setLoopId] = useState(loops[0]?.id ?? 'nOMWV1Hacco');
-  const [priority, setPriority] = useState<Priority>('P1');
-  const [altitude, setAltitude] = useState<Altitude>('MEDIUM');
-  const [stage, setStage] = useState<KanbanStage>('discovery');
+  const [title, setTitle] = useState(editingTask?.title ?? '');
+  const [description, setDescription] = useState(editingTask?.description ?? '');
+  const [loopId, setLoopId] = useState(editingTask?.loopId ?? defaultLoopId);
+  const [priority, setPriority] = useState<Priority>(
+    editingTask?.priority ?? 'P1',
+  );
+  const [altitude, setAltitude] = useState<Altitude>(
+    editingTask?.altitude ?? 'MEDIUM',
+  );
+  const [stage, setStage] = useState<KanbanStage>(
+    editingTask?.stage ?? 'discovery',
+  );
   const [copiedTemplate, setCopiedTemplate] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (editingTask) {
+      setTitle(editingTask.title);
+      setDescription(editingTask.description);
+      setLoopId(editingTask.loopId);
+      setPriority(editingTask.priority);
+      setAltitude(editingTask.altitude);
+      setStage(editingTask.stage);
+    } else {
+      setTitle('');
+      setDescription('');
+      setLoopId(defaultLoopId);
+      setPriority('P1');
+      setAltitude('MEDIUM');
+      setStage('discovery');
+    }
+    setCopiedTemplate(false);
+    setError('');
+  }, [isOpen, editingTask, defaultLoopId]);
 
   useOverlayFocus({
     isOpen,
@@ -55,7 +88,7 @@ export function CreateTaskModal({
   const handleCopyDispatchTemplate = async () => {
     const template = buildTaskDispatchTemplate(
       {
-        id: 'DRAFT-NEW',
+        id: editingTask?.id ?? 'DRAFT-NEW',
         title: title.trim() || '待补充任务标题',
         description: description.trim(),
         priority,
@@ -83,12 +116,41 @@ export function CreateTaskModal({
       return;
     }
 
+    const nextDescription =
+      description.trim() ||
+      '本地草稿（未同步 GitHub），仅保存在当前浏览器 localStorage。可一键复制派发模板提交至 GitHub Issue 或 Clara。';
+
+    if (editingTask && onUpdate) {
+      const updatedTask: KanbanTask = {
+        ...editingTask,
+        id: editingTask.id,
+        title: trimmedTitle,
+        description: nextDescription,
+        stage,
+        priority,
+        altitude,
+        loopId,
+        solutionProposal:
+          stage !== 'discovery'
+            ? editingTask.solutionProposal ??
+              '本地草稿方案记录（未创建真实 GitHub PR 或 CI 流水线）。'
+            : undefined,
+        progress: getStageProgress(stage),
+        updatedAt: '刚刚',
+        isLocalDraft: true,
+        pipeline: undefined,
+      };
+      onUpdate(updatedTask);
+      setCopiedTemplate(false);
+      setError('');
+      onClose();
+      return;
+    }
+
     const newTask: KanbanTask = {
       id: createDraftId(),
       title: trimmedTitle,
-      description:
-        description.trim() ||
-        '本地草稿（未同步 GitHub），仅保存在当前浏览器 localStorage。可一键复制派发模板提交至 GitHub Issue 或 Clara。',
+      description: nextDescription,
       stage,
       priority,
       altitude,
@@ -139,14 +201,14 @@ export function CreateTaskModal({
               <span>LOCAL DRAFT SCRATCHPAD</span>
             </div>
             <h2 id="create-task-modal-title" className="panel-title">
-              新建研发任务
+              {isEditMode ? '编辑本地草稿' : '新建研发任务'}
             </h2>
           </div>
           <button
             type="button"
             className="icon-close-btn"
             onClick={onClose}
-            aria-label="关闭新建研发任务弹窗"
+            aria-label={isEditMode ? '关闭编辑本地草稿弹窗' : '关闭新建研发任务弹窗'}
           >
             <X size={18} aria-hidden="true" />
           </button>
@@ -305,7 +367,7 @@ export function CreateTaskModal({
               取消
             </button>
             <button type="submit" className="glow-cta-btn">
-              创建任务
+              {isEditMode ? '保存修改' : '创建任务'}
             </button>
           </div>
         </form>

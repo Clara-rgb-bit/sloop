@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WORKFLOW_STAGES } from '../data/officeCharacters';
+import { selectFeaturedWorkflowRuns } from '../services/github';
 import {
   DEFAULT_WORKFLOW_STATE,
   deriveLiveWorkflowState,
@@ -10,6 +11,13 @@ import {
   shouldTryEdgeWorkflowApi,
   WORKFLOW_STAGE_ORDER,
 } from '../services/workflowState';
+import { RELEASE_WRAPUP_DURATION_MS } from '../three/lifecycleChoreography';
+import { resolveLifecyclePhase } from '../three/lifecyclePhases';
+import {
+  resolveOfficeBreakMode,
+  type OfficeActivityMode,
+  type OfficeModeOverride,
+} from '../three/socialBreakMode';
 import type {
   GitHubCommitSummary,
   GitHubDataSource,
@@ -29,6 +37,7 @@ export interface UseWorkflowEngineOptions {
   workflowRuns: GitHubWorkflowRun[];
   latestCommit?: GitHubCommitSummary | null;
   drivenTask: KanbanTask | null;
+  isIssueAlert?: boolean;
   stepIntervalMs?: number;
   enablePassiveFallback?: boolean;
   pollIntervalMs?: number;
@@ -41,6 +50,9 @@ export interface UseWorkflowEngineResult {
   selectStageOverride: (stage: WorkflowStageId) => void;
   clearManualOverride: () => void;
   hasManualOverride: boolean;
+  officeModeOverride: OfficeModeOverride;
+  officeActivityMode: OfficeActivityMode;
+  setOfficeModeOverride: (override: OfficeModeOverride) => void;
   claraSyncPulse: boolean;
   claraSyncSeq: number;
   refreshWorkflow: () => Promise<void>;
@@ -88,6 +100,7 @@ export function useWorkflowEngine({
   workflowRuns,
   latestCommit = null,
   drivenTask,
+  isIssueAlert: isIssueAlertOverride,
   stepIntervalMs = DEFAULT_STEP_INTERVAL_MS,
   enablePassiveFallback,
   pollIntervalMs = WORKFLOW_POLL_INTERVAL_MS,
@@ -99,6 +112,10 @@ export function useWorkflowEngine({
   const [replayIndex, setReplayIndex] = useState(0);
   const [taskStageIndex, setTaskStageIndex] = useState<number | null>(null);
   const [manualStage, setManualStage] = useState<WorkflowStageId | null>(null);
+  const [officeModeOverride, setOfficeModeOverride] =
+    useState<OfficeModeOverride>('auto');
+  const [releaseWrapupComplete, setReleaseWrapupComplete] = useState(false);
+  const [releaseBeatNonce, setReleaseBeatNonce] = useState(0);
   const [claraSyncPulse, setClaraSyncPulse] = useState(false);
   const [claraSyncSeq, setClaraSyncSeq] = useState(0);
 
@@ -190,6 +207,8 @@ export function useWorkflowEngine({
     lastDrivenTaskIdRef.current = drivenTask.id;
     setIsReplaying(false);
     setManualStage(null);
+    setOfficeModeOverride('auto');
+    setReleaseWrapupComplete(false);
     setTaskStageIndex(0);
   }, [drivenTask]);
 
@@ -235,7 +254,7 @@ export function useWorkflowEngine({
     [githubSource, githubPulls, workflowRuns, latestCommit, fallbackState],
   );
 
-  const workflow = useMemo<ResolvedWorkflowState>(() => {
+  const baseWorkflow = useMemo<ResolvedWorkflowState>(() => {
     if (isReplaying) {
       const stageId = WORKFLOW_STAGE_ORDER[replayIndex] ?? 'intake_translate';
       const stageMeta =
@@ -336,6 +355,73 @@ export function useWorkflowEngine({
     return liveDerived;
   }, [isReplaying, replayIndex, manualStage, drivenTask, taskStageIndex, liveDerived]);
 
+  const featuredRuns = useMemo(
+    () => selectFeaturedWorkflowRuns(workflowRuns),
+    [workflowRuns],
+  );
+
+  const isIssueAlert = useMemo(() => {
+    if (typeof isIssueAlertOverride === 'boolean') {
+      return isIssueAlertOverride;
+    }
+    if (githubSource === 'live' && featuredRuns.length > 0) {
+      return featuredRuns.some((r) => r.conclusion === 'failure');
+    }
+    return baseWorkflow.ciStatus === 'failing';
+  }, [isIssueAlertOverride, githubSource, featuredRuns, baseWorkflow.ciStatus]);
+
+  // Play a smooth "上线 (Release / Live)" wrap-up celebration beat on deploy_release
+  // before smoothly transitioning into "待机 (Idle / Social Break Mode)".
+  useEffect(() => {
+    if (baseWorkflow.stage !== 'deploy_release' || isIssueAlert) {
+      setReleaseWrapupComplete(false);
+      return;
+    }
+    if (officeModeOverride === 'break') {
+      setReleaseWrapupComplete(true);
+      return;
+    }
+    setReleaseWrapupComplete(false);
+    const timer = window.setTimeout(() => {
+      setReleaseWrapupComplete(true);
+    }, RELEASE_WRAPUP_DURATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [baseWorkflow.stage, isIssueAlert, officeModeOverride, releaseBeatNonce]);
+
+  const officeActivityMode = useMemo<OfficeActivityMode>(
+    () =>
+      resolveOfficeBreakMode({
+        override: officeModeOverride,
+        stage: baseWorkflow.stage,
+        workflowMode: baseWorkflow.mode,
+        isReplaying,
+        isIssueAlert,
+        releaseWrapupComplete,
+      }),
+    [
+      officeModeOverride,
+      baseWorkflow.stage,
+      baseWorkflow.mode,
+      isReplaying,
+      isIssueAlert,
+      releaseWrapupComplete,
+    ],
+  );
+
+  const workflow = useMemo<ResolvedWorkflowState>(() => {
+    const lifecyclePhase = resolveLifecyclePhase(
+      baseWorkflow.stage,
+      officeActivityMode,
+    );
+    if (baseWorkflow.lifecyclePhase === lifecyclePhase) {
+      return baseWorkflow;
+    }
+    return {
+      ...baseWorkflow,
+      lifecyclePhase,
+    };
+  }, [baseWorkflow, officeActivityMode]);
+
   // Trigger a brief Clara heartbeat/sync pulse whenever real workflow state updates or transitions stages
   const syncSignature = `${workflow.stage}|${workflow.mode}|${workflow.requirementId}|${workflow.updatedAt}|${workflow.prNumber ?? ''}|${workflow.runId ?? ''}`;
 
@@ -356,6 +442,8 @@ export function useWorkflowEngine({
 
   const toggleReplay = useCallback(() => {
     setManualStage(null);
+    setOfficeModeOverride('auto');
+    setReleaseWrapupComplete(false);
     setIsReplaying((prev) => {
       if (!prev) {
         setReplayIndex(0);
@@ -366,11 +454,17 @@ export function useWorkflowEngine({
 
   const selectStageOverride = useCallback((stage: WorkflowStageId) => {
     setIsReplaying(false);
+    setOfficeModeOverride('auto');
+    if (stage === 'deploy_release') {
+      setReleaseWrapupComplete(false);
+      setReleaseBeatNonce((prev) => prev + 1);
+    }
     setManualStage((prev) => (prev === stage ? null : stage));
   }, []);
 
   const clearManualOverride = useCallback(() => {
     setManualStage(null);
+    setOfficeModeOverride('auto');
     setIsReplaying(false);
   }, []);
 
@@ -380,7 +474,10 @@ export function useWorkflowEngine({
     toggleReplay,
     selectStageOverride,
     clearManualOverride,
-    hasManualOverride: manualStage !== null,
+    hasManualOverride: manualStage !== null || officeModeOverride !== 'auto',
+    officeModeOverride,
+    officeActivityMode,
+    setOfficeModeOverride,
     claraSyncPulse,
     claraSyncSeq,
     refreshWorkflow,

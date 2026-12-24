@@ -105,7 +105,6 @@ export function CommandPalette({
         group: '快捷操作',
         label: '新建研发任务',
         subtitle: `打开创建弹窗并分配给 ${loops.length} 个真实 Loop 之一`,
-        shortcut: 'N',
         kind: 'action',
         onExecute: () => {
           onClose();
@@ -119,7 +118,6 @@ export function CommandPalette({
               group: '快捷操作' as const,
               label: '刷新 GitHub 实时数据',
               subtitle: '强制绕过本地缓存，重新同步 PR、CI 与最新提交',
-              shortcut: 'R',
               kind: 'action' as const,
               onExecute: () => {
                 onClose();
@@ -133,7 +131,6 @@ export function CommandPalette({
         group: '快捷操作',
         label: '跳转至 Clara · 主控编排中枢',
         subtitle: `查看 ${loops.length} Loop 星图拓扑与吞吐量遥测`,
-        shortcut: 'G H',
         kind: 'action',
         onExecute: () => {
           onClose();
@@ -144,8 +141,7 @@ export function CommandPalette({
         id: 'action-nav-pr',
         group: '快捷操作',
         label: '跳转至实时 PR 代码流',
-        subtitle: '审查语法高亮 Diff 并执行一键合并',
-        shortcut: 'G P',
+        subtitle: '查看实时 PR 差异、CI 检查状态、auto-merge.yml 自动合入与 GitHub 审查入口',
         kind: 'action',
         onExecute: () => {
           onClose();

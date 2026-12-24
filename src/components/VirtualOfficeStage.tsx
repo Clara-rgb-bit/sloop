@@ -63,7 +63,7 @@ import type {
 import {
   createRandomBreakSeed,
   getNextBreakTickDelayMs,
-  resolveOfficeBreakMode,
+  type OfficeActivityMode,
   type OfficeModeOverride,
 } from '../three/socialBreakMode';
 import {
@@ -79,7 +79,6 @@ import {
   getLifecyclePhaseById,
   getLifecyclePhaseIndex,
   LIFECYCLE_PHASES,
-  RELEASE_WRAPUP_DURATION_MS,
   resolveLifecyclePhase,
   type LifecyclePhaseId,
 } from '../three/lifecycleChoreography';
@@ -274,9 +273,12 @@ export interface VirtualOfficeStageProps {
   loopTelemetryById?: Map<string, DerivedLoopTelemetry>;
   isReplaying: boolean;
   hasManualOverride: boolean;
+  officeModeOverride?: OfficeModeOverride;
+  officeActivityMode?: OfficeActivityMode;
+  onSetOfficeModeOverride?: (override: OfficeModeOverride) => void;
   claraSyncPulse?: boolean;
   taskCountByLoop: Map<string, number>;
-  activePrNumber: number;
+  activePrNumber: number | null;
   activePrCiLabel: string;
   activePrCiTone: 'emerald' | 'cyan' | 'amber' | 'red';
   githubActionsSummary: string;
@@ -630,6 +632,9 @@ export function VirtualOfficeStage({
   loopTelemetryById,
   isReplaying,
   hasManualOverride,
+  officeModeOverride = 'auto',
+  officeActivityMode: officeActivityModeProp,
+  onSetOfficeModeOverride,
   claraSyncPulse = false,
   taskCountByLoop,
   activePrNumber,
@@ -696,9 +701,6 @@ export function VirtualOfficeStage({
   const [activeRandomEvent, setActiveRandomEvent] =
     useState<RandomOfficeEventFrame | null>(null);
   const randomEventStepRef = useRef(0);
-  const [officeModeOverride, setOfficeModeOverride] =
-    useState<OfficeModeOverride>('auto');
-  const [releaseWrapupComplete, setReleaseWrapupComplete] = useState(false);
   const [isClaraWalking, setIsClaraWalking] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() =>
     loadSoundPreference(),
@@ -763,39 +765,11 @@ export function VirtualOfficeStage({
   const isActiveHandoff =
     hasManualOverride || isReplaying || workflow.mode === 'task_driven';
 
-  // Seamlessly return to work when a new task triggers or replay starts
-  useEffect(() => {
-    if (workflow.mode === 'task_driven' || isReplaying) {
-      setOfficeModeOverride('auto');
-    }
-  }, [workflow.mode, isReplaying]);
-
-  // Play a smooth "上线 (Release / Live)" wrap-up celebration beat on deploy_release
-  // before smoothly transitioning characters (with staggered timing) into "待机 (Idle / Social Break Mode)".
-  useEffect(() => {
-    if (workflow.stage !== 'deploy_release' || isIssueAlert) {
-      setReleaseWrapupComplete(false);
-      return;
-    }
-    if (officeModeOverride === 'break') {
-      setReleaseWrapupComplete(true);
-      return;
-    }
-    setReleaseWrapupComplete(false);
-    const timer = window.setTimeout(() => {
-      setReleaseWrapupComplete(true);
-    }, RELEASE_WRAPUP_DURATION_MS);
-    return () => window.clearTimeout(timer);
-  }, [workflow.stage, isIssueAlert, officeModeOverride]);
-
-  const officeActivityMode = resolveOfficeBreakMode({
-    override: officeModeOverride,
-    stage: workflow.stage,
-    workflowMode: workflow.mode,
-    isReplaying,
-    isIssueAlert,
-    releaseWrapupComplete,
-  });
+  const officeActivityMode: OfficeActivityMode =
+    officeActivityModeProp ??
+    (officeModeOverride === 'break' || workflow.lifecyclePhase === 'idle'
+      ? 'break'
+      : 'work');
   const isBreakMode = officeActivityMode === 'break';
   const lifecyclePhase: LifecyclePhaseId = resolveLifecyclePhase(
     workflow.stage,
@@ -854,24 +828,21 @@ export function VirtualOfficeStage({
   const handleSelectLifecyclePhase = (phaseId: LifecyclePhaseId) => {
     setShowSubstepPopover(false);
     if (phaseId === 'idle') {
-      setOfficeModeOverride('break');
+      onSetOfficeModeOverride?.('break');
       return;
     }
-    setOfficeModeOverride('auto');
-    if (phaseId === 'release') {
-      setReleaseWrapupComplete(false);
-    }
+    onSetOfficeModeOverride?.('auto');
     const targetDef = LIFECYCLE_PHASES.find((p) => p.id === phaseId);
-    if (targetDef?.targetStage && targetDef.targetStage !== workflow.stage) {
+    if (
+      targetDef?.targetStage &&
+      (targetDef.targetStage !== workflow.stage || isBreakMode)
+    ) {
       onSelectStage(targetDef.targetStage);
     }
   };
 
   const handleSelectSubstep = (stageId: WorkflowStageId) => {
-    setOfficeModeOverride('auto');
-    if (stageId === 'deploy_release') {
-      setReleaseWrapupComplete(false);
-    }
+    onSetOfficeModeOverride?.('auto');
     onSelectStage(stageId);
     setShowSubstepPopover(false);
     substepTriggerRef.current?.focus();
@@ -1479,6 +1450,12 @@ export function VirtualOfficeStage({
         return;
       }
 
+      if (key === '-') {
+        event.preventDefault();
+        focusSlot(10);
+        return;
+      }
+
       if (/^[0-9]$/.test(key)) {
         event.preventDefault();
         const digit = Number(key);
@@ -1694,9 +1671,9 @@ export function VirtualOfficeStage({
                   className={`office-shortcuts-list${singleKeyShortcutsEnabled ? '' : ' is-single-key-disabled'}`}
                 >
                   <li className={singleKeyShortcutsEnabled ? undefined : 'is-inactive'}>
-                    <kbd className="inline-kbd">1-9 / 0</kbd>
+                    <kbd className="inline-kbd">1-9 / 0 / -</kbd>
                     <span>
-                      聚焦第 1–10 位角色
+                      聚焦第 1–{PERMANENT_ORDER.length + TEMPORARY_COLLABORATORS.length} 位角色
                       {!singleKeyShortcutsEnabled && '（已停用）'}
                     </span>
                   </li>
@@ -2128,7 +2105,7 @@ export function VirtualOfficeStage({
           <span className="pr-handoff-badges">
             <span className="pr-handoff-num mono-value">
               <GitPullRequest size={10} aria-hidden="true" />
-              PR #{activePrNumber}
+              {activePrNumber !== null ? `PR #${activePrNumber}` : '暂无活跃 PR'}
             </span>
             <span className={`pr-handoff-ci tone-${activePrCiTone} mono-value`}>
               {activePrCiLabel}

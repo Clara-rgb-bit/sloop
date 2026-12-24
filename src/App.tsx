@@ -37,8 +37,7 @@ import {
   clearTasksStorage,
   clearUserTasksStorage,
   isSafeHttpUrl,
-  loadTasksFromStorage,
-  loadUserTasksFromStorage,
+  loadInitialTasksAndDrafts,
   saveTasksToStorage,
   saveUserTasksToStorage,
 } from './utils/storage';
@@ -52,17 +51,19 @@ const INITIAL_FILTERS: TaskFilters = {
 };
 
 export function App() {
-  const [offlineTasks, setOfflineTasks] = useState<KanbanTask[]>(() =>
-    loadTasksFromStorage(),
+  const [initialTaskStore] = useState(() => loadInitialTasksAndDrafts());
+  const [offlineTasks, setOfflineTasks] = useState<KanbanTask[]>(
+    () => initialTaskStore.offlineTasks,
   );
-  const [userTasks, setUserTasks] = useState<KanbanTask[]>(() =>
-    loadUserTasksFromStorage(),
+  const [userTasks, setUserTasks] = useState<KanbanTask[]>(
+    () => initialTaskStore.userTasks,
   );
   const [filters, setFilters] = useState<TaskFilters>(INITIAL_FILTERS);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [activePrTaskId, setActivePrTaskId] = useState<string | null>(null);
   const [drivenTask, setDrivenTask] = useState<KanbanTask | null>(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [editingDraft, setEditingDraft] = useState<KanbanTask | null>(null);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [activeSection, setActiveSection] =
     useState<NavSectionId>('showcase-top');
@@ -121,10 +122,10 @@ export function App() {
 
   // When GitHub live data is connected, never inject fake SEED_TASKS (e.g. SL-408)
   // and never mutate live GitHub PRs with ephemeral overrides.
-  // Keep live GitHub PRs / Actions / workflow signals primary and local drafts clearly separated.
+  // Local drafts (userTasks) persist in sloop_user_tasks_v1 across both live and demo modes.
   const tasks = useMemo<KanbanTask[]>(() => {
     if (githubSource !== 'live') {
-      return offlineTasks;
+      return [...offlineTasks, ...userTasks];
     }
     return [...liveDerivedTasks, ...userTasks];
   }, [githubSource, offlineTasks, userTasks, liveDerivedTasks]);
@@ -253,12 +254,8 @@ export function App() {
       const stageLabel =
         KANBAN_STAGES.find((s) => s.id === nextStage)?.label ?? nextStage;
 
-      if (githubSource === 'live') {
-        const targetDraft = userTasks.find((t) => t.id === taskId);
-        if (!targetDraft) {
-          // GitHub-derived tasks are strictly read-only in live mode
-          return;
-        }
+      const targetDraft = userTasks.find((t) => t.id === taskId);
+      if (targetDraft) {
         if (targetDraft.stage === nextStage) {
           return;
         }
@@ -276,6 +273,11 @@ export function App() {
         setAnnouncement(
           `已更新本地草稿「${targetDraft.title}」阶段至${stageLabel}（未同步 GitHub）`,
         );
+        return;
+      }
+
+      if (githubSource === 'live') {
+        // GitHub-derived tasks are strictly read-only in live mode
         return;
       }
 
@@ -353,21 +355,57 @@ export function App() {
 
   const handleCreateTask = useCallback(
     (newTask: KanbanTask) => {
+      const normalizedDraft: KanbanTask = {
+        ...newTask,
+        isLocalDraft: true,
+        pipeline: undefined,
+      };
+      setUserTasks((prev) => [normalizedDraft, ...prev]);
+
       if (githubSource === 'live') {
-        setUserTasks((prev) => [newTask, ...prev]);
         setAnnouncement(
-          `已保存本地草稿「${newTask.title}」（未同步 GitHub），可一键复制派发模板提交至 GitHub 或 Clara`,
+          `已保存本地草稿「${normalizedDraft.title}」（未同步 GitHub），可一键复制派发模板提交至 GitHub 或 Clara`,
         );
         return;
       }
 
-      setOfflineTasks((prev) => [newTask, ...prev]);
-      setDrivenTask(newTask);
+      setDrivenTask(normalizedDraft);
       setAnnouncement(
-        `已创建演示任务「${newTask.title}」，虚拟办公室已启动 5 阶段全流程推进`,
+        `已创建本地草稿「${normalizedDraft.title}」，虚拟办公室已启动 5 阶段全流程推进`,
       );
     },
     [githubSource],
+  );
+
+  const handleStartEditDraft = useCallback((task: KanbanTask) => {
+    if (!task.isLocalDraft) return;
+    setEditingDraft(task);
+    setIsCreateModalOpen(true);
+  }, []);
+
+  const handleUpdateDraft = useCallback((updatedTask: KanbanTask) => {
+    const normalized: KanbanTask = {
+      ...updatedTask,
+      isLocalDraft: true,
+      pipeline: undefined,
+    };
+    setUserTasks((prev) =>
+      prev.map((task) => (task.id === normalized.id ? normalized : task)),
+    );
+    setDrivenTask((prev) => (prev?.id === normalized.id ? normalized : prev));
+    setAnnouncement(`已更新本地草稿「${normalized.title}」`);
+  }, []);
+
+  const handleDeleteDraft = useCallback(
+    (taskId: string) => {
+      const targetDraft = userTasks.find((t) => t.id === taskId);
+      if (!targetDraft) return;
+      setUserTasks((prev) => prev.filter((task) => task.id !== taskId));
+      setSelectedTaskId((prev) => (prev === taskId ? null : prev));
+      setDrivenTask((prev) => (prev?.id === taskId ? null : prev));
+      setAnnouncement(`已删除本地草稿「${targetDraft.title}」`);
+    },
+    [userTasks],
   );
 
   const handleResetDemoData = useCallback(() => {
@@ -383,7 +421,9 @@ export function App() {
       return;
     }
     clearTasksStorage();
+    clearUserTasksStorage();
     setOfflineTasks(SEED_TASKS);
+    setUserTasks([]);
     setDrivenTask(null);
     setFilters(INITIAL_FILTERS);
     setSelectedTaskId(null);
@@ -397,7 +437,7 @@ export function App() {
     saveSingleKeyShortcutsPreference(next);
     setAnnouncement(
       next
-        ? '已开启单键快捷键（/、?、M、R、[、]、0-9）；⌘K 与 Esc 始终可用'
+        ? '已开启单键快捷键（/、?、M、P、R、[、]、0-9、-）；⌘K 与 Esc 始终可用'
         : '已关闭单键快捷键；⌘K 与 Esc 仍可使用',
     );
   }, [singleKeyShortcutsEnabled]);
@@ -443,7 +483,10 @@ export function App() {
           onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
           onNavigateSection={handleNavigateSection}
           onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
-          onOpenCreateModal={() => setIsCreateModalOpen(true)}
+          onOpenCreateModal={() => {
+            setEditingDraft(null);
+            setIsCreateModalOpen(true);
+          }}
         />
 
         <main id="main-content" tabIndex={-1} className="showcase-main">
@@ -650,6 +693,8 @@ export function App() {
               }}
               onResetDemoData={handleResetDemoData}
               onSelectTask={handleSelectTaskRow}
+              onEditDraft={handleStartEditDraft}
+              onDeleteDraft={handleDeleteDraft}
               onPreviewPr={(taskId) => {
                 setActivePrTaskId(taskId);
                 setActiveSection('pr-stream');
@@ -722,7 +767,10 @@ export function App() {
               setAnnouncement('已清除所有筛选条件');
             },
             onNavigateSection: handleNavigateSection,
-            onOpenCreateModal: () => setIsCreateModalOpen(true),
+            onOpenCreateModal: () => {
+              setEditingDraft(null);
+              setIsCreateModalOpen(true);
+            },
             onResetDemoData: handleResetDemoData,
             onRefreshGitHub: () => void handleManualRefreshGitHub(),
           };
@@ -745,6 +793,8 @@ export function App() {
             onClose: () => setSelectedTaskId(null),
             onMoveStage: handleMoveStage,
             onMergePr: handleMergePr,
+            onEditDraft: handleStartEditDraft,
+            onDeleteDraft: handleDeleteDraft,
           };
           return SyncTaskDetailDrawer ? (
             <SyncTaskDetailDrawer {...drawerProps} />
@@ -761,8 +811,13 @@ export function App() {
           const modalProps = {
             isOpen: isCreateModalOpen,
             loops: SEED_LOOPS,
-            onClose: () => setIsCreateModalOpen(false),
+            editingTask: editingDraft,
+            onClose: () => {
+              setIsCreateModalOpen(false);
+              setEditingDraft(null);
+            },
             onCreate: handleCreateTask,
+            onUpdate: handleUpdateDraft,
           };
           return SyncCreateTaskModal ? (
             <SyncCreateTaskModal {...modalProps} />
