@@ -179,8 +179,12 @@ export interface RawGitHubPull {
   draft?: unknown;
   merged_at?: unknown;
   updated_at?: unknown;
-  head?: { ref?: unknown };
+  head?: {
+    ref?: unknown;
+    repo?: { full_name?: unknown } | null;
+  };
   user?: { login?: unknown };
+  author_association?: unknown;
 }
 
 export interface RawGitHubRun {

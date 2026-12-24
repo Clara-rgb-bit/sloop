@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   extractSignalFromMarkdown,
+  isTrustedPullRequest,
   isTrustedSignalAuthor,
   normalizeSignalTtlMinutes,
   onRequestGet,
@@ -338,7 +339,11 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
                 draft: false,
                 merged_at: null,
                 updated_at: nowIso,
-                head: { ref: 'feat/pr-priority' },
+                head: {
+                  ref: 'feat/pr-priority',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                author_association: 'OWNER',
               },
             ]),
           );
@@ -398,6 +403,11 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
                 state: 'closed',
                 merged_at: mergedAtIso,
                 updated_at: mergedAtIso,
+                head: {
+                  ref: 'feat/recent-release',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                author_association: 'OWNER',
               },
             ]),
           );
@@ -799,6 +809,11 @@ describe('Cloudflare Pages Function: GET /api/workflow pre-PR signal polling', (
                 state: 'closed',
                 merged_at: fourMinutesAgoIso,
                 updated_at: fourMinutesAgoIso,
+                head: {
+                  ref: 'feat/recent-release-720',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                author_association: 'OWNER',
               },
             ]),
           );
@@ -1495,7 +1510,11 @@ describe('Per-Role Task Sync, Handoff Protocol & Gateway Telemetry', () => {
                 title: 'feat: role progress sync',
                 state: 'open',
                 draft: false,
-                head: { ref: 'feat/role-sync' },
+                head: {
+                  ref: 'feat/role-sync',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                author_association: 'OWNER',
                 updated_at: nowIso,
               },
             ]),
@@ -1673,6 +1692,9 @@ describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback
           ]),
         );
       }
+      if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        return Promise.resolve(jsonResponse([]));
+      }
       if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
         return Promise.resolve(jsonResponse([]));
       }
@@ -1697,13 +1719,16 @@ describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback
     expect(wfRes.status).toBe(200);
     expect(WORKFLOW_GITHUB_COMMITS_URL).toContain('per_page=1');
 
-    // 4 shared snapshot requests (pulls, runs, repo, commits) + 1 open-issues request = 5 total
-    expect(fetchMock).toHaveBeenCalledTimes(5);
+    // 4 shared snapshot requests (pulls, runs, repo, commits) + labeled issues query + empty fallback query = 6 total
+    expect(fetchMock).toHaveBeenCalledTimes(6);
     const urls = fetchMock.mock.calls.map(([u]) => String(u));
     expect(urls.filter((u) => u === WORKFLOW_GITHUB_PULLS_URL)).toHaveLength(1);
     expect(urls.filter((u) => u === WORKFLOW_GITHUB_RUNS_URL)).toHaveLength(1);
     expect(urls.filter((u) => u === WORKFLOW_GITHUB_COMMITS_URL)).toHaveLength(1);
     expect(urls.filter((u) => u === PROXY_GITHUB_API_BASE)).toHaveLength(1);
+    expect(
+      urls.filter((u) => u === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL),
+    ).toHaveLength(1);
     expect(
       urls.filter((u) => u === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL),
     ).toHaveLength(1);
@@ -1714,7 +1739,7 @@ describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback
     expect(wfBody.requirementId).toBe('PR #99');
   });
 
-  it('issues exactly 1 open-issues query and prioritizes workflow-signal labeled issues over [workflow-signal] title-prefix issues', async () => {
+  it('queries workflow-signal labeled issues first and skips fallback when a trusted labeled issue is found', async () => {
     const nowIso = new Date().toISOString();
     vi.stubGlobal('caches', undefined);
 
@@ -1728,6 +1753,27 @@ describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback
         return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
       }
       if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+      if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              number: 702,
+              title: 'Labeled signal issue',
+              state: 'open',
+              comments: 0,
+              updated_at: nowIso,
+              author_association: 'OWNER',
+              user: { login: 'Clara-rgb-bit' },
+              labels: [{ name: 'workflow-signal' }],
+              body: JSON.stringify({
+                stage: 'pm_analysis',
+                task: 'Labeled Priority Task',
+                updatedAt: nowIso,
+              }),
+            },
+          ]),
+        );
+      }
       if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
         return Promise.resolve(
           jsonResponse([
@@ -1743,21 +1789,6 @@ describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback
               body: JSON.stringify({
                 stage: 'intake_translate',
                 task: 'Title Prefix Task',
-                updatedAt: nowIso,
-              }),
-            },
-            {
-              number: 702,
-              title: 'Labeled signal issue',
-              state: 'open',
-              comments: 0,
-              updated_at: nowIso,
-              author_association: 'OWNER',
-              user: { login: 'Clara-rgb-bit' },
-              labels: [{ name: 'workflow-signal' }],
-              body: JSON.stringify({
-                stage: 'pm_analysis',
-                task: 'Labeled Priority Task',
                 updatedAt: nowIso,
               }),
             },
@@ -1777,7 +1808,7 @@ describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback
     const issueCalls = fetchMock.mock.calls
       .map(([u]) => String(u))
       .filter((u) => u.includes('/issues?'));
-    expect(issueCalls).toEqual([WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL]);
+    expect(issueCalls).toEqual([WORKFLOW_GITHUB_SIGNAL_ISSUES_URL]);
   });
 
   it('caches both edge_asset and default_fallback responses with API_SECURITY_HEADERS so outages do not hammer GitHub', async () => {
@@ -2091,7 +2122,7 @@ describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback
                 title: '[workflow-signal] Multi-page',
                 body: 'No signal in body',
                 updated_at: nowIso,
-                comments: 45, // lastPage = 2 (per_page=30)
+                comments: 145, // lastPage = 2 (per_page=100)
                 comments_url: 'https://api.github.com/repos/Clara-rgb-bit/sloop/issues/777/comments',
                 author_association: 'OWNER',
                 user: { login: 'Clara-rgb-bit' },
@@ -2153,6 +2184,428 @@ describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback
     expect(body.source).toBe('live_github');
     expect(body.stage).toBe('pm_analysis');
     expect(body.requirementTitle).toBe('From page 1');
+  });
+});
+
+describe('Security Hardening: PR Trust Filtering, Labeled Signal Discovery & Bounded Comment Scan', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('evaluates pull request trust fail-closed via head.repo.full_name or trusted author metadata', () => {
+    expect(
+      isTrustedPullRequest({
+        head: { ref: 'feat/same-repo', repo: { full_name: 'Clara-rgb-bit/sloop' } },
+        author_association: 'NONE',
+        user: { login: 'external-user' },
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedPullRequest({
+        head: { ref: 'feat/case', repo: { full_name: 'clara-rgb-bit/SLOOP' } },
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedPullRequest({
+        head: { ref: 'feat/maintainer-fork', repo: { full_name: 'collaborator/sloop' } },
+        author_association: 'COLLABORATOR',
+        user: { login: 'collaborator' },
+      }),
+    ).toBe(true);
+    expect(
+      isTrustedPullRequest({
+        head: { ref: 'external-fork-branch', repo: { full_name: 'external-user/sloop' } },
+        author_association: 'NONE',
+        user: { login: 'external-user' },
+      }),
+    ).toBe(false);
+    expect(
+      isTrustedPullRequest({
+        head: { ref: 'deleted-fork', repo: null },
+        author_association: 'NONE',
+        user: { login: 'external-user' },
+      }),
+    ).toBe(false);
+    expect(isTrustedPullRequest({})).toBe(false);
+    expect(isTrustedPullRequest(null)).toBe(false);
+  });
+
+  it('ignores untrusted external fork PRs so they cannot override fresh trusted pre-PR signals or role states, while keeping trusted PRs with sanitized titles', async () => {
+    const nowIso = new Date().toISOString();
+    vi.stubGlobal('caches', undefined);
+
+    const untrustedForkPull = {
+      number: 999,
+      title: 'MARKER_UNTRUSTED_FORK_PR_TITLE',
+      state: 'open',
+      draft: true,
+      merged_at: null,
+      updated_at: nowIso,
+      head: {
+        ref: 'external-fork-branch',
+        repo: { full_name: 'external-user/sloop' },
+      },
+      user: { login: 'external-user' },
+      author_association: 'NONE',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(jsonResponse([untrustedForkPull]));
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === PROXY_GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 101,
+                title: '[workflow-signal] Owner active intake',
+                state: 'open',
+                comments: 0,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'pm_analysis',
+                  task: 'Legit Owner Requirement',
+                  summary: 'Owner signal must stay authoritative',
+                  updatedAt: nowIso,
+                  ttlMinutes: 45,
+                }),
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const forkRes = await onRequestGet(createGetContext().context);
+    expect(forkRes.status).toBe(200);
+    const forkPayload = (await forkRes.json()) as {
+      requirementId: string;
+      requirementTitle: string;
+      broadcast: string;
+      stage: string;
+      prNumber: number | null;
+      roles?: Record<string, { taskTitle?: string }>;
+    };
+    expect(forkPayload.requirementId).toBe('ISSUE #101');
+    expect(forkPayload.stage).toBe('pm_analysis');
+    expect(forkPayload.prNumber).toBeNull();
+    expect(forkPayload.requirementTitle).toBe('Legit Owner Requirement');
+    expect(forkPayload.broadcast).not.toContain('MARKER_UNTRUSTED_FORK_PR_TITLE');
+    expect(forkPayload.roles?.['dev-lead']?.taskTitle).not.toBe(
+      'MARKER_UNTRUSTED_FORK_PR_TITLE',
+    );
+    expect(forkPayload.roles?.['qa-lead']?.taskTitle).not.toBe(
+      'MARKER_UNTRUSTED_FORK_PR_TITLE',
+    );
+
+    // Trusted same-repo PR continues to drive PR stages & role fallbacks with sanitized titles
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              untrustedForkPull,
+              {
+                number: 321,
+                title: 'feat: harden <script>workflow</script>\ttrust',
+                state: 'open',
+                draft: false,
+                merged_at: null,
+                updated_at: nowIso,
+                head: {
+                  ref: 'feat/harden-trust',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'Clara-rgb-bit' },
+                author_association: 'OWNER',
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === PROXY_GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const trustedRes = await onRequestGet(createGetContext().context);
+    expect(trustedRes.status).toBe(200);
+    const trustedPayload = (await trustedRes.json()) as {
+      requirementId: string;
+      requirementTitle: string;
+      stage: string;
+      prNumber: number | null;
+      roles?: Record<string, { taskTitle?: string; prNumber?: number | null }>;
+    };
+    expect(trustedPayload.stage).toBe('pr_review');
+    expect(trustedPayload.prNumber).toBe(321);
+    expect(trustedPayload.requirementId).toBe('PR #321');
+    expect(trustedPayload.requirementTitle).toBe(
+      'feat: harden scriptworkflow/script trust',
+    );
+    expect(trustedPayload.roles?.['dev-lead']?.taskTitle).toBe(
+      'feat: harden scriptworkflow/script trust',
+    );
+    expect(trustedPayload.roles?.['qa-lead']?.taskTitle).toBe(
+      'feat: harden scriptworkflow/script trust',
+    );
+  });
+
+  it('recovers trusted workflow-signal issue despite 10 newer external open issues', async () => {
+    const nowMs = Date.now();
+    const olderSignalIso = new Date(nowMs - 5 * 60 * 1000).toISOString();
+    const externalIssues = Array.from({ length: 10 }, (_, idx) => ({
+      number: 900 + idx,
+      title: `External spam issue #${idx + 1}`,
+      state: 'open',
+      comments: 0,
+      updated_at: new Date(nowMs - idx * 1000).toISOString(),
+      author_association: 'NONE',
+      user: { login: `external-user-${idx}` },
+      labels: [],
+      body: 'unrelated issue',
+    }));
+
+    vi.stubGlobal('caches', undefined);
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+      if (url === WORKFLOW_GITHUB_RUNS_URL) {
+        return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+      }
+      if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+      if (url === PROXY_GITHUB_API_BASE) {
+        return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+      }
+      if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              number: 42,
+              title: '[workflow-signal] Trusted labeled issue',
+              state: 'open',
+              comments: 0,
+              updated_at: olderSignalIso,
+              author_association: 'OWNER',
+              user: { login: 'Clara-rgb-bit' },
+              labels: [{ name: 'workflow-signal' }],
+              body: JSON.stringify({
+                stage: 'pm_analysis',
+                task: 'Trusted labeled signal',
+                updatedAt: olderSignalIso,
+                ttlMinutes: 60,
+              }),
+            },
+          ]),
+        );
+      }
+      if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+        return Promise.resolve(jsonResponse(externalIssues));
+      }
+      return Promise.resolve(jsonResponse({}, 404));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await onRequestGet(createGetContext().context);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      stage: string;
+      signalMeta?: { issueNumber?: number };
+    };
+    expect(body.stage).toBe('pm_analysis');
+    expect(body.signalMeta?.issueNumber).toBe(42);
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls).toContain(WORKFLOW_GITHUB_SIGNAL_ISSUES_URL);
+    expect(urls).not.toContain(WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL);
+  });
+
+  it('recovers trusted maintainer signal comment despite 60 newer external comments and caps comment page scans', async () => {
+    const nowMs = Date.now();
+    const bodyIso = new Date(nowMs - 10 * 60 * 1000).toISOString();
+    const trustedCommentIso = new Date(nowMs - 2 * 60 * 1000).toISOString();
+
+    const sixtyExternalComments = Array.from({ length: 60 }, (_, idx) => ({
+      id: 2000 + idx,
+      created_at: new Date(nowMs - (60 - idx) * 1000).toISOString(),
+      updated_at: new Date(nowMs - (60 - idx) * 1000).toISOString(),
+      author_association: 'NONE',
+      user: { login: `external-commenter-${idx}` },
+      body: 'external comment noise',
+    }));
+    const allComments = [
+      {
+        id: 1001,
+        created_at: trustedCommentIso,
+        updated_at: trustedCommentIso,
+        author_association: 'OWNER',
+        user: { login: 'Clara-rgb-bit' },
+        body: `\`\`\`json\n${JSON.stringify({
+          stage: 'dev_dispatch',
+          task: 'Trusted comment after 60 external replies',
+          updatedAt: trustedCommentIso,
+          ttlMinutes: 60,
+        })}\n\`\`\``,
+      },
+      ...sixtyExternalComments,
+    ];
+
+    vi.stubGlobal('caches', undefined);
+    const commentUrls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === PROXY_GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 42,
+                title: '[workflow-signal] Noisy thread',
+                state: 'open',
+                comments: allComments.length,
+                updated_at: new Date(nowMs).toISOString(),
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'intake_translate',
+                  task: 'Initial body stage',
+                  updatedAt: bodyIso,
+                  ttlMinutes: 60,
+                }),
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/42/comments')) {
+          commentUrls.push(url);
+          const parsed = new URL(url);
+          const perPage = Number(parsed.searchParams.get('per_page') ?? '30');
+          const page = Number(parsed.searchParams.get('page') ?? '1');
+          const start = (page - 1) * perPage;
+          return Promise.resolve(
+            jsonResponse(allComments.slice(start, start + perPage)),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const res = await onRequestGet(createGetContext().context);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      stage: string;
+      requirementTitle: string;
+    };
+    expect(body.stage).toBe('dev_dispatch');
+    expect(body.requirementTitle).toBe('Trusted comment after 60 external replies');
+    expect(commentUrls).toHaveLength(1);
+    expect(commentUrls[0]).toContain('per_page=100');
+
+    // Verify bounded page cap (at most 5 pages) on a huge untrusted comment stream
+    const scannedPages: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === PROXY_GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 43,
+                title: '[workflow-signal] Huge comment flood',
+                state: 'open',
+                comments: 750,
+                updated_at: new Date(nowMs).toISOString(),
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'pm_analysis',
+                  task: 'Body fallback survives flood',
+                  updatedAt: bodyIso,
+                  ttlMinutes: 60,
+                }),
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/43/comments')) {
+          const parsed = new URL(url);
+          scannedPages.push(Number(parsed.searchParams.get('page') ?? '1'));
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 9999,
+                created_at: new Date(nowMs).toISOString(),
+                updated_at: new Date(nowMs).toISOString(),
+                author_association: 'NONE',
+                user: { login: 'flood-bot' },
+                body: 'untrusted flood comment',
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const floodRes = await onRequestGet(createGetContext().context);
+    expect(floodRes.status).toBe(200);
+    const floodBody = (await floodRes.json()) as {
+      stage: string;
+      requirementTitle: string;
+    };
+    expect(scannedPages).toEqual([8, 7, 6, 5, 4]);
+    expect(floodBody.stage).toBe('pm_analysis');
+    expect(floodBody.requirementTitle).toBe('Body fallback survives flood');
   });
 });
 

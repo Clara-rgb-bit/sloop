@@ -1,6 +1,7 @@
 import {
   DEFAULT_SIGNAL_TTL_MINUTES,
   GITHUB_HANDLE_PATTERN,
+  GITHUB_REPO,
   MAX_CLOCK_SKEW_MS,
   MAX_SIGNAL_TTL_MINUTES,
   MAX_SUMMARY_LENGTH,
@@ -25,6 +26,7 @@ import {
   type RawGitHubIssue,
   type RawGitHubIssueComment,
   type RawGitHubIssueLabel,
+  type RawGitHubPull,
   type ValidatedWritePayload,
   type WorkflowSignalWriteStageId,
 } from './types';
@@ -418,6 +420,20 @@ export function isTrustedSignalAuthor(
     }
   }
   return false;
+}
+
+const TRUSTED_REPO_FULL_NAME = GITHUB_REPO.toLowerCase();
+
+export function isTrustedPullRequest(
+  pr: RawGitHubPull | null | undefined,
+): boolean {
+  if (!pr) return false;
+  if (typeof pr.head?.repo?.full_name === 'string') {
+    if (pr.head.repo.full_name.trim().toLowerCase() === TRUSTED_REPO_FULL_NAME) {
+      return true;
+    }
+  }
+  return isTrustedSignalAuthor(pr);
 }
 
 export function cleanIssueTitle(title: unknown): string {

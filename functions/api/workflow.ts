@@ -7,6 +7,7 @@ import { API_SECURITY_HEADERS } from './_middleware';
 import { getSharedGitHubSnapshot } from './_githubSnapshot';
 import {
   GITHUB_API_BASE,
+  MAX_TASK_LENGTH,
   WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
   WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
   WORKFLOW_SIGNAL_LABEL,
@@ -44,8 +45,10 @@ import {
   hasSignalTitlePrefix,
   hasValidTrustedSignalComment,
   isSignalFresh,
+  isTrustedPullRequest,
   isTrustedSignalAuthor,
   resolveSignalFromIssueAndComments,
+  sanitizeShortText,
   selectPrioritizedSignalIssue,
   validateWritePayload,
 } from './_workflow/signalParser';
@@ -101,6 +104,7 @@ export {
   sanitizeGitHubHandle,
   normalizeSignalTtlMinutes,
   extractSignalFromMarkdown,
+  isTrustedPullRequest,
   isTrustedSignalAuthor,
 } from './_workflow/signalParser';
 
@@ -109,6 +113,8 @@ const USER_AGENT =
 const LIVE_CACHE_CONTROL =
   'public, max-age=20, s-maxage=45, stale-while-revalidate=60';
 const FALLBACK_CACHE_CONTROL = 'public, max-age=15, s-maxage=30';
+const WORKFLOW_COMMENTS_PER_PAGE = 100;
+const MAX_COMMENT_PAGES_TO_SCAN = 5;
 
 function getDefaultEdgeCache(): Cache | null {
   const cacheStorage = (globalThis as { caches?: CloudflareCacheStorage })
@@ -162,12 +168,19 @@ async function fetchLatestPrePrSignal(
   headers: Record<string, string>,
   nowMs: number = Date.now(),
 ): Promise<ParsedWorkflowSignal | null> {
-  const openIssues = await fetchJsonSafe<RawGitHubIssue[]>(
-    WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
+  const labeledIssues = await fetchJsonSafe<RawGitHubIssue[]>(
+    WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
     headers,
   );
+  let matchedIssue = selectPrioritizedSignalIssue(labeledIssues);
 
-  const matchedIssue = selectPrioritizedSignalIssue(openIssues);
+  if (!matchedIssue) {
+    const fallbackIssues = await fetchJsonSafe<RawGitHubIssue[]>(
+      WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
+      headers,
+    );
+    matchedIssue = selectPrioritizedSignalIssue(fallbackIssues);
+  }
 
   if (!matchedIssue || typeof matchedIssue.number !== 'number') {
     return null;
@@ -177,20 +190,26 @@ async function fetchLatestPrePrSignal(
   const commentCount =
     typeof matchedIssue.comments === 'number' ? matchedIssue.comments : 0;
   if (commentCount > 0) {
-    const page = Math.max(1, Math.ceil(commentCount / 30));
-    const commentsUrl = `${GITHUB_API_BASE}/issues/${matchedIssue.number}/comments?per_page=30&page=${page}`;
-    comments = await fetchJsonSafe<RawGitHubIssueComment[]>(
-      commentsUrl,
-      headers,
+    const lastPage = Math.max(
+      1,
+      Math.ceil(commentCount / WORKFLOW_COMMENTS_PER_PAGE),
     );
-    if (!hasValidTrustedSignalComment(comments) && page > 1) {
-      const prevCommentsUrl = `${GITHUB_API_BASE}/issues/${matchedIssue.number}/comments?per_page=30&page=${page - 1}`;
-      const prevComments = await fetchJsonSafe<RawGitHubIssueComment[]>(
-        prevCommentsUrl,
+    const minPage = Math.max(1, lastPage - MAX_COMMENT_PAGES_TO_SCAN + 1);
+    for (let page = lastPage; page >= minPage; page -= 1) {
+      const commentsUrl = `${GITHUB_API_BASE}/issues/${matchedIssue.number}/comments?per_page=${WORKFLOW_COMMENTS_PER_PAGE}&page=${page}`;
+      const pageComments = await fetchJsonSafe<RawGitHubIssueComment[]>(
+        commentsUrl,
         headers,
       );
-      if (Array.isArray(prevComments) && prevComments.length > 0) {
-        comments = prevComments;
+      if (!Array.isArray(pageComments)) {
+        break;
+      }
+      if (comments === null && pageComments.length > 0) {
+        comments = pageComments;
+      }
+      if (hasValidTrustedSignalComment(pageComments)) {
+        comments = pageComments;
+        break;
       }
     }
   }
@@ -310,7 +329,7 @@ function normalizePullsForEngine(
         : 'CLOSED';
     normalized.push({
       number: pr.number,
-      title: pr.title,
+      title: sanitizeShortText(pr.title, MAX_TASK_LENGTH) ?? `PR #${pr.number}`,
       state,
       isDraft: Boolean(pr.draft),
       branch: typeof pr.head?.ref === 'string' ? pr.head.ref : '',
@@ -348,9 +367,10 @@ function deriveEdgeWorkflowFromGitHub(
   prePrSignal: ParsedWorkflowSignal | null = null,
   nowMs: number = Date.now(),
 ): EdgeWorkflowStatePayload | null {
+  const trustedPulls = pulls.filter(isTrustedPullRequest);
   const resolvedRoles = applyGitHubRoleFallback(
     prePrSignal?.roles,
-    pulls,
+    trustedPulls,
     runs,
     nowMs,
     syncedAtIso,
@@ -358,7 +378,7 @@ function deriveEdgeWorkflowFromGitHub(
 
   const freshPrePrSignal = isSignalFresh(prePrSignal, nowMs) ? prePrSignal : null;
   const coreResult = deriveCoreWorkflowFromGitHub({
-    pulls: normalizePullsForEngine(pulls, syncedAtIso),
+    pulls: normalizePullsForEngine(trustedPulls, syncedAtIso),
     runs: normalizeRunsForEngine(runs, syncedAtIso),
     recentCommit,
     syncedAtIso,
