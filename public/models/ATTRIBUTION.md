@@ -29,6 +29,7 @@ All 3D models, animations, and decoders bundled under `public/models/` and `publ
 | `perf.glb` | Custom Performance Specialist (疯狂性能专家) character (`Analyst_rigged.fbx` Mixamo humanoid rig + 2K2 PBR albedo/normal/roughness/metallic textures, smooth welded normals, Draco + WebP optimized, 1.67 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
 | `pm.glb` | Custom Product Manager (产品经理) character (`ProductManager_rigged.fbx` Mixamo humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, meshoptimizer decimated ~18.5k tris, Draco + WebP optimized, 1.76 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
 | `qa-lead.glb` | Custom QA Lead (测试主管) character (`TestEngineer_rigged.fbx` Mixamo humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, meshoptimizer decimated ~18.5k tris, Draco + WebP optimized, 1.77 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
+| `a11y.glb` | Custom Accessibility Specialist (无障碍体验官) character (`OpsEngineer_rigged.fbx` Mixamo humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, meshoptimizer decimated ~18.5k tris, Draco + WebP optimized, 1.77 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
 
 ## Draco Decoder (`public/draco/`)
 

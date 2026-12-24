@@ -25,6 +25,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CHARACTERS_DIR = path.resolve(__dirname, '../public/models/characters');
 
 const FLAGSHIP_CHARACTER_FILES = [
+  'a11y.glb',
   'artist.glb',
   'clara.glb',
   'dev-lead.glb',
