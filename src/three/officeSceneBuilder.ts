@@ -194,6 +194,22 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       polygonOffsetUnits: -1,
     }),
   );
+  const a11yInlayTex = createWovenRugTexture(
+    '#162432',
+    'rgba(45, 212, 191, 0.08)',
+    'rgba(34, 211, 238, 0.24)',
+  );
+  ownedTextures.push(a11yInlayTex);
+  const a11yInlayMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: a11yInlayTex,
+      roughness: 0.88,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
   const meetingRugTex = createWovenRugTexture(
     '#162030',
     'rgba(148, 163, 184, 0.07)',
@@ -1013,6 +1029,17 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   // =========================================================================
   // ZONE 5: FRONT-CENTER WEB ACCESSIBILITY TESTING WORKSTATION
   // =========================================================================
+  // Subtle architectural floor inlay grounding a11y desk & chair (X ∈ [0.825, 3.075], Z ∈ [3.00, 5.10], aligned with artist-zone-inlay)
+  const a11yZoneInlay = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.25, 0.01, 2.1)),
+    a11yInlayMat,
+  );
+  a11yZoneInlay.name = 'a11y-zone-inlay';
+  a11yZoneInlay.position.set(1.95, 0.006, 4.05);
+  a11yZoneInlay.castShadow = false;
+  a11yZoneInlay.receiveShadow = true;
+  root.add(a11yZoneInlay);
+
   const a11yDeskTop = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(1.75, 0.05, 0.84)),
     darkDeskMat,
