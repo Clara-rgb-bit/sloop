@@ -38,6 +38,17 @@ export interface RigPoseUpdateOptions {
   headRollOffset?: number;
   waveWeight?: number;
   stretchBoost?: number;
+  /**
+   * True when a real conversation partner is physically present nearby (multi-person cluster,
+   * face-to-face encounter/pass-by, or multi-person meeting/handoff). When explicitly `false`,
+   * talking/gesturing poses downgrade to calm solo idle (`Idle_Loop` / `Sitting_Idle_Loop`).
+   */
+  hasConversationPartner?: boolean;
+  /**
+   * True when seated on the left lounge velvet sofa or lounge accent chair (no desk/keyboard),
+   * switching seated idle/listening to calm `Sitting_Relaxed_Loop` instead of workstation typing.
+   */
+  isLoungeSeat?: boolean;
 }
 
 /**
@@ -210,6 +221,7 @@ export type OfficeAnimClipName =
   | 'Idle_Talking_Loop'
   | 'Sitting_Enter'
   | 'Sitting_Idle_Loop'
+  | 'Sitting_Relaxed_Loop'
   | 'Sitting_Talking_Loop'
   | 'Sitting_Stretch_Loop'
   | 'Sitting_Exit'
@@ -217,28 +229,54 @@ export type OfficeAnimClipName =
   | 'Dance_Loop';
 
 /**
+ * Downgrades talking/gesturing poses (`chat_talk`, `present_discuss`) to calm solo `'idle'`
+ * whenever no real conversation partner is present nearby so characters never talk to thin air.
+ */
+export function resolveNonSoloPose(
+  pose: CharacterPoseType,
+  hasConversationPartner = true,
+): CharacterPoseType {
+  if (!hasConversationPartner && (pose === 'chat_talk' || pose === 'present_discuss')) {
+    return 'idle';
+  }
+  return pose;
+}
+
+/**
  * Maps a `CharacterPoseType` + gender + movement state to the appropriate Quaternius UAL clip.
  * Female characters use `Walk_Formal_Loop` (graceful stride), while male characters use `Walk_Loop`.
+ * When `hasConversationPartner` is explicitly `false`, talking/gesturing clips are strictly
+ * downgraded to calm solo idle (`Idle_Loop` or `Sitting_Idle_Loop`, never `*_Talking_Loop`).
  */
 export function selectOfficeAnimClip(
   pose: CharacterPoseType,
   gender: CharacterGender,
   speedMps: number,
   isSeated = false,
+  hasConversationPartner = true,
+  isLoungeSeat = false,
 ): OfficeAnimClipName {
   if (speedMps > 0.08 || pose === 'walk') {
     return gender === 'female' ? 'Walk_Formal_Loop' : 'Walk_Loop';
   }
-  switch (pose) {
+  const seatedIdleClip: OfficeAnimClipName = isLoungeSeat
+    ? 'Sitting_Relaxed_Loop'
+    : 'Sitting_Idle_Loop';
+  const effectivePose = resolveNonSoloPose(pose, hasConversationPartner);
+  switch (effectivePose) {
     case 'sit_type':
-      return 'Sitting_Idle_Loop';
+      return isLoungeSeat ? 'Sitting_Relaxed_Loop' : 'Sitting_Idle_Loop';
     case 'present_discuss':
     case 'chat_talk':
       return isSeated ? 'Sitting_Talking_Loop' : 'Idle_Talking_Loop';
     case 'stretch':
       return isSeated ? 'Sitting_Stretch_Loop' : 'Interact';
     case 'celebrate':
-      return isSeated ? 'Sitting_Talking_Loop' : 'Dance_Loop';
+      return isSeated
+        ? hasConversationPartner
+          ? 'Sitting_Talking_Loop'
+          : seatedIdleClip
+        : 'Dance_Loop';
     case 'patrol':
       return speedMps > 0.05
         ? gender === 'female'
@@ -249,7 +287,7 @@ export function selectOfficeAnimClip(
     case 'sip_coffee':
     case 'idle':
     default:
-      return isSeated ? 'Sitting_Idle_Loop' : 'Idle_Loop';
+      return isSeated ? seatedIdleClip : 'Idle_Loop';
   }
 }
 
@@ -682,12 +720,43 @@ export const SEAT_TRANSITION_CROSSFADE_SEC = 0.42;
 function isSeatedAnimClip(clip: OfficeAnimClipName | null): boolean {
   return (
     clip === 'Sitting_Idle_Loop' ||
+    clip === 'Sitting_Relaxed_Loop' ||
     clip === 'Sitting_Talking_Loop' ||
     clip === 'Sitting_Stretch_Loop' ||
     clip === 'Sitting_Enter' ||
     clip === 'Sitting_Exit'
   );
 }
+
+type RoleCustomClipBuilder = (
+  modelScene: THREE.Object3D,
+) => Map<OfficeAnimClipName, THREE.AnimationClip>;
+
+const ROLE_CUSTOM_CLIP_BUILDERS: Partial<Record<HumanRoleKey, RoleCustomClipBuilder>> = {
+  clara: buildClaraCustomClips,
+  'dev-lead': buildDevLeadCustomClips,
+  pm: buildPmCustomClips,
+  'qa-lead': buildQaLeadCustomClips,
+  a11y: buildA11yCustomClips,
+  'dev-eng': buildDevEngCustomClips,
+  'qa-eng': buildQaEngCustomClips,
+  ops: buildOpsCustomClips,
+  artist: buildArtistCustomClips,
+  perf: buildPerfCustomClips,
+  sec: buildReceptionistCustomClips,
+};
+
+const ROLE_REF_WALK_SPEEDS: Partial<Record<HumanRoleKey, number>> = {
+  artist: ARTIST_REF_WALK_SPEED,
+  perf: PERF_REF_WALK_SPEED,
+  pm: PM_REF_WALK_SPEED,
+  'qa-lead': QA_LEAD_REF_WALK_SPEED,
+  a11y: A11Y_REF_WALK_SPEED,
+  'dev-eng': DEV_ENG_REF_WALK_SPEED,
+  'qa-eng': QA_ENG_REF_WALK_SPEED,
+  ops: OPS_REF_WALK_SPEED,
+  sec: RECEPTIONIST_REF_WALK_SPEED,
+};
 
 function isWalkAnimClip(clip: OfficeAnimClipName | null): boolean {
   return clip === 'Walk_Loop' || clip === 'Walk_Formal_Loop';
@@ -946,82 +1015,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       this.syncPulseRing = null;
     }
 
-    // Build AnimationMixer & register clips:
-    // Clara, Dev Lead, Artist, and Receptionist use custom persona-aligned Mixamo clips authored directly for their skeletons;
+    // Build AnimationMixer & register clips via declarative role builder registry:
+    // all 11 flagship rigs use custom persona-aligned Mixamo clips authored directly for their skeletons;
     // any future flagship rigs can still retarget shared CC0 office-anims.glb clips.
     this.mixer = new THREE.AnimationMixer(modelScene);
-    if (config.role === 'clara') {
-      const customClips = buildClaraCustomClips(modelScene);
-      for (const [clipName, clip] of customClips) {
-        const action = this.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        this.actions.set(clipName, action);
-      }
-    } else if (config.role === 'dev-lead') {
-      const customClips = buildDevLeadCustomClips(modelScene);
-      for (const [clipName, clip] of customClips) {
-        const action = this.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        this.actions.set(clipName, action);
-      }
-    } else if (config.role === 'pm') {
-      const customClips = buildPmCustomClips(modelScene);
-      for (const [clipName, clip] of customClips) {
-        const action = this.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        this.actions.set(clipName, action);
-      }
-    } else if (config.role === 'qa-lead') {
-      const customClips = buildQaLeadCustomClips(modelScene);
-      for (const [clipName, clip] of customClips) {
-        const action = this.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        this.actions.set(clipName, action);
-      }
-    } else if (config.role === 'a11y') {
-      const customClips = buildA11yCustomClips(modelScene);
-      for (const [clipName, clip] of customClips) {
-        const action = this.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        this.actions.set(clipName, action);
-      }
-    } else if (config.role === 'dev-eng') {
-      const customClips = buildDevEngCustomClips(modelScene);
-      for (const [clipName, clip] of customClips) {
-        const action = this.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        this.actions.set(clipName, action);
-      }
-    } else if (config.role === 'qa-eng') {
-      const customClips = buildQaEngCustomClips(modelScene);
-      for (const [clipName, clip] of customClips) {
-        const action = this.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        this.actions.set(clipName, action);
-      }
-    } else if (config.role === 'ops') {
-      const customClips = buildOpsCustomClips(modelScene);
-      for (const [clipName, clip] of customClips) {
-        const action = this.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        this.actions.set(clipName, action);
-      }
-    } else if (config.role === 'artist') {
-      const customClips = buildArtistCustomClips(modelScene);
-      for (const [clipName, clip] of customClips) {
-        const action = this.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        this.actions.set(clipName, action);
-      }
-    } else if (config.role === 'perf') {
-      const customClips = buildPerfCustomClips(modelScene);
-      for (const [clipName, clip] of customClips) {
-        const action = this.mixer.clipAction(clip);
-        action.setLoop(THREE.LoopRepeat, Infinity);
-        this.actions.set(clipName, action);
-      }
-    } else if (config.role === 'sec') {
-      const customClips = buildReceptionistCustomClips(modelScene);
+    const customClipBuilder = ROLE_CUSTOM_CLIP_BUILDERS[config.role];
+    if (customClipBuilder) {
+      const customClips = customClipBuilder(modelScene);
       for (const [clipName, clip] of customClips) {
         const action = this.mixer.clipAction(clip);
         action.setLoop(THREE.LoopRepeat, Infinity);
@@ -1112,10 +1112,24 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.modelScene.position.y = this.baseModelY + this.lastSeatDeltaY * this._sitWeight;
 
     // 1. Select & crossFade animation clip cleanly (or snap directly under reducedMotion / dt === 0)
-    const desiredClip = selectOfficeAnimClip(pose, this.gender, speedMps, isSeated);
-    const nextAction = this.actions.get(desiredClip) ?? this.actions.get('Idle_Loop');
+    const hasConversationPartner = opts?.hasConversationPartner !== false;
+    const isLoungeSeat = Boolean(opts?.isLoungeSeat);
+    const desiredClip = selectOfficeAnimClip(
+      pose,
+      this.gender,
+      speedMps,
+      isSeated,
+      hasConversationPartner,
+      isLoungeSeat,
+    );
+    const resolvedClip: OfficeAnimClipName = this.actions.has(desiredClip)
+      ? desiredClip
+      : desiredClip === 'Sitting_Relaxed_Loop' && this.actions.has('Sitting_Idle_Loop')
+        ? 'Sitting_Idle_Loop'
+        : 'Idle_Loop';
+    const nextAction = this.actions.get(resolvedClip);
 
-    if (nextAction && desiredClip !== this.activeClipName) {
+    if (nextAction && resolvedClip !== this.activeClipName) {
       const prevAction = this.activeClipName ? this.actions.get(this.activeClipName) : undefined;
       if (isStaticSnap) {
         if (prevAction && prevAction !== nextAction) {
@@ -1127,7 +1141,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
         nextAction.time = 0;
         nextAction.play();
       } else {
-        const crossfadeSec = computeClipCrossfadeSec(this.activeClipName, desiredClip);
+        const crossfadeSec = computeClipCrossfadeSec(this.activeClipName, resolvedClip);
         nextAction.reset();
         nextAction.setEffectiveWeight(1);
         nextAction.play();
@@ -1135,7 +1149,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
           prevAction.crossFadeTo(nextAction, crossfadeSec, false);
         }
       }
-      this.activeClipName = desiredClip;
+      this.activeClipName = resolvedClip;
     }
 
     // 2. Velocity-synced walk timeScale (prevents foot sliding / moonwalking)
@@ -1148,27 +1162,8 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
         this.activeClipName === 'Walk_Formal_Loop'
       ) {
         const refSpeed =
-          this.role === 'artist'
-            ? REF_WALK_SPEED_ARTIST
-            : this.role === 'perf'
-              ? REF_WALK_SPEED_PERF
-              : this.role === 'pm'
-                ? REF_WALK_SPEED_PM
-                : this.role === 'qa-lead'
-                  ? REF_WALK_SPEED_QA_LEAD
-                  : this.role === 'a11y'
-                    ? REF_WALK_SPEED_A11Y
-                    : this.role === 'dev-eng'
-                      ? REF_WALK_SPEED_DEV_ENG
-                      : this.role === 'qa-eng'
-                        ? REF_WALK_SPEED_QA_ENG
-                        : this.role === 'ops'
-                          ? REF_WALK_SPEED_OPS
-                          : this.role === 'sec'
-                            ? RECEPTIONIST_REF_WALK_SPEED
-                            : this.gender === 'female'
-                              ? REF_WALK_SPEED_FEMALE
-                              : REF_WALK_SPEED_MALE;
+          ROLE_REF_WALK_SPEEDS[this.role] ??
+          (this.gender === 'female' ? REF_WALK_SPEED_FEMALE : REF_WALK_SPEED_MALE);
         const velocityScale = Math.max(
           WALK_TIMESCALE_MIN,
           Math.min(WALK_TIMESCALE_MAX, speedMps / refSpeed),

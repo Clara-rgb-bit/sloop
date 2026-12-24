@@ -381,3 +381,73 @@ export function buildSittingStretchLoopClip(
     };
   });
 }
+
+/**
+ * Builds a shared procedural `Sitting_Relaxed_Loop` clip for non-workstation lounge seating
+ * (velvet sofa & lounge accent chair). Preserves each character's calibrated seated lower-body
+ * leg & hip pose while resting arms and hands naturally in the lap with calm breathing and a
+ * slow ambient head glance — zero keyboard-typing oscillation.
+ */
+export function buildSittingRelaxedLoopClip(
+  frames: Map<string, BoneRestFrame>,
+  seatedLegs: {
+    hipsOffset: { x: number; y: number; z: number };
+    bones: PoseMap;
+  },
+  duration = 4.6,
+  sampleCount = 24,
+): THREE.AnimationClip {
+  return sampleClip('Sitting_Relaxed_Loop', duration, sampleCount, frames, (phase) => {
+    const tau = phase * Math.PI * 2;
+    const breath = Math.sin(tau);
+    const gentleLook = Math.sin(tau);
+
+    return {
+      hipsOffset: seatedLegs.hipsOffset,
+      bones: {
+        ...seatedLegs.bones,
+        // Relaxed slightly reclined lounge torso with calm breathing
+        mixamorigSpine: { rx: (-1.5 - breath * 0.45) * DEG },
+        mixamorigSpine1: { rx: (-1.2 - breath * 0.55) * DEG },
+        mixamorigSpine2: { rx: (-0.8 - breath * 0.6) * DEG },
+        mixamorigNeck: {
+          rx: (1.2 + breath * 0.35) * DEG,
+          ry: gentleLook * 3.0 * DEG,
+          rz: gentleLook * 0.6 * DEG,
+        },
+        mixamorigHead: {
+          rx: (1.5 - breath * 0.4) * DEG,
+          ry: gentleLook * 4.2 * DEG,
+          rz: gentleLook * 0.9 * DEG,
+        },
+        mixamorigLeftShoulder: { rz: (-1.8 + breath * 0.7) * DEG },
+        mixamorigRightShoulder: { rz: (1.8 - breath * 0.7) * DEG },
+        // Arms dropped comfortably along torso with forearms & hands resting calmly on lap/thighs
+        mixamorigLeftArm: {
+          rx: (-9.0 + breath * 0.5) * DEG,
+          ry: -6.0 * DEG,
+          rz: (-24.5 + breath * 0.4) * DEG,
+        },
+        mixamorigRightArm: {
+          rx: (-9.0 + breath * 0.5) * DEG,
+          ry: 6.0 * DEG,
+          rz: (24.5 - breath * 0.4) * DEG,
+        },
+        mixamorigLeftForeArm: {
+          rx: (-32.0 + breath * 0.6) * DEG,
+          ry: -20.0 * DEG,
+          rz: -6.0 * DEG,
+          twistY: 96 * DEG,
+        },
+        mixamorigRightForeArm: {
+          rx: (-32.0 + breath * 0.6) * DEG,
+          ry: 20.0 * DEG,
+          rz: 6.0 * DEG,
+          twistY: -96 * DEG,
+        },
+        mixamorigLeftHand: { rx: 3.0 * DEG, rz: -2.0 * DEG },
+        mixamorigRightHand: { rx: 3.0 * DEG, rz: 2.0 * DEG },
+      },
+    };
+  });
+}

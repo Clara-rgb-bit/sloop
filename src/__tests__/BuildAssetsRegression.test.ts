@@ -148,7 +148,7 @@ describe('Build & static asset slimming regression checks', () => {
     expect(assets.some((name) => /^react-vendor-.*\.js$/.test(name))).toBe(true);
     expect(assets.some((name) => /^three-.*\.js$/.test(name))).toBe(true);
     expect(assets.some((name) => /^VirtualOfficeStage-.*\.js$/.test(name))).toBe(true);
-    expect(assets.some((name) => /^CommandPalette-.*\.js$/.test(name))).toBe(true);
+    expect(assets.some((name) => /^CommandPalette-.*\.js$/.test(name))).toBe(false);
     expect(assets.some((name) => /^TaskDetailDrawer-.*\.js$/.test(name))).toBe(true);
     expect(assets.some((name) => /^CreateTaskModal-.*\.js$/.test(name))).toBe(true);
 

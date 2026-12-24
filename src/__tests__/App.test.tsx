@@ -5,7 +5,7 @@ import { clearGitHubCache } from '../services/github';
 import { renderApp } from '../test/renderApp';
 import { STORAGE_KEY, USER_TASKS_STORAGE_KEY } from '../utils/storage';
 
-describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
+describe('AI Office · Dark Interactive Bento Showcase (8 Loops)', () => {
   beforeEach(() => {
     window.localStorage.clear();
     clearGitHubCache();
@@ -133,47 +133,19 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
     expect(screen.getByTestId('pr-merge-btn')).not.toBeDisabled();
   });
 
-  it('opens ⌘K Command Palette via keyboard or trigger, searches tasks/Loops, and executes actions', async () => {
+  it('renders AI Office branding cleanly without CommandPalette or New Year badge', async () => {
     const user = userEvent.setup();
     await renderApp();
 
-    // Open via Ctrl+K
+    expect(screen.getByRole('link', { name: 'AI Office' })).toBeInTheDocument();
+    expect(screen.getByTestId('showcase-footer-status')).toHaveTextContent('AI Office');
+    expect(screen.queryByTestId('cmd-trigger-pill')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('newyear-hud-badge')).not.toBeInTheDocument();
+
+    // Ctrl+K and '/' do not open any CommandPalette dialog
     await user.keyboard('{Control>}k{/Control}');
-    const palette = screen.getByRole('dialog', { name: '快速命令面板' });
-    expect(palette).toBeInTheDocument();
-
-    // Search for WCAG task
-    const searchInput = within(palette).getByLabelText('搜索命令、任务或 Loop');
-    await user.type(searchInput, 'SL-410');
-
-    const taskOption = within(palette).getByRole('option', {
-      name: /SL-410/,
-    });
-    await user.click(taskOption);
-
-    // Palette closes and TaskDetailDrawer opens for SL-410
-    expect(
-      screen.queryByRole('dialog', { name: '快速命令面板' }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('dialog', {
-        name: '修复暗黑 Bento 抽屉焦点陷阱与 WCAG 2.2 AA 对比度校验',
-      }),
-    ).toBeInTheDocument();
-
-    // Close drawer via Escape
-    await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-
-    // Open via "/" shortcut and close with Escape
     await user.keyboard('/');
-    expect(
-      screen.getByRole('dialog', { name: '快速命令面板' }),
-    ).toBeInTheDocument();
-    await user.keyboard('{Escape}');
-    expect(
-      screen.queryByRole('dialog', { name: '快速命令面板' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('opens TaskDetailDrawer from sprint list and advances task stage', async () => {

@@ -134,60 +134,6 @@ describe('WCAG 2.2 P2 Accessibility Remediation (PR 2 of 2)', () => {
       expect(document.activeElement).toBe(tabs[lastIdx]);
     });
 
-    it('implements proper combobox/listbox group hierarchy, non-tabbable options, scrollIntoView, and empty-state ARIA in CommandPalette', async () => {
-      const user = userEvent.setup();
-      const scrollSpy = vi.fn();
-      Element.prototype.scrollIntoView = scrollSpy;
-
-      await renderApp();
-
-      await user.click(screen.getByTestId('cmd-trigger-pill'));
-      const dialog = screen.getByRole('dialog', { name: '快速命令面板' });
-      const combobox = within(dialog).getByRole('combobox');
-      const listbox = within(dialog).getByRole('listbox', { name: '命令结果' });
-
-      expect(combobox).toHaveAttribute('aria-expanded', 'true');
-      const initialActiveId = combobox.getAttribute('aria-activedescendant');
-      expect(initialActiveId).toBeTruthy();
-      expect(document.getElementById(initialActiveId!)).not.toBeNull();
-
-      // Every .command-group has role="group" + aria-labelledby pointing to presentation title
-      const groups = listbox.querySelectorAll('.command-group');
-      expect(groups.length).toBeGreaterThan(0);
-      for (const group of groups) {
-        expect(group).toHaveAttribute('role', 'group');
-        const labelId = group.getAttribute('aria-labelledby');
-        expect(labelId).toBeTruthy();
-        const titleEl = document.getElementById(labelId!);
-        expect(titleEl).not.toBeNull();
-        expect(titleEl).toHaveAttribute('role', 'presentation');
-      }
-
-      // Every role="option" has tabIndex=-1 so Tab skips listbox options
-      const options = within(listbox).getAllByRole('option');
-      expect(options.length).toBeGreaterThan(0);
-      for (const opt of options) {
-        expect(opt.tabIndex).toBe(-1);
-      }
-
-      // ArrowDown updates aria-activedescendant and calls scrollIntoView
-      fireEvent.keyDown(window, { key: 'ArrowDown' });
-      const nextActiveId = combobox.getAttribute('aria-activedescendant');
-      expect(nextActiveId).toBeTruthy();
-      expect(nextActiveId).not.toBe(initialActiveId);
-      expect(scrollSpy).toHaveBeenCalledWith({ block: 'nearest' });
-
-      // Empty search collapses aria-expanded, clears aria-activedescendant & aria-controls,
-      // omits role="listbox", and exposes empty state with role="status"
-      await user.type(combobox, 'zzzz-no-match-99999');
-      expect(combobox).toHaveAttribute('aria-expanded', 'false');
-      expect(combobox).not.toHaveAttribute('aria-activedescendant');
-      expect(combobox).not.toHaveAttribute('aria-controls');
-      expect(within(dialog).queryByRole('listbox')).not.toBeInTheDocument();
-      const emptyStatus = within(dialog).getByRole('status');
-      expect(emptyStatus).toHaveTextContent('未找到匹配');
-    });
-
     it('binds aria-required, aria-invalid, and aria-describedby on #new-task-title in CreateTaskModal', async () => {
       const user = userEvent.setup();
       await renderApp();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
+import { isLoungeSeatPosition } from '../three/officeLayout';
 import {
   computeMeetingTvSignature,
   computePerfWallSignature,
@@ -20,11 +21,22 @@ import {
   SOCIAL_BREAK_ZONES,
 } from '../three/socialBreakMode';
 import {
+  computeIndividualMicroHabitInto,
   CP_PASSERBY_PROXIMITY_M,
   createMicroHabitScratch,
+  hasNearbyConversationPartner,
   PasserbyReactivityTracker,
+  type ConversationPartnerSnapshot,
   type PasserbyAgentSnapshot,
 } from '../three/socialMicroHabits';
+import {
+  FLAGSHIP_CHARACTER_CONFIGS,
+  GlbSkinnedRigAdapter,
+  resolveNonSoloPose,
+  selectOfficeAnimClip,
+  type OfficeAnimClipName,
+} from '../three/rigAdapter';
+import type { HumanRoleKey } from '../components/HumanCharacter3D';
 import {
   buildRandomOfficeEvent,
   evaluateRandomOfficeEventBeat,
@@ -300,6 +312,279 @@ describe('Batch 2.5 — Lightweight New Year Festive Atmosphere', () => {
     expect(hasGossipLine).toBe(true);
     for (const line of allBreakLines) {
       expect(line.length).toBeLessThanOrEqual(22);
+    }
+  });
+});
+
+function createMinimalRigSceneForSoloTest(): {
+  scene: THREE.Group;
+  clips: Map<OfficeAnimClipName, THREE.AnimationClip>;
+} {
+  const scene = new THREE.Group();
+  const rootBone = new THREE.Bone();
+  rootBone.name = 'mixamorigHips';
+  const spine = new THREE.Bone();
+  spine.name = 'mixamorigSpine';
+  const head = new THREE.Bone();
+  head.name = 'mixamorigHead';
+  rootBone.add(spine);
+  spine.add(head);
+  scene.add(rootBone);
+
+  const clipNames: OfficeAnimClipName[] = [
+    'Idle_Loop',
+    'Walk_Loop',
+    'Walk_Formal_Loop',
+    'Idle_Talking_Loop',
+    'Sitting_Idle_Loop',
+    'Sitting_Talking_Loop',
+    'Sitting_Stretch_Loop',
+    'Interact',
+    'Dance_Loop',
+  ];
+  const clips = new Map<OfficeAnimClipName, THREE.AnimationClip>();
+  for (const name of clipNames) {
+    const track = new THREE.QuaternionKeyframeTrack(
+      'mixamorigSpine.quaternion',
+      [0, 1],
+      [0, 0, 0, 1, 0, 0, 0, 1],
+    );
+    clips.set(name, new THREE.AnimationClip(name, 1, [track]));
+  }
+  return { scene, clips };
+}
+
+describe('Batch 2.5 — Strict "No Solo Talking Gestures" Rule (Never Talk to Air)', () => {
+  it('downgrades chat_talk, present_discuss, and seated celebrate to non-talking clips when solo across all genders', () => {
+    for (const gender of ['female', 'male'] as const) {
+      // Standing solo character — even with chat_talk or present_discuss input — must resolve to Idle_Loop
+      expect(selectOfficeAnimClip('chat_talk', gender, 0, false, false)).toBe('Idle_Loop');
+      expect(selectOfficeAnimClip('present_discuss', gender, 0, false, false)).toBe('Idle_Loop');
+      expect(selectOfficeAnimClip('idle', gender, 0, false, false)).toBe('Idle_Loop');
+
+      // Seated solo character — even with chat_talk, present_discuss, or celebrate — must resolve to Sitting_Idle_Loop
+      expect(selectOfficeAnimClip('chat_talk', gender, 0, true, false)).toBe('Sitting_Idle_Loop');
+      expect(selectOfficeAnimClip('present_discuss', gender, 0, true, false)).toBe(
+        'Sitting_Idle_Loop',
+      );
+      expect(selectOfficeAnimClip('celebrate', gender, 0, true, false)).toBe('Sitting_Idle_Loop');
+      expect(selectOfficeAnimClip('idle', gender, 0, true, false)).toBe('Sitting_Idle_Loop');
+
+      // With a real conversation partner present, talking clips still work normally
+      expect(selectOfficeAnimClip('chat_talk', gender, 0, false, true)).toBe('Idle_Talking_Loop');
+      expect(selectOfficeAnimClip('present_discuss', gender, 0, false, true)).toBe(
+        'Idle_Talking_Loop',
+      );
+      expect(selectOfficeAnimClip('chat_talk', gender, 0, true, true)).toBe('Sitting_Talking_Loop');
+    }
+
+    expect(resolveNonSoloPose('chat_talk', false)).toBe('idle');
+    expect(resolveNonSoloPose('present_discuss', false)).toBe('idle');
+    expect(resolveNonSoloPose('chat_talk', true)).toBe('chat_talk');
+    expect(resolveNonSoloPose('present_discuss', true)).toBe('present_discuss');
+  });
+
+  it('requires an actual nearby non-typing partner in world space before permitting talking clips', () => {
+    // 1. Solo character alone at reception / lounge / pantry / corner (nearest person > 3.25m away)
+    const soloCorner: ConversationPartnerSnapshot[] = [
+      { id: 'yEfP99g5IZw', x: -7.1, z: -3.6, currentSpeed: 0, pose: 'present_discuss' },
+      { id: 'KLtMgzvhtP8', x: -4.8, z: 1.92, currentSpeed: 0, pose: 'idle' },
+    ];
+    expect(hasNearbyConversationPartner(soloCorner, 0)).toBe(false);
+
+    // 2. Character standing near a colleague who is silently seated typing at their desk (`sit_type`)
+    const nearDeskWorker: ConversationPartnerSnapshot[] = [
+      { id: '6q03Q_Kh-H4', x: 6.1, z: 0.35, currentSpeed: 0, pose: 'present_discuss' },
+      { id: '5lVbOYZ1IK4', x: 5.85, z: 3.43, currentSpeed: 0, pose: 'sit_type' },
+    ];
+    expect(hasNearbyConversationPartner(nearDeskWorker, 0)).toBe(false);
+
+    // 3. Multi-person lounge cluster (sofa-to-chair across coffee table at 2.90m)
+    const loungePair: ConversationPartnerSnapshot[] = [
+      { id: 'nOMWV1Hacco', x: -9.58, z: 0.36, currentSpeed: 0, pose: 'chat_talk' },
+      { id: 'bJ12_be9kYk', x: -6.75, z: 1.0, currentSpeed: 0, pose: 'chat_listen' },
+    ];
+    expect(hasNearbyConversationPartner(loungePair, 0)).toBe(true);
+    expect(hasNearbyConversationPartner(loungePair, 1)).toBe(true);
+
+    // 4. Close pass-by encounter vs fast-walking colleague outside close encounter range
+    const closePassby: ConversationPartnerSnapshot[] = [
+      { id: 'bJ12_be9kYk', x: 6.2, z: 2.0, currentSpeed: 0, pose: 'chat_talk' },
+      { id: '5lVbOYZ1IK4', x: 7.5, z: 2.0, currentSpeed: 1.0, pose: 'walk' },
+    ];
+    expect(hasNearbyConversationPartner(closePassby, 0)).toBe(true);
+
+    const distantWalker: ConversationPartnerSnapshot[] = [
+      { id: 'bJ12_be9kYk', x: 6.2, z: 2.0, currentSpeed: 0, pose: 'chat_talk' },
+      { id: '5lVbOYZ1IK4', x: 9.0, z: 2.0, currentSpeed: 1.0, pose: 'walk' },
+    ];
+    expect(hasNearbyConversationPartner(distantWalker, 0)).toBe(false);
+  });
+
+  it('guarantees all 11 character GLB rigs resolve solo chat_talk/present_discuss to Idle_Loop or Sitting_Idle_Loop (never *_Talking_Loop)', () => {
+    const allRoles = Object.keys(FLAGSHIP_CHARACTER_CONFIGS) as HumanRoleKey[];
+    expect(allRoles).toHaveLength(11);
+
+    for (const role of allRoles) {
+      const cfg = FLAGSHIP_CHARACTER_CONFIGS[role]!;
+      const { scene, clips } = createMinimalRigSceneForSoloTest();
+      const adapter = new GlbSkinnedRigAdapter(
+        `test-${role}`,
+        'permanent',
+        cfg,
+        scene,
+        { scene: new THREE.Group(), clips: Array.from(clips.values()) },
+      );
+
+      // Solo standing with chat_talk and present_discuss (simulating solo speech bubble / status text)
+      adapter.updatePose('chat_talk', 0, 1.0, 0.033, false, false, {
+        isSeated: false,
+        hasConversationPartner: false,
+      });
+      expect(adapter.getActiveClipName()).toBe('Idle_Loop');
+      expect(adapter.getActiveClipName()).not.toContain('Talking');
+
+      adapter.updatePose('present_discuss', 0, 1.5, 0.033, false, false, {
+        isSeated: false,
+        hasConversationPartner: false,
+      });
+      expect(adapter.getActiveClipName()).toBe('Idle_Loop');
+      expect(adapter.getActiveClipName()).not.toContain('Talking');
+
+      // Solo seated with chat_talk and present_discuss
+      adapter.updatePose('chat_talk', 0, 2.0, 0.033, false, false, {
+        isSeated: true,
+        hasConversationPartner: false,
+      });
+      expect(adapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+      expect(adapter.getActiveClipName()).not.toContain('Talking');
+
+      adapter.updatePose('present_discuss', 0, 2.5, 0.033, false, false, {
+        isSeated: true,
+        hasConversationPartner: false,
+      });
+      expect(adapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+      expect(adapter.getActiveClipName()).not.toContain('Talking');
+
+      // With a nearby partner, talking clips are allowed
+      adapter.updatePose('chat_talk', 0, 3.0, 0.033, false, false, {
+        isSeated: true,
+        hasConversationPartner: true,
+      });
+      expect(adapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+
+      adapter.dispose();
+    }
+  });
+
+  it('suppresses solo idle wave gestures when no conversation partner is nearby', () => {
+    const scratch = createMicroHabitScratch();
+    for (const role of ['clara', 'sec', 'artist', 'pm', 'a11y'] as const) {
+      let maxSoloWave = 0;
+      for (let t = 0; t < 15; t += 0.25) {
+        computeIndividualMicroHabitInto(
+          `solo-${role}`,
+          role,
+          t,
+          'idle',
+          true, // even with a solo status/thought bubble overhead
+          0,
+          false,
+          scratch,
+          false,
+        );
+        if (scratch.waveWeight > maxSoloWave) {
+          maxSoloWave = scratch.waveWeight;
+        }
+      }
+      expect(maxSoloWave).toBe(0);
+    }
+  });
+});
+
+describe('Batch 3 — Lounge Sofa / Accent-Chair Relaxed Seated Pose (No Air-Typing Away From Desks)', () => {
+  it('identifies lounge sofa and accent chair seats while excluding workstation chairs', () => {
+    // Lounge velvet sofa slots & lounge accent chair
+    expect(isLoungeSeatPosition({ x: -9.58, z: 0.36 })).toBe(true);
+    expect(isLoungeSeatPosition({ x: -9.58, z: 1.62 })).toBe(true);
+    expect(isLoungeSeatPosition({ x: -6.75, z: 1.0 })).toBe(true);
+
+    // Workstation chairs (Clara, Dev Lead, A11y, Artist, Reception) remain workstation seats
+    expect(isLoungeSeatPosition({ x: 1.85, z: 1.18 })).toBe(false);
+    expect(isLoungeSeatPosition({ x: -2.7, z: 4.38 })).toBe(false);
+    expect(isLoungeSeatPosition({ x: 1.95, z: 4.58 })).toBe(false);
+    expect(isLoungeSeatPosition({ x: 5.85, z: 4.58 })).toBe(false);
+    expect(isLoungeSeatPosition({ x: 9.05, z: 4.58 })).toBe(false);
+  });
+
+  it('selects Sitting_Relaxed_Loop on lounge seats for idle/listening/solo-downgraded poses while keeping workstation Sitting_Idle_Loop untouched', () => {
+    for (const gender of ['female', 'male'] as const) {
+      // Lounge seated idle, listening, sip_coffee, and solo-downgraded talk use Sitting_Relaxed_Loop
+      expect(selectOfficeAnimClip('idle', gender, 0, true, false, true)).toBe(
+        'Sitting_Relaxed_Loop',
+      );
+      expect(selectOfficeAnimClip('chat_listen', gender, 0, true, true, true)).toBe(
+        'Sitting_Relaxed_Loop',
+      );
+      expect(selectOfficeAnimClip('sip_coffee', gender, 0, true, false, true)).toBe(
+        'Sitting_Relaxed_Loop',
+      );
+      expect(selectOfficeAnimClip('chat_talk', gender, 0, true, false, true)).toBe(
+        'Sitting_Relaxed_Loop',
+      );
+      // Lounge seated active chat_talk WITH a partner still uses Sitting_Talking_Loop
+      expect(selectOfficeAnimClip('chat_talk', gender, 0, true, true, true)).toBe(
+        'Sitting_Talking_Loop',
+      );
+
+      // Workstation seated idle/sit_type remains untouched (Sitting_Idle_Loop)
+      expect(selectOfficeAnimClip('sit_type', gender, 0, true, false, false)).toBe(
+        'Sitting_Idle_Loop',
+      );
+      expect(selectOfficeAnimClip('idle', gender, 0, true, false, false)).toBe(
+        'Sitting_Idle_Loop',
+      );
+    }
+  });
+
+  it('ensures all 11 flagship GLB rigs play Sitting_Relaxed_Loop when seated idle/listening on lounge seats', () => {
+    const allRoles = Object.keys(FLAGSHIP_CHARACTER_CONFIGS) as HumanRoleKey[];
+    expect(allRoles).toHaveLength(11);
+
+    for (const role of allRoles) {
+      const cfg = FLAGSHIP_CHARACTER_CONFIGS[role]!;
+      const { scene, clips } = createMinimalRigSceneForSoloTest();
+      const adapter = new GlbSkinnedRigAdapter(
+        `lounge-${role}`,
+        'permanent',
+        cfg,
+        scene,
+        { scene: new THREE.Group(), clips: Array.from(clips.values()) },
+      );
+
+      adapter.updatePose('chat_listen', 0, 1.0, 0.033, false, false, {
+        isSeated: true,
+        hasConversationPartner: true,
+        isLoungeSeat: true,
+      });
+      expect(adapter.getActiveClipName()).toBe('Sitting_Relaxed_Loop');
+
+      adapter.updatePose('idle', 0, 1.5, 0.033, false, false, {
+        isSeated: true,
+        hasConversationPartner: false,
+        isLoungeSeat: true,
+      });
+      expect(adapter.getActiveClipName()).toBe('Sitting_Relaxed_Loop');
+
+      // Workstation seated idle remains Sitting_Idle_Loop
+      adapter.updatePose('sit_type', 0, 2.0, 0.033, false, false, {
+        isSeated: true,
+        hasConversationPartner: false,
+        isLoungeSeat: false,
+      });
+      expect(adapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+
+      adapter.dispose();
     }
   });
 });

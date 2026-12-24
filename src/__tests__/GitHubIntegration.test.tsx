@@ -199,34 +199,29 @@ describe('GitHub Live Data & Quick Links UI Integration', () => {
     expect(screen.getByTestId('github-live-pr-list')).toHaveTextContent('#88');
   });
 
-  it('renders all 4 quick external links with rel="noopener noreferrer" in TopNavbar and ⌘K CommandPalette', async () => {
-    const user = userEvent.setup();
+  it('renders only the GitHub quick external link with rel="noopener noreferrer" in TopNavbar', async () => {
     vi.stubGlobal('fetch', createLiveFetchMock());
 
     render(<App />);
 
-    // Verify quick links in TopNavbar
+    await waitFor(() => {
+      expect(screen.getByTestId('github-data-source-badge')).toHaveTextContent(
+        'GitHub 实时同步',
+      );
+    });
+
+    expect(QUICK_LINKS).toHaveLength(1);
+    expect(QUICK_LINKS[0].id).toBe('quick-link-github-repo');
+
+    // Verify only GitHub quick link renders in TopNavbar
     const navQuickGroup = screen.getByRole('group', { name: '常用入口链接' });
-    for (const link of QUICK_LINKS) {
-      const anchor = within(navQuickGroup).getByRole('link', {
-        name: link.label,
-      });
-      expect(anchor).toHaveAttribute('href', link.url);
-      expect(anchor).toHaveAttribute('target', '_blank');
-      expect(anchor).toHaveAttribute('rel', 'noopener noreferrer');
-    }
-
-    // Open CommandPalette and verify all 4 quick links exist there too
-    await user.keyboard('{Control>}k{/Control}');
-    const palette = screen.getByRole('dialog', { name: '快速命令面板' });
-
-    for (const link of QUICK_LINKS) {
-      const option = within(palette).getByRole('option', {
-        name: new RegExp(link.label),
-      });
-      expect(option).toHaveAttribute('href', link.url);
-      expect(option).toHaveAttribute('target', '_blank');
-      expect(option).toHaveAttribute('rel', 'noopener noreferrer');
-    }
+    const links = within(navQuickGroup).getAllByRole('link');
+    expect(links).toHaveLength(1);
+    const anchor = within(navQuickGroup).getByRole('link', {
+      name: QUICK_LINKS[0].label,
+    });
+    expect(anchor).toHaveAttribute('href', QUICK_LINKS[0].url);
+    expect(anchor).toHaveAttribute('target', '_blank');
+    expect(anchor).toHaveAttribute('rel', 'noopener noreferrer');
   });
 });

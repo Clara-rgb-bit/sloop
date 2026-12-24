@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { Office3DSkeleton } from '../components/Office3DSkeleton';
 import { resolveMobile2DSpritePositions } from '../components/virtualOffice/officeStageHelpers';
-import { getFocusableElements, useOverlayFocus } from '../hooks/useOverlayFocus';
+import { useOverlayFocus } from '../hooks/useOverlayFocus';
 import { clearGitHubCache } from '../services/github';
 import { renderApp } from '../test/renderApp';
 import {
@@ -58,19 +58,12 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
       expect(matchesLabelInName('静音', '关闭办公室提示音')).toBe(false);
     });
 
-    it('aligns accessible names to visible labels across TopNavbar, CommandPalette, ActiveSprintCard, and VirtualOfficeStage', async () => {
-      const user = userEvent.setup();
-      render(<App />);
+    it('aligns accessible names to visible labels across TopNavbar, ActiveSprintCard, and VirtualOfficeStage', async () => {
+      await renderApp();
 
-      // TopNavbar .cmd-trigger-pill
-      const cmdTrigger = screen.getByTestId('cmd-trigger-pill');
-      expect(
-        matchesLabelInName(
-          getVisibleTextExcludingAriaHidden(cmdTrigger),
-          getComputedAccessibleName(cmdTrigger),
-        ),
-      ).toBe(true);
-      expect(cmdTrigger).toHaveAccessibleDescription(/打开快速命令面板/);
+      // CommandPalette & New Year badge are removed
+      expect(screen.queryByTestId('cmd-trigger-pill')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('newyear-hud-badge')).not.toBeInTheDocument();
 
       // ActiveSprintCard .sprint-task-main-btn
       const sprintRow = screen.getByTestId('sprint-task-SL-408');
@@ -113,19 +106,6 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
         ),
       ).toBe(true);
       expect(a11yCharBtn).toHaveAccessibleDescription(/Up1trh_F8Hw/);
-
-      // CommandPalette .cmd-esc-btn
-      await user.click(cmdTrigger);
-      const palette = screen.getByRole('dialog', { name: '快速命令面板' });
-      const escBtn = palette.querySelector<HTMLButtonElement>('.cmd-esc-btn');
-      expect(escBtn).not.toBeNull();
-      expect(
-        matchesLabelInName(
-          getVisibleTextExcludingAriaHidden(escBtn!),
-          getComputedAccessibleName(escBtn!),
-        ),
-      ).toBe(true);
-      expect(escBtn).toHaveAccessibleDescription('关闭快速命令面板');
     });
   });
 
@@ -361,7 +341,7 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
     it('keeps a.brand-link named and makes .terminal-diff-body keyboard-focusable', async () => {
       await renderApp();
 
-      const brandLink = screen.getByRole('link', { name: 'Stitch Loop' });
+      const brandLink = screen.getByRole('link', { name: 'AI Office' });
       expect(brandLink).toBeInTheDocument();
 
       const diffRegion = screen.getByRole('region', { name: /代码差异预览/ });
@@ -384,33 +364,25 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
       expect(loadSingleKeyShortcutsPreference()).toBe(true);
     });
 
-    it('disables bare single-character shortcuts while keeping Cmd/Ctrl+K and Escape active, syncs both toggles, announces changes, and persists across remounts', async () => {
+    it('disables bare single-character shortcuts while keeping Escape active, syncs both toggles, announces changes, and persists across remounts', async () => {
       const user = userEvent.setup();
       const { unmount } = render(<App />);
 
       const navToggle = screen.getByTestId('navbar-shortcuts-toggle');
-      const cmdTrigger = screen.getByTestId('cmd-trigger-pill');
       const soundBtn = screen.getByTestId('office-sound-toggle');
       const announcer = screen.getByTestId('app-a11y-announcer');
 
       expect(navToggle).toHaveAttribute('aria-pressed', 'true');
-      expect(cmdTrigger).toHaveTextContent('/');
 
       // Turn off single-character shortcuts via TopNavbar toggle
       await user.click(navToggle);
       expect(navToggle).toHaveAttribute('aria-pressed', 'false');
-      expect(cmdTrigger).not.toHaveTextContent('/');
       expect(announcer).toHaveTextContent('已关闭单键快捷键');
       expect(window.localStorage.getItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY)).toBe(
         'false',
       );
 
       // Bare single-character shortcuts must not fire
-      await user.keyboard('/');
-      expect(
-        screen.queryByRole('dialog', { name: '快速命令面板' }),
-      ).not.toBeInTheDocument();
-
       await user.keyboard('?');
       expect(
         screen.queryByTestId('office-shortcuts-popover'),
@@ -424,16 +396,6 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
         screen.queryByTestId('office-character-drawer'),
       ).not.toBeInTheDocument();
 
-      // Modifier shortcut Ctrl+K and Escape remain active
-      await user.keyboard('{Control>}k{/Control}');
-      expect(
-        screen.getByRole('dialog', { name: '快速命令面板' }),
-      ).toBeInTheDocument();
-      await user.keyboard('{Escape}');
-      expect(
-        screen.queryByRole('dialog', { name: '快速命令面板' }),
-      ).not.toBeInTheDocument();
-
       // Remount restores disabled state before any single-key shortcut fires
       unmount();
       render(<App />);
@@ -441,9 +403,9 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
         'aria-pressed',
         'false',
       );
-      await user.keyboard('/');
+      await user.keyboard('?');
       expect(
-        screen.queryByRole('dialog', { name: '快速命令面板' }),
+        screen.queryByTestId('office-shortcuts-popover'),
       ).not.toBeInTheDocument();
 
       // Open shortcuts popover by click and re-enable via popover toggle
@@ -461,15 +423,18 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
         '已开启单键快捷键',
       );
 
-      // Close popover with Escape and verify '/' works again
+      // Close popover with Escape and verify '?' works again
       await user.keyboard('{Escape}');
-      await user.keyboard('/');
       expect(
-        screen.getByRole('dialog', { name: '快速命令面板' }),
+        screen.queryByTestId('office-shortcuts-popover'),
+      ).not.toBeInTheDocument();
+      await user.keyboard('?');
+      expect(
+        screen.getByTestId('office-shortcuts-popover'),
       ).toBeInTheDocument();
     });
 
-    it('omits dead/conflicting N, R, G H, G P badges in CommandPalette, renders 11 characters in Office3DSkeleton, and includes P and - in TopNavbar/App summaries', async () => {
+    it('renders 11 characters in Office3DSkeleton and includes P and - in TopNavbar/App summaries', async () => {
       const user = userEvent.setup();
       render(<App />);
 
@@ -477,27 +442,15 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
       const navbarToggle = screen.getByTestId('navbar-shortcuts-toggle');
       expect(navbarToggle).toHaveAttribute(
         'title',
-        expect.stringContaining('/、?、M、P、R、[、]、0-9、-'),
+        expect.stringContaining('?、M、P、R、[、]、0-9、-'),
       );
 
       // Toggle off and back on -> App live-region announcement includes P and -
       await user.click(navbarToggle);
       await user.click(navbarToggle);
       expect(screen.getByTestId('app-a11y-announcer')).toHaveTextContent(
-        '/、?、M、P、R、[、]、0-9、-',
+        '?、M、P、R、[、]、0-9、-',
       );
-
-      // Open CommandPalette -> quick actions omit N, R, G H, G P badges while external links retain ↗
-      await user.click(screen.getByTestId('cmd-trigger-pill'));
-      const palette = screen.getByRole('dialog', { name: '快速命令面板' });
-      const kbdTexts = Array.from(palette.querySelectorAll('kbd.command-item-kbd')).map(
-        (el) => el.textContent?.trim(),
-      );
-      expect(kbdTexts).not.toContain('N');
-      expect(kbdTexts).not.toContain('R');
-      expect(kbdTexts).not.toContain('G H');
-      expect(kbdTexts).not.toContain('G P');
-      expect(kbdTexts).toContain('↗');
 
       // Office3DSkeleton renders dynamic 11-character count from shared/loopRoster.ts
       const { unmount: unmountSkeleton } = render(<Office3DSkeleton />);
@@ -505,40 +458,6 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
         '11 位角色编排',
       );
       unmountSkeleton();
-    });
-
-    it('traps Tab strictly between input and ESC button in CommandPalette, excludes tabindex="-1", and wraps from unlisted trailing elements', async () => {
-      const user = userEvent.setup();
-      await renderApp();
-
-      await user.click(screen.getByTestId('cmd-trigger-pill'));
-      const dialog = screen.getByRole('dialog', { name: '快速命令面板' });
-      const searchInput = within(dialog).getByRole('combobox');
-      const escBtn = dialog.querySelector<HTMLButtonElement>('.cmd-esc-btn');
-      const listbox = dialog.querySelector<HTMLElement>('.command-results-list');
-
-      expect(escBtn).not.toBeNull();
-      expect(listbox).not.toBeNull();
-      expect(listbox?.tabIndex).toBe(-1);
-
-      // getFocusableElements excludes tabindex="-1" listbox and option controls
-      const focusables = getFocusableElements(dialog);
-      expect(focusables).toEqual([searchInput, escBtn]);
-
-      // Forward Tab from ESC wraps back to searchInput
-      escBtn!.focus();
-      fireEvent.keyDown(document, { key: 'Tab' });
-      expect(document.activeElement).toBe(searchInput);
-
-      // Backward Shift+Tab from searchInput wraps to ESC
-      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
-      expect(document.activeElement).toBe(escBtn);
-
-      // Forward Tab from a non-tabbable element after last (the listbox) wraps to searchInput
-      listbox!.focus();
-      expect(document.activeElement).toBe(listbox);
-      fireEvent.keyDown(document, { key: 'Tab' });
-      expect(document.activeElement).toBe(searchInput);
     });
 
     it('renders 2D speech bubbles outside character buttons and separates mobile 2D sprite targets to >= 24px spacing', async () => {

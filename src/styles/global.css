@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Stitch Loop · Dark Interactive Bento Showcase (Scheme C)
+   AI Office · Dark Interactive Bento Showcase (Scheme C)
    Canvas: #09090B | Surfaces: #111114 / #18181B
    Accents: Cyan #06B6D4 | Violet #8B5CF6 | Emerald #10B981 | Amber #F59E0B | Red #EF4444
    ========================================================================== */
@@ -227,34 +227,6 @@ textarea:focus-visible {
   letter-spacing: -0.02em;
 }
 
-.newyear-hud-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-size: 0.66rem;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  line-height: 1.3;
-  color: #fdecc8;
-  background: linear-gradient(135deg, rgba(138, 22, 34, 0.76), rgba(74, 20, 28, 0.82));
-  border: 1px solid rgba(226, 192, 128, 0.44);
-  box-shadow: 0 0 10px rgba(212, 168, 92, 0.14);
-  flex-shrink: 0;
-  white-space: nowrap;
-  user-select: none;
-}
-
-.newyear-hud-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #f5d28b;
-  box-shadow: 0 0 6px rgba(245, 210, 139, 0.85);
-  flex-shrink: 0;
-}
-
 .navbar-nav {
   display: flex;
   align-items: center;
@@ -376,38 +348,6 @@ textarea:focus-visible {
   }
 }
 
-.navbar-center {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.cmd-trigger-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 13px;
-  border-radius: var(--radius-full);
-  background: var(--bg-surface-lowest);
-  border: 1px solid var(--border-control);
-  color: var(--text-secondary);
-  font-size: 0.8rem;
-  font-weight: 500;
-  transition: border-color 0.18s ease, color 0.18s ease, background-color 0.18s ease;
-  white-space: nowrap;
-}
-
-.cmd-trigger-pill:hover {
-  color: var(--text-primary);
-  border-color: var(--border-hover);
-  background: var(--bg-surface-elevated);
-}
-
-.cmd-trigger-icon {
-  color: var(--accent-cyan-bright);
-}
-
-.cmd-kbd,
 .inline-kbd {
   font-family: var(--font-mono);
   font-size: 0.7rem;
@@ -1613,12 +1553,21 @@ textarea:focus-visible {
 }
 
 .sprint-task-list {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 360px;
   overflow-y: auto;
   padding-right: 2px;
+}
+
+.sprint-task-list > .empty-bento-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
 }
 
 .sprint-task-list-group {
@@ -2112,179 +2061,6 @@ textarea:focus-visible {
   justify-content: center;
   align-items: center;
   padding: 20px;
-}
-
-/* Command Palette */
-.command-palette-panel {
-  width: 100%;
-  max-width: 580px;
-  border-radius: var(--radius-lg);
-  background: rgba(17, 17, 20, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(6, 182, 212, 0.15);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  max-height: 80vh;
-}
-
-.command-search-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--border-subtle);
-  transition: box-shadow 0.16s ease, border-color 0.16s ease;
-}
-
-.command-search-row:focus-within {
-  border-bottom-color: var(--accent-cyan-bright);
-  box-shadow: inset 0 0 0 2px var(--accent-cyan-bright);
-  outline: 2px solid transparent;
-  outline-offset: -2px;
-}
-
-.command-search-input {
-  flex: 1;
-  background: transparent;
-  border: none;
-  font-size: 0.92rem;
-  color: var(--text-primary);
-  outline: none;
-}
-
-.command-search-input:focus-visible {
-  outline: 2px solid transparent;
-}
-
-.command-search-input::placeholder {
-  color: var(--text-secondary);
-}
-
-.cmd-esc-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-}
-
-.command-results-list {
-  padding: 10px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.command-group {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.command-group-title {
-  padding: 4px 10px;
-  font-family: var(--font-mono);
-  font-size: 0.68rem;
-  font-weight: 600;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-
-.command-item-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 9px 10px;
-  border-radius: 10px;
-  background: transparent;
-  border: 1px solid transparent;
-  text-align: left;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
-}
-
-.command-item-btn.is-active,
-.command-item-btn:hover {
-  background: rgba(6, 182, 212, 0.12);
-  border-color: rgba(6, 182, 212, 0.28);
-}
-
-.command-item-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--accent-cyan-bright);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.command-item-text {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.command-item-label {
-  font-size: 0.84rem;
-  font-weight: 500;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.command-item-sub {
-  font-size: 0.72rem;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.command-item-kbd {
-  font-size: 0.68rem;
-  padding: 2px 7px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid var(--border-subtle);
-  color: var(--accent-cyan-bright);
-}
-
-.command-empty-state {
-  padding: 28px 16px;
-  text-align: center;
-  font-size: 0.84rem;
-  color: var(--text-secondary);
-}
-
-.command-palette-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 16px;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-surface-lowest);
-  font-size: 0.72rem;
-  color: var(--text-secondary);
-}
-
-.command-footer-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 
 /* Task Detail Drawer & Create Task Modal */
@@ -3239,16 +3015,6 @@ textarea:focus-visible {
     height: 26px;
   }
 
-  .newyear-hud-badge {
-    padding: 1px 5px;
-    gap: 0;
-    font-size: 0.6rem;
-  }
-
-  .newyear-hud-dot {
-    display: none;
-  }
-
   .mobile-nav-toggle-btn {
     min-width: 28px;
     min-height: 28px;
@@ -3267,21 +3033,14 @@ textarea:focus-visible {
     border: 0;
   }
 
-  .cmd-trigger-pill {
-    padding: 4px 7px;
-    gap: 4px;
-    font-size: 0.68rem;
-    min-height: 28px;
-  }
-
   .navbar-shortcuts-toggle {
     padding: 4px 6px;
     font-size: 0.66rem;
     min-height: 28px;
   }
 
-  .cmd-kbd {
-    display: none;
+  .sprint-task-list {
+    max-height: 440px;
   }
 
   .glow-cta-btn {

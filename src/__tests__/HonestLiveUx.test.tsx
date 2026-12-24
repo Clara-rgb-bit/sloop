@@ -408,13 +408,6 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
       within(liveTaskRow).queryByTestId('delete-draft-PR-108'),
     ).not.toBeInTheDocument();
 
-    // CommandPalette PR stream subtitle accurately reflects auto-merge.yml (no live one-click merge)
-    await user.click(screen.getByTestId('cmd-trigger-pill'));
-    const palette = screen.getByRole('dialog', { name: '快速命令面板' });
-    expect(palette).toHaveTextContent('auto-merge.yml');
-    expect(palette).not.toHaveTextContent('一键合并');
-    await user.keyboard('{Escape}');
-
     // Create two local drafts in live mode
     await user.click(screen.getByRole('button', { name: '+ 新建研发任务' }));
     let modal = screen.getByRole('dialog', { name: '新建研发任务' });

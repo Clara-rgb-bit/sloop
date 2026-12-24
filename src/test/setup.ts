@@ -1,6 +1,5 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, vi } from 'vitest';
-import { CommandPalette } from '../components/CommandPalette';
 import { CreateTaskModal } from '../components/CreateTaskModal';
 import { HumanCharacter3D } from '../components/HumanCharacter3D';
 import { registerSyncOffice2DFallback } from '../components/Office2DFallbackLoader';
@@ -18,7 +17,6 @@ registerSyncOffice2DFallback({
 registerSyncVirtualOfficeStage(VirtualOfficeStage);
 
 registerSyncOverlays({
-  CommandPalette,
   TaskDetailDrawer,
   CreateTaskModal,
 });

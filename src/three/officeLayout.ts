@@ -63,6 +63,33 @@ export const LOUNGE_ACCENT_CHAIR_SEAT_Y = 0.45;
 export const MEETING_CHAIR_SEAT_Y = 0.45;
 
 /**
+ * Returns true when `(x, z)` lies on the left lounge velvet sofa or lounge accent chair
+ * (non-workstation seats with no desk/keyboard, where seated idle/listening uses a relaxed
+ * resting posture instead of desk-typing hand motion).
+ */
+export function isLoungeSeatPosition(pt: Vec2XZ): boolean {
+  if (
+    LOUNGE_CHAIR_AABB &&
+    pt.x >= LOUNGE_CHAIR_AABB.minX - 0.15 &&
+    pt.x <= LOUNGE_CHAIR_AABB.maxX + 0.15 &&
+    pt.z >= LOUNGE_CHAIR_AABB.minZ - 0.15 &&
+    pt.z <= LOUNGE_CHAIR_AABB.maxZ + 0.15
+  ) {
+    return true;
+  }
+  if (
+    LOUNGE_SOFA_AABB &&
+    pt.x >= LOUNGE_SOFA_AABB.minX &&
+    pt.x <= LOUNGE_SOFA_AABB.maxX &&
+    pt.z >= LOUNGE_SOFA_AABB.minZ &&
+    pt.z <= LOUNGE_SOFA_AABB.maxZ
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * Resolves the world-space seat cushion top Y (meters) for a seated character at `(x, z)`
  * so both GLB and procedural rigs rest cleanly on every desk chair, sofa, lounge accent chair,
  * and meeting room chair without floating or excessive sinking.
@@ -228,9 +255,9 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
   { id: 'clara-desk-wing', zone: 'workstations', minX: 2.86, maxX: 3.46, minZ: 0.95, maxZ: 2.37 },
   { id: 'clara-chair', zone: 'workstations', minX: 1.55, maxX: 2.15, minZ: 0.9, maxZ: 1.46 },
 
-  // Zone 5C: Dedicated Artist Creative Studio Workstation (open front-right space facing +Z, >= 0.45m corridor clearance)
-  { id: 'artist-desk', zone: 'workstations', minX: 4.98, maxX: 6.72, minZ: 3.78, maxZ: 4.62 },
-  { id: 'artist-chair', zone: 'workstations', minX: 5.55, maxX: 6.15, minZ: 3.15, maxZ: 3.71 },
+  // Zone 5C: Dedicated Artist Creative Studio Workstation (front-row aligned with a11y & reception, facing -Z, >= 0.45m corridor clearance)
+  { id: 'artist-desk', zone: 'workstations', minX: 4.98, maxX: 6.72, minZ: 3.35, maxZ: 4.25 },
+  { id: 'artist-chair', zone: 'workstations', minX: 5.55, maxX: 6.15, minZ: 4.3, maxZ: 4.86 },
 
   // Zone 6: Mid-Right Performance Monitoring Wall, Workstation Desk & Chair
   { id: 'perf-wall', zone: 'performance', minX: 4.9, maxX: 7.3, minZ: -2.15, maxZ: -1.75 },
@@ -342,7 +369,7 @@ export const CORRIDOR_NODES: CorridorNode[] = [
   { id: 'n_server_entry', x: 7.75, z: -1.2 },
   { id: 'n_sec_front', x: 7.75, z: 2.35 },
   { id: 'n_sec_door', x: 9.4, z: 2.35 },
-  { id: 'n_sec_south', x: 7.55, z: 5.05 },
+  { id: 'n_sec_south', x: 7.55, z: 5.15 },
 ];
 
 export const CORRIDOR_EDGES: [string, string][] = [
@@ -856,15 +883,15 @@ export const PERMANENT_STATIONS_3D: Record<
     gate_audit: { x: -4.8, z: 1.92, facingY: 0, pose: 'sit_type' },
     deploy_release: { x: -0.55, z: -3.75, facingY: 2.25, pose: 'celebrate' },
   },
-  // Artist (美工妹子) — Front-right Creative Studio Workstation (Seated at artist-chair facing +Z over pen tablet & dual monitors)
+  // Artist (美工妹子) — Front-row Creative Studio Workstation (Seated at artist-chair facing -Z over pen tablet & dual monitors)
   '5lVbOYZ1IK4': {
-    intake_translate: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
-    pm_analysis: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
-    dev_dispatch: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
-    pr_review: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
-    qa_ci: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
-    gate_audit: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
-    deploy_release: { x: 5.85, z: 3.43, facingY: 0, pose: 'sit_type' },
+    intake_translate: { x: 5.85, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
+    pm_analysis: { x: 5.85, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
+    dev_dispatch: { x: 5.85, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
+    pr_review: { x: 5.85, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
+    qa_ci: { x: 5.85, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
+    gate_audit: { x: 5.85, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
+    deploy_release: { x: 5.85, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
   },
   // Web Accessibility — Front-center WCAG Workstation (Seated at chair-a11y facing desk -Z)
   Up1trh_F8Hw: {

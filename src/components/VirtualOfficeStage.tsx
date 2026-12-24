@@ -1603,7 +1603,7 @@ export function VirtualOfficeStage({
         Boolean(target?.isContentEditable);
       if (isEditable) return;
 
-      // Do not intercept while a modal dialog (CommandPalette / CreateTaskModal / TaskDetailDrawer) is open
+      // Do not intercept while a modal dialog (CreateTaskModal / TaskDetailDrawer) is open
       if (document.querySelector('[role="dialog"][aria-modal="true"]')) {
         return;
       }
@@ -2073,10 +2073,6 @@ export function VirtualOfficeStage({
                       暂停 / 恢复办公室动画
                       {!singleKeyShortcutsEnabled && '（已停用）'}
                     </span>
-                  </li>
-                  <li>
-                    <kbd className="inline-kbd">⌘K</kbd>
-                    <span>快速命令面板（始终可用）</span>
                   </li>
                   <li>
                     <kbd className="inline-kbd">Esc</kbd>

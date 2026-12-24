@@ -840,16 +840,16 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     await user.keyboard('r');
     expect(screen.getByTestId('office-a11y-announcer')).toHaveTextContent('复位 3D 全景视角');
 
-    // 4. Shortcuts are ignored while CommandPalette modal is open (and focus returns on close)
-    const cmdTrigger = screen.getByRole('button', { name: /⌘K 快速命令/ });
-    cmdTrigger.focus();
-    await user.click(cmdTrigger);
-    expect(screen.getByRole('dialog', { name: '快速命令面板' })).toBeInTheDocument();
+    // 4. Shortcuts are ignored while a modal dialog (CreateTaskModal) is open (and focus returns on close)
+    const createTrigger = screen.getByRole('button', { name: /\+ 新建研发任务/ });
+    createTrigger.focus();
+    await user.click(createTrigger);
+    expect(screen.getByRole('dialog', { name: '新建研发任务' })).toBeInTheDocument();
     await user.keyboard('m');
     // Sound should remain muted because modal is open & input is focused
     expect(soundBtn).toHaveAttribute('aria-pressed', 'false');
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: '快速命令面板' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: '新建研发任务' })).not.toBeInTheDocument();
   });
 
   it('pauses breakTick, patrolIndex, and strollTick state updates while document.hidden is true and resumes on tab focus', async () => {
