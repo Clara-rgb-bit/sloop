@@ -208,6 +208,13 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
   // Zone 4: Center Glass-and-Wood-Slat Partitioned Meeting Room
   // Table inside room: X ∈ [0.1, 2.9], Z ∈ [-3.7, -2.3]
   { id: 'meeting-table', zone: 'meeting', minX: 0.1, maxX: 2.9, minZ: -3.7, maxZ: -2.3 },
+  // 6 conference chairs at cx ∈ [0.7, 1.5, 2.3], z ∈ [-4.05, -1.95] (matching officeSceneBuilder.ts)
+  { id: 'meeting-chair-n1', zone: 'meeting', minX: 0.42, maxX: 0.98, minZ: -4.33, maxZ: -3.77 },
+  { id: 'meeting-chair-n2', zone: 'meeting', minX: 1.22, maxX: 1.78, minZ: -4.33, maxZ: -3.77 },
+  { id: 'meeting-chair-n3', zone: 'meeting', minX: 2.02, maxX: 2.58, minZ: -4.33, maxZ: -3.77 },
+  { id: 'meeting-chair-s1', zone: 'meeting', minX: 0.42, maxX: 0.98, minZ: -2.23, maxZ: -1.67 },
+  { id: 'meeting-chair-s2', zone: 'meeting', minX: 1.22, maxX: 1.78, minZ: -2.23, maxZ: -1.67 },
+  { id: 'meeting-chair-s3', zone: 'meeting', minX: 2.02, maxX: 2.58, minZ: -2.23, maxZ: -1.67 },
   // Glass walls (with open entrance gap on front-left X ∈ [-1.2, 0.0], Z = -0.6)
   { id: 'meeting-wall-left', zone: 'meeting', minX: -1.65, maxX: -1.45, minZ: -5.8, maxZ: -0.6 },
   { id: 'meeting-wall-right', zone: 'meeting', minX: 4.25, maxX: 4.45, minZ: -5.8, maxZ: -0.6 },
@@ -271,6 +278,12 @@ export const CHAIR_AABB_IDS = new Set<string>([
   'chair-front-right',
   'chair-back-left',
   'chair-qa-eng',
+  'meeting-chair-n1',
+  'meeting-chair-n2',
+  'meeting-chair-n3',
+  'meeting-chair-s1',
+  'meeting-chair-s2',
+  'meeting-chair-s3',
   'a11y-chair',
   'clara-chair',
   'artist-chair',
@@ -481,7 +494,7 @@ export function clampPointOutsideObstacles(
       const maxX = box.maxX + margin;
       const minZ = box.minZ - margin;
       const maxZ = box.maxZ + margin;
-      if (x > minX && x < maxX && z > minZ && z < maxZ) {
+      if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
         const dLeft = x - minX;
         const dRight = maxX - x;
         const dNorth = z - minZ;
@@ -497,19 +510,80 @@ export function clampPointOutsideObstacles(
     if (!pushed) break;
   }
 
-  return {
-    x: Math.max(-OFFICE_BOUNDS.halfW + Math.max(0.35, margin), Math.min(OFFICE_BOUNDS.halfW - Math.max(0.35, margin), x)),
-    z: Math.max(-OFFICE_BOUNDS.halfD + Math.max(0.35, margin), Math.min(OFFICE_BOUNDS.halfD - Math.max(0.35, margin), z)),
+  const minXBound = -OFFICE_BOUNDS.halfW + Math.max(0.35, margin);
+  const maxXBound = OFFICE_BOUNDS.halfW - Math.max(0.35, margin);
+  const minZBound = -OFFICE_BOUNDS.halfD + Math.max(0.35, margin);
+  const maxZBound = OFFICE_BOUNDS.halfD - Math.max(0.35, margin);
+
+  const clampedPt = {
+    x: Math.max(minXBound, Math.min(maxXBound, x)),
+    z: Math.max(minZBound, Math.min(maxZBound, z)),
   };
+
+  if (!pointIntersectsFurniture(clampedPt, margin, ignoreIds)) {
+    return clampedPt;
+  }
+
+  // When two adjacent obstacles have overlapping margin bands, search concentric rings
+  // around the input point for the closest strictly obstacle-free position.
+  const searchRadii = [0.2, 0.4, 0.65, 0.95, 1.3];
+  const angleSteps = 16;
+  for (let rIdx = 0; rIdx < searchRadii.length; rIdx++) {
+    const r = searchRadii[rIdx];
+    for (let k = 0; k < angleSteps; k++) {
+      const angle = (k / angleSteps) * Math.PI * 2;
+      const cand = {
+        x: Math.max(minXBound, Math.min(maxXBound, pt.x + Math.cos(angle) * r)),
+        z: Math.max(minZBound, Math.min(maxZBound, pt.z + Math.sin(angle) * r)),
+      };
+      if (!pointIntersectsFurniture(cand, margin, ignoreIds)) {
+        return cand;
+      }
+    }
+  }
+
+  return clampedPt;
 }
 
 /**
- * Returns the set of chair AABB IDs that directly contain `pt` (so a seated character
- * can leave/enter their own chair without ignoring any desks, walls, or other chairs).
+ * Computes the signed Chebyshev (L-infinity) clearance from `pt` to the nearest non-ignored obstacle AABB,
+ * matching the exact expanded-AABB contract of `pointIntersectsFurniture` and `segmentIntersectsAABB`.
+ * Positive outside obstacles, zero on the boundary, negative inside an obstacle AABB.
  */
-function getContainingChairIds(pt: Vec2XZ, pad = 0.22): Set<string> {
-  const ids = new Set<string>();
-  for (const box of FURNITURE_AABBS) {
+export function minDistanceToObstacles(
+  pt: Vec2XZ,
+  ignoreIds?: Set<string>,
+): number {
+  let minClearance = Infinity;
+  for (let i = 0; i < NAVIGATION_OBSTACLES.length; i++) {
+    const box = NAVIGATION_OBSTACLES[i];
+    if (ignoreIds?.has(box.id)) continue;
+    const dx = pt.x < box.minX ? box.minX - pt.x : pt.x > box.maxX ? pt.x - box.maxX : 0;
+    const dz = pt.z < box.minZ ? box.minZ - pt.z : pt.z > box.maxZ ? pt.z - box.maxZ : 0;
+    let dist: number;
+    if (dx > 0 || dz > 0) {
+      dist = Math.max(dx, dz);
+    } else {
+      // Inside box: negative distance to nearest face
+      dist = -Math.min(pt.x - box.minX, box.maxX - pt.x, pt.z - box.minZ, box.maxZ - pt.z);
+    }
+    if (dist < minClearance) {
+      minClearance = dist;
+    }
+  }
+  return minClearance;
+}
+
+/**
+ * Populates `out` with chair AABB IDs that directly contain `pt` (zero-allocation helper for hot loops).
+ */
+export function collectContainingChairIdsInto(
+  pt: Vec2XZ,
+  out: Set<string>,
+  pad = 0.22,
+): Set<string> {
+  for (let i = 0; i < FURNITURE_AABBS.length; i++) {
+    const box = FURNITURE_AABBS[i];
     if (!CHAIR_AABB_IDS.has(box.id)) continue;
     if (
       pt.x >= box.minX - pad &&
@@ -517,10 +591,18 @@ function getContainingChairIds(pt: Vec2XZ, pad = 0.22): Set<string> {
       pt.z >= box.minZ - pad &&
       pt.z <= box.maxZ + pad
     ) {
-      ids.add(box.id);
+      out.add(box.id);
     }
   }
-  return ids;
+  return out;
+}
+
+/**
+ * Returns the set of chair AABB IDs that directly contain `pt` (so a seated character
+ * can leave/enter their own chair without ignoring any desks, walls, or other chairs).
+ */
+export function getContainingChairIds(pt: Vec2XZ, pad = 0.22): Set<string> {
+  return collectContainingChairIdsInto(pt, new Set<string>(), pad);
 }
 
 /**
@@ -852,7 +934,7 @@ export const COLLABORATOR_STATIONS_3D: Record<
     stages: {
       dev_dispatch: { x: -4.8, z: 4.38, facingY: Math.PI, pose: 'sit_type' },
       pr_review: { x: -4.8, z: 4.38, facingY: Math.PI, pose: 'sit_type' },
-      deploy_release: { x: -4.8, z: 4.38, facingY: Math.PI, pose: 'celebrate' },
+      deploy_release: { x: -4.8, z: 4.38, facingY: Math.PI, pose: 'celebrate', isSeated: true },
     },
   },
   'temp-test-engineer': {
@@ -863,7 +945,7 @@ export const COLLABORATOR_STATIONS_3D: Record<
       dev_dispatch: { x: -2.7, z: 1.92, facingY: 0, pose: 'sit_type' },
       pr_review: { x: -2.7, z: 1.92, facingY: 0, pose: 'sit_type' },
       qa_ci: { x: -2.7, z: 1.92, facingY: 0, pose: 'sit_type' },
-      deploy_release: { x: -2.7, z: 1.92, facingY: 0, pose: 'celebrate' },
+      deploy_release: { x: -2.7, z: 1.92, facingY: 0, pose: 'celebrate', isSeated: true },
     },
   },
   'temp-ops-engineer': {

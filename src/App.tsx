@@ -8,6 +8,7 @@ import {
 import { ActiveSprintCard } from './components/ActiveSprintCard';
 import { CommandPalette } from './components/CommandPalette';
 import { CreateTaskModal } from './components/CreateTaskModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { LivePrStreamCard } from './components/LivePrStreamCard';
 import { OrchestrationHubCard } from './components/OrchestrationHubCard';
 import { PerformanceRadarCard } from './components/PerformanceRadarCard';
@@ -559,87 +560,122 @@ export function App() {
           aria-label="暗黑交互式 Bento 展示台主网格"
         >
           {/* Module 1: Top-Left 2x2 Hero — 2.5D Virtual Office & Orchestration Hub */}
-          <OrchestrationHubCard
-            loops={SEED_LOOPS}
-            tasks={tasks}
-            activePrTask={activePrTask}
-            workflowEngine={workflowEngine}
-            metrics={overviewMetrics}
-            githubPulls={githubSnapshot.pulls}
-            workflowRuns={githubSnapshot.workflowRuns}
-            githubSource={githubSource}
-            lastSyncedAt={githubLastSyncedAt}
-            selectedLoopId={filters.loopId}
-            taskCountByLoop={taskCountByLoop}
-            closureRate={overviewMetrics.closureRate}
-            highlighted={activeSection === 'orchestration-hub'}
-            singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
-            onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
-            onSelectLoop={handleSelectLoop}
-            onClearLoopFilter={() =>
-              setFilters((prev) => ({ ...prev, loopId: 'ALL' }))
-            }
-            onOpenTaskDetail={handleSelectTaskRow}
-            onJumpToPrStream={() => handleNavigateSection('pr-stream')}
-          />
+          <ErrorBoundary
+            mode="card"
+            cardTitle="3D 虚拟办公室与编排中枢"
+            className="bento-cell-hub"
+            testId="error-boundary-orchestration-hub"
+          >
+            <OrchestrationHubCard
+              loops={SEED_LOOPS}
+              tasks={tasks}
+              activePrTask={activePrTask}
+              workflowEngine={workflowEngine}
+              metrics={overviewMetrics}
+              githubPulls={githubSnapshot.pulls}
+              workflowRuns={githubSnapshot.workflowRuns}
+              githubSource={githubSource}
+              lastSyncedAt={githubLastSyncedAt}
+              selectedLoopId={filters.loopId}
+              taskCountByLoop={taskCountByLoop}
+              closureRate={overviewMetrics.closureRate}
+              highlighted={activeSection === 'orchestration-hub'}
+              singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
+              onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
+              onSelectLoop={handleSelectLoop}
+              onClearLoopFilter={() =>
+                setFilters((prev) => ({ ...prev, loopId: 'ALL' }))
+              }
+              onOpenTaskDetail={handleSelectTaskRow}
+              onJumpToPrStream={() => handleNavigateSection('pr-stream')}
+            />
+          </ErrorBoundary>
 
           {/* Module 2: Right Tall — Live PR Code Stream */}
-          <LivePrStreamCard
-            prTasks={prTasks}
-            activePrTask={activePrTask}
-            loopMap={loopMap}
-            workflowRoles={workflowEngine.workflow.roles}
-            githubPulls={githubSnapshot.pulls}
-            githubSource={githubSource}
-            githubLoading={githubLoading}
-            highlighted={activeSection === 'pr-stream'}
-            onSelectPrTask={(taskId) => setActivePrTaskId(taskId)}
-            onMergePr={handleMergePr}
-            onInspectTask={(task) => setSelectedTaskId(task.id)}
-          />
+          <ErrorBoundary
+            mode="card"
+            cardTitle="实时 PR 代码流"
+            className="bento-cell-pr"
+            testId="error-boundary-live-pr-stream"
+          >
+            <LivePrStreamCard
+              prTasks={prTasks}
+              activePrTask={activePrTask}
+              loopMap={loopMap}
+              workflowRoles={workflowEngine.workflow.roles}
+              githubPulls={githubSnapshot.pulls}
+              githubSource={githubSource}
+              githubLoading={githubLoading}
+              highlighted={activeSection === 'pr-stream'}
+              onSelectPrTask={(taskId) => setActivePrTaskId(taskId)}
+              onMergePr={handleMergePr}
+              onInspectTask={(task) => setSelectedTaskId(task.id)}
+            />
+          </ErrorBoundary>
 
           {/* Module 3: Bottom-Left Wide — Active Sprint / Task Stream */}
-          <ActiveSprintCard
-            tasks={filteredTasks}
-            totalCount={tasks.length}
-            sprintProgress={overviewMetrics.sprintProgress}
-            filters={filters}
-            loopMap={loopMap}
-            activePrTaskId={activePrTask?.id ?? null}
-            workflowRoles={workflowEngine.workflow.roles}
-            githubSource={githubSource}
-            highlighted={activeSection === 'active-sprint'}
-            onChangeFilters={setFilters}
-            onResetFilters={() => {
-              setFilters(INITIAL_FILTERS);
-              setAnnouncement('已清除所有筛选条件');
-            }}
-            onResetDemoData={handleResetDemoData}
-            onSelectTask={handleSelectTaskRow}
-            onPreviewPr={(taskId) => {
-              setActivePrTaskId(taskId);
-              setActiveSection('pr-stream');
-            }}
-          />
+          <ErrorBoundary
+            mode="card"
+            cardTitle="当前活跃冲刺 / 研发任务流"
+            className="bento-cell-sprint"
+            testId="error-boundary-active-sprint"
+          >
+            <ActiveSprintCard
+              tasks={filteredTasks}
+              totalCount={tasks.length}
+              sprintProgress={overviewMetrics.sprintProgress}
+              filters={filters}
+              loopMap={loopMap}
+              activePrTaskId={activePrTask?.id ?? null}
+              workflowRoles={workflowEngine.workflow.roles}
+              githubSource={githubSource}
+              highlighted={activeSection === 'active-sprint'}
+              onChangeFilters={setFilters}
+              onResetFilters={() => {
+                setFilters(INITIAL_FILTERS);
+                setAnnouncement('已清除所有筛选条件');
+              }}
+              onResetDemoData={handleResetDemoData}
+              onSelectTask={handleSelectTaskRow}
+              onPreviewPr={(taskId) => {
+                setActivePrTaskId(taskId);
+                setActiveSection('pr-stream');
+              }}
+            />
+          </ErrorBoundary>
 
           {/* Module 4: Bottom-Middle Compact — Dynamic Loop Efficiency Radar */}
-          <PerformanceRadarCard
-            metrics={overviewMetrics}
-            loopCount={SEED_LOOPS.length}
-            highlighted={activeSection === 'gateway-radar'}
-          />
+          <ErrorBoundary
+            mode="card"
+            cardTitle="Loop 效能雷达"
+            className="bento-cell-radar"
+            testId="error-boundary-performance-radar"
+          >
+            <PerformanceRadarCard
+              metrics={overviewMetrics}
+              loopCount={SEED_LOOPS.length}
+              highlighted={activeSection === 'gateway-radar'}
+            />
+          </ErrorBoundary>
 
           {/* Module 5: Bottom-Right Compact — Security & Accessibility Gateway */}
-          <SecurityGatewayCard
-            specializedLoops={specializedLoops}
-            selectedLoopId={filters.loopId}
-            gateway={workflowEngine.workflow.gateway}
-            workflowRuns={githubSnapshot.workflowRuns}
-            githubSource={githubSource}
-            githubLoading={githubLoading}
-            highlighted={activeSection === 'gateway-radar'}
-            onSelectLoop={handleSelectLoop}
-          />
+          <ErrorBoundary
+            mode="card"
+            cardTitle="安全与无障碍门禁"
+            className="bento-cell-gateway"
+            testId="error-boundary-security-gateway"
+          >
+            <SecurityGatewayCard
+              specializedLoops={specializedLoops}
+              selectedLoopId={filters.loopId}
+              gateway={workflowEngine.workflow.gateway}
+              workflowRuns={githubSnapshot.workflowRuns}
+              githubSource={githubSource}
+              githubLoading={githubLoading}
+              highlighted={activeSection === 'gateway-radar'}
+              onSelectLoop={handleSelectLoop}
+            />
+          </ErrorBoundary>
         </section>
       </main>
 

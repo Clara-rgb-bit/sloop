@@ -143,6 +143,12 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       'chair-front-right',
       'chair-back-left',
       'chair-qa-eng',
+      'meeting-chair-n1',
+      'meeting-chair-n2',
+      'meeting-chair-n3',
+      'meeting-chair-s1',
+      'meeting-chair-s2',
+      'meeting-chair-s3',
       'a11y-chair',
       'clara-chair',
       'artist-chair',
@@ -993,7 +999,8 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     expect(blockedStep.desiredHeading).toBeCloseTo(1.25, 3);
     expect(blockedAgent.currentSpeed).toBeLessThan(1.0);
 
-    // 2. Level-2 stuck recovery settles cleanly once stuckCount exceeds maxStuckReroutes
+    // 2. Level-2 stuck recovery relocates routing to the nearest unobstructed corridor node
+    //    instead of unconditionally clearing waypoints while far from targetStation
     const stuckStation = {
       x: 1.0,
       z: -2.8,
@@ -1013,10 +1020,10 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     stuckAgent.lastCheckZ = stuckAgent.z;
 
     const stuckRes = stepCharacterNavigation([stuckAgent], 1 / 30, 1.8);
-    expect(stuckAgent.waypoints).toHaveLength(0);
+    expect(stuckAgent.waypoints.length).toBeGreaterThan(0);
     expect(stuckAgent.stuckCount).toBe(0);
-    expect(stuckRes.get('stuck-cap')?.pose).toBe('present_discuss');
-    expect(stuckRes.get('stuck-cap')?.desiredHeading).toBeCloseTo(-0.75, 3);
+    expect(stuckAgent.isSeated).toBe(false);
+    expect(stuckRes.get('stuck-cap')?.pose).toBe('walk');
 
     // 3. Near-zero velocity preserves current facingY instead of snapping to atan2(0, 0) === 0
     const headingAgent = createNavAgentState('heading-stable', {
