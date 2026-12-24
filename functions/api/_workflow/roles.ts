@@ -8,6 +8,7 @@ import {
   DEFAULT_SIGNAL_TTL_MINUTES,
   MAX_CLOCK_SKEW_MS,
   MAX_SIGNAL_TTL_MINUTES,
+  MAX_TASK_LENGTH,
   MERGED_PR_COMPLETION_WINDOW_MS,
   type EdgeCanonicalRoleId,
   type EdgeGatewayCheckStatus,
@@ -23,6 +24,7 @@ import {
   type RawGitHubPull,
   type RawGitHubRun,
 } from './types';
+import { sanitizeShortText } from './signalParser';
 
 export const ROLE_ID_ALIASES: Record<string, EdgeCanonicalRoleId> = {
   ...ROSTER_ROLE_ID_ALIASES,
@@ -499,6 +501,9 @@ export function applyGitHubRoleFallback(
   );
 
   if (openPull && typeof openPull.number === 'number' && typeof openPull.title === 'string') {
+    const sanitizedPrTitle =
+      sanitizeShortText(openPull.title, MAX_TASK_LENGTH) ??
+      `PR #${openPull.number}`;
     const prBranch = typeof openPull.head?.ref === 'string' ? openPull.head.ref : '';
     const branchRun = findBranchRun(prBranch);
     const prUpdatedIso =
@@ -522,7 +527,7 @@ export function applyGitHubRoleFallback(
         roleId: 'dev-lead',
         loopId: ROLE_TO_LOOP_ID['dev-lead'],
         taskId: `PR-${openPull.number}`,
-        taskTitle: openPull.title,
+        taskTitle: sanitizedPrTitle,
         stage: devStage,
         stageLabel: getRoleStageLabel('dev-lead', devStage),
         progress: devProgress,
@@ -546,7 +551,7 @@ export function applyGitHubRoleFallback(
         roleId: 'qa-lead',
         loopId: ROLE_TO_LOOP_ID['qa-lead'],
         taskId: `PR-${openPull.number}`,
-        taskTitle: openPull.title,
+        taskTitle: sanitizedPrTitle,
         stage: qaStage,
         stageLabel: getRoleStageLabel('qa-lead', qaStage),
         progress: qaProgress,
@@ -580,7 +585,7 @@ export function applyGitHubRoleFallback(
           roleId: 'dev-lead',
           loopId: ROLE_TO_LOOP_ID['dev-lead'],
           taskId: `PR-${latestMergedPr.number}`,
-          taskTitle: typeof latestMergedPr.title === 'string' ? latestMergedPr.title : undefined,
+          taskTitle: sanitizeShortText(latestMergedPr.title, MAX_TASK_LENGTH),
           stage: 'done',
           stageLabel: getRoleStageLabel('dev-lead', 'done'),
           progress: 100,

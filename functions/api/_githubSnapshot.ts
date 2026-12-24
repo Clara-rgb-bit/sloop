@@ -144,7 +144,15 @@ function trimRepoPayload(raw: unknown): Record<string, unknown> {
 
 function trimPullPayload(raw: unknown): Record<string, unknown> | null {
   if (!isRecord(raw)) return null;
-  const head = isRecord(raw.head) ? { ref: raw.head.ref } : undefined;
+  const rawHead = isRecord(raw.head) ? raw.head : undefined;
+  const rawHeadRepo =
+    rawHead && isRecord(rawHead.repo) ? rawHead.repo : undefined;
+  const head = rawHead
+    ? {
+        ref: rawHead.ref,
+        ...(rawHeadRepo ? { repo: { full_name: rawHeadRepo.full_name } } : {}),
+      }
+    : undefined;
   const user = isRecord(raw.user) ? { login: raw.user.login } : undefined;
   return {
     number: raw.number,
@@ -154,6 +162,9 @@ function trimPullPayload(raw: unknown): Record<string, unknown> | null {
     draft: raw.draft,
     html_url: raw.html_url,
     updated_at: raw.updated_at,
+    ...(typeof raw.author_association === 'string'
+      ? { author_association: raw.author_association }
+      : {}),
     ...(head ? { head } : {}),
     ...(user ? { user } : {}),
   };
