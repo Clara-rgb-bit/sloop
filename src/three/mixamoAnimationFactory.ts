@@ -7,6 +7,7 @@ export const LOCAL_Y = new THREE.Vector3(0, 1, 0);
 export interface BoneRestFrame {
   node: THREE.Object3D;
   restLocalPos: THREE.Vector3;
+  restLocalQuat: THREE.Quaternion;
   restWorldQuat: THREE.Quaternion;
   parentRestWorldQuatInv: THREE.Quaternion;
   parentWorldScaleY: number;
@@ -115,9 +116,17 @@ export function captureRestFrames(
     node.parent.getWorldScale(tmpScale);
     const parentWorldScaleY = tmpScale.y > 1e-4 ? tmpScale.y : 1;
 
+    const restLocalQuat = node.quaternion.clone();
+    if (restLocalQuat.lengthSq() > 1e-12) {
+      restLocalQuat.normalize();
+    } else {
+      restLocalQuat.identity();
+    }
+
     frames.set(name, {
       node,
       restLocalPos: node.position.clone(),
+      restLocalQuat,
       restWorldQuat,
       parentRestWorldQuatInv,
       parentWorldScaleY,
@@ -232,18 +241,18 @@ export function sampleClip(
     if (!frame) continue;
 
     const quatValues = new Float32Array((sampleCount + 1) * 4);
-    let prevX = 0;
-    let prevY = 0;
-    let prevZ = 0;
-    let prevW = 1;
+    // Anchor i = 0 against the bone's canonical bind-pose local quaternion so every
+    // clip generated for this skeleton starts in the same quaternion hemisphere.
+    let prevX = frame.restLocalQuat.x;
+    let prevY = frame.restLocalQuat.y;
+    let prevZ = frame.restLocalQuat.z;
+    let prevW = frame.restLocalQuat.w;
 
     for (let i = 0; i <= sampleCount; i++) {
       const q = computeLocalQuat(frame, samples[i].bones[boneName]);
-      if (i > 0) {
-        const dot = prevX * q.x + prevY * q.y + prevZ * q.z + prevW * q.w;
-        if (dot < 0) {
-          q.set(-q.x, -q.y, -q.z, -q.w);
-        }
+      const dot = prevX * q.x + prevY * q.y + prevZ * q.z + prevW * q.w;
+      if (dot < 0) {
+        q.set(-q.x, -q.y, -q.z, -q.w);
       }
       prevX = q.x;
       prevY = q.y;

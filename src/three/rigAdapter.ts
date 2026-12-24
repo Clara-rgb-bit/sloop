@@ -453,6 +453,25 @@ export function retargetUalClipToMixamo(
       dstNode.parent.getWorldQuaternion(rptInv).invert();
 
       const values = new Float32Array(track.values.length);
+      const bindLocalQuat = savedQuats.get(dstNode) ?? dstNode.quaternion;
+      let prevX = bindLocalQuat.x;
+      let prevY = bindLocalQuat.y;
+      let prevZ = bindLocalQuat.z;
+      let prevW = bindLocalQuat.w;
+      const prevLenSq = prevX * prevX + prevY * prevY + prevZ * prevZ + prevW * prevW;
+      if (prevLenSq > 1e-12) {
+        const invLen = 1 / Math.sqrt(prevLenSq);
+        prevX *= invLen;
+        prevY *= invLen;
+        prevZ *= invLen;
+        prevW *= invLen;
+      } else {
+        prevX = 0;
+        prevY = 0;
+        prevZ = 0;
+        prevW = 1;
+      }
+
       for (let i = 0; i < track.values.length; i += 4) {
         qs.set(
           track.values[i],
@@ -478,6 +497,16 @@ export function retargetUalClipToMixamo(
         } else {
           qt.identity();
         }
+
+        // Enforce shortest-path quaternion hemisphere continuity (against bind pose at i=0 and prev keyframe thereafter)
+        const dot = prevX * qt.x + prevY * qt.y + prevZ * qt.z + prevW * qt.w;
+        if (dot < 0) {
+          qt.set(-qt.x, -qt.y, -qt.z, -qt.w);
+        }
+        prevX = qt.x;
+        prevY = qt.y;
+        prevZ = qt.z;
+        prevW = qt.w;
 
         values[i] = qt.x;
         values[i + 1] = qt.y;
@@ -656,6 +685,10 @@ interface GlbBoneAdditiveBasis {
   bone: THREE.Object3D;
   parentRestWorldQuat: THREE.Quaternion;
   parentRestWorldQuatInv: THREE.Quaternion;
+  /** Pre-allocated snapshot of `bone.quaternion` before additive micro-habit overlay is applied */
+  preAdditiveQuat: THREE.Quaternion;
+  /** Whether an additive micro-habit overlay is currently applied on `bone.quaternion` */
+  hasAdditiveOverlay: boolean;
 }
 
 const GLB_MICRO_HABIT_BONES = [
@@ -677,6 +710,12 @@ function clampAngle(val: number, min: number, max: number): number {
  * zero-allocation additive overlay onto an animated Mixamo bone using its cached
  * bind-pose parent world basis:
  * `q_new = (inv(R_parent_rest) * D_char * R_parent_rest) * q_anim`.
+ *
+ * Snapshots the un-overlaid `bone.quaternion` into `basis.preAdditiveQuat` before the first
+ * overlay on the frame so `GlbSkinnedRigAdapter.restoreAdditiveOverlays()` can cleanly undo
+ * it before the next `AnimationMixer.update()`. This prevents cumulative 360° arm/shoulder
+ * spinning on constant animation track segments where Three.js `PropertyMixer.apply()` skips
+ * writing unchanged keyframe values.
  */
 function applyCharSpaceAdditiveDelta(
   basis: GlbBoneAdditiveBasis | null,
@@ -685,6 +724,10 @@ function applyCharSpaceAdditiveDelta(
   rz: number,
 ): void {
   if (!basis) return;
+  if (!basis.hasAdditiveOverlay) {
+    basis.preAdditiveQuat.copy(basis.bone.quaternion);
+    basis.hasAdditiveOverlay = true;
+  }
   _glbAdditiveEuler.set(rx, ry, rz, 'YXZ');
   _glbCharDeltaQuat.setFromEuler(_glbAdditiveEuler);
   _glbLocalDeltaQuat
@@ -710,6 +753,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   private readonly rightShoulderBasis: GlbBoneAdditiveBasis | null;
   private readonly rightArmBasis: GlbBoneAdditiveBasis | null;
   private readonly rightForeArmBasis: GlbBoneAdditiveBasis | null;
+  private readonly additiveBases: GlbBoneAdditiveBasis[];
   private readonly coffeeMug: THREE.Mesh | null;
   private readonly standingHeightM: number;
   private readonly gender: CharacterGender;
@@ -784,14 +828,19 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
 
     // Cache bind-pose rest-frame parent basis quaternions for zero-alloc additive micro-habits
     const restFrames = captureRestFrames(modelScene, GLB_MICRO_HABIT_BONES);
+    const additiveBases: GlbBoneAdditiveBasis[] = [];
     const makeBasis = (boneName: string): GlbBoneAdditiveBasis | null => {
       const frame = restFrames.get(boneName);
       if (!frame) return null;
-      return {
+      const basis: GlbBoneAdditiveBasis = {
         bone: frame.node,
         parentRestWorldQuat: frame.parentRestWorldQuatInv.clone().invert(),
         parentRestWorldQuatInv: frame.parentRestWorldQuatInv.clone(),
+        preAdditiveQuat: frame.node.quaternion.clone(),
+        hasAdditiveOverlay: false,
       };
+      additiveBases.push(basis);
+      return basis;
     };
     this.headBasis = makeBasis('mixamorigHead');
     this.spine1Basis = makeBasis('mixamorigSpine1');
@@ -800,6 +849,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.rightShoulderBasis = makeBasis('mixamorigRightShoulder');
     this.rightArmBasis = makeBasis('mixamorigRightArm');
     this.rightForeArmBasis = makeBasis('mixamorigRightForeArm');
+    this.additiveBases = additiveBases;
 
     // Attach reusable pooled coffee mug prop to mixamorigRightHand (zero draw calls when hidden;
     // flagged sharedTemplateResource so dispose() never disposes shared pool GPU resources)
@@ -937,6 +987,16 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     return this.coffeeMug;
   }
 
+  private restoreAdditiveOverlays(): void {
+    for (let i = 0; i < this.additiveBases.length; i++) {
+      const basis = this.additiveBases[i];
+      if (basis.hasAdditiveOverlay) {
+        basis.bone.quaternion.copy(basis.preAdditiveQuat);
+        basis.hasAdditiveOverlay = false;
+      }
+    }
+  }
+
   updatePose(
     pose: CharacterPoseType,
     speedMps: number,
@@ -947,6 +1007,11 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     opts?: RigPoseUpdateOptions,
   ): void {
     if (this.disposed) return;
+
+    // 0. Restore any previous-frame additive micro-habit overlays before mixer updates so
+    // constant animation track segments (skipped by Three.js PropertyMixer dirty check)
+    // and dt=0 frames never accumulate rotational windup.
+    this.restoreAdditiveOverlays();
 
     const clampedDt = Math.max(0, Math.min(dt, 0.08));
     const isSeated = Boolean(opts?.isSeated) || pose === 'sit_type';
