@@ -3,23 +3,39 @@ import { describe, expect, it } from 'vitest';
 interface GateResult {
   id: string;
   label: string;
-  status: 'passed' | 'na' | 'na_missing_rationale' | 'unchecked' | 'missing';
+  status:
+    | 'passed'
+    | 'na'
+    | 'na_missing_rationale'
+    | 'na_disallowed_for_paths'
+    | 'unchecked'
+    | 'missing';
   detail: string;
 }
 
 interface ValidationResult {
   isEmpty: boolean;
   overallStatus: 'complete' | 'incomplete';
+  matchedProtectedPaths: string[];
   gates: GateResult[];
   warnings: string[];
 }
 
 interface ValidatorModule {
-  validatePrAcceptanceBody(rawBody: string | null | undefined): ValidationResult;
-  formatJobSummary(result: ValidationResult): string;
+  PROTECTED_PATH_PREFIXES: string[];
+  getMatchedProtectedPaths(changedFiles?: string[]): string[];
+  validatePrAcceptanceBody(
+    rawBody: string | null | undefined,
+    options?: { changedFiles?: string[] },
+  ): ValidationResult;
+  formatJobSummary(
+    result: ValidationResult,
+    options?: { strict?: boolean },
+  ): string;
 }
 
 interface MinimalFs {
+  existsSync(filePath: string): boolean;
   readFileSync(filePath: string, encoding: string): string;
 }
 
@@ -27,31 +43,49 @@ interface MinimalPath {
   resolve(...paths: string[]): string;
 }
 
+interface MinimalChildProcess {
+  spawnSync(
+    command: string,
+    args: string[],
+    options: {
+      cwd?: string;
+      env?: Record<string, string | undefined>;
+      encoding: 'utf8';
+    },
+  ): { status: number | null; stdout: string; stderr: string };
+}
+
 async function loadValidator(): Promise<ValidatorModule> {
   const specifier = '../../scripts/validate-pr-acceptance.mjs';
   return (await import(/* @vite-ignore */ specifier)) as ValidatorModule;
 }
 
-async function loadNodeFsAndPath(): Promise<{
+async function loadNodeModules(): Promise<{
   fs: MinimalFs;
   path: MinimalPath;
+  childProcess: MinimalChildProcess;
   cwd: string;
+  execPath: string;
 }> {
   const fsSpecifier = 'node:fs';
   const pathSpecifier = 'node:path';
-  const [fs, path] = (await Promise.all([
+  const cpSpecifier = 'node:child_process';
+  const [fs, path, childProcess] = (await Promise.all([
     import(/* @vite-ignore */ fsSpecifier),
     import(/* @vite-ignore */ pathSpecifier),
-  ])) as [MinimalFs, MinimalPath];
-  const proc = (globalThis as { process?: { cwd?: () => string } }).process;
+    import(/* @vite-ignore */ cpSpecifier),
+  ])) as [MinimalFs, MinimalPath, MinimalChildProcess];
+  const proc = (
+    globalThis as {
+      process?: { cwd?: () => string; execPath?: string };
+    }
+  ).process;
   const cwd = proc?.cwd?.() ?? '.';
-  return { fs, path, cwd };
+  const execPath = proc?.execPath ?? 'node';
+  return { fs, path, childProcess, cwd, execPath };
 }
 
-describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
-  it('passes when all 4 PM acceptance gates are checked', async () => {
-    const { validatePrAcceptanceBody, formatJobSummary } = await loadValidator();
-    const body = `
+const VALID_ALL_CHECKED_BODY = `
 ## Summary
 Implement Step 5 UX cleanup.
 
@@ -62,13 +96,31 @@ Implement Step 5 UX cleanup.
 - [x] **Gate 4 — Zero Console Errors**: Verified 0 console errors.
 `;
 
-    const result = validatePrAcceptanceBody(body);
+const VALID_ALL_NA_BODY = `
+- [x] **Gate 1 — 5-Stage Transitions**: N/A — docs-only change
+- [x] **Gate 2 — Flicker-Free 3D Orbit**: N/A (workflow YAML only)
+- [x] **Gate 3 — Deadlock-Free Navigation**: N/A: no navigation edits
+- [x] **Gate 4 — Zero Console Errors**: N/A — no runtime code modified
+`;
+
+describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
+  it('passes when all 4 PM acceptance gates are checked', async () => {
+    const { validatePrAcceptanceBody, formatJobSummary } = await loadValidator();
+    const result = validatePrAcceptanceBody(VALID_ALL_CHECKED_BODY, {
+      changedFiles: ['src/components/Office3DCanvas.tsx', 'public/models/characters/clara.glb'],
+    });
+
     expect(result.isEmpty).toBe(false);
     expect(result.overallStatus).toBe('complete');
     expect(result.warnings).toHaveLength(0);
+    expect(result.matchedProtectedPaths).toEqual([
+      'src/components/Office3DCanvas.tsx',
+      'public/models/characters/clara.glb',
+    ]);
     expect(result.gates.every((g) => g.status === 'passed')).toBe(true);
 
-    const summary = formatJobSummary(result);
+    const summary = formatJobSummary(result, { strict: true });
+    expect(summary).toContain('Blocking');
     expect(summary).toContain('All 4 PM acceptance gates are satisfied.');
     expect(summary).toContain('✅ Checked');
   });
@@ -97,22 +149,42 @@ Implement Step 5 UX cleanup.
     ).toBe('passed');
     expect(result.warnings).toHaveLength(2);
 
-    const summary = formatJobSummary(result);
-    expect(summary).toContain('non-blocking');
-    expect(summary).toContain('⚠️ Unchecked');
-    expect(summary).toContain('⚠️ Missing');
+    const advisorySummary = formatJobSummary(result);
+    expect(advisorySummary).toContain('non-blocking');
+    expect(advisorySummary).toContain('⚠️ Unchecked');
+    expect(advisorySummary).toContain('⚠️ Missing');
+
+    const strictSummary = formatJobSummary(result, { strict: true });
+    expect(strictSummary).toContain('Blocking check failed');
   });
 
-  it('accepts N/A exemptions with rationale and warns when N/A lacks a rationale', async () => {
+  it('fails unchecked lines containing N/A as unchecked (checkbox checked before N/A)', async () => {
     const { validatePrAcceptanceBody } = await loadValidator();
-    const validNaBody = `
-- [x] **Gate 1 — 5-Stage Transitions**: N/A — docs-only change
-- [x] **Gate 2 — Flicker-Free 3D Orbit**: N/A (workflow YAML only)
-- [x] **Gate 3 — Deadlock-Free Navigation**: N/A: no navigation edits
-- [x] **Gate 4 — Zero Console Errors**: N/A — no runtime code modified
+    const body = `
+- [ ] **Gate 1 — 5-Stage Transitions**: N/A — docs-only change
+- [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified.
+- [x] **Gate 3 — Deadlock-Free Navigation**: Verified.
+- [x] **Gate 4 — Zero Console Errors**: Verified.
 `;
-    const validResult = validatePrAcceptanceBody(validNaBody);
+
+    const result = validatePrAcceptanceBody(body, {
+      changedFiles: ['README.md'],
+    });
+    expect(result.overallStatus).toBe('incomplete');
+    expect(
+      result.gates.find((g) => g.id === 'five_stage_transitions')?.status,
+    ).toBe('unchecked');
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain('Unchecked acceptance gate');
+  });
+
+  it('accepts checked N/A exemptions with rationale on docs/workflow-only PRs and rejects bare N/A', async () => {
+    const { validatePrAcceptanceBody } = await loadValidator();
+    const validResult = validatePrAcceptanceBody(VALID_ALL_NA_BODY, {
+      changedFiles: ['README.md', 'docs/product-acceptance-gates.md', '.github/workflows/ci.yml'],
+    });
     expect(validResult.overallStatus).toBe('complete');
+    expect(validResult.matchedProtectedPaths).toEqual([]);
     expect(validResult.warnings).toHaveLength(0);
     expect(validResult.gates.every((g) => g.status === 'na')).toBe(true);
 
@@ -122,12 +194,54 @@ Implement Step 5 UX cleanup.
 - [x] **Gate 3 — Deadlock-Free Navigation**: Verified.
 - [x] **Gate 4 — Zero Console Errors**: Verified.
 `;
-    const bareResult = validatePrAcceptanceBody(bareNaBody);
+    const bareResult = validatePrAcceptanceBody(bareNaBody, {
+      changedFiles: ['README.md'],
+    });
     expect(bareResult.overallStatus).toBe('incomplete');
     expect(
       bareResult.gates.find((g) => g.id === 'five_stage_transitions')?.status,
     ).toBe('na_missing_rationale');
     expect(bareResult.warnings).toHaveLength(1);
+  });
+
+  it('rejects N/A gates when any protected UI/3D/model/shared path is modified', async () => {
+    const { validatePrAcceptanceBody, formatJobSummary, PROTECTED_PATH_PREFIXES } =
+      await loadValidator();
+
+    expect(PROTECTED_PATH_PREFIXES).toEqual([
+      'src/components/',
+      'src/three/',
+      'src/styles/',
+      'src/App.tsx',
+      'public/models/',
+      'shared/',
+    ]);
+
+    const protectedSamples = [
+      'src/components/Office3DCanvas.tsx',
+      'src/three/rigAdapter.ts',
+      'src/styles/app.css',
+      'src/App.tsx',
+      'public/models/characters/clara.glb',
+      'shared/loopRoster.ts',
+    ];
+
+    for (const samplePath of protectedSamples) {
+      const result = validatePrAcceptanceBody(VALID_ALL_NA_BODY, {
+        changedFiles: ['README.md', samplePath],
+      });
+      expect(result.overallStatus).toBe('incomplete');
+      expect(result.matchedProtectedPaths).toEqual([samplePath]);
+      expect(
+        result.gates.every((g) => g.status === 'na_disallowed_for_paths'),
+      ).toBe(true);
+      expect(result.gates[0]?.detail).toContain(samplePath);
+      expect(result.warnings).toHaveLength(4);
+
+      const summary = formatJobSummary(result, { strict: true });
+      expect(summary).toContain('❌ N/A disallowed (protected paths)');
+      expect(summary).toContain(samplePath);
+    }
   });
 
   it('handles empty or null PR bodies gracefully without throwing', async () => {
@@ -143,8 +257,51 @@ Implement Step 5 UX cleanup.
     expect(nullResult.overallStatus).toBe('incomplete');
   });
 
-  it('ships valid GitHub issue templates, PR template, acceptance doc, and advisory workflow', async () => {
-    const { fs, path, cwd } = await loadNodeFsAndPath();
+  it('enforces strict CLI exit codes and emits ::error:: annotations when incomplete', async () => {
+    const { childProcess, path, cwd, execPath } = await loadNodeModules();
+    const scriptPath = path.resolve(cwd, 'scripts/validate-pr-acceptance.mjs');
+
+    // Strict mode fails (exit 1) with ::error:: when protected paths have N/A gates
+    const failRun = childProcess.spawnSync(execPath, [scriptPath, '--strict'], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PR_BODY: VALID_ALL_NA_BODY,
+        PR_CHANGED_FILES: 'src/three/rigAdapter.ts\nREADME.md',
+      },
+    });
+    expect(failRun.status).toBe(1);
+    expect(failRun.stdout).toContain('::error::');
+    expect(failRun.stdout).toContain('src/three/rigAdapter.ts');
+
+    // Strict mode passes (exit 0) on docs-only PR with checked N/A rationales
+    const passDocsRun = childProcess.spawnSync(execPath, [scriptPath, '--strict'], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PR_BODY: VALID_ALL_NA_BODY,
+        PR_CHANGED_FILES: 'README.md\ndocs/product-acceptance-gates.md',
+      },
+    });
+    expect(passDocsRun.status).toBe(0);
+    expect(passDocsRun.stdout).not.toContain('::error::');
+
+    // Strict mode passes (exit 0) on protected-path PR with all 4 gates checked
+    const passProtectedRun = childProcess.spawnSync(execPath, [scriptPath], {
+      cwd,
+      encoding: 'utf8',
+      env: {
+        PR_ACCEPTANCE_STRICT: 'true',
+        PR_BODY: VALID_ALL_CHECKED_BODY,
+        PR_CHANGED_FILES: 'src/App.tsx\npublic/models/characters/clara.glb',
+      },
+    });
+    expect(passProtectedRun.status).toBe(0);
+    expect(passProtectedRun.stdout).not.toContain('::error::');
+  });
+
+  it('ships valid GitHub issue templates, PR template, acceptance doc, and blocking CI workflows', async () => {
+    const { fs, path, cwd } = await loadNodeModules();
 
     const featureSpec = fs.readFileSync(
       path.resolve(cwd, '.github/ISSUE_TEMPLATE/feature-spec.yml'),
@@ -155,6 +312,10 @@ Implement Step 5 UX cleanup.
     expect(featureSpec).toContain('scene-orbit-smoothness');
     expect(featureSpec).toContain('navigation-behavior');
     expect(featureSpec).toContain('console-error-expectations');
+    expect(featureSpec).toContain('public/models/');
+    expect(featureSpec).toContain('shared/');
+    expect(featureSpec).toContain('npm run validate:characters');
+    expect(featureSpec).toContain('npm run test:webgl');
 
     const issueConfig = fs.readFileSync(
       path.resolve(cwd, '.github/ISSUE_TEMPLATE/config.yml'),
@@ -170,21 +331,46 @@ Implement Step 5 UX cleanup.
     expect(prTemplate).toContain('Gate 2 — Flicker-Free 3D Orbit');
     expect(prTemplate).toContain('Gate 3 — Deadlock-Free Navigation');
     expect(prTemplate).toContain('Gate 4 — Zero Console Errors');
+    expect(prTemplate).toContain('npm run validate:characters');
+    expect(prTemplate).toContain('public/models/');
+    expect(prTemplate).toContain('shared/');
 
     const gatesDoc = fs.readFileSync(
       path.resolve(cwd, 'docs/product-acceptance-gates.md'),
       'utf8',
     );
     expect(gatesDoc).toContain('npm run test:webgl');
+    expect(gatesDoc).toContain('npm run validate:characters');
+    expect(gatesDoc).toContain('public/models/');
+    expect(gatesDoc).toContain('shared/');
+    expect(gatesDoc).toContain('pr-acceptance');
     expect(gatesDoc).toContain('N/A');
 
-    const workflow = fs.readFileSync(
-      path.resolve(cwd, '.github/workflows/pr-acceptance-check.yml'),
+    // Standalone advisory workflow has been retired in favor of blocking CI job
+    expect(
+      fs.existsSync(path.resolve(cwd, '.github/workflows/pr-acceptance-check.yml')),
+    ).toBe(false);
+
+    const ciWorkflow = fs.readFileSync(
+      path.resolve(cwd, '.github/workflows/ci.yml'),
       'utf8',
     );
-    expect(workflow).toContain('pull_request:');
-    expect(workflow).toContain('contents: read');
-    expect(workflow).toContain('pull-requests: read');
-    expect(workflow).toContain('scripts/validate-pr-acceptance.mjs');
+    expect(ciWorkflow).toContain('workflow_call:');
+    expect(ciWorkflow).toContain('types: [opened, edited, synchronize, reopened]');
+    expect(ciWorkflow).toContain('pr-acceptance:');
+    expect(ciWorkflow).toContain('pull-requests: read');
+    expect(ciWorkflow).toContain('scripts/validate-pr-acceptance.mjs --strict');
+    expect(ciWorkflow).toContain('npm run validate:characters');
+    expect(ciWorkflow).toContain('timeout-minutes:');
+
+    const autoMergeWorkflow = fs.readFileSync(
+      path.resolve(cwd, '.github/workflows/auto-merge.yml'),
+      'utf8',
+    );
+    expect(autoMergeWorkflow).toContain('group: auto-merge-main');
+    expect(autoMergeWorkflow).toContain('cancel-in-progress: false');
+    expect(autoMergeWorkflow).toContain('update-branch');
+    expect(autoMergeWorkflow).toContain('post-merge-ci:');
+    expect(autoMergeWorkflow).toContain('uses: ./.github/workflows/ci.yml');
   });
 });
