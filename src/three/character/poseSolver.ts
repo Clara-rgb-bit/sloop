@@ -103,7 +103,6 @@ export function updateArticulatedHumanPose(
   options?: HumanPoseOptions,
 ): void {
   const reducedMotion = Boolean(options?.reducedMotion);
-  const baseHasCoffee = Boolean(options?.hasCoffeeCup);
   const keepSeated = Boolean(options?.isSeated);
   const seatSurfaceY = options?.seatSurfaceY ?? OFFICE_CHAIR_SEAT_Y;
   // Pelvis center sits +0.055 m above seat cushion top so pelvis bottom & thighs rest flush on the cushion
@@ -152,7 +151,6 @@ export function updateArticulatedHumanPose(
   let rShoulderY = 0;
   let lElbow = -0.15;
   let rElbow = -0.15;
-  let showCoffeeMug = baseHasCoffee && !isWalking;
 
   if (isWalking) {
     // Synchronize stride frequency directly to world velocity (stride cycle = ~1.18m per full 2*PI cycle)
@@ -183,25 +181,22 @@ export function updateArticulatedHumanPose(
     spineRoll = -sinP * 0.025 * w;
     headYaw = Math.sin(t * 0.7 + phase) * 0.06 * w;
   } else if (pose === 'sip_coffee' && !keepSeated) {
-    // Upright standing coffee sip in open corridors/aisles (feet grounded at y = 0, zero hip/knee bend)
+    // Natural empty-handed standing break/chat posture in corridors/aisles (feet grounded at y = 0, zero hip/knee bend)
     const breathe = Math.sin(t * 1.65 + phase) * 0.006;
     pelvisY = rig.standingPelvisY + breathe;
-    spineRoll = Math.sin(t * 0.42 + phase) * 0.032;
-
-    const cyclePos = (t + rig.microSeed * 19.3) % 20;
-    const sipArc = smoothstep(Math.sin(((cyclePos % 5) / 5) * Math.PI));
-    spinePitch = 0.01 - sipArc * 0.04;
-    lShoulder = -0.14;
-    lElbow = -0.26;
+    spineRoll = Math.sin(t * 0.42 + phase) * 0.03;
+    spinePitch = 0.015 + Math.sin(t * 0.7 + phase) * 0.012;
+    lShoulder = -0.06 + Math.sin(t * 0.85 + phase) * 0.03;
+    rShoulder = -0.08 - Math.sin(t * 0.85 + phase) * 0.03;
+    lElbow = -0.28 + Math.sin(t * 0.7 + phase) * 0.04;
+    rElbow = -0.32 - Math.sin(t * 0.7 + phase) * 0.04;
     lShoulderZ = 0.04;
-    lShoulderY = 0.04;
-    rShoulder = -0.52 - sipArc * 0.42;
-    rElbow = -1.14 - sipArc * 0.48;
     rShoulderZ = -0.04;
-    rShoulderY = -0.18;
-    headYaw = Math.sin(t * 0.5 + phase) * 0.14;
-    headPitch = -0.03 - sipArc * 0.08;
-    showCoffeeMug = true;
+    lShoulderY = 0.06;
+    rShoulderY = -0.06;
+    headYaw = Math.sin(t * 0.55 + phase) * 0.16;
+    headPitch = Math.sin(t * 0.9 + phase) * 0.03;
+    headRoll = Math.sin(t * 0.48 + phase) * 0.045;
   } else if (pose === 'sit_type' || pose === 'sip_coffee') {
     // Clean seated posture resting squarely on chair/sofa cushion, feet planted near y = 0
     const breathe = Math.sin(t * 1.65 + phase) * 0.006;
@@ -218,20 +213,20 @@ export function updateArticulatedHumanPose(
     const isChillDesk = pose === 'sip_coffee';
 
     if (isChillDesk && cyclePos < 10) {
-      // Relaxed break desk mode: sipping coffee & leaning back comfortably
-      const sipArc = smoothstep(Math.sin(((cyclePos % 5) / 5) * Math.PI));
-      spinePitch = 0.02 - sipArc * 0.05;
-      lShoulder = -0.58;
-      lElbow = -1.16;
-      lShoulderZ = 0.05;
+      // Relaxed break seated posture: leaning back comfortably with hands resting naturally (no handheld cup)
+      const sway = Math.sin(t * 0.6 + phase);
+      spinePitch = -0.02 + sway * 0.015;
+      lShoulder = -0.38;
+      lElbow = -0.82;
+      lShoulderZ = 0.06;
       lShoulderY = 0.12;
-      rShoulder = -0.56 - sipArc * 0.42;
-      rElbow = -1.16 - sipArc * 0.48;
-      rShoulderZ = -0.04;
-      rShoulderY = -0.18;
-      headYaw = Math.sin(t * 0.5 + phase) * 0.14;
-      headPitch = -0.04 - sipArc * 0.08;
-      showCoffeeMug = true;
+      rShoulder = -0.36;
+      rElbow = -0.8;
+      rShoulderZ = -0.06;
+      rShoulderY = -0.12;
+      headYaw = Math.sin(t * 0.5 + phase) * 0.16;
+      headPitch = -0.02 + Math.sin(t * 0.8 + phase) * 0.025;
+      headRoll = Math.sin(t * 0.45 + phase) * 0.04;
     } else if (cyclePos < 9.0) {
       // Phase 1: Organic typing bursts with natural micro-pauses (hands poised cleanly above keyboard at y ~ 0.81 m)
       const burstEnvelope = smoothstep(Math.sin((cyclePos / 9.0) * Math.PI * 3) * 0.5 + 0.5);
@@ -265,21 +260,20 @@ export function updateArticulatedHumanPose(
       headPitch = 0.02 + Math.sin(sub * Math.PI * 4) * 0.055 * glanceWeight;
       headRoll = glanceDir * -0.05 * glanceWeight;
     } else if (cyclePos < 16.5) {
-      // Phase 3: Reach for & sip coffee mug
+      // Phase 3: Brief relaxed pause & thoughtful scan across monitors (empty-handed)
       const sub = (cyclePos - 13.0) / 3.5;
-      const sipWeight = smoothstep(Math.sin(sub * Math.PI));
-      spinePitch = 0.04 - sipWeight * 0.04;
-      lShoulder = -0.62;
-      lElbow = -1.2;
+      const pauseWeight = smoothstep(Math.sin(sub * Math.PI));
+      spinePitch = 0.04 - pauseWeight * 0.05;
+      lShoulder = -0.58 + pauseWeight * 0.08;
+      lElbow = -1.14 + pauseWeight * 0.14;
       lShoulderZ = 0.06;
       lShoulderY = 0.14;
-      rShoulder = -0.6 - sipWeight * 0.42;
-      rElbow = -1.18 - sipWeight * 0.5;
-      rShoulderZ = -0.04;
-      rShoulderY = -0.22 * sipWeight - 0.12;
-      headPitch = -0.06 * sipWeight;
-      headYaw = -0.08 * sipWeight;
-      showCoffeeMug = !reducedMotion;
+      rShoulder = -0.58 + pauseWeight * 0.08;
+      rElbow = -1.14 + pauseWeight * 0.14;
+      rShoulderZ = -0.06;
+      rShoulderY = -0.14;
+      headPitch = -0.04 * pauseWeight;
+      headYaw = Math.sin(sub * Math.PI * 2) * 0.18 * pauseWeight;
     } else {
       // Phase 4: Lean back slightly & loosen shoulders / neck stretch
       const sub = (cyclePos - 16.5) / 3.5;
@@ -313,28 +307,18 @@ export function updateArticulatedHumanPose(
     const gestureA = Math.sin(t * 2.5 + phase);
     const gestureB = Math.cos(t * 1.9 + phase * 1.3);
 
-    if (baseHasCoffee) {
-      // Hold coffee calmly in right hand while gesturing expressively with left hand
-      rShoulder = -0.48;
-      rElbow = -1.12;
-      rShoulderY = -0.14;
-      lShoulder = -0.56 + gestureA * 0.22;
-      lElbow = -0.84 + gestureB * 0.18;
-      lShoulderZ = 0.08 + Math.max(0, gestureA) * 0.08;
-    } else {
-      rShoulder = -0.62 + gestureA * 0.22;
-      rElbow = -0.86 + gestureB * 0.18;
-      rShoulderZ = -0.06 - Math.max(0, gestureA) * 0.06;
-      lShoulder = -0.42 - gestureB * 0.16;
-      lElbow = -0.78 + gestureA * 0.14;
-      lShoulderZ = 0.06;
-    }
+    rShoulder = -0.62 + gestureA * 0.22;
+    rElbow = -0.86 + gestureB * 0.18;
+    rShoulderZ = -0.06 - Math.max(0, gestureA) * 0.06;
+    lShoulder = -0.42 - gestureB * 0.16;
+    lElbow = -0.78 + gestureA * 0.14;
+    lShoulderZ = 0.06;
 
     headYaw = Math.sin(t * 1.15 + phase) * 0.15;
     headPitch = Math.sin(t * 2.2 + phase) * 0.055;
     headRoll = Math.sin(t * 0.9 + phase) * 0.075;
   } else if (pose === 'chat_listen') {
-    // Engaged listener: relaxed weight shift, periodic listening nods, optional coffee mug sip
+    // Engaged listener: relaxed weight shift, periodic listening nods, natural empty-handed posture
     const breathe = Math.sin(t * 1.7 + phase) * 0.007;
     if (keepSeated) {
       pelvisY = seatedPelvisY + breathe;
@@ -349,22 +333,12 @@ export function updateArticulatedHumanPose(
     spineRoll = Math.sin(t * 0.55 + phase) * 0.03;
     spinePitch = 0.015;
 
-    if (baseHasCoffee) {
-      const sipCycle = (t + rig.microSeed * 11) % 9;
-      const sip = sipCycle > 6.5 ? smoothstep(Math.sin(((sipCycle - 6.5) / 2.5) * Math.PI)) : 0;
-      rShoulder = -0.46 - sip * 0.42;
-      rElbow = -1.1 - sip * 0.46;
-      rShoulderY = -0.16;
-      lShoulder = -0.08;
-      lElbow = -0.26;
-    } else {
-      lShoulder = -0.12;
-      rShoulder = -0.14;
-      lElbow = -0.42;
-      rElbow = -0.46;
-      lShoulderY = 0.1;
-      rShoulderY = -0.1;
-    }
+    lShoulder = -0.12;
+    rShoulder = -0.14;
+    lElbow = -0.42;
+    rElbow = -0.46;
+    lShoulderY = 0.1;
+    rShoulderY = -0.1;
 
     // Periodic natural listening nods
     const nodCycle = (t + rig.microSeed * 7) % 4.5;
@@ -396,7 +370,6 @@ export function updateArticulatedHumanPose(
     rShoulderZ = -0.26 * stretchW;
     headPitch = -0.12 * stretchW;
     headRoll = Math.sin(t * 1.4 + phase) * 0.12 * stretchW;
-    showCoffeeMug = false;
   } else if (pose === 'present_discuss') {
     // Expressive gesturing / presenting at dashboard or meeting table
     const breathe = Math.sin(t * 2.0 + phase) * 0.009;
@@ -481,7 +454,6 @@ export function updateArticulatedHumanPose(
       headPitch = -0.09 * beat;
       headRoll = Math.sin(t * 1.3 + phase) * 0.09 * beat;
     }
-    showCoffeeMug = false;
   } else {
     // Relaxed natural idle breathing + subtle weight shift (supports seated lounge idle)
     const breathe = Math.sin(t * 1.75 + phase) * 0.008;
@@ -518,7 +490,6 @@ export function updateArticulatedHumanPose(
     if (
       options.waveWeight &&
       options.waveWeight > 0.04 &&
-      !baseHasCoffee &&
       !keepSeated
     ) {
       const ww = options.waveWeight;
@@ -529,8 +500,8 @@ export function updateArticulatedHumanPose(
     }
   }
 
-  // Toggle held coffee mug visibility cleanly
-  rig.coffeeMug.visible = showCoffeeMug;
+  // Handheld coffee mug prop is permanently disabled
+  rig.coffeeMug.visible = false;
 
   // Apply strict physiological joint clamps + frame-rate-independent exponential damping
   rig.pelvis.position.y = expDamp(rig.pelvis.position.y, pelvisY, blendRate, dt);

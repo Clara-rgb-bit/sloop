@@ -235,8 +235,8 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
   {
     loopId: 'Z5RnqIOqgY4',
     roleId: 'security',
-    name: '保安',
-    shortName: '保安',
+    name: '前台',
+    shortName: '前台',
     roleGroup: 'specialized',
     department: '安全专项门禁',
     roleTitle: '前台接待 · 安全门禁',
@@ -255,6 +255,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
       'sec',
       'z5rnqioqgy4',
       'harden application security',
+      '前台',
       '保安',
     ],
   },

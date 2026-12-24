@@ -15,7 +15,7 @@
 | **专项 Loop（Specialized）** | 美工 | `5lVbOYZ1IK4` | 3D 角色与办公空间建模、PBR 材质光影、视觉风格统一、图标贴图与前端 UI 精修 |
 | **专项 Loop（Specialized）** | 无障碍体验官 | `Up1trh_F8Hw` | WCAG 2.1/2.2 AA 合规巡检、键盘导航、焦点管理与 ARIA 语义 |
 | **专项 Loop（Specialized）** | 疯狂性能专家 | `6q03Q_Kh-H4` | LCP/INP、并发调度延迟与包体体积监控与优化 |
-| **专项 Loop（Specialized）** | 保安 | `Z5RnqIOqgY4` | 入口接待前台与安全门禁守护：依赖漏洞、权限边界、CSP 与输入校验安全加固 |
+| **专项 Loop（Specialized）** | 前台 | `Z5RnqIOqgY4` | 入口接待前台与安全门禁守护：依赖漏洞、权限边界、CSP 与输入校验安全加固 |
 
 ## 核心功能与视觉特性
 

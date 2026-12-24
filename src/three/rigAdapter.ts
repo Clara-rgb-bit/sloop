@@ -20,7 +20,6 @@ import {
 } from './receptionistAnimations';
 import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from './perfAnimations';
 import { buildBoneLookup, captureRestFrames } from './mixamoAnimationFactory';
-import { getSharedCharPool } from './character/characterMaterials';
 
 export interface RigPoseUpdateOptions {
   hasCoffeeCup?: boolean;
@@ -851,29 +850,8 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.rightForeArmBasis = makeBasis('mixamorigRightForeArm');
     this.additiveBases = additiveBases;
 
-    // Attach reusable pooled coffee mug prop to mixamorigRightHand (zero draw calls when hidden;
-    // flagged sharedTemplateResource so dispose() never disposes shared pool GPU resources)
-    const rightHandBone = boneLookup.get('mixamorigRightHand') ?? null;
-    if (rightHandBone) {
-      const pool = getSharedCharPool();
-      const handWorldScale = rightHandBone.getWorldScale(new THREE.Vector3());
-      const invX = 1 / Math.max(0.01, handWorldScale.x);
-      const invY = 1 / Math.max(0.01, handWorldScale.y);
-      const invZ = 1 / Math.max(0.01, handWorldScale.z);
-      const mugMesh = new THREE.Mesh(pool.coffeeMugGeo, pool.coffeeMugMat);
-      mugMesh.name = 'glb-coffee-mug';
-      mugMesh.scale.set(invX, invY, invZ);
-      mugMesh.position.set(0, 0.055 * invY, 0.028 * invZ);
-      mugMesh.rotation.set(Math.PI * 0.42, 0, 0);
-      mugMesh.castShadow = false;
-      mugMesh.receiveShadow = false;
-      mugMesh.visible = false;
-      mugMesh.userData.sharedTemplateResource = true;
-      rightHandBone.add(mugMesh);
-      this.coffeeMug = mugMesh;
-    } else {
-      this.coffeeMug = null;
-    }
+    // Handheld coffee mug props are intentionally disabled so characters use natural empty-handed poses.
+    this.coffeeMug = null;
 
     // Floor selection & Clara sync pulse rings (matching ProceduralRigAdapter visual language)
     const ringGeo = new THREE.RingGeometry(0.32, 0.4, 32);
@@ -1078,12 +1056,6 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     }
 
     // 3b. Zero-alloc character-space additive micro-habits (head glance/nod/roll, micro-stretch, passerby wave)
-    const hasCoffeeCup = Boolean(opts?.hasCoffeeCup);
-    const showCoffeeMug = hasCoffeeCup && pose !== 'stretch' && pose !== 'celebrate';
-    if (this.coffeeMug) {
-      this.coffeeMug.visible = showCoffeeMug;
-    }
-
     if (!opts?.reducedMotion && opts) {
       const yaw = clampAngle(opts.glanceYawOffset ?? 0, -0.65, 0.65);
       const pitch = clampAngle(opts.nodPitchOffset ?? 0, -0.45, 0.45);
@@ -1107,7 +1079,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       }
 
       const waveWeight = opts.waveWeight ?? 0;
-      if (waveWeight > 0.04 && !isSeated && !hasCoffeeCup) {
+      if (waveWeight > 0.04 && !isSeated) {
         const ww = clampAngle(waveWeight, 0, 1);
         const waveOsc = Math.sin(elapsedSec * 9.5) * 0.14 * ww;
         applyCharSpaceAdditiveDelta(

@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
 import {
+  applyPaddedSkinnedFrustumCulling,
   buildInstancedGlbBatch,
   computeAnalyticGlbPlacement,
   disposeObject3DResources,
   getGlbTemplateMetadata,
   stripEmbeddedLightsAndCameras,
 } from '../three/glbAssetLoader';
+import { buildOfficeScene } from '../three/officeSceneBuilder';
+import { createOfficeScreenTextures } from '../three/screenTextures';
 import {
   buildArticulatedHuman,
   updateArticulatedHumanPose,
@@ -581,6 +584,149 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       for (const node of gltf.nodes ?? []) {
         expect(node.extensions?.KHR_lights_punctual).toBeUndefined();
       }
+    });
+  });
+
+  describe('7. Batch 2 Rendering Batching, Shadow Pruning, GLB Decimation & Padded Frustum Culling', () => {
+    it('batches ergonomic chairs, workstation monitors, and snack shelf while pruning sub-10cm shadow casters', () => {
+      const textures = createOfficeScreenTextures();
+      const built = buildOfficeScene(textures);
+
+      // Batched ergonomic chairs (9 desk chairs -> 2 InstancedMeshes)
+      const chairMetal = built.root.getObjectByName('ergonomic-chairs-metal-instanced');
+      const chairFabric = built.root.getObjectByName('ergonomic-chairs-fabric-instanced');
+      expect(chairMetal).toBeInstanceOf(THREE.InstancedMesh);
+      expect(chairFabric).toBeInstanceOf(THREE.InstancedMesh);
+      expect((chairMetal as THREE.InstancedMesh).count).toBe(9);
+      expect((chairFabric as THREE.InstancedMesh).count).toBe(9);
+      expect(chairMetal?.castShadow).toBe(true);
+      expect(chairFabric?.castShadow).toBe(true);
+
+      // Batched workstation monitors
+      const monStands = built.root.getObjectByName('workstation-monitor-stands-instanced');
+      const monBodies = built.root.getObjectByName('workstation-monitor-bodies-instanced');
+      expect(monStands).toBeInstanceOf(THREE.InstancedMesh);
+      expect(monBodies).toBeInstanceOf(THREE.InstancedMesh);
+      expect((monStands as THREE.InstancedMesh).count).toBe(12);
+      expect((monBodies as THREE.InstancedMesh).count).toBe(13);
+      expect(monBodies?.castShadow).toBe(true);
+
+      // Preserved named groups with pruned sub-10cm shadows
+      const snackShelf = built.root.getObjectByName('office-snack-shelf');
+      expect(snackShelf).toBeDefined();
+      let snackShadowCasters = 0;
+      let snackMeshes = 0;
+      snackShelf?.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          snackMeshes += 1;
+          if (obj.castShadow) snackShadowCasters += 1;
+        }
+      });
+      expect(snackMeshes).toBeLessThanOrEqual(4);
+      expect(snackShadowCasters).toBeLessThanOrEqual(2);
+
+      for (const propGroupName of [
+        'clara-coffee-mug',
+        'clara-desk-plant',
+        'clara-nameplate',
+        'reception-rfid-reader',
+        'reception-desk-organizer',
+      ]) {
+        const grp = built.root.getObjectByName(propGroupName);
+        expect(grp, `Named group ${propGroupName} must be preserved`).toBeDefined();
+        let casters = 0;
+        grp?.traverse((obj) => {
+          if (obj instanceof THREE.Mesh && obj.castShadow) casters += 1;
+        });
+        expect(casters, `${propGroupName} should have 0 sub-10cm shadow casters`).toBe(0);
+      }
+
+      // Overall scene draw-call and shadow-caster budgets stay low after batching
+      let totalMeshes = 0;
+      let totalShadowCasters = 0;
+      built.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.visible) {
+          totalMeshes += 1;
+          if (obj.castShadow) totalShadowCasters += 1;
+        }
+      });
+      expect(totalMeshes).toBeLessThanOrEqual(290);
+      expect(totalShadowCasters).toBeLessThanOrEqual(115);
+
+      built.dispose();
+      textures.dispose();
+    });
+
+    it('ships potted-plant.glb with <= 3 merged primitives and decimates artist/perf/receptionist GLBs to 15k-20k triangles with 52 joints', async () => {
+      const fsSpecifier = 'node:fs';
+      const pathSpecifier = 'node:path';
+      const [fs, path] = (await Promise.all([
+        import(/* @vite-ignore */ fsSpecifier),
+        import(/* @vite-ignore */ pathSpecifier),
+      ])) as [
+        { readFileSync(filePath: string): Uint8Array },
+        { resolve(...parts: string[]): string },
+      ];
+      const proc = (globalThis as { process?: { cwd?: () => string } }).process;
+      const cwd = proc?.cwd?.() ?? '.';
+
+      const readGlbJson = (relPath: string) => {
+        const buf = fs.readFileSync(path.resolve(cwd, relPath));
+        const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+        const jsonChunkLength = view.getUint32(12, true);
+        const jsonText = new TextDecoder('utf-8').decode(buf.subarray(20, 20 + jsonChunkLength));
+        return JSON.parse(jsonText) as {
+          meshes?: Array<{
+            primitives?: Array<{ indices?: number; mode?: number; attributes?: { POSITION?: number } }>;
+          }>;
+          accessors?: Array<{ count?: number }>;
+          skins?: Array<{ joints?: number[] }>;
+        };
+      };
+
+      const plantGltf = readGlbJson('public/models/furniture/potted-plant.glb');
+      const plantPrimCount = (plantGltf.meshes ?? []).reduce(
+        (sum, m) => sum + (m.primitives?.length ?? 0),
+        0,
+      );
+      expect(plantPrimCount).toBeGreaterThan(0);
+      expect(plantPrimCount).toBeLessThanOrEqual(3);
+
+      for (const file of ['artist.glb', 'perf.glb', 'receptionist.glb']) {
+        const gltf = readGlbJson(`public/models/characters/${file}`);
+        const accessors = gltf.accessors ?? [];
+        let tris = 0;
+        for (const mesh of gltf.meshes ?? []) {
+          for (const prim of mesh.primitives ?? []) {
+            const count =
+              prim.indices != null
+                ? (accessors[prim.indices]?.count ?? 0)
+                : (accessors[prim.attributes?.POSITION ?? -1]?.count ?? 0);
+            tris += count / 3;
+          }
+        }
+        expect(Math.round(tris), `${file} triangle count`).toBeGreaterThanOrEqual(15_000);
+        expect(Math.round(tris), `${file} triangle count`).toBeLessThanOrEqual(20_000);
+        expect(gltf.skins?.[0]?.joints?.length, `${file} Mixamo joints`).toBe(52);
+      }
+    });
+
+    it('enables frustumCulled with generously padded bounding spheres on skinned character meshes', () => {
+      const root = new THREE.Group();
+      const geo = new THREE.BoxGeometry(0.5, 1.7, 0.3);
+      geo.computeBoundingSphere();
+      const origRadius = geo.boundingSphere!.radius;
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
+      mesh.frustumCulled = false;
+      root.add(mesh);
+
+      applyPaddedSkinnedFrustumCulling(root);
+
+      expect(mesh.frustumCulled).toBe(true);
+      expect(geo.boundingSphere).not.toBeNull();
+      expect(geo.boundingSphere!.radius).toBeGreaterThanOrEqual(origRadius * 1.75 - 1e-5);
+
+      disposeObject3DResources(root);
     });
   });
 });

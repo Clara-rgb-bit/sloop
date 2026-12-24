@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OFFICE_BOUNDS } from './officeLayout';
 import type { OfficeScreenTextures } from './screenTextures';
 import { disposeObject3DResources } from './glbAssetLoader';
@@ -47,6 +48,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
   const ownedTextures: THREE.Texture[] = [];
+  const ownedInstancedMeshes: THREE.InstancedMesh[] = [];
   const glbUpgradeRoot = new THREE.Group();
   glbUpgradeRoot.name = 'glb-furniture-upgrades';
   root.add(glbUpgradeRoot);
@@ -329,13 +331,22 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     });
   }
 
-  // Helper to build an ergonomic office chair grounded at y = 0
+  // Helper to build an ergonomic office chair grounded at y = 0.
+  // Meeting/lounge accent chairs stay as individual groups in `proceduralMeetingChairs` so
+  // `sheen-chair.glb` swaps them cleanly; active desk ergonomic chairs are batched into 2 InstancedMeshes.
   const seatGeo = trackGeo(new THREE.BoxGeometry(0.48, 0.06, 0.46));
   const backGeo = trackGeo(new THREE.BoxGeometry(0.46, 0.46, 0.06));
   const stemGeo = trackGeo(new THREE.CylinderGeometry(0.03, 0.03, 0.42, 8));
   const baseGeo = trackGeo(new THREE.CylinderGeometry(0.26, 0.28, 0.05, 10));
 
+  const activeErgonomicChairs: Array<{ x: number; z: number; facingY: number }> = [];
+
   function addOfficeChair(x: number, z: number, facingY: number, isMeetingAccent = false) {
+    if (!isMeetingAccent) {
+      activeErgonomicChairs.push({ x, z, facingY });
+      return;
+    }
+
     const chair = new THREE.Group();
     chair.position.set(x, 0, z);
     chair.rotation.y = facingY;
@@ -362,9 +373,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     chair.add(back);
 
     root.add(chair);
-    if (isMeetingAccent) {
-      proceduralMeetingChairs.push({ group: chair, x, z, facingY });
-    }
+    proceduralMeetingChairs.push({ group: chair, x, z, facingY });
   }
 
   // =========================================================================
@@ -680,11 +689,45 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   modestyPanel.position.set(-3.7, 0.45, 3.15);
   root.add(modestyPanel);
 
-  // Dual monitors + keyboards for all 4 workstations
+  // Dual monitors + keyboards for all 4 workstations (batched via InstancedMesh by shared material)
   const monBodyGeo = trackGeo(new THREE.BoxGeometry(0.56, 0.34, 0.03));
   const monStandGeo = trackGeo(new THREE.BoxGeometry(0.05, 0.18, 0.05));
   const monScreenGeo = trackGeo(new THREE.PlaneGeometry(0.52, 0.3));
   const kbGeo = trackGeo(new THREE.BoxGeometry(0.38, 0.018, 0.14));
+
+  const monitorStandMatrices: THREE.Matrix4[] = [];
+  const monitorBodyMatrices: THREE.Matrix4[] = [];
+  const monitorScreensByMat = new Map<THREE.MeshStandardMaterial, THREE.Matrix4[]>();
+
+  function queueMonitorTransform(
+    target: THREE.Matrix4[],
+    x: number,
+    y: number,
+    z: number,
+    rotY = 0,
+  ) {
+    const m = new THREE.Matrix4();
+    if (rotY !== 0) {
+      m.makeRotationY(rotY);
+    }
+    m.setPosition(x, y, z);
+    target.push(m);
+  }
+
+  function queueMonitorScreen(
+    mat: THREE.MeshStandardMaterial,
+    x: number,
+    y: number,
+    z: number,
+    rotY = 0,
+  ) {
+    let list = monitorScreensByMat.get(mat);
+    if (!list) {
+      list = [];
+      monitorScreensByMat.set(mat, list);
+    }
+    queueMonitorTransform(list, x, y, z, rotY);
+  }
 
   const codeScreenMat = trackMat(
     new THREE.MeshStandardMaterial({
@@ -720,22 +763,18 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   for (const s of seatsConfig) {
     const faceSign = s.facingY === Math.PI ? 1 : -1;
+    const monRotY = s.facingY === Math.PI ? 0 : Math.PI;
     // Left & Right dual monitors
     for (const offset of [-0.31, 0.31]) {
-      const stand = new THREE.Mesh(monStandGeo, brushedMetalMat);
-      stand.position.set(s.x + offset, 0.86, s.deskZ);
-      root.add(stand);
-
-      const body = new THREE.Mesh(monBodyGeo, screenBezelMat);
-      body.position.set(s.x + offset, 1.04, s.deskZ);
-      body.rotation.y = s.facingY === Math.PI ? 0 : Math.PI;
-      body.castShadow = true;
-      root.add(body);
-
-      const scr = new THREE.Mesh(monScreenGeo, s.isQa ? qaScreenMat : codeScreenMat);
-      scr.position.set(s.x + offset, 1.04, s.deskZ + faceSign * 0.032);
-      scr.rotation.y = s.facingY === Math.PI ? 0 : Math.PI;
-      root.add(scr);
+      queueMonitorTransform(monitorStandMatrices, s.x + offset, 0.86, s.deskZ, 0);
+      queueMonitorTransform(monitorBodyMatrices, s.x + offset, 1.04, s.deskZ, monRotY);
+      queueMonitorScreen(
+        s.isQa ? qaScreenMat : codeScreenMat,
+        s.x + offset,
+        1.04,
+        s.deskZ + faceSign * 0.032,
+        monRotY,
+      );
     }
 
     // Keyboard
@@ -1021,9 +1060,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   a11yMonScreen.position.set(1.95, 1.12, 3.59);
   root.add(a11yMonScreen);
 
-  const a11yStand = new THREE.Mesh(monStandGeo, brushedMetalMat);
-  a11yStand.position.set(1.95, 0.86, 3.55);
-  root.add(a11yStand);
+  queueMonitorTransform(monitorStandMatrices, 1.95, 0.86, 3.55, 0);
 
   const a11yKb = new THREE.Mesh(kbGeo, screenBezelMat);
   a11yKb.position.set(1.95, 0.785, 4.09);
@@ -1318,20 +1355,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     vesaJoint.rotation.y = yaw;
     dualArmGroup.add(vesaJoint);
 
-    const monGroup = new THREE.Group();
-    monGroup.position.set(1.85 + offset, 0, 2.16);
-    monGroup.rotation.y = yaw;
-
-    const body = new THREE.Mesh(monBodyGeo, screenBezelMat);
-    body.position.set(0, 1.05, 0);
-    body.castShadow = true;
-    monGroup.add(body);
-
-    const scr = new THREE.Mesh(monScreenGeo, mat);
-    scr.position.set(0, 1.05, 0.024);
-    monGroup.add(scr);
-
-    dualArmGroup.add(monGroup);
+    const mx = 1.85 + offset;
+    const mz = 2.16;
+    queueMonitorTransform(monitorBodyMatrices, mx, 1.05, mz, yaw);
+    queueMonitorScreen(
+      mat,
+      mx + Math.sin(yaw) * 0.024,
+      1.05,
+      mz + Math.cos(yaw) * 0.024,
+      yaw,
+    );
   }
   claraDeskGroup.add(dualArmGroup);
 
@@ -1345,7 +1378,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     champagneGoldMat,
   );
   lampFoot.position.y = 0.012;
-  lampFoot.castShadow = true;
+  lampFoot.castShadow = false;
   claraLampGroup.add(lampFoot);
 
   const lampLowerStem = new THREE.Mesh(
@@ -1395,7 +1428,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     champagneGoldMat,
   );
   plateBase.position.y = 0.009;
-  plateBase.castShadow = true;
+  plateBase.castShadow = false;
   nameplateGroup.add(plateBase);
 
   const plateBody = new THREE.Mesh(
@@ -1404,7 +1437,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   );
   plateBody.position.set(0, 0.048, 0.004);
   plateBody.rotation.x = -0.24;
-  plateBody.castShadow = true;
+  plateBody.castShadow = false;
   nameplateGroup.add(plateBody);
 
   const plateFace = new THREE.Mesh(
@@ -1439,7 +1472,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     ceramicCreamMat,
   );
   mugCup.position.y = 0.046;
-  mugCup.castShadow = true;
+  mugCup.castShadow = false;
   claraMugGroup.add(mugCup);
 
   const mugCoffee = new THREE.Mesh(
@@ -1468,7 +1501,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     ceramicCreamMat,
   );
   miniPot.position.y = 0.055;
-  miniPot.castShadow = true;
+  miniPot.castShadow = false;
   deskPlantGroup.add(miniPot);
 
   const miniPotRim = new THREE.Mesh(
@@ -1490,7 +1523,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     );
     leaf.position.set(lx, ly, lz);
     leaf.scale.setScalar(ls);
-    leaf.castShadow = true;
+    leaf.castShadow = false;
     deskPlantGroup.add(leaf);
   }
   claraDeskGroup.add(deskPlantGroup);
@@ -1579,24 +1612,17 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     [-0.34, Math.PI + 0.14],
     [0.34, Math.PI - 0.14],
   ] as const) {
-    const monGroup = new THREE.Group();
-    monGroup.position.set(5.85 + offset, 0, 4.41);
-    monGroup.rotation.y = yaw;
-
-    const stand = new THREE.Mesh(monStandGeo, brushedMetalMat);
-    stand.position.set(0, 0.86, 0);
-    monGroup.add(stand);
-
-    const body = new THREE.Mesh(monBodyGeo, screenBezelMat);
-    body.position.set(0, 1.04, 0);
-    body.castShadow = true;
-    monGroup.add(body);
-
-    const scr = new THREE.Mesh(monScreenGeo, artistScreenMat);
-    scr.position.set(0, 1.04, 0.032);
-    monGroup.add(scr);
-
-    artistDeskGroup.add(monGroup);
+    const mx = 5.85 + offset;
+    const mz = 4.41;
+    queueMonitorTransform(monitorStandMatrices, mx, 0.86, mz, yaw);
+    queueMonitorTransform(monitorBodyMatrices, mx, 1.04, mz, yaw);
+    queueMonitorScreen(
+      artistScreenMat,
+      mx + Math.sin(yaw) * 0.032,
+      1.04,
+      mz + Math.cos(yaw) * 0.032,
+      yaw,
+    );
   }
 
   // Drawing Pen Tablet & Stylus Pad calibrated right at seated reach (z = 3.93, 0.50m from chair z = 3.43)
@@ -2022,7 +2048,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   );
   rfidBody.position.y = 0.012;
   rfidBody.rotation.x = 0.12;
-  rfidBody.castShadow = true;
+  rfidBody.castShadow = false;
   rfidGroup.add(rfidBody);
 
   const rfidStatusLed = new THREE.Mesh(
@@ -2106,7 +2132,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   );
   calStand.position.set(-0.08, 0.055, 0.08);
   calStand.rotation.y = -0.22;
-  calStand.castShadow = true;
+  calStand.castShadow = false;
   organizerGroup.add(calStand);
 
   const calHeader = new THREE.Mesh(
@@ -2132,24 +2158,15 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       trackMat(new THREE.MeshStandardMaterial({ color: folderColors[i], roughness: 0.62 })),
     );
     folder.position.set(0.03 + i * 0.048, 0.09 + i * 0.009, -0.02);
-    folder.castShadow = true;
+    folder.castShadow = false;
     organizerGroup.add(folder);
   }
   receptionGroup.add(organizerGroup);
 
   // 7. Receptionist Monitor & Calibrated Keyboard (preserving PR #43 hand-to-keyboard alignment)
-  const recStand = new THREE.Mesh(monStandGeo, brushedMetalMat);
-  recStand.position.set(8.95, 0.86, 3.74);
-  receptionGroup.add(recStand);
-
-  const recMonBody = new THREE.Mesh(monBodyGeo, screenBezelMat);
-  recMonBody.position.set(8.95, 1.03, 3.74);
-  recMonBody.castShadow = true;
-  receptionGroup.add(recMonBody);
-
-  const recMonScr = new THREE.Mesh(monScreenGeo, codeScreenMat);
-  recMonScr.position.set(8.95, 1.03, 3.772);
-  receptionGroup.add(recMonScr);
+  queueMonitorTransform(monitorStandMatrices, 8.95, 0.86, 3.74, 0);
+  queueMonitorTransform(monitorBodyMatrices, 8.95, 1.03, 3.74, 0);
+  queueMonitorScreen(codeScreenMat, 8.95, 1.03, 3.772, 0);
 
   const recKb = new THREE.Mesh(kbGeo, screenBezelMat);
   recKb.position.set(9.05, 0.785, 4.08);
@@ -2230,49 +2247,211 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   root.add(coolerGroup);
 
   // 2. Snack Shelf / 零食架 tucked cleanly against back wall (X ∈ [-3.05, -2.05], Z ∈ [-6.25, -5.55])
+  //    Batched into 4 InstancedMeshes (posts, boards, boxes, jars) with castShadow disabled on small snacks.
   const snackGroup = new THREE.Group();
   snackGroup.name = 'office-snack-shelf';
   snackGroup.position.set(-2.55, 0, -5.9);
 
   const snackFrameGeo = trackGeo(new THREE.BoxGeometry(0.05, 1.56, 0.05));
-  for (const [fx, fz] of [
+  const postPositions: ReadonlyArray<readonly [number, number]> = [
     [-0.44, -0.26],
     [0.44, -0.26],
     [-0.44, 0.26],
     [0.44, 0.26],
-  ]) {
-    const post = new THREE.Mesh(snackFrameGeo, brushedMetalMat);
-    post.position.set(fx, 0.78, fz);
-    post.castShadow = true;
-    snackGroup.add(post);
+  ];
+  const snackPostsInstanced = new THREE.InstancedMesh(
+    snackFrameGeo,
+    brushedMetalMat,
+    postPositions.length,
+  );
+  snackPostsInstanced.name = 'snack-shelf-posts-instanced';
+  snackPostsInstanced.castShadow = true;
+  const snackTmpMat = new THREE.Matrix4();
+  for (let i = 0; i < postPositions.length; i++) {
+    const [fx, fz] = postPositions[i];
+    snackTmpMat.makeTranslation(fx, 0.78, fz);
+    snackPostsInstanced.setMatrixAt(i, snackTmpMat);
   }
+  snackPostsInstanced.instanceMatrix.needsUpdate = true;
+  snackPostsInstanced.computeBoundingSphere();
+  ownedInstancedMeshes.push(snackPostsInstanced);
+  snackGroup.add(snackPostsInstanced);
 
   const shelfBoardGeo = trackGeo(new THREE.BoxGeometry(0.92, 0.04, 0.56));
+  const snackTiers = [0.34, 0.82, 1.3];
+  const snackBoardsInstanced = new THREE.InstancedMesh(
+    shelfBoardGeo,
+    woodWarmMat,
+    snackTiers.length,
+  );
+  snackBoardsInstanced.name = 'snack-shelf-boards-instanced';
+  snackBoardsInstanced.castShadow = true;
+  snackBoardsInstanced.receiveShadow = true;
+  for (let i = 0; i < snackTiers.length; i++) {
+    snackTmpMat.makeTranslation(0, snackTiers[i], 0);
+    snackBoardsInstanced.setMatrixAt(i, snackTmpMat);
+  }
+  snackBoardsInstanced.instanceMatrix.needsUpdate = true;
+  snackBoardsInstanced.computeBoundingSphere();
+  ownedInstancedMeshes.push(snackBoardsInstanced);
+  snackGroup.add(snackBoardsInstanced);
+
   const snackColors = [0xf59e0b, 0x38bdf8, 0x34d399, 0xf472b6, 0xa78bfa];
   const snackBoxGeo = trackGeo(new THREE.BoxGeometry(0.16, 0.18, 0.14));
   const snackJarGeo = trackGeo(new THREE.CylinderGeometry(0.06, 0.06, 0.16, 10));
-  const snackMats = snackColors.map((hex) =>
-    trackMat(new THREE.MeshStandardMaterial({ color: hex, roughness: 0.58, metalness: 0.08 })),
+  const snackItemMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.58, metalness: 0.08 }),
   );
 
-  for (const [tierIdx, sy] of [0.34, 0.82, 1.3].entries()) {
-    const board = new THREE.Mesh(shelfBoardGeo, woodWarmMat);
-    board.position.set(0, sy, 0);
-    board.castShadow = true;
-    board.receiveShadow = true;
-    snackGroup.add(board);
-
-    // Colorful snack boxes & tea/coffee jars per shelf tier
+  const boxEntries: Array<{ x: number; y: number; z: number; hex: number }> = [];
+  const jarEntries: Array<{ x: number; y: number; z: number; hex: number }> = [];
+  for (const [tierIdx, sy] of snackTiers.entries()) {
     for (let itemIdx = 0; itemIdx < 3; itemIdx++) {
-      const mat = snackMats[(tierIdx * 2 + itemIdx) % snackMats.length];
+      const hex = snackColors[(tierIdx * 2 + itemIdx) % snackColors.length];
       const isJar = (tierIdx + itemIdx) % 2 === 1;
-      const item = new THREE.Mesh(isJar ? snackJarGeo : snackBoxGeo, mat);
-      item.position.set(-0.26 + itemIdx * 0.26, sy + 0.11, 0.02);
-      item.castShadow = true;
-      snackGroup.add(item);
+      const entry = { x: -0.26 + itemIdx * 0.26, y: sy + 0.11, z: 0.02, hex };
+      if (isJar) jarEntries.push(entry);
+      else boxEntries.push(entry);
     }
   }
+
+  const snackColorTmp = new THREE.Color();
+  if (boxEntries.length > 0) {
+    const boxesInstanced = new THREE.InstancedMesh(snackBoxGeo, snackItemMat, boxEntries.length);
+    boxesInstanced.name = 'snack-shelf-boxes-instanced';
+    boxesInstanced.castShadow = false;
+    for (let i = 0; i < boxEntries.length; i++) {
+      const e = boxEntries[i];
+      snackTmpMat.makeTranslation(e.x, e.y, e.z);
+      boxesInstanced.setMatrixAt(i, snackTmpMat);
+      boxesInstanced.setColorAt(i, snackColorTmp.setHex(e.hex));
+    }
+    boxesInstanced.instanceMatrix.needsUpdate = true;
+    if (boxesInstanced.instanceColor) boxesInstanced.instanceColor.needsUpdate = true;
+    boxesInstanced.computeBoundingSphere();
+    ownedInstancedMeshes.push(boxesInstanced);
+    snackGroup.add(boxesInstanced);
+  }
+  if (jarEntries.length > 0) {
+    const jarsInstanced = new THREE.InstancedMesh(snackJarGeo, snackItemMat, jarEntries.length);
+    jarsInstanced.name = 'snack-shelf-jars-instanced';
+    jarsInstanced.castShadow = false;
+    for (let i = 0; i < jarEntries.length; i++) {
+      const e = jarEntries[i];
+      snackTmpMat.makeTranslation(e.x, e.y, e.z);
+      jarsInstanced.setMatrixAt(i, snackTmpMat);
+      jarsInstanced.setColorAt(i, snackColorTmp.setHex(e.hex));
+    }
+    jarsInstanced.instanceMatrix.needsUpdate = true;
+    if (jarsInstanced.instanceColor) jarsInstanced.instanceColor.needsUpdate = true;
+    jarsInstanced.computeBoundingSphere();
+    ownedInstancedMeshes.push(jarsInstanced);
+    snackGroup.add(jarsInstanced);
+  }
   root.add(snackGroup);
+
+  // Finalize batched active ergonomic chairs (9 desk chairs -> 2 InstancedMeshes by material)
+  if (activeErgonomicChairs.length > 0) {
+    const basePart = baseGeo.clone();
+    basePart.translate(0, 0.025, 0);
+    const stemPart = stemGeo.clone();
+    stemPart.translate(0, 0.24, 0);
+    const mergedChairMetal = mergeGeometries([basePart, stemPart], false);
+    basePart.dispose();
+    stemPart.dispose();
+
+    const seatPart = seatGeo.clone();
+    seatPart.translate(0, 0.45, 0);
+    const backPart = backGeo.clone();
+    backPart.translate(0, 0.72, -0.22);
+    const mergedChairFabric = mergeGeometries([seatPart, backPart], false);
+    seatPart.dispose();
+    backPart.dispose();
+
+    if (mergedChairMetal && mergedChairFabric) {
+      trackGeo(mergedChairMetal);
+      trackGeo(mergedChairFabric);
+
+      const chairMetalBatch = new THREE.InstancedMesh(
+        mergedChairMetal,
+        brushedMetalMat,
+        activeErgonomicChairs.length,
+      );
+      chairMetalBatch.name = 'ergonomic-chairs-metal-instanced';
+      chairMetalBatch.castShadow = true;
+
+      const chairFabricBatch = new THREE.InstancedMesh(
+        mergedChairFabric,
+        chairFabricMat,
+        activeErgonomicChairs.length,
+      );
+      chairFabricBatch.name = 'ergonomic-chairs-fabric-instanced';
+      chairFabricBatch.castShadow = true;
+      chairFabricBatch.receiveShadow = true;
+
+      const chairMatrix = new THREE.Matrix4();
+      for (let i = 0; i < activeErgonomicChairs.length; i++) {
+        const c = activeErgonomicChairs[i];
+        chairMatrix.makeRotationY(c.facingY);
+        chairMatrix.setPosition(c.x, 0, c.z);
+        chairMetalBatch.setMatrixAt(i, chairMatrix);
+        chairFabricBatch.setMatrixAt(i, chairMatrix);
+      }
+      chairMetalBatch.instanceMatrix.needsUpdate = true;
+      chairFabricBatch.instanceMatrix.needsUpdate = true;
+      chairMetalBatch.computeBoundingSphere();
+      chairFabricBatch.computeBoundingSphere();
+      ownedInstancedMeshes.push(chairMetalBatch, chairFabricBatch);
+      root.add(chairMetalBatch, chairFabricBatch);
+    }
+  }
+
+  // Finalize batched workstation monitors (stands, bezels, and screens grouped by shared material)
+  if (monitorStandMatrices.length > 0) {
+    const standsBatch = new THREE.InstancedMesh(
+      monStandGeo,
+      brushedMetalMat,
+      monitorStandMatrices.length,
+    );
+    standsBatch.name = 'workstation-monitor-stands-instanced';
+    for (let i = 0; i < monitorStandMatrices.length; i++) {
+      standsBatch.setMatrixAt(i, monitorStandMatrices[i]);
+    }
+    standsBatch.instanceMatrix.needsUpdate = true;
+    standsBatch.computeBoundingSphere();
+    ownedInstancedMeshes.push(standsBatch);
+    root.add(standsBatch);
+  }
+  if (monitorBodyMatrices.length > 0) {
+    const bodiesBatch = new THREE.InstancedMesh(
+      monBodyGeo,
+      screenBezelMat,
+      monitorBodyMatrices.length,
+    );
+    bodiesBatch.name = 'workstation-monitor-bodies-instanced';
+    bodiesBatch.castShadow = true;
+    for (let i = 0; i < monitorBodyMatrices.length; i++) {
+      bodiesBatch.setMatrixAt(i, monitorBodyMatrices[i]);
+    }
+    bodiesBatch.instanceMatrix.needsUpdate = true;
+    bodiesBatch.computeBoundingSphere();
+    ownedInstancedMeshes.push(bodiesBatch);
+    root.add(bodiesBatch);
+  }
+  let screenBatchIdx = 0;
+  for (const [screenMat, matrices] of monitorScreensByMat.entries()) {
+    if (matrices.length === 0) continue;
+    const batchGeo = screenBatchIdx === 0 ? monScreenGeo : trackGeo(monScreenGeo.clone());
+    const screensBatch = new THREE.InstancedMesh(batchGeo, screenMat, matrices.length);
+    screensBatch.name = `workstation-monitor-screens-instanced-${screenBatchIdx++}`;
+    for (let i = 0; i < matrices.length; i++) {
+      screensBatch.setMatrixAt(i, matrices[i]);
+    }
+    screensBatch.instanceMatrix.needsUpdate = true;
+    screensBatch.computeBoundingSphere();
+    ownedInstancedMeshes.push(screensBatch);
+    root.add(screensBatch);
+  }
 
   // 3. Extra Potted Greenery / 绿植 along perimeter wall nooks
   addPottedPlant(10.55, -2.25, 0.92);
@@ -2352,6 +2531,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       canopyInstanced.dispose();
       claraFlutes.dispose();
       serverLeds.dispose();
+      ownedInstancedMeshes.forEach((im) => im.dispose());
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
       ownedTextures.forEach((t) => t.dispose());

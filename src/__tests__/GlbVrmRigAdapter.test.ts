@@ -1211,7 +1211,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     adapter.dispose();
   });
 
-  it('animates waveWeight, stretchBoost, coffeeMug visibility, reducedMotion gating, and preserves shared mug pool on dispose', () => {
+  it('animates waveWeight, stretchBoost, reducedMotion gating, keeps handheld coffee mugs disabled, and preserves shared pool on dispose', () => {
     const { scene, headBone, rightArm, rightForeArm } = createMockMixamoCharacter();
     const spine2 = scene.getObjectByName('mixamorigSpine2')!;
     const adapter = new GlbSkinnedRigAdapter(
@@ -1221,10 +1221,9 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
       scene,
     );
 
-    const mug = adapter.getCoffeeMugMesh();
-    expect(mug).not.toBeNull();
-    expect(mug?.visible).toBe(false);
-    expect(mug?.userData.sharedTemplateResource).toBe(true);
+    // Handheld coffee mug prop is intentionally disabled
+    expect(adapter.getCoffeeMugMesh()).toBeNull();
+    expect(scene.getObjectByName('glb-coffee-mug')).toBeUndefined();
 
     // Baseline pose (dt=0 so mixer stays at exact same sample)
     adapter.updatePose('idle', 0, 1.0, 0, false, false, {});
@@ -1237,19 +1236,18 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     adapter.updatePose('idle', 0, 1.0, 0, false, false, { stretchBoost: 0.85 });
     expect(spine2.quaternion.angleTo(baseSpine2Q)).toBeGreaterThan(0.02);
 
-    // 2. waveWeight raises right arm & forearm when standing without coffee mug
+    // 2. waveWeight raises right arm & forearm when standing (even if legacy hasCoffeeCup flag is passed)
     adapter.updatePose('idle', 0, 1.0, 0, false, false, { waveWeight: 0.9, hasCoffeeCup: false });
     expect(rightArm.quaternion.angleTo(baseRightArmQ)).toBeGreaterThan(0.15);
     expect(rightForeArm.quaternion.angleTo(baseRightForeArmQ)).toBeGreaterThan(0.15);
 
-    // 3. hasCoffeeCup shows mug and suppresses passerby wave; stretch & celebrate hide mug
+    // 3. hasCoffeeCup never attaches/shows a mug; stretch & celebrate clips still work cleanly
     adapter.updatePose('idle', 0, 1.0, 0, false, false, { waveWeight: 0.9, hasCoffeeCup: true });
-    expect(mug?.visible).toBe(true);
+    expect(adapter.getCoffeeMugMesh()).toBeNull();
     adapter.updatePose('stretch', 0, 1.0, 0, false, false, { hasCoffeeCup: true, isSeated: true });
     expect(adapter.getActiveClipName()).toBe('Sitting_Stretch_Loop');
-    expect(mug?.visible).toBe(false);
     adapter.updatePose('celebrate', 0, 1.0, 0, false, false, { hasCoffeeCup: true });
-    expect(mug?.visible).toBe(false);
+    expect(adapter.getCoffeeMugMesh()).toBeNull();
 
     // 4. reducedMotion skips all additive bone overlays and keeps quaternions unchanged
     adapter.updatePose('idle', 0, 1.0, 0, false, false, { reducedMotion: true });

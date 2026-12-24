@@ -1102,14 +1102,8 @@ export function buildArticulatedHuman(
   const leftArm = buildArm(-1);
   const rightArm = buildArm(1);
 
-  // Subtle held ceramic coffee mug prop on right hand (shared pooled geometry & material across all rigs)
+  // Handheld coffee mug prop disabled so procedural characters stay naturally empty-handed
   const coffeeMug = new THREE.Group();
-  coffeeMug.position.set(0.01 * s, -forearmLen - 0.035 * s, 0.055 * s);
-  coffeeMug.rotation.x = 0.25;
-  coffeeMug.scale.setScalar(s);
-  const mugMesh = new THREE.Mesh(pool.coffeeMugGeo, pool.coffeeMugMat);
-  mugMesh.userData = { characterId, kind, role };
-  coffeeMug.add(mugMesh);
   coffeeMug.visible = false;
   rightArm.elbow.add(coffeeMug);
 

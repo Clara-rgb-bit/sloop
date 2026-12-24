@@ -428,11 +428,12 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
           expect(rig.rightShoulder.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.shoulderPitchMax + 1e-6);
         }
       }
-      // Verify coffee mug toggles cleanly when holding coffee in chat_listen
+      // Verify handheld coffee mug remains permanently hidden even when hasCoffeeCup is passed
       updateArticulatedHumanPose(rig, 'chat_listen', 0, 2.0, 0.033, false, false, {
         hasCoffeeCup: true,
       });
-      expect(rig.coffeeMug.visible).toBe(true);
+      expect(rig.coffeeMug.visible).toBe(false);
+      expect(rig.coffeeMug.children).toHaveLength(0);
       rig.dispose();
     }
   });
@@ -1763,7 +1764,8 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       expect(standingRig.rightHip.rotation.x).toBeCloseTo(0, 5);
       expect(standingRig.leftKnee.rotation.x).toBeCloseTo(0, 5);
       expect(standingRig.rightKnee.rotation.x).toBeCloseTo(0, 5);
-      expect(standingRig.coffeeMug.visible).toBe(true);
+      expect(standingRig.coffeeMug.visible).toBe(false);
+      expect(standingRig.coffeeMug.children).toHaveLength(0);
     }
     standingRig.dispose();
 
