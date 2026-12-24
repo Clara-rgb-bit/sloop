@@ -38,6 +38,12 @@ export interface RigPoseUpdateOptions {
   headRollOffset?: number;
   waveWeight?: number;
   stretchBoost?: number;
+  /**
+   * True when a real conversation partner is physically present nearby (multi-person cluster,
+   * face-to-face encounter/pass-by, or multi-person meeting/handoff). When explicitly `false`,
+   * talking/gesturing poses downgrade to calm solo idle (`Idle_Loop` / `Sitting_Idle_Loop`).
+   */
+  hasConversationPartner?: boolean;
 }
 
 /**
@@ -217,19 +223,37 @@ export type OfficeAnimClipName =
   | 'Dance_Loop';
 
 /**
+ * Downgrades talking/gesturing poses (`chat_talk`, `present_discuss`) to calm solo `'idle'`
+ * whenever no real conversation partner is present nearby so characters never talk to thin air.
+ */
+export function resolveNonSoloPose(
+  pose: CharacterPoseType,
+  hasConversationPartner = true,
+): CharacterPoseType {
+  if (!hasConversationPartner && (pose === 'chat_talk' || pose === 'present_discuss')) {
+    return 'idle';
+  }
+  return pose;
+}
+
+/**
  * Maps a `CharacterPoseType` + gender + movement state to the appropriate Quaternius UAL clip.
  * Female characters use `Walk_Formal_Loop` (graceful stride), while male characters use `Walk_Loop`.
+ * When `hasConversationPartner` is explicitly `false`, talking/gesturing clips are strictly
+ * downgraded to calm solo idle (`Idle_Loop` or `Sitting_Idle_Loop`, never `*_Talking_Loop`).
  */
 export function selectOfficeAnimClip(
   pose: CharacterPoseType,
   gender: CharacterGender,
   speedMps: number,
   isSeated = false,
+  hasConversationPartner = true,
 ): OfficeAnimClipName {
   if (speedMps > 0.08 || pose === 'walk') {
     return gender === 'female' ? 'Walk_Formal_Loop' : 'Walk_Loop';
   }
-  switch (pose) {
+  const effectivePose = resolveNonSoloPose(pose, hasConversationPartner);
+  switch (effectivePose) {
     case 'sit_type':
       return 'Sitting_Idle_Loop';
     case 'present_discuss':
@@ -238,7 +262,11 @@ export function selectOfficeAnimClip(
     case 'stretch':
       return isSeated ? 'Sitting_Stretch_Loop' : 'Interact';
     case 'celebrate':
-      return isSeated ? 'Sitting_Talking_Loop' : 'Dance_Loop';
+      return isSeated
+        ? hasConversationPartner
+          ? 'Sitting_Talking_Loop'
+          : 'Sitting_Idle_Loop'
+        : 'Dance_Loop';
     case 'patrol':
       return speedMps > 0.05
         ? gender === 'female'
@@ -1112,7 +1140,14 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.modelScene.position.y = this.baseModelY + this.lastSeatDeltaY * this._sitWeight;
 
     // 1. Select & crossFade animation clip cleanly (or snap directly under reducedMotion / dt === 0)
-    const desiredClip = selectOfficeAnimClip(pose, this.gender, speedMps, isSeated);
+    const hasConversationPartner = opts?.hasConversationPartner !== false;
+    const desiredClip = selectOfficeAnimClip(
+      pose,
+      this.gender,
+      speedMps,
+      isSeated,
+      hasConversationPartner,
+    );
     const nextAction = this.actions.get(desiredClip) ?? this.actions.get('Idle_Loop');
 
     if (nextAction && desiredClip !== this.activeClipName) {
