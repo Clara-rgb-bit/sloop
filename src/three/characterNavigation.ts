@@ -46,8 +46,14 @@ export const NAV_CONSTANTS = {
   furnitureMargin: 0.2,
   /** Maximum physical distance from a seated targetStation to enter seated state */
   seatedArrivalTolerance: 0.25,
-  /** Maximum Level-2 stuck reroutes before corridor-node recovery */
+  /** Maximum Level-2 stuck reroutes before bounded yield + backoff A* replanning */
   maxStuckReroutes: 5,
+  /** Base yield pause duration (seconds) before retrying A* corridor replanning */
+  yieldBackoffBaseSec: 0.25,
+  /** Incremental backoff per consecutive recovery retry (seconds) */
+  yieldBackoffStepSec: 0.12,
+  /** Upper bound for yield/backoff pause duration (seconds) */
+  yieldBackoffMaxSec: 0.65,
 } as const;
 
 export interface NavAgentState {
@@ -72,6 +78,10 @@ export interface NavAgentState {
   sidestepTimer: number;
   sidestepDirX: number;
   sidestepDirZ: number;
+  /** Bounded yield/backoff pause timer before retrying A* corridor replanning */
+  yieldBackoffTimer: number;
+  /** Consecutive backoff retry count (reset once net progress resumes or destination is reached) */
+  backoffRetryCount: number;
 }
 
 export interface NavStepResult {
@@ -160,6 +170,8 @@ export function createNavAgentState(
     sidestepTimer: 0,
     sidestepDirX: 0,
     sidestepDirZ: 0,
+    yieldBackoffTimer: 0,
+    backoffRetryCount: 0,
   };
 }
 
@@ -526,6 +538,7 @@ export function stepCharacterNavigation(
     let desiredHeading = agent.targetStation.facingY;
 
     if (agent.isStandingUp) {
+      agent.isSeated = false;
       agent.currentSpeed = expDampScalar(agent.currentSpeed, 0, 12.0, clampedDt);
       pose = 'idle';
       if (agent.waypoints.length > 0) {
@@ -541,6 +554,8 @@ export function stepCharacterNavigation(
       agent.stuckCount = 0;
       agent.progressTimer = 0;
       agent.sidestepTimer = 0;
+      agent.yieldBackoffTimer = 0;
+      agent.backoffRetryCount = 0;
 
       // If a standing arrived character was politely nudged aside to let a teammate pass,
       // smoothly return to their target slot once the slot is unobstructed.
@@ -590,6 +605,43 @@ export function stepCharacterNavigation(
 
     agent.isSeated = false;
 
+    // Bounded yield & backoff pause: let nearby corridor blockers clear, then retry A* pathfinding
+    if (agent.yieldBackoffTimer > 0) {
+      agent.yieldBackoffTimer = Math.max(0, agent.yieldBackoffTimer - clampedDt);
+      agent.currentSpeed = expDampScalar(agent.currentSpeed, 0, 10.0, clampedDt);
+      if (agent.yieldBackoffTimer === 0) {
+        _navCurPos.x = agent.x;
+        _navCurPos.z = agent.z;
+        const backoffIgnore = populateAgentChairExclusions(agent, _navIgnoreChairsA);
+        const recoveryNode = findNearestCorridorNode(
+          _navCurPos,
+          backoffIgnore,
+          NAV_CONSTANTS.furnitureMargin,
+        );
+        const distToRecovery = Math.hypot(
+          recoveryNode.x - agent.x,
+          recoveryNode.z - agent.z,
+        );
+        if (distToRecovery > 0.35 && agent.backoffRetryCount % 2 === 1) {
+          const recoveryTail = computeCorridorPath(
+            { x: recoveryNode.x, z: recoveryNode.z },
+            agent.targetStation,
+          );
+          agent.waypoints = [
+            { x: recoveryNode.x, z: recoveryNode.z },
+            ...recoveryTail,
+          ];
+        } else {
+          agent.waypoints = findAlternateCorridorPath(agent, agent.targetStation, agents);
+        }
+        agent.progressTimer = 0;
+        agent.lastCheckX = agent.x;
+        agent.lastCheckZ = agent.z;
+      }
+      setStepResult(results, agent.id, 'idle', agent.facingY);
+      continue;
+    }
+
     // Pop any intermediate waypoints already within pass-through radius, OR bypassed
     // because another character is standing on top of that corridor junction —
     // ONLY when the line segment to the next waypoint is strictly clear of all walls/furniture
@@ -622,7 +674,7 @@ export function stepCharacterNavigation(
         continue;
       }
       let wpOccupied = false;
-      if (dWp < 1.5 && canSeeNext) {
+      if (dWp < 2.6 && canSeeNext) {
         for (let j = 0; j < agents.length; j++) {
           const o = agents[j];
           if (
@@ -662,6 +714,8 @@ export function stepCharacterNavigation(
         agent.stuckCount = 0;
         agent.progressTimer = 0;
         agent.sidestepTimer = 0;
+        agent.yieldBackoffTimer = 0;
+        agent.backoffRetryCount = 0;
         setStepResult(
           results,
           agent.id,
@@ -706,6 +760,7 @@ export function stepCharacterNavigation(
     let steerX = 0;
     let steerZ = 0;
     let speedFactor = 1.0;
+    const speedScale = Math.max(0.65, Math.min(1.25, baseSpeed / 1.48));
 
     for (let j = 0; j < agents.length; j++) {
       const other = agents[j];
@@ -766,8 +821,8 @@ export function stepCharacterNavigation(
             // Yield priority: lower-priority character steps wider & moderates speed
             const yields = agent.priorityRank < other.priorityRank;
             const yieldBoost = yields ? 1.45 : 0.78;
-            steerX += rightX * sideSign * proximity * 1.95 * yieldBoost;
-            steerZ += rightZ * sideSign * proximity * 1.95 * yieldBoost;
+            steerX += rightX * sideSign * proximity * 1.95 * yieldBoost * speedScale;
+            steerZ += rightZ * sideSign * proximity * 1.95 * yieldBoost * speedScale;
             if (yields && od < 1.2) {
               speedFactor = Math.min(speedFactor, 0.72);
             }
@@ -775,14 +830,15 @@ export function stepCharacterNavigation(
           }
         }
 
-        const lateralStrength = otherIsStationary ? 1.85 : 1.35;
+        const lateralStrength = (otherIsStationary ? 1.75 : 1.3) * speedScale;
         steerX += rightX * sideSign * proximity * lateralStrength;
         steerZ += rightZ * sideSign * proximity * lateralStrength;
       }
 
-      // Soft radial push when very close (< 1.12m) to prevent any mesh overlap
+      // Soft radial push when very close (< 1.12m) to prevent any mesh overlap without overpowering forward motion
       if (od < 1.12) {
-        const repel = ((1.12 - od) / 1.12) * 1.55;
+        const repelGain = otherIsStationary ? 0.95 : 1.35;
+        const repel = ((1.12 - od) / 1.12) * repelGain * speedScale;
         steerX -= (toOtherX / od) * repel;
         steerZ -= (toOtherZ / od) * repel;
       }
@@ -791,8 +847,8 @@ export function stepCharacterNavigation(
     // 2. Apply active anti-stuck sidestep impulse if recovering from a stall
     if (agent.sidestepTimer > 0) {
       agent.sidestepTimer = Math.max(0, agent.sidestepTimer - clampedDt);
-      steerX += agent.sidestepDirX * 1.45;
-      steerZ += agent.sidestepDirZ * 1.45;
+      steerX = steerX * 0.35 + agent.sidestepDirX * 1.65 * speedScale;
+      steerZ = steerZ * 0.35 + agent.sidestepDirZ * 1.65 * speedScale;
     }
 
     // Combine forward goal velocity with steering
@@ -868,25 +924,50 @@ export function stepCharacterNavigation(
 
       if (distToGoal > 0.32 && netProgress < NAV_CONSTANTS.stuckMinProgressM) {
         agent.stuckCount += 1;
-        if (agent.stuckCount === 1) {
-          // Level 1 recovery: clean lateral sidestep impulse on the clearest side
+        if (agent.stuckCount === 1 || agent.stuckCount === 2) {
+          // Level 1 recovery: clean lateral sidestep impulse away from nearby blockers on the clearest side
           _navCurPos.x = agent.x;
           _navCurPos.z = agent.z;
           _navRightProbe.x = agent.x + rightX * 0.42;
           _navRightProbe.z = agent.z + rightZ * 0.42;
+          _navLeftProbe.x = agent.x - rightX * 0.42;
+          _navLeftProbe.z = agent.z - rightZ * 0.42;
           const rightOpen = isWalkableStep(
             _navCurPos,
             _navRightProbe,
             ignoreChairs,
             NAV_CONSTANTS.furnitureMargin,
           );
-          const sign = rightOpen ? 1 : -1;
+          const leftOpen = isWalkableStep(
+            _navCurPos,
+            _navLeftProbe,
+            ignoreChairs,
+            NAV_CONSTANTS.furnitureMargin,
+          );
+          let sign = rightOpen ? 1 : -1;
+          if (rightOpen && leftOpen) {
+            // Prefer the side farther from the nearest ahead character; flip on stuckCount === 2
+            let rightCrowd = 0;
+            let leftCrowd = 0;
+            for (let j = 0; j < agents.length; j++) {
+              const o = agents[j];
+              if (o === agent) continue;
+              const dr = Math.hypot(o.x - _navRightProbe.x, o.z - _navRightProbe.z);
+              const dl = Math.hypot(o.x - _navLeftProbe.x, o.z - _navLeftProbe.z);
+              if (dr < 1.5) rightCrowd += 1.5 - dr;
+              if (dl < 1.5) leftCrowd += 1.5 - dl;
+            }
+            sign = rightCrowd <= leftCrowd ? 1 : -1;
+            if (agent.stuckCount === 2) sign = -sign;
+          }
           agent.sidestepDirX = rightX * sign;
           agent.sidestepDirZ = rightZ * sign;
-          agent.sidestepTimer = NAV_CONSTANTS.sidestepDurationSec;
+          agent.sidestepTimer =
+            agent.stuckCount === 2
+              ? NAV_CONSTANTS.sidestepDurationSec * 1.4
+              : NAV_CONSTANTS.sidestepDurationSec;
         } else if (agent.stuckCount > NAV_CONSTANTS.maxStuckReroutes) {
-          // Relocate recovery routing to the nearest unobstructed corridor node and recompute path
-          // (never clear waypoints while still far from the target station)
+          // Bounded yield + backoff A* replanning (never clear waypoints while still far from targetStation)
           _navCurPos.x = agent.x;
           _navCurPos.z = agent.z;
           const recoveryNode = findNearestCorridorNode(
@@ -910,6 +991,14 @@ export function stepCharacterNavigation(
           } else {
             agent.waypoints = findAlternateCorridorPath(agent, finalWp, agents);
           }
+          agent.backoffRetryCount = Math.min(agent.backoffRetryCount + 1, 6);
+          const priorityJitter = (agent.priorityRank % 5) * 0.03;
+          agent.yieldBackoffTimer = Math.min(
+            NAV_CONSTANTS.yieldBackoffMaxSec,
+            NAV_CONSTANTS.yieldBackoffBaseSec +
+              (agent.backoffRetryCount - 1) * NAV_CONSTANTS.yieldBackoffStepSec +
+              priorityJitter,
+          );
           agent.stuckCount = 0;
           agent.sidestepTimer = 0;
           agent.sidestepDirX = 0;
@@ -923,6 +1012,7 @@ export function stepCharacterNavigation(
         }
       } else if (netProgress >= 0.24) {
         agent.stuckCount = 0;
+        agent.backoffRetryCount = 0;
       }
     }
 

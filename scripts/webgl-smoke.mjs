@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 import { chromium } from 'playwright';
 
@@ -13,6 +13,9 @@ const REPO_ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(REPO_ROOT, 'dist');
 const FAILURE_ARTIFACT_DIR = path.join(REPO_ROOT, 'test-results', 'webgl-smoke');
 const OPTIONAL_SCREENSHOT_DIR = process.env.WEBGL_SMOKE_SCREENSHOT_DIR?.trim() || '';
+const SCREENSHOT_TIMEOUT_MS = 45_000;
+const FAILURE_SCREENSHOT_TIMEOUT_MS = 15_000;
+const CLEAR_COLOR_RGB = { r: 15, g: 23, b: 42 }; // Three.js #0f172a clearColor
 
 const DETERMINISTIC_NOW_ISO = '2026-06-01T12:00:00.000Z';
 // Flagship GLB characters: clara, dev-lead, pm, artist, receptionist (roleKey "sec"), perf
@@ -236,7 +239,7 @@ async function startVitePreview(port) {
   return { url, stop };
 }
 
-function paethPredictor(a, b, c) {
+export function paethPredictor(a, b, c) {
   const p = a + b - c;
   const pa = Math.abs(p - a);
   const pb = Math.abs(p - b);
@@ -250,10 +253,10 @@ function paethPredictor(a, b, c) {
  * Decodes an 8-bit PNG buffer using Node's built-in zlib and standard PNG scanline
  * unfiltering (filter types 0=None, 1=Sub, 2=Up, 3=Average, 4=Paeth).
  */
-function decodePng(pngBuffer, label) {
-  if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length < 2000) {
+export function decodePng(pngBuffer, label = 'frame') {
+  if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length < 33) {
     throw new Error(
-      `Canvas screenshot [${label}] is unexpectedly small (${pngBuffer?.length ?? 0} bytes), indicating a blank frame.`,
+      `Canvas screenshot [${label}] is not a valid PNG buffer (${pngBuffer?.length ?? 0} bytes).`,
     );
   }
 
@@ -351,17 +354,28 @@ function decodePng(pngBuffer, label) {
 }
 
 /**
- * Verifies a PNG buffer captured from the WebGL canvas is non-blank (not a solid black/empty frame)
- * using decoded, unfiltered PNG scanlines.
+ * Computes true pixel statistics from decoded, unfiltered PNG scanlines:
+ * - Rec. 709 mean luminance
+ * - Non-background pixel ratio (pixels distinct from #0f172a clearColor and near-black RGB 0..6)
+ * - Sum of R/G/B sample variances across the sampled grid
  */
-function assertPngNonBlank(pngBuffer, label) {
-  const { width, height, channels, pixels } = decodePng(pngBuffer, label);
+export function analyzePngPixels(decoded) {
+  const { width, height, channels, pixels } = decoded;
   const scanlineBytes = width * channels;
-
-  let nonZeroRgbSamples = 0;
-  const distinctByteValues = new Set();
   const rowStep = Math.max(1, Math.floor(height / 40));
   const colStep = Math.max(1, Math.floor(width / 40));
+
+  let totalSamples = 0;
+  let nonZeroRgbSamples = 0;
+  let nonBackgroundSamples = 0;
+  let sumLum = 0;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let sumR2 = 0;
+  let sumG2 = 0;
+  let sumB2 = 0;
+  const distinctByteValues = new Set();
 
   for (let y = 0; y < height; y += rowStep) {
     const rowOffset = y * scanlineBytes;
@@ -370,26 +384,99 @@ function assertPngNonBlank(pngBuffer, label) {
       const r = pixels[pxOffset];
       const g = channels >= 3 ? pixels[pxOffset + 1] : r;
       const b = channels >= 3 ? pixels[pxOffset + 2] : r;
+
+      totalSamples += 1;
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      sumLum += lum;
+      sumR += r;
+      sumG += g;
+      sumB += b;
+      sumR2 += r * r;
+      sumG2 += g * g;
+      sumB2 += b * b;
+
       if (r > 8 || g > 8 || b > 8) {
         nonZeroRgbSamples += 1;
       }
+
+      const isNearBlack = r <= 6 && g <= 6 && b <= 6;
+      const clearColorDist =
+        Math.abs(r - CLEAR_COLOR_RGB.r) +
+        Math.abs(g - CLEAR_COLOR_RGB.g) +
+        Math.abs(b - CLEAR_COLOR_RGB.b);
+      if (!isNearBlack && clearColorDist > 12) {
+        nonBackgroundSamples += 1;
+      }
+
       distinctByteValues.add(r);
       distinctByteValues.add(g);
       distinctByteValues.add(b);
     }
   }
 
-  if (nonZeroRgbSamples < 10 || distinctByteValues.size < 4) {
+  const denom = Math.max(1, totalSamples);
+  const meanLuminance = sumLum / denom;
+  const nonBackgroundRatio = nonBackgroundSamples / denom;
+  const meanR = sumR / denom;
+  const meanG = sumG / denom;
+  const meanB = sumB / denom;
+  const varR = Math.max(0, sumR2 / denom - meanR * meanR);
+  const varG = Math.max(0, sumG2 / denom - meanG * meanG);
+  const varB = Math.max(0, sumB2 / denom - meanB * meanB);
+  const rgbVariance = varR + varG + varB;
+
+  return {
+    totalSamples,
+    nonZeroRgbSamples,
+    nonBackgroundSamples,
+    nonBackgroundRatio,
+    meanLuminance,
+    rgbVariance,
+    distinctColors: distinctByteValues.size,
+  };
+}
+
+/**
+ * Verifies a PNG buffer captured from the WebGL canvas is non-blank (rejecting solid #0f172a
+ * clearColor frames, near-black RGB 0..3 frames, and flat single-color frames) using decoded,
+ * unfiltered PNG scanlines. Returns pixel statistics for downstream luminance-stability checks.
+ */
+export function assertPngNonBlank(pngBuffer, label = 'frame') {
+  const decoded = decodePng(pngBuffer, label);
+  const stats = analyzePngPixels(decoded);
+
+  if (
+    stats.nonZeroRgbSamples < 10 ||
+    stats.meanLuminance < 12 ||
+    stats.nonBackgroundRatio < 0.05 ||
+    stats.rgbVariance < 25 ||
+    stats.distinctColors < 4
+  ) {
     throw new Error(
-      `Canvas screenshot [${label}] appears blank or solid-black (nonZeroRgbSamples=${nonZeroRgbSamples}, distinctColors=${distinctByteValues.size}, bytes=${pngBuffer.length}).`,
+      `Canvas screenshot [${label}] appears blank, solid clearColor, or near-black (meanLuminance=${stats.meanLuminance.toFixed(2)}, nonBgRatio=${stats.nonBackgroundRatio.toFixed(3)}, rgbVariance=${stats.rgbVariance.toFixed(2)}, nonZeroRgbSamples=${stats.nonZeroRgbSamples}, distinctColors=${stats.distinctColors}, bytes=${pngBuffer.length}).`,
+    );
+  }
+
+  return stats;
+}
+
+/**
+ * Verifies consecutive interaction frames do not suffer a sudden black/blank-frame luminance drop.
+ */
+export function assertLuminanceStable(prevStats, nextStats, label) {
+  const prevLum = Math.max(1, prevStats.meanLuminance);
+  const ratio = nextStats.meanLuminance / prevLum;
+  if (nextStats.meanLuminance < 12 || ratio < 0.45) {
+    throw new Error(
+      `Luminance stability check failed for [${label}]: meanLuminance dropped from ${prevStats.meanLuminance.toFixed(2)} to ${nextStats.meanLuminance.toFixed(2)} (ratio=${ratio.toFixed(2)}).`,
     );
   }
 }
 
 /**
- * Verifies two decoded PNG frames visibly differ (used to confirm orbit drags and camera preset clicks).
+ * Verifies two decoded PNG frames visibly differ (used to confirm orbit drags, wheel zoom, and camera preset clicks).
  */
-function assertPngFramesDiffer(beforePng, afterPng, label) {
+export function assertPngFramesDiffer(beforePng, afterPng, label = 'frame-diff') {
   const before = decodePng(beforePng, `${label}:before`);
   const after = decodePng(afterPng, `${label}:after`);
 
@@ -470,6 +557,7 @@ async function setupDeterministicRoutes(page) {
 
 async function attachErrorCollectors(page) {
   const consoleErrors = [];
+  const consoleWarnings = [];
   const pageErrors = [];
   const failedRequests = [];
   const httpErrors = [];
@@ -495,6 +583,8 @@ async function attachErrorCollectors(page) {
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       consoleErrors.push(msg.text());
+    } else if (msg.type() === 'warning') {
+      consoleWarnings.push(msg.text());
     }
   });
   page.on('pageerror', (err) => {
@@ -512,6 +602,7 @@ async function attachErrorCollectors(page) {
 
   return {
     consoleErrors,
+    consoleWarnings,
     pageErrors,
     failedRequests,
     httpErrors,
@@ -535,6 +626,9 @@ async function assertNoCollectedErrors(errors, label) {
   if (errors.consoleErrors.length > 0) {
     throw new Error(`${label} console.error(s):\n${errors.consoleErrors.join('\n')}`);
   }
+  if (errors.consoleWarnings.length > 0) {
+    throw new Error(`${label} unexpected console.warn(s):\n${errors.consoleWarnings.join('\n')}`);
+  }
   if (errors.pageErrors.length > 0) {
     throw new Error(`${label} pageerror(s):\n${errors.pageErrors.join('\n')}`);
   }
@@ -555,6 +649,9 @@ async function logCollectedErrorsOnFailure(errors, label) {
   if (errors.consoleErrors.length > 0) {
     sections.push(`console.error (${errors.consoleErrors.length}):\n  ${errors.consoleErrors.join('\n  ')}`);
   }
+  if (errors.consoleWarnings.length > 0) {
+    sections.push(`console.warn (${errors.consoleWarnings.length}):\n  ${errors.consoleWarnings.join('\n  ')}`);
+  }
   if (errors.pageErrors.length > 0) {
     sections.push(`pageerror (${errors.pageErrors.length}):\n  ${errors.pageErrors.join('\n  ')}`);
   }
@@ -567,7 +664,7 @@ async function logCollectedErrorsOnFailure(errors, label) {
   if (sections.length > 0) {
     console.error(`[webgl-smoke] Collected ${label} runtime diagnostics before failure:\n${sections.join('\n')}`);
   } else {
-    console.error(`[webgl-smoke] Collected ${label} runtime diagnostics before failure: 0 console.error, 0 pageerror, 0 requestfailed, 0 HTTP 4xx/5xx.`);
+    console.error(`[webgl-smoke] Collected ${label} runtime diagnostics before failure: 0 console.error, 0 console.warn, 0 pageerror, 0 requestfailed, 0 HTTP 4xx/5xx.`);
   }
 }
 
@@ -670,6 +767,8 @@ async function saveFailureArtifacts(context, page, name) {
     await page.screenshot({
       path: path.join(FAILURE_ARTIFACT_DIR, `${name}-failure.png`),
       fullPage: false,
+      animations: 'disabled',
+      timeout: FAILURE_SCREENSHOT_TIMEOUT_MS,
     });
   } catch {
     // Best-effort failure screenshot
@@ -737,8 +836,12 @@ async function runDesktopChecks(browser, baseUrl) {
     await assertNoCompactOverheadBadges(page, 'desktop-initial');
 
     // Assert initial canvas frame is non-blank (with unfiltered PNG scanlines)
-    const initialPng = await canvas.screenshot({ type: 'png' });
-    assertPngNonBlank(initialPng, 'desktop-initial');
+    const initialPng = await canvas.screenshot({
+      type: 'png',
+      animations: 'disabled',
+      timeout: SCREENSHOT_TIMEOUT_MS,
+    });
+    const initialStats = assertPngNonBlank(initialPng, 'desktop-initial');
 
     // Verify character selection via keyboard shortcut opens character detail drawer + expanded overhead tag with zero compact badges
     await page.keyboard.press('1');
@@ -769,6 +872,7 @@ async function runDesktopChecks(browser, baseUrl) {
     ];
 
     let lastOrbitPng = initialPng;
+    let lastStats = initialStats;
     await page.mouse.move(startX, startY);
     await page.mouse.down();
     for (let i = 0; i < dragSteps.length; i += 1) {
@@ -779,34 +883,59 @@ async function runDesktopChecks(browser, baseUrl) {
       if (mode !== 'webgl3d') {
         throw new Error(`Render mode degraded to "${mode}" during orbit drag step ${i + 1}`);
       }
-      const stepPng = await canvas.screenshot({ type: 'png' });
-      assertPngNonBlank(stepPng, `orbit-step-${i + 1}`);
+      const stepPng = await canvas.screenshot({
+        type: 'png',
+        animations: 'disabled',
+        timeout: SCREENSHOT_TIMEOUT_MS,
+      });
+      const stepStats = assertPngNonBlank(stepPng, `orbit-step-${i + 1}`);
+      assertLuminanceStable(lastStats, stepStats, `orbit-step-${i + 1}`);
       lastOrbitPng = stepPng;
+      lastStats = stepStats;
     }
     await page.mouse.up();
     await waitAnimationFrames(page, 1);
     assertPngFramesDiffer(initialPng, lastOrbitPng, 'orbit-drag');
 
-    // Wheel zoom check
+    // Wheel zoom check with frame-diff & luminance stability
     await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.5);
-    await page.mouse.wheel(0, -160);
-    await waitAnimationFrames(page, 1);
-    await page.mouse.wheel(0, 120);
-    await waitAnimationFrames(page, 1);
-    const afterZoomPng = await canvas.screenshot({ type: 'png' });
-    assertPngNonBlank(afterZoomPng, 'after-wheel-zoom');
+    await page.mouse.wheel(0, -240);
+    await waitAnimationFrames(page, 2);
+    const afterZoomInPng = await canvas.screenshot({
+      type: 'png',
+      animations: 'disabled',
+      timeout: SCREENSHOT_TIMEOUT_MS,
+    });
+    const afterZoomInStats = assertPngNonBlank(afterZoomInPng, 'after-wheel-zoom-in');
+    assertLuminanceStable(lastStats, afterZoomInStats, 'wheel-zoom-in');
+    assertPngFramesDiffer(lastOrbitPng, afterZoomInPng, 'wheel-zoom-in');
+    await page.mouse.wheel(0, 180);
+    await waitAnimationFrames(page, 2);
+    const afterZoomPng = await canvas.screenshot({
+      type: 'png',
+      animations: 'disabled',
+      timeout: SCREENSHOT_TIMEOUT_MS,
+    });
+    const afterZoomStats = assertPngNonBlank(afterZoomPng, 'after-wheel-zoom');
+    assertLuminanceStable(afterZoomInStats, afterZoomStats, 'wheel-zoom-out');
 
-    // Camera preset switch + reset button check with frame-difference verification
+    // Camera preset switch + reset button check with frame-difference & luminance stability verification
     const presetButtons = page.locator(
       '.office-camera-presets button:not([data-testid="office-reset-camera-btn"])',
     );
     const presetCount = await presetButtons.count();
     let presetPng = afterZoomPng;
+    let presetStats = afterZoomStats;
     if (presetCount >= 2) {
       await presetButtons.nth(1).click();
       await waitAnimationFrames(page, 3);
-      presetPng = await canvas.screenshot({ type: 'png' });
-      assertPngNonBlank(presetPng, 'after-camera-preset');
+      presetPng = await canvas.screenshot({
+        type: 'png',
+        animations: 'disabled',
+        timeout: SCREENSHOT_TIMEOUT_MS,
+      });
+      presetStats = assertPngNonBlank(presetPng, 'after-camera-preset');
+      assertLuminanceStable(afterZoomStats, presetStats, 'camera-preset-switch');
       assertPngFramesDiffer(afterZoomPng, presetPng, 'camera-preset-switch');
     }
 
@@ -819,8 +948,13 @@ async function runDesktopChecks(browser, baseUrl) {
     if (modeAfterReset !== 'webgl3d') {
       throw new Error(`Expected data-render-mode="webgl3d" after camera reset, got "${modeAfterReset}"`);
     }
-    const resetPng = await canvas.screenshot({ type: 'png' });
-    assertPngNonBlank(resetPng, 'after-camera-reset');
+    const resetPng = await canvas.screenshot({
+      type: 'png',
+      animations: 'disabled',
+      timeout: SCREENSHOT_TIMEOUT_MS,
+    });
+    const resetStats = assertPngNonBlank(resetPng, 'after-camera-reset');
+    assertLuminanceStable(presetStats, resetStats, 'camera-reset');
     if (presetCount >= 2) {
       assertPngFramesDiffer(presetPng, resetPng, 'camera-reset');
     }
@@ -836,6 +970,10 @@ async function runDesktopChecks(browser, baseUrl) {
     if ((await stage.getAttribute('data-lifecycle-phase')) !== 'intake') {
       throw new Error('Expected data-lifecycle-phase="intake" after clicking intake phase button');
     }
+    assertPngNonBlank(
+      await canvas.screenshot({ type: 'png', animations: 'disabled', timeout: SCREENSHOT_TIMEOUT_MS }),
+      'lifecycle-phase-intake',
+    );
     await substepTrigger.click();
     await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
     await page.locator('[data-testid="workflow-stage-pm_analysis"]').click();
@@ -850,6 +988,10 @@ async function runDesktopChecks(browser, baseUrl) {
     if ((await stage.getAttribute('data-lifecycle-phase')) !== 'dispatch') {
       throw new Error('Expected data-lifecycle-phase="dispatch" after clicking dispatch phase button');
     }
+    assertPngNonBlank(
+      await canvas.screenshot({ type: 'png', animations: 'disabled', timeout: SCREENSHOT_TIMEOUT_MS }),
+      'lifecycle-phase-dispatch',
+    );
 
     // Phase 3: working + qa_ci and gate_audit sub-steps + Escape closing popover
     await page.locator('[data-testid="lifecycle-phase-working"]').click();
@@ -857,6 +999,10 @@ async function runDesktopChecks(browser, baseUrl) {
     if ((await stage.getAttribute('data-lifecycle-phase')) !== 'working') {
       throw new Error('Expected data-lifecycle-phase="working" after clicking working phase button');
     }
+    assertPngNonBlank(
+      await canvas.screenshot({ type: 'png', animations: 'disabled', timeout: SCREENSHOT_TIMEOUT_MS }),
+      'lifecycle-phase-working',
+    );
     await substepTrigger.click();
     await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
     await page.locator('[data-testid="workflow-stage-qa_ci"]').click();
@@ -885,6 +1031,10 @@ async function runDesktopChecks(browser, baseUrl) {
     if ((await stage.getAttribute('data-lifecycle-phase')) !== 'release') {
       throw new Error('Expected data-lifecycle-phase="release" after clicking release phase button');
     }
+    assertPngNonBlank(
+      await canvas.screenshot({ type: 'png', animations: 'disabled', timeout: SCREENSHOT_TIMEOUT_MS }),
+      'lifecycle-phase-release',
+    );
 
     // Phase 5: idle -> confirm .is-break-mode is applied
     await page.locator('[data-testid="lifecycle-phase-idle"]').click();
@@ -893,6 +1043,10 @@ async function runDesktopChecks(browser, baseUrl) {
     if (!hasBreakMode) {
       throw new Error('Expected [data-testid="virtual-office-stage"] to have class .is-break-mode in idle phase');
     }
+    assertPngNonBlank(
+      await canvas.screenshot({ type: 'png', animations: 'disabled', timeout: SCREENSHOT_TIMEOUT_MS }),
+      'lifecycle-phase-idle',
+    );
 
     // Return to working phase for clean screenshot state
     await page.locator('[data-testid="lifecycle-phase-working"]').click();
@@ -935,6 +1089,8 @@ async function runDesktopChecks(browser, baseUrl) {
       await page.screenshot({
         path: path.join(OPTIONAL_SCREENSHOT_DIR, 'webgl-smoke-desktop-1280x800.png'),
         fullPage: false,
+        animations: 'disabled',
+        timeout: SCREENSHOT_TIMEOUT_MS,
       });
     }
 
@@ -1000,7 +1156,11 @@ async function runMobileChecks(browser, baseUrl) {
     await waitAnimationFrames(page, 4);
 
     // Verify mobile canvas renders non-blank pixels (unfiltered PNG scanlines)
-    const mobileCanvasPng = await mobileCanvas.screenshot({ type: 'png' });
+    const mobileCanvasPng = await mobileCanvas.screenshot({
+      type: 'png',
+      animations: 'disabled',
+      timeout: SCREENSHOT_TIMEOUT_MS,
+    });
     assertPngNonBlank(mobileCanvasPng, 'mobile-390x844');
 
     await assertNoCompactOverheadBadges(page, 'mobile (390x844)');
@@ -1048,6 +1208,8 @@ async function runMobileChecks(browser, baseUrl) {
       await page.screenshot({
         path: path.join(OPTIONAL_SCREENSHOT_DIR, 'webgl-smoke-mobile-390x844.png'),
         fullPage: false,
+        animations: 'disabled',
+        timeout: SCREENSHOT_TIMEOUT_MS,
       });
     }
 
@@ -1111,7 +1273,13 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error('[webgl-smoke] FAILED:', err instanceof Error ? err.stack || err.message : err);
-  process.exitCode = 1;
-});
+const isDirectExecution =
+  typeof process.argv[1] === 'string' &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectExecution) {
+  main().catch((err) => {
+    console.error('[webgl-smoke] FAILED:', err instanceof Error ? err.stack || err.message : err);
+    process.exitCode = 1;
+  });
+}

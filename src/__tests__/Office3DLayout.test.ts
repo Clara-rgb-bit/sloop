@@ -24,6 +24,7 @@ import {
   CORRIDOR_NODES,
   findNearestCorridorNode,
   FURNITURE_AABBS,
+  getContainingChairIds,
   isStationSeated,
   LOUNGE_ACCENT_CHAIR_SEAT_Y,
   LOUNGE_SOFA_SEAT_Y,
@@ -68,8 +69,15 @@ import {
   createNavAgentState,
   deconflictTargetStations,
   NAV_CONSTANTS,
+  shouldRenderSeatedPose,
   stepCharacterNavigation,
 } from '../three/characterNavigation';
+import {
+  buildRandomOfficeEvent,
+  evaluateRandomOfficeEventBeat,
+  RANDOM_OFFICE_EVENT_IDS,
+  type RandomOfficeEventId,
+} from '../three/randomOfficeEvents';
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { computeTimeOfDayMood } from '../three/officeMood';
 import {
@@ -879,7 +887,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
 
     let minPassingDist = Infinity;
     for (let step = 0; step < 360; step++) {
-      stepCharacterNavigation([eastbound, westbound], 1 / 30, 1.85);
+      stepCharacterNavigation([eastbound, westbound], 1 / 30, 1.48);
       minPassingDist = Math.min(
         minPassingDist,
         Math.hypot(eastbound.x - westbound.x, eastbound.z - westbound.z),
@@ -891,88 +899,336 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     expect(Math.hypot(westbound.x - -5.8, westbound.z - 0.35)).toBeLessThan(0.15);
     expect(minPassingDist).toBeGreaterThan(0.75);
 
-    // 3. Full 11-character concurrent simulation across all 7 workflow stages + Break + Break -> PM Analysis
+    // 3. Realistic 11-character concurrent simulation at production speeds (1.48 work / 1.12 break),
+    //    staggered reaction delays, 280ms stand-up delays, multi-seed breaks, all 5 random office events,
+    //    and 60fps / 30fps / 12.5fps (dt=0.08) stepping with strict per-frame invariants.
     const allIds = [
       ...Object.keys(PERMANENT_STATIONS_3D),
       ...Object.keys(COLLABORATOR_STATIONS_3D),
     ];
     expect(allIds).toHaveLength(11);
 
-    type SimPhase = WorkflowStageId | 'break';
+    const PROD_WORK_SPEED = 1.48;
+    const PROD_BREAK_SPEED = 1.12;
+    const STANDUP_DELAY_SEC = 0.28;
 
-    const getStationsForPhase = (phase: SimPhase) =>
-      deconflictTargetStations(
-        allIds.map((id) => {
-          if (phase === 'break') {
-            return { id, station: computeBreakCharacterState(id, 0)!.station };
-          }
-          const station =
-            PERMANENT_STATIONS_3D[id]?.[phase] ??
-            COLLABORATOR_STATIONS_3D[id]?.stages[phase] ??
-            COLLABORATOR_STATIONS_3D[id].ambient;
-          return { id, station };
-        }),
+    type StressPhase =
+      | { kind: 'stage'; stage: WorkflowStageId; label: string }
+      | { kind: 'break'; tick: number; seed: number; label: string }
+      | { kind: 'event'; eventId: RandomOfficeEventId; tick: number; seed: number; label: string };
+
+    const getStationsForPhase = (phase: StressPhase) => {
+      if (phase.kind === 'stage') {
+        return deconflictTargetStations(
+          allIds.map((id) => {
+            const station =
+              PERMANENT_STATIONS_3D[id]?.[phase.stage] ??
+              COLLABORATOR_STATIONS_3D[id]?.stages[phase.stage] ??
+              COLLABORATOR_STATIONS_3D[id].ambient;
+            return { id, station };
+          }),
+        );
+      }
+
+      const baseBreakById = new Map(
+        allIds.map((id) => [
+          id,
+          computeBreakCharacterState(id, phase.tick, phase.seed)!.station,
+        ]),
       );
 
-    const initTargets = getStationsForPhase('intake_translate');
-    const agents = allIds.map((id) => createNavAgentState(id, initTargets.get(id)!));
-
-    const phaseSequence: SimPhase[] = [
-      'pm_analysis',
-      'dev_dispatch',
-      'pr_review',
-      'qa_ci',
-      'gate_audit',
-      'deploy_release',
-      'break',
-      'pm_analysis',
-      'intake_translate',
-    ];
-
-    for (const nextPhase of phaseSequence) {
-      const nextTargets = getStationsForPhase(nextPhase);
-      for (const ag of agents) {
-        const dst = nextTargets.get(ag.id)!;
-        ag.targetStation = dst;
-        ag.stuckCount = 0;
-        ag.progressTimer = 0;
-        ag.lastCheckX = ag.x;
-        ag.lastCheckZ = ag.z;
-        ag.sidestepTimer = 0;
-        ag.waypoints =
-          Math.hypot(ag.x - dst.x, ag.z - dst.z) > 0.15
-            ? computeCorridorPath({ x: ag.x, z: ag.z }, dst)
-            : [];
-      }
-
-      // Simulate up to 24 seconds at 30Hz (720 steps) — all 11 must converge cleanly
-      const speed = nextPhase === 'break' ? 1.38 : 1.85;
-      for (let step = 0; step < 720; step++) {
-        stepCharacterNavigation(agents, 1 / 30, speed);
-        if (agents.every((a) => a.waypoints.length === 0)) break;
-      }
-
-      for (const ag of agents) {
-        expect(
-          ag.waypoints.length,
-          `Phase "${nextPhase}": character "${ag.id}" deadlocked at (${ag.x.toFixed(2)}, ${ag.z.toFixed(2)}) targeting (${ag.targetStation.x.toFixed(2)}, ${ag.targetStation.z.toFixed(2)})`,
-        ).toBe(0);
-        const err = Math.hypot(ag.x - ag.targetStation.x, ag.z - ag.targetStation.z);
-        expect(err, `Phase "${nextPhase}": character "${ag.id}" missed target by ${err.toFixed(2)}m`).toBeLessThan(0.25);
-      }
-
-      // Check final pairwise safe separation across all 11 arrived characters
-      for (let i = 0; i < agents.length; i++) {
-        for (let j = i + 1; j < agents.length; j++) {
-          const d = Math.hypot(agents[i].x - agents[j].x, agents[i].z - agents[j].z);
-          expect(
-            d,
-            `Phase "${nextPhase}": "${agents[i].id}" and "${agents[j].id}" ended too close (${d.toFixed(2)}m)`,
-          ).toBeGreaterThanOrEqual(1.1);
+      if (phase.kind === 'event') {
+        const evt = buildRandomOfficeEvent(phase.eventId, 0, phase.seed, 15_000);
+        const frame = evaluateRandomOfficeEventBeat(evt, 1);
+        for (const [charId, override] of Object.entries(frame.overridesByCharId)) {
+          if (override.station) {
+            baseBreakById.set(charId, override.station);
+          } else if (override.pose && baseBreakById.has(charId)) {
+            baseBreakById.set(charId, { ...baseBreakById.get(charId)!, pose: override.pose });
+          }
         }
       }
+
+      return deconflictTargetStations(
+        allIds.map((id) => ({ id, station: baseBreakById.get(id)! })),
+      );
+    };
+
+    const resolvePhaseLifecycle = (phase: StressPhase) =>
+      phase.kind === 'stage' ? resolveLifecyclePhase(phase.stage, 'work') : 'idle';
+
+    const stressSequence: StressPhase[] = [
+      { kind: 'stage', stage: 'pm_analysis', label: 'pm_analysis' },
+      { kind: 'stage', stage: 'dev_dispatch', label: 'dev_dispatch' },
+      { kind: 'stage', stage: 'pr_review', label: 'pr_review' },
+      { kind: 'stage', stage: 'qa_ci', label: 'qa_ci' },
+      { kind: 'stage', stage: 'gate_audit', label: 'gate_audit' },
+      { kind: 'stage', stage: 'deploy_release', label: 'deploy_release' },
+      { kind: 'break', tick: 0, seed: 0, label: 'break(t=0,s=0)' },
+      { kind: 'break', tick: 6, seed: 7, label: 'break(t=6,s=7)' },
+      { kind: 'break', tick: 12, seed: 42, label: 'break(t=12,s=42)' },
+      ...RANDOM_OFFICE_EVENT_IDS.map((eventId, idx) => ({
+        kind: 'event' as const,
+        eventId,
+        tick: idx % 2 === 0 ? 6 : 12,
+        seed: idx % 2 === 0 ? 7 : 42,
+        label: `event(${eventId})`,
+      })),
+      { kind: 'stage', stage: 'pm_analysis', label: 'return:pm_analysis' },
+      { kind: 'stage', stage: 'dev_dispatch', label: 'return:dev_dispatch' },
+      { kind: 'break', tick: 6, seed: 42, label: 'break(t=6,s=42)' },
+      { kind: 'stage', stage: 'intake_translate', label: 'return:intake_translate' },
+    ];
+    expect(stressSequence).toHaveLength(18);
+
+    const fpsConfigs = [
+      { label: '60fps', dt: 1 / 60 },
+      { label: '30fps', dt: 1 / 30 },
+      { label: '12.5fps', dt: 0.08 },
+    ] as const;
+
+    const nonChairBoxes = FURNITURE_AABBS.filter((b) => !CHAIR_AABB_IDS.has(b.id));
+    const chairBoxes = FURNITURE_AABBS.filter((b) => CHAIR_AABB_IDS.has(b.id));
+
+    for (const fps of fpsConfigs) {
+      const initPhase: StressPhase = { kind: 'stage', stage: 'intake_translate', label: 'init' };
+      const initTargets = getStationsForPhase(initPhase);
+      let prevLifecycle = resolvePhaseLifecycle(initPhase);
+
+      const sims = allIds.map((id) => ({
+        nav: createNavAgentState(id, initTargets.get(id)!),
+        pendingStation: null as (typeof PERMANENT_STATIONS_3D)[string][WorkflowStageId] | null,
+        reactionDelayRemaining: 0,
+        standupDelayRemaining: 0,
+        startChairIds: getContainingChairIds(initTargets.get(id)!, 0.22),
+        targetChairIds: isStationSeated(initTargets.get(id)!)
+          ? getContainingChairIds(initTargets.get(id)!, 0.22)
+          : new Set<string>(),
+      }));
+
+      let midAirSeatedFrames = 0;
+      let earlySettleAborts = 0;
+      let furniturePenetrations = 0;
+      let overlapViolations = 0;
+
+      for (const nextPhase of stressSequence) {
+        const nextLifecycle = resolvePhaseLifecycle(nextPhase);
+        const transition = classifyLifecycleTransition(prevLifecycle, nextLifecycle);
+        if (transition !== 'steady') {
+          prevLifecycle = nextLifecycle;
+        }
+        const nextTargets = getStationsForPhase(nextPhase);
+
+        for (const sim of sims) {
+          const dst = nextTargets.get(sim.nav.id)!;
+          const refStation = sim.pendingStation ?? sim.nav.targetStation;
+          const stationChanged =
+            Math.hypot(refStation.x - dst.x, refStation.z - dst.z) > 0.15 ||
+            refStation.pose !== dst.pose ||
+            Math.abs(refStation.facingY - dst.facingY) > 0.08;
+
+          sim.startChairIds = getContainingChairIds(sim.nav, 0.22);
+          sim.targetChairIds = isStationSeated(dst)
+            ? getContainingChairIds(dst, 0.22)
+            : new Set<string>();
+
+          if (stationChanged) {
+            const staggerSec =
+              transition !== 'steady'
+                ? computeTransitionStaggerSec(sim.nav.id, transition)
+                : 0;
+            if (staggerSec > 0.01) {
+              sim.pendingStation = dst;
+              sim.reactionDelayRemaining = staggerSec;
+            } else {
+              sim.pendingStation = null;
+              sim.reactionDelayRemaining = 0;
+              const moved = Math.hypot(sim.nav.x - dst.x, sim.nav.z - dst.z) > 0.15;
+              const wasSeated = sim.nav.isSeated;
+              sim.nav.targetStation = dst;
+              sim.nav.stuckCount = 0;
+              sim.nav.progressTimer = 0;
+              sim.nav.lastCheckX = sim.nav.x;
+              sim.nav.lastCheckZ = sim.nav.z;
+              sim.nav.sidestepTimer = 0;
+              sim.nav.yieldBackoffTimer = 0;
+              sim.nav.backoffRetryCount = 0;
+              sim.nav.waypoints = moved
+                ? computeCorridorPath({ x: sim.nav.x, z: sim.nav.z }, dst)
+                : [];
+              if (moved && wasSeated) {
+                sim.standupDelayRemaining = Math.max(sim.standupDelayRemaining, STANDUP_DELAY_SEC);
+              }
+            }
+          }
+        }
+
+        const speed = nextPhase.kind === 'stage' ? PROD_WORK_SPEED : PROD_BREAK_SPEED;
+        const maxSteps = Math.ceil(32 / fps.dt);
+        const navAgents = sims.map((s) => s.nav);
+        const prevWpCounts = new Map<string, number>(
+          sims.map((s) => [s.nav.id, s.nav.waypoints.length]),
+        );
+
+        for (let step = 0; step < maxSteps; step++) {
+          for (const sim of sims) {
+            if (sim.pendingStation) {
+              // While awaiting reactionDelayRemaining, committed pose must remain valid
+              const distCommitted = Math.hypot(
+                sim.nav.targetStation.x - sim.nav.x,
+                sim.nav.targetStation.z - sim.nav.z,
+              );
+              const rendersSeated = shouldRenderSeatedPose(
+                isStationSeated(sim.nav.targetStation),
+                sim.nav,
+              );
+              if ((sim.nav.isSeated || rendersSeated) && distCommitted > 0.35) {
+                midAirSeatedFrames += 1;
+              }
+
+              sim.reactionDelayRemaining -= fps.dt;
+              if (sim.reactionDelayRemaining <= 0) {
+                const dst = sim.pendingStation;
+                sim.pendingStation = null;
+                sim.reactionDelayRemaining = 0;
+                const moved = Math.hypot(sim.nav.x - dst.x, sim.nav.z - dst.z) > 0.15;
+                const wasSeated = sim.nav.isSeated;
+                sim.nav.targetStation = dst;
+                sim.nav.stuckCount = 0;
+                sim.nav.progressTimer = 0;
+                sim.nav.lastCheckX = sim.nav.x;
+                sim.nav.lastCheckZ = sim.nav.z;
+                sim.nav.sidestepTimer = 0;
+                sim.nav.yieldBackoffTimer = 0;
+                sim.nav.backoffRetryCount = 0;
+                sim.nav.waypoints = moved
+                  ? computeCorridorPath({ x: sim.nav.x, z: sim.nav.z }, dst)
+                  : [];
+                if (moved && wasSeated) {
+                  sim.standupDelayRemaining = Math.max(
+                    sim.standupDelayRemaining,
+                    STANDUP_DELAY_SEC,
+                  );
+                }
+              }
+            }
+
+            if (sim.standupDelayRemaining > 0) {
+              sim.standupDelayRemaining = Math.max(0, sim.standupDelayRemaining - fps.dt);
+              sim.nav.isStandingUp = true;
+            } else {
+              sim.nav.isStandingUp = false;
+            }
+          }
+
+          stepCharacterNavigation(navAgents, fps.dt, speed);
+
+          for (const sim of sims) {
+            const ag = sim.nav;
+            const distToTarget = Math.hypot(
+              ag.targetStation.x - ag.x,
+              ag.targetStation.z - ag.z,
+            );
+            const prevWp = prevWpCounts.get(ag.id) ?? 0;
+            if (prevWp > 0 && ag.waypoints.length === 0 && distToTarget > 0.35) {
+              earlySettleAborts += 1;
+            }
+            prevWpCounts.set(ag.id, ag.waypoints.length);
+
+            const rendersSeated = shouldRenderSeatedPose(
+              isStationSeated(ag.targetStation),
+              ag,
+            );
+            if ((ag.isSeated || rendersSeated) && distToTarget > 0.35) {
+              midAirSeatedFrames += 1;
+            }
+
+            // Furniture penetration check (solid furniture + unrelated chairs)
+            for (const box of nonChairBoxes) {
+              if (
+                ag.x > box.minX &&
+                ag.x < box.maxX &&
+                ag.z > box.minZ &&
+                ag.z < box.maxZ
+              ) {
+                furniturePenetrations += 1;
+              }
+            }
+            for (const box of chairBoxes) {
+              if (sim.startChairIds.has(box.id) || sim.targetChairIds.has(box.id)) continue;
+              if (
+                ag.x > box.minX &&
+                ag.x < box.maxX &&
+                ag.z > box.minZ &&
+                ag.z < box.maxZ
+              ) {
+                furniturePenetrations += 1;
+              }
+            }
+          }
+
+          for (let i = 0; i < navAgents.length; i++) {
+            for (let j = i + 1; j < navAgents.length; j++) {
+              const d = Math.hypot(
+                navAgents[i].x - navAgents[j].x,
+                navAgents[i].z - navAgents[j].z,
+              );
+              if (d < 0.45) {
+                overlapViolations += 1;
+              }
+            }
+          }
+
+          if (
+            sims.every(
+              (s) =>
+                s.pendingStation === null &&
+                s.standupDelayRemaining === 0 &&
+                s.nav.waypoints.length === 0 &&
+                Math.hypot(
+                  s.nav.x - s.nav.targetStation.x,
+                  s.nav.z - s.nav.targetStation.z,
+                ) <= 0.16,
+            )
+          ) {
+            break;
+          }
+        }
+
+        for (const sim of sims) {
+          const ag = sim.nav;
+          expect(
+            ag.waypoints.length,
+            `[${fps.label}] Phase "${nextPhase.label}": character "${ag.id}" deadlocked at (${ag.x.toFixed(2)}, ${ag.z.toFixed(2)}) targeting (${ag.targetStation.x.toFixed(2)}, ${ag.targetStation.z.toFixed(2)})`,
+          ).toBe(0);
+          const err = Math.hypot(ag.x - ag.targetStation.x, ag.z - ag.targetStation.z);
+          expect(
+            err,
+            `[${fps.label}] Phase "${nextPhase.label}": character "${ag.id}" missed target by ${err.toFixed(2)}m`,
+          ).toBeLessThanOrEqual(0.25);
+        }
+
+        // Check final pairwise safe separation across all 11 arrived characters
+        for (let i = 0; i < navAgents.length; i++) {
+          for (let j = i + 1; j < navAgents.length; j++) {
+            const d = Math.hypot(
+              navAgents[i].x - navAgents[j].x,
+              navAgents[i].z - navAgents[j].z,
+            );
+            expect(
+              d,
+              `[${fps.label}] Phase "${nextPhase.label}": "${navAgents[i].id}" and "${navAgents[j].id}" ended too close (${d.toFixed(2)}m)`,
+            ).toBeGreaterThanOrEqual(1.1);
+          }
+        }
+      }
+
+      expect(midAirSeatedFrames, `[${fps.label}] Expected 0 mid-air seated frames`).toBe(0);
+      expect(earlySettleAborts, `[${fps.label}] Expected 0 early-settle aborts`).toBe(0);
+      expect(furniturePenetrations, `[${fps.label}] Expected 0 furniture penetrations`).toBe(0);
+      expect(overlapViolations, `[${fps.label}] Expected 0 pairwise overlaps < 0.45m`).toBe(0);
     }
-  });
+  }, 20_000);
 
   it('settles blocked return-to-home, caps Level-2 stuck reroutes, and preserves heading at near-zero velocity', () => {
     // 1. Blocked return-to-home must not walk in place forever when an obstacle sits between agent and targetStation
@@ -1024,7 +1280,16 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     expect(stuckAgent.waypoints.length).toBeGreaterThan(0);
     expect(stuckAgent.stuckCount).toBe(0);
     expect(stuckAgent.isSeated).toBe(false);
+    expect(stuckAgent.yieldBackoffTimer).toBeGreaterThan(0);
+    expect(stuckAgent.yieldBackoffTimer).toBeLessThanOrEqual(NAV_CONSTANTS.yieldBackoffMaxSec);
+    expect(stuckAgent.backoffRetryCount).toBe(1);
     expect(stuckRes.get('stuck-cap')?.pose).toBe('walk');
+
+    // Subsequent step during bounded yield/backoff pauses cleanly without clearing waypoints or sitting
+    const yieldRes = stepCharacterNavigation([stuckAgent], 1 / 30, 1.8);
+    expect(stuckAgent.waypoints.length).toBeGreaterThan(0);
+    expect(stuckAgent.isSeated).toBe(false);
+    expect(yieldRes.get('stuck-cap')?.pose).toBe('idle');
 
     // 3. Near-zero velocity preserves current facingY instead of snapping to atan2(0, 0) === 0
     const headingAgent = createNavAgentState('heading-stable', {

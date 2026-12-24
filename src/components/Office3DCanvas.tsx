@@ -16,6 +16,7 @@ import {
   CAMERA_PRESETS,
   computeCharacterFocusCamera,
   computeCorridorPath,
+  isStationSeated,
   OFFICE_CHAIR_SEAT_Y,
   resolveSeatSurfaceY,
   type CameraPreset,
@@ -629,13 +630,15 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       sim.nav.lastCheckX = sim.nav.x;
       sim.nav.lastCheckZ = sim.nav.z;
       sim.nav.sidestepTimer = 0;
+      sim.nav.yieldBackoffTimer = 0;
+      sim.nav.backoffRetryCount = 0;
       if (moved) {
         sim.nav.waypoints = computeCorridorPath(
           { x: sim.nav.x, z: sim.nav.z },
           { x: nextStation.x, z: nextStation.z },
         );
         // If character is currently seated, give a brief 280ms stand-up beat before walking
-        if (sim.rig.sitWeight > 0.35 && !propsRef.current.reducedMotion) {
+        if ((sim.nav.isSeated || sim.rig.sitWeight > 0.35) && !propsRef.current.reducedMotion) {
           sim.standupDelayRemaining = Math.max(sim.standupDelayRemaining, 0.28);
         }
       } else {
@@ -733,7 +736,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
                 scene.add(glbRig.root);
                 liveSim.rig = glbRig;
                 const isSeated = shouldRenderSeatedPose(
-                  Boolean(liveSim.input.isSeatedStation),
+                  isStationSeated(liveSim.nav.targetStation),
                   liveSim.nav,
                 );
                 const seatSurfaceY = isSeated
@@ -1133,7 +1136,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             poseOptsScratch.hasCoffeeCup = Boolean(sim.input.hasCoffeeCup);
             poseOptsScratch.reducedMotion = isReduced;
             poseOptsScratch.isSeated = shouldRenderSeatedPose(
-              Boolean(sim.input.isSeatedStation),
+              isStationSeated(sim.nav.targetStation),
               sim.nav,
             );
             poseOptsScratch.seatSurfaceY = poseOptsScratch.isSeated
