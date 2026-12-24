@@ -18,6 +18,7 @@ import {
   REF_WALK_SPEED_FEMALE,
   REF_WALK_SPEED_MALE,
   REF_WALK_SPEED_PERF,
+  REF_WALK_SPEED_PM,
   retargetUalClipToMixamo,
   SEAT_TRANSITION_CROSSFADE_SEC,
   selectOfficeAnimClip,
@@ -34,6 +35,7 @@ import {
   RECEPTIONIST_REF_WALK_SPEED,
 } from '../three/receptionistAnimations';
 import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from '../three/perfAnimations';
+import { buildPmCustomClips, PM_REF_WALK_SPEED } from '../three/pmAnimations';
 import { getSharedCharPool } from '../three/character/characterMaterials';
 import {
   CORRIDOR_NODES,
@@ -912,19 +914,65 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     perfAdapter.dispose();
   });
 
-  it('returns null for non-pilot roles so remaining 5 characters remain on ProceduralRigAdapter', async () => {
-    const result = await loadFlagshipCharacterRigAdapter('yEfP99g5IZw', 'permanent', 'pm');
+  it('builds persona-aligned custom Mixamo clips and GlbSkinnedRigAdapter transitions for Product Manager (pm)', () => {
+    const { scene: pmScene, hips: pmHips } = createMockMixamoCharacter();
+    const pmClips = buildPmCustomClips(pmScene);
+    expect(pmClips.size).toBeGreaterThanOrEqual(8);
+    expect(pmClips.has('Idle_Loop')).toBe(true);
+    expect(pmClips.has('Idle_Talking_Loop')).toBe(true);
+    expect(pmClips.has('Walk_Loop')).toBe(true);
+    expect(pmClips.has('Walk_Formal_Loop')).toBe(true);
+    expect(pmClips.has('Sitting_Idle_Loop')).toBe(true);
+    expect(pmClips.has('Sitting_Talking_Loop')).toBe(true);
+    expect(pmClips.has('Sitting_Stretch_Loop')).toBe(true);
+    expect(pmClips.has('Interact')).toBe(true);
+    expect(pmClips.has('Dance_Loop')).toBe(true);
+
+    const pmSitHipsPos = pmClips
+      .get('Sitting_Idle_Loop')!
+      .tracks.find((t) => t.name === 'mixamorigHips.position')!;
+    expect(pmSitHipsPos).toBeDefined();
+    expect(pmSitHipsPos.values[1]).toBeLessThan(pmHips.position.y - 0.2);
+
+    const pmConfig = FLAGSHIP_CHARACTER_CONFIGS.pm!;
+    expect(pmConfig.modelPath).toBe('models/characters/pm.glb');
+    expect(pmConfig.targetHeightM).toBe(1.76);
+    expect(pmConfig.gender).toBe('male');
+    expect(REF_WALK_SPEED_PM).toBe(PM_REF_WALK_SPEED);
+
+    const pmAdapter = new GlbSkinnedRigAdapter('yEfP99g5IZw', 'permanent', pmConfig, pmScene);
+    expect(pmAdapter.getActiveClipName()).toBe('Idle_Loop');
+    expect(pmAdapter.getCoffeeMugMesh()).toBeNull();
+    pmAdapter.updatePose('walk', 1.48, 1.0, 0.033, false, false);
+    expect(pmAdapter.getActiveClipName()).toBe('Walk_Loop');
+    expect(pmAdapter.getActiveTimeScale()).toBeCloseTo(1.48 / PM_REF_WALK_SPEED, 3);
+    pmAdapter.updatePose('sit_type', 0, 1.5, 0.033, false, false, { isSeated: true });
+    expect(pmAdapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    pmAdapter.updatePose('present_discuss', 0, 2.0, 0.033, false, false, { isSeated: false });
+    expect(pmAdapter.getActiveClipName()).toBe('Idle_Talking_Loop');
+    pmAdapter.updatePose('chat_talk', 0, 2.5, 0.033, false, false, { isSeated: true });
+    expect(pmAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+    pmAdapter.updatePose('stretch', 0, 3.0, 0.033, false, false, { isSeated: true });
+    expect(pmAdapter.getActiveClipName()).toBe('Sitting_Stretch_Loop');
+    pmAdapter.updatePose('celebrate', 0, 3.5, 0.033, false, false, { isSeated: false });
+    expect(pmAdapter.getActiveClipName()).toBe('Dance_Loop');
+    pmAdapter.dispose();
+  });
+
+  it('returns null for non-pilot roles so remaining 4 characters remain on ProceduralRigAdapter', async () => {
+    const result = await loadFlagshipCharacterRigAdapter('Up1trh_F8Hw', 'permanent', 'a11y');
     expect(result).toBeNull();
     expect(Object.keys(FLAGSHIP_CHARACTER_CONFIGS).sort()).toEqual([
       'artist',
       'clara',
       'dev-lead',
       'perf',
+      'pm',
       'sec',
     ]);
   });
 
-  it('keeps public/models/ total asset size within the 4.5 MB budget with perf.glb present', async () => {
+  it('keeps public/models/ total asset size within the 4.5 MB budget with perf.glb and pm.glb present', async () => {
     interface MinimalDirent {
       name: string;
       isDirectory(): boolean;
@@ -949,7 +997,10 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
 
     const modelsRoot = path.resolve(cwd, 'public', 'models');
     const perfGlbPath = path.join(modelsRoot, 'characters', 'perf.glb');
+    const pmGlbPath = path.join(modelsRoot, 'characters', 'pm.glb');
     expect(fs.existsSync(perfGlbPath)).toBe(true);
+    expect(fs.existsSync(pmGlbPath)).toBe(true);
+    expect(fs.statSync(pmGlbPath).size).toBeLessThanOrEqual(750 * 1024);
 
     let totalBytes = 0;
     const walk = (dir: string) => {
@@ -1009,10 +1060,11 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(mat.envMapIntensity).toBeLessThanOrEqual(0.85);
   });
 
-  it('keeps resting Idle_Loop and Sitting_Idle_Loop head/neck poses symmetrically centered at t=0 across all 5 flagship characters', () => {
+  it('keeps resting Idle_Loop and Sitting_Idle_Loop head/neck poses symmetrically centered at t=0 across all 6 flagship characters', () => {
     const builders = [
       { name: 'clara', build: buildClaraCustomClips },
       { name: 'dev-lead', build: buildDevLeadCustomClips },
+      { name: 'pm', build: buildPmCustomClips },
       { name: 'artist', build: buildArtistCustomClips },
       { name: 'receptionist', build: buildReceptionistCustomClips },
       { name: 'perf', build: buildPerfCustomClips },
@@ -1078,10 +1130,11 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     adapter.dispose();
   });
 
-  it('calibrates seated hip drop across all 5 flagship GLB rigs and adapts vertical root height per seatSurfaceY', () => {
+  it('calibrates seated hip drop across all 6 flagship GLB rigs and adapts vertical root height per seatSurfaceY', () => {
     const builders = [
       { role: 'clara' as const, build: buildClaraCustomClips },
       { role: 'dev-lead' as const, build: buildDevLeadCustomClips },
+      { role: 'pm' as const, build: buildPmCustomClips },
       { role: 'artist' as const, build: buildArtistCustomClips },
       { role: 'perf' as const, build: buildPerfCustomClips },
       { role: 'sec' as const, build: buildReceptionistCustomClips },

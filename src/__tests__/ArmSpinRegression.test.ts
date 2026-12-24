@@ -4,6 +4,7 @@ import { buildClaraCustomClips } from '../three/claraAnimations';
 import { buildDevLeadCustomClips } from '../three/devLeadAnimations';
 import { buildArtistCustomClips } from '../three/artistAnimations';
 import { buildPerfCustomClips } from '../three/perfAnimations';
+import { buildPmCustomClips } from '../three/pmAnimations';
 import { buildReceptionistCustomClips } from '../three/receptionistAnimations';
 import {
   FLAGSHIP_CHARACTER_CONFIGS,
@@ -117,6 +118,7 @@ const FLAGSHIP_SUITES: ReadonlyArray<{
 }> = [
   { role: 'clara', glbFile: 'clara.glb', buildClips: buildClaraCustomClips },
   { role: 'dev-lead', glbFile: 'dev-lead.glb', buildClips: buildDevLeadCustomClips },
+  { role: 'pm', glbFile: 'pm.glb', buildClips: buildPmCustomClips },
   { role: 'artist', glbFile: 'artist.glb', buildClips: buildArtistCustomClips },
   { role: 'perf', glbFile: 'perf.glb', buildClips: buildPerfCustomClips },
   { role: 'sec', glbFile: 'receptionist.glb', buildClips: buildReceptionistCustomClips },
