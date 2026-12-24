@@ -6,6 +6,7 @@ import {
   computeAnalyticGlbPlacement,
   disposeObject3DResources,
   getGlbTemplateMetadata,
+  stripEmbeddedLightsAndCameras,
 } from '../three/glbAssetLoader';
 import {
   buildArticulatedHuman,
@@ -489,6 +490,97 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       const presetsRules = extractRuleBodies('.office-camera-presets');
       expect(drawerRules.some((b) => /backdrop-filter\s*:\s*blur\(/i.test(b))).toBe(true);
       expect(presetsRules.some((b) => /backdrop-filter\s*:\s*blur\(/i.test(b))).toBe(true);
+    });
+  });
+
+  describe('6. Strip embedded GLB lights and cameras', () => {
+    it('strips DirectionalLight, PointLight, and PerspectiveCamera while preserving meshes and reparented children', () => {
+      const root = new THREE.Group();
+      const sofaMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(2, 0.8, 0.9),
+        new THREE.MeshStandardMaterial(),
+      );
+      sofaMesh.name = 'sofa-mesh';
+
+      const dirLight = new THREE.DirectionalLight(0xffffff, 3);
+      dirLight.name = 'Key Light';
+      dirLight.position.set(1, 2, 3);
+
+      // Attach a non-light child mesh under the light to verify world-transform-preserving reparenting
+      const nestedMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.2, 0.2),
+        new THREE.MeshStandardMaterial(),
+      );
+      nestedMesh.name = 'reparented-mesh';
+      nestedMesh.position.set(0.5, 0, -0.5);
+      dirLight.add(nestedMesh);
+
+      const pointLight = new THREE.PointLight(0xffeecc, 2);
+      pointLight.name = 'Accent Light';
+
+      const camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 100);
+      camera.name = 'Embedded Camera';
+
+      root.add(sofaMesh, dirLight, pointLight, camera);
+      root.updateMatrixWorld(true);
+      const expectedNestedWorldPos = new THREE.Vector3();
+      nestedMesh.getWorldPosition(expectedNestedWorldPos);
+
+      stripEmbeddedLightsAndCameras(root);
+
+      const remainingMeshes: string[] = [];
+      let lightCount = 0;
+      let cameraCount = 0;
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Light) lightCount += 1;
+        if (obj instanceof THREE.Camera) cameraCount += 1;
+        if (obj instanceof THREE.Mesh) remainingMeshes.push(obj.name);
+      });
+
+      expect(lightCount).toBe(0);
+      expect(cameraCount).toBe(0);
+      expect(remainingMeshes).toEqual(['sofa-mesh', 'reparented-mesh']);
+
+      root.updateMatrixWorld(true);
+      const actualNestedWorldPos = new THREE.Vector3();
+      nestedMesh.getWorldPosition(actualNestedWorldPos);
+      expect(actualNestedWorldPos.x).toBeCloseTo(expectedNestedWorldPos.x, 5);
+      expect(actualNestedWorldPos.y).toBeCloseTo(expectedNestedWorldPos.y, 5);
+      expect(actualNestedWorldPos.z).toBeCloseTo(expectedNestedWorldPos.z, 5);
+
+      disposeObject3DResources(root);
+    });
+
+    it('ships public/models/furniture/glam-velvet-sofa.glb without KHR_lights_punctual', async () => {
+      const fsSpecifier = 'node:fs';
+      const pathSpecifier = 'node:path';
+      const [fs, path] = (await Promise.all([
+        import(/* @vite-ignore */ fsSpecifier),
+        import(/* @vite-ignore */ pathSpecifier),
+      ])) as [
+        { readFileSync(filePath: string): Uint8Array },
+        { resolve(...parts: string[]): string },
+      ];
+      const proc = (globalThis as { process?: { cwd?: () => string } }).process;
+      const buf = fs.readFileSync(
+        path.resolve(proc?.cwd?.() ?? '.', 'public/models/furniture/glam-velvet-sofa.glb'),
+      );
+      const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      const jsonChunkLength = view.getUint32(12, true);
+      const jsonText = new TextDecoder('utf-8').decode(buf.subarray(20, 20 + jsonChunkLength));
+      const gltf = JSON.parse(jsonText) as {
+        extensionsUsed?: string[];
+        extensionsRequired?: string[];
+        extensions?: Record<string, unknown>;
+        nodes?: Array<{ extensions?: Record<string, unknown> }>;
+      };
+
+      expect(gltf.extensionsUsed ?? []).not.toContain('KHR_lights_punctual');
+      expect(gltf.extensionsRequired ?? []).not.toContain('KHR_lights_punctual');
+      expect(gltf.extensions?.KHR_lights_punctual).toBeUndefined();
+      for (const node of gltf.nodes ?? []) {
+        expect(node.extensions?.KHR_lights_punctual).toBeUndefined();
+      }
     });
   });
 });

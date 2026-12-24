@@ -25,6 +25,10 @@ const MAX_TOTAL_MODELS_BYTES = 4.5 * 1024 * 1024; // 4.5 MiB total public/models
 const MAX_CHARACTER_TRIANGLES = 45_000;
 const MIN_SKIN_JOINTS = 50;
 
+const MAX_BASE_COLOR_DIMENSION = 1024;
+const MAX_NORMAL_DIMENSION = 512;
+const MAX_METALLIC_ROUGHNESS_DIMENSION = 512;
+
 const REQUIRED_MIXAMO_CORE_NODES = [
   'mixamorigHips',
   'mixamorigHead',
@@ -37,6 +41,7 @@ const REQUIRED_MIXAMO_CORE_NODES = [
 const GLB_MAGIC = 'glTF';
 const GLB_VERSION = 2;
 const CHUNK_TYPE_JSON = 0x4e4f534a; // 'JSON'
+const CHUNK_TYPE_BIN = 0x004e4942; // 'BIN\0'
 
 /**
  * Recursively computes total byte size of all files under `dir`.
@@ -55,9 +60,9 @@ function computeDirectoryBytes(dir) {
 }
 
 /**
- * Parses and validates the binary GLB 2.0 header and JSON chunk.
+ * Parses and validates the binary GLB 2.0 header, JSON chunk, and optional BIN chunk.
  */
-function parseGlbJsonChunk(buf, fileName) {
+function parseGlbChunks(buf, fileName) {
   if (buf.length < 20) {
     throw new Error(`${fileName}: file too small (${buf.length} B) to be a valid GLB`);
   }
@@ -94,11 +99,77 @@ function parseGlbJsonChunk(buf, fileName) {
   }
 
   const jsonText = buf.toString('utf8', 20, 20 + jsonChunkLength);
+  let gltf;
   try {
-    return JSON.parse(jsonText);
+    gltf = JSON.parse(jsonText);
   } catch (err) {
     throw new Error(`${fileName}: invalid JSON chunk (${err.message})`);
   }
+
+  let binChunk = null;
+  const binHeaderOffset = 20 + jsonChunkLength;
+  if (binHeaderOffset + 8 <= buf.length) {
+    const binChunkLength = buf.readUInt32LE(binHeaderOffset);
+    const binChunkType = buf.readUInt32LE(binHeaderOffset + 4);
+    if (binChunkType === CHUNK_TYPE_BIN) {
+      const binStart = binHeaderOffset + 8;
+      if (binStart + binChunkLength > buf.length) {
+        throw new Error(
+          `${fileName}: BIN chunk (${binChunkLength} B) exceeds file size (${buf.length} B)`,
+        );
+      }
+      binChunk = buf.subarray(binStart, binStart + binChunkLength);
+    }
+  }
+
+  return { gltf, binChunk };
+}
+
+/**
+ * Parses width and height from a WebP container buffer (VP8, VP8L, or VP8X).
+ */
+function parseWebpDimensions(buf) {
+  if (!buf || buf.length < 30) {
+    return null;
+  }
+  if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WEBP') {
+    return null;
+  }
+  const chunkType = buf.toString('ascii', 12, 16);
+  if (chunkType === 'VP8X') {
+    const width = 1 + (buf[24] | (buf[25] << 8) | (buf[26] << 16));
+    const height = 1 + (buf[27] | (buf[28] << 8) | (buf[29] << 16));
+    return { width, height };
+  }
+  if (chunkType === 'VP8 ') {
+    if (buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) {
+      return null;
+    }
+    const width = buf.readUInt16LE(26) & 0x3fff;
+    const height = buf.readUInt16LE(28) & 0x3fff;
+    return { width, height };
+  }
+  if (chunkType === 'VP8L') {
+    if (buf[20] !== 0x2f) {
+      return null;
+    }
+    const bits = buf.readUInt32LE(21);
+    const width = (bits & 0x3fff) + 1;
+    const height = ((bits >> 14) & 0x3fff) + 1;
+    return { width, height };
+  }
+  return null;
+}
+
+/**
+ * Resolves the image index for a glTF texture index (supporting EXT_texture_webp).
+ */
+function resolveTextureImageIndex(gltf, textureIndex) {
+  if (textureIndex == null) return null;
+  const tex = gltf.textures?.[textureIndex];
+  if (!tex) return null;
+  const webpSource = tex.extensions?.EXT_texture_webp?.source;
+  return webpSource ?? tex.source ?? null;
 }
 
 /**
@@ -160,8 +231,9 @@ function validateCharacterFile(fileName) {
   }
 
   let gltf;
+  let binChunk;
   try {
-    gltf = parseGlbJsonChunk(buf, fileName);
+    ({ gltf, binChunk } = parseGlbChunks(buf, fileName));
   } catch (err) {
     return { fileName, sizeKiB, ok: false, errors: [err.message] };
   }
@@ -195,8 +267,11 @@ function validateCharacterFile(fileName) {
     errors.push(`missing required Mixamo core nodes: ${missingBones.join(', ')}`);
   }
 
-  // Embedded WebP textures
+  // Embedded WebP textures & PBR-slot resolution budgets
   const images = Array.isArray(gltf.images) ? gltf.images : [];
+  const bufferViews = Array.isArray(gltf.bufferViews) ? gltf.bufferViews : [];
+  const imageDimensions = new Map();
+
   if (images.length === 0) {
     errors.push('no embedded images found');
   } else {
@@ -213,14 +288,86 @@ function validateCharacterFile(fileName) {
           `images[${i}] mimeType is "${img.mimeType ?? 'unknown'}" (expected "image/webp")`,
         );
       }
+      if (img.bufferView != null && binChunk) {
+        const bv = bufferViews[img.bufferView];
+        if (!bv) {
+          errors.push(`images[${i}] references invalid bufferView[${img.bufferView}]`);
+        } else {
+          const start = bv.byteOffset ?? 0;
+          const end = start + (bv.byteLength ?? 0);
+          if (end > binChunk.length) {
+            errors.push(`images[${i}] bufferView range [${start}, ${end}] exceeds BIN chunk`);
+          } else {
+            const dims = parseWebpDimensions(binChunk.subarray(start, end));
+            if (!dims) {
+              errors.push(`images[${i}] failed to parse embedded WebP dimensions`);
+            } else {
+              imageDimensions.set(i, dims);
+            }
+          }
+        }
+      }
     }
   }
 
-  // PBR normalTexture & doubleSided checks
+  // PBR normalTexture, slot dimension budgets & doubleSided checks
   const materials = Array.isArray(gltf.materials) ? gltf.materials : [];
   const hasNormalTexture = materials.some((mat) => Boolean(mat?.normalTexture));
   if (!hasNormalTexture) {
     errors.push('no material defines a PBR normalTexture');
+  }
+
+  const slotChecks = [
+    {
+      slotName: 'baseColorTexture',
+      maxDim: MAX_BASE_COLOR_DIMENSION,
+      getTexIndex: (mat) => mat?.pbrMetallicRoughness?.baseColorTexture?.index,
+    },
+    {
+      slotName: 'normalTexture',
+      maxDim: MAX_NORMAL_DIMENSION,
+      getTexIndex: (mat) => mat?.normalTexture?.index,
+    },
+    {
+      slotName: 'metallicRoughnessTexture',
+      maxDim: MAX_METALLIC_ROUGHNESS_DIMENSION,
+      getTexIndex: (mat) => mat?.pbrMetallicRoughness?.metallicRoughnessTexture?.index,
+    },
+  ];
+
+  const checkedImageIndices = new Set();
+  const slotSummary = [];
+
+  for (let mIdx = 0; mIdx < materials.length; mIdx++) {
+    const mat = materials[mIdx];
+    const matLabel = mat?.name || `material[${mIdx}]`;
+    for (const check of slotChecks) {
+      const texIndex = check.getTexIndex(mat);
+      const imgIndex = resolveTextureImageIndex(gltf, texIndex);
+      if (imgIndex == null) continue;
+      checkedImageIndices.add(imgIndex);
+      const dims = imageDimensions.get(imgIndex);
+      if (!dims) {
+        errors.push(`${matLabel}.${check.slotName} (images[${imgIndex}]) has unknown dimensions`);
+        continue;
+      }
+      slotSummary.push(`${check.slotName.replace('Texture', '')}=${dims.width}x${dims.height}`);
+      if (dims.width > check.maxDim || dims.height > check.maxDim) {
+        errors.push(
+          `${matLabel}.${check.slotName} is ${dims.width}x${dims.height}, exceeding budget ${check.maxDim}x${check.maxDim}`,
+        );
+      }
+    }
+  }
+
+  // Guard any remaining embedded WebP images against exceeding the max albedo ceiling
+  for (const [imgIndex, dims] of imageDimensions.entries()) {
+    if (checkedImageIndices.has(imgIndex)) continue;
+    if (dims.width > MAX_BASE_COLOR_DIMENSION || dims.height > MAX_BASE_COLOR_DIMENSION) {
+      errors.push(
+        `images[${imgIndex}] is ${dims.width}x${dims.height}, exceeding maximum budget ${MAX_BASE_COLOR_DIMENSION}x${MAX_BASE_COLOR_DIMENSION}`,
+      );
+    }
   }
 
   const doubleSidedMaterials = materials
@@ -238,6 +385,7 @@ function validateCharacterFile(fileName) {
     triangles,
     jointsCount,
     imageCount: images.length,
+    slotSummary,
     hasNormalTexture,
     doubleSidedCount: doubleSidedMaterials.length,
     ok: errors.length === 0,
@@ -263,7 +411,7 @@ function main() {
     const status = r.ok ? 'PASS' : 'FAIL';
     const meta =
       r.triangles != null
-        ? `${r.sizeKiB.toFixed(1)} KiB | ${r.triangles.toLocaleString()} tris | ${r.jointsCount} joints | ${r.imageCount} webp | normal=${r.hasNormalTexture ? 'yes' : 'no'} | doubleSided=${r.doubleSidedCount}`
+        ? `${r.sizeKiB.toFixed(1)} KiB | ${r.triangles.toLocaleString()} tris | ${r.jointsCount} joints | ${r.imageCount} webp (${r.slotSummary?.join(', ') || 'n/a'}) | normal=${r.hasNormalTexture ? 'yes' : 'no'} | doubleSided=${r.doubleSidedCount}`
         : '';
     console.log(`[${status}] ${r.fileName.padEnd(18)} ${meta}`);
     for (const err of r.errors) {

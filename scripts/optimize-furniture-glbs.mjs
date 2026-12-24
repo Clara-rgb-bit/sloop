@@ -5,17 +5,17 @@
  * triangle budgets while preserving silhouettes, UV maps, and PBR materials.
  *
  * Budgets:
- *  - coffee-mug.glb:    <= 2,000 triangles (was 114,688)
- *  - mech-keyboard.glb: <= 2,000 triangles (was 46,447)
- *  - potted-plant.glb:  <= 6,000 triangles (was 26,748)
- *  - sheen-chair.glb:   <= 6,000 triangles (was 39,936)
- *  - glam-velvet-sofa.glb: unchanged (already 4,196 triangles)
+ *  - coffee-mug.glb:       <= 2,000 triangles (was 114,688)
+ *  - mech-keyboard.glb:    <= 2,000 triangles (was 46,447)
+ *  - potted-plant.glb:     <= 6,000 triangles (was 26,748)
+ *  - sheen-chair.glb:      <= 6,000 triangles (was 39,936)
+ *  - glam-velvet-sofa.glb: <= 5,000 triangles (4,196 triangles; strips KHR_lights_punctual & cameras)
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
+import { ALL_EXTENSIONS, KHRLightsPunctual } from '@gltf-transform/extensions';
 import { draco, prune, simplify, weld } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import draco3d from 'draco3dgltf';
@@ -28,7 +28,49 @@ const TARGETS = [
   { file: 'mech-keyboard.glb', maxTriangles: 2000, targetRatio: 0.032, error: 0.05 },
   { file: 'potted-plant.glb', maxTriangles: 4500, targetRatio: 0.15, error: 0.05 },
   { file: 'sheen-chair.glb', maxTriangles: 4500, targetRatio: 0.11, error: 0.02 },
+  { file: 'glam-velvet-sofa.glb', maxTriangles: 5000, targetRatio: 1.0, error: 0.02 },
 ];
+
+/**
+ * Strips all KHR_lights_punctual lights/extensions and embedded cameras from a glTF Document.
+ * Returns counts of stripped lights and cameras.
+ */
+function stripLightsAndCameras(doc) {
+  const root = doc.getRoot();
+  let strippedLights = 0;
+  let strippedCameras = 0;
+
+  for (const node of root.listNodes()) {
+    const lightExt = node.getExtension(KHRLightsPunctual.EXTENSION_NAME);
+    if (lightExt) {
+      node.setExtension(KHRLightsPunctual.EXTENSION_NAME, null);
+      strippedLights += 1;
+    }
+    if (node.getCamera()) {
+      node.setCamera(null);
+      strippedCameras += 1;
+    }
+  }
+
+  for (const cam of root.listCameras()) {
+    cam.dispose();
+    if (strippedCameras === 0) strippedCameras += 1;
+  }
+
+  for (const ext of root.listExtensionsUsed()) {
+    if (ext.extensionName === KHRLightsPunctual.EXTENSION_NAME) {
+      if (typeof ext.listLights === 'function') {
+        for (const light of ext.listLights()) {
+          light.dispose();
+        }
+      }
+      ext.dispose();
+      if (strippedLights === 0) strippedLights += 1;
+    }
+  }
+
+  return { strippedLights, strippedCameras };
+}
 
 function countTriangles(doc) {
   let total = 0;
@@ -57,73 +99,79 @@ async function main() {
     const beforeBytes = fs.statSync(filePath).size;
     const doc = await io.read(filePath);
     const beforeTris = countTriangles(doc);
+    const { strippedLights, strippedCameras } = stripLightsAndCameras(doc);
+    const needsSimplify = beforeTris > spec.maxTriangles;
 
-    if (beforeTris <= spec.maxTriangles) {
+    if (!needsSimplify && strippedLights === 0 && strippedCameras === 0) {
       console.log(
-        `[skip] ${spec.file}: already within budget (${beforeTris} <= ${spec.maxTriangles} tris, ${beforeBytes} B)`,
+        `[skip] ${spec.file}: already within budget (${beforeTris} <= ${spec.maxTriangles} tris, 0 lights/cameras, ${beforeBytes} B)`,
       );
       continue;
     }
 
-    // Weld vertices so MeshoptSimplifier can collapse shared edges cleanly, then simplify
-    let ratio = Math.min(spec.targetRatio, (spec.maxTriangles * 0.9) / beforeTris);
-    let error = spec.error;
+    let afterTris = beforeTris;
 
-    await doc.transform(
-      weld(),
-      simplify({
-        simplifier: MeshoptSimplifier,
-        ratio,
-        error,
-        lockBorder: false,
-      }),
-    );
+    if (needsSimplify) {
+      // Weld vertices so MeshoptSimplifier can collapse shared edges cleanly, then simplify
+      let ratio = Math.min(spec.targetRatio, (spec.maxTriangles * 0.9) / beforeTris);
+      let error = spec.error;
 
-    let afterTris = countTriangles(doc);
-    // If the first conservative pass still exceeds budget (e.g. many disconnected keycap sub-meshes),
-    // run progressive fallback passes with higher error tolerance.
-    for (const fallbackError of [Math.max(error * 3, 0.2), 0.6, 1.0]) {
-      if (afterTris <= spec.maxTriangles) break;
-      ratio = Math.max(0.01, (spec.maxTriangles * 0.85) / afterTris);
       await doc.transform(
+        weld(),
         simplify({
           simplifier: MeshoptSimplifier,
           ratio,
-          error: fallbackError,
+          error,
           lockBorder: false,
         }),
       );
-      afterTris = countTriangles(doc);
-    }
 
-    // If topology-preserving simplification hits a floor (many tiny disconnected keycap islands),
-    // apply MeshoptSimplifier.simplifySloppy proportionally across primitives to meet the budget.
-    if (afterTris > spec.maxTriangles) {
-      const targetScale = (spec.maxTriangles * 0.9) / afterTris;
-      for (const mesh of doc.getRoot().listMeshes()) {
-        for (const prim of mesh.listPrimitives()) {
-          const idxAcc = prim.getIndices();
-          const posAcc = prim.getAttribute('POSITION');
-          if (!idxAcc || !posAcc) continue;
-          const srcIndices = new Uint32Array(idxAcc.getArray());
-          const srcPositions = new Float32Array(posAcc.getArray());
-          const primTris = Math.floor(srcIndices.length / 3);
-          const targetIdxCount = Math.max(12, Math.floor(primTris * targetScale) * 3);
-          if (targetIdxCount >= srcIndices.length) continue;
-          const [dstIndices] = MeshoptSimplifier.simplifySloppy(
-            srcIndices,
-            srcPositions,
-            3,
-            null,
-            targetIdxCount,
-            1.0,
-          );
-          if (dstIndices.length >= 3) {
-            idxAcc.setArray(dstIndices);
+      afterTris = countTriangles(doc);
+      // If the first conservative pass still exceeds budget (e.g. many disconnected keycap sub-meshes),
+      // run progressive fallback passes with higher error tolerance.
+      for (const fallbackError of [Math.max(error * 3, 0.2), 0.6, 1.0]) {
+        if (afterTris <= spec.maxTriangles) break;
+        ratio = Math.max(0.01, (spec.maxTriangles * 0.85) / afterTris);
+        await doc.transform(
+          simplify({
+            simplifier: MeshoptSimplifier,
+            ratio,
+            error: fallbackError,
+            lockBorder: false,
+          }),
+        );
+        afterTris = countTriangles(doc);
+      }
+
+      // If topology-preserving simplification hits a floor (many tiny disconnected keycap islands),
+      // apply MeshoptSimplifier.simplifySloppy proportionally across primitives to meet the budget.
+      if (afterTris > spec.maxTriangles) {
+        const targetScale = (spec.maxTriangles * 0.9) / afterTris;
+        for (const mesh of doc.getRoot().listMeshes()) {
+          for (const prim of mesh.listPrimitives()) {
+            const idxAcc = prim.getIndices();
+            const posAcc = prim.getAttribute('POSITION');
+            if (!idxAcc || !posAcc) continue;
+            const srcIndices = new Uint32Array(idxAcc.getArray());
+            const srcPositions = new Float32Array(posAcc.getArray());
+            const primTris = Math.floor(srcIndices.length / 3);
+            const targetIdxCount = Math.max(12, Math.floor(primTris * targetScale) * 3);
+            if (targetIdxCount >= srcIndices.length) continue;
+            const [dstIndices] = MeshoptSimplifier.simplifySloppy(
+              srcIndices,
+              srcPositions,
+              3,
+              null,
+              targetIdxCount,
+              1.0,
+            );
+            if (dstIndices.length >= 3) {
+              idxAcc.setArray(dstIndices);
+            }
           }
         }
+        afterTris = countTriangles(doc);
       }
-      afterTris = countTriangles(doc);
     }
 
     await doc.transform(
@@ -145,7 +193,7 @@ async function main() {
     }
 
     console.log(
-      `[ok] ${spec.file}: ${beforeTris} -> ${afterTris} tris (budget <= ${spec.maxTriangles}), ${beforeBytes} B -> ${afterBytes} B`,
+      `[ok] ${spec.file}: ${beforeTris} -> ${afterTris} tris (budget <= ${spec.maxTriangles}), stripped lights=${strippedLights} cameras=${strippedCameras}, ${beforeBytes} B -> ${afterBytes} B`,
     );
   }
 }
