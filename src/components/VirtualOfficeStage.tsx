@@ -115,6 +115,7 @@ import {
 } from './Office2DFallbackLoader';
 import type { Office3DCharacterInput } from './Office3DCanvas';
 import { Office3DSkeleton } from './Office3DSkeleton';
+import { loadOffice3DCanvas } from './VirtualOfficeStageLoader';
 import {
   AMBIENT_STROLL_INTERVAL_MS,
   CHARACTER_WALK_STEP_MS,
@@ -145,7 +146,7 @@ export type {
 } from './virtualOffice/officeStageHelpers';
 
 const LazyOffice3DCanvas = lazy(() =>
-  import('./Office3DCanvas').then((mod) => ({ default: mod.Office3DCanvas })),
+  loadOffice3DCanvas().then((mod) => ({ default: mod.Office3DCanvas })),
 );
 
 interface Office3DErrorBoundaryProps {
