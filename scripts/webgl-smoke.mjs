@@ -18,11 +18,12 @@ const FAILURE_SCREENSHOT_TIMEOUT_MS = 15_000;
 const CLEAR_COLOR_RGB = { r: 15, g: 23, b: 42 }; // Three.js #0f172a clearColor
 
 const DETERMINISTIC_NOW_ISO = '2026-06-01T12:00:00.000Z';
-// Flagship GLB characters: clara, dev-lead, pm, artist, receptionist (roleKey "sec"), perf
+// Flagship GLB characters: clara, dev-lead, pm, qa-lead, artist, receptionist (roleKey "sec"), perf
 const EXPECTED_FLAGSHIP_GLB_RIG_GROUPS = [
   ['clara'],
   ['dev-lead'],
   ['pm'],
+  ['qa-lead'],
   ['artist'],
   ['sec', 'receptionist'],
   ['perf'],
