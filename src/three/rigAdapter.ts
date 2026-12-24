@@ -5,7 +5,7 @@ import {
   updateArticulatedHumanPose,
   type ArticulatedHumanRig,
 } from './humanCharacterBuilder';
-import type { CharacterPoseType } from './officeLayout';
+import { OFFICE_CHAIR_SEAT_Y, type CharacterPoseType } from './officeLayout';
 import {
   disposeObject3DResources,
   loadCharacterGlb,
@@ -25,6 +25,8 @@ export interface RigPoseUpdateOptions {
   hasCoffeeCup?: boolean;
   reducedMotion?: boolean;
   isSeated?: boolean;
+  /** World-space top Y (meters) of the chair or sofa cushion the character is sitting on */
+  seatSurfaceY?: number;
   glanceYawOffset?: number;
   nodPitchOffset?: number;
   headRollOffset?: number;
@@ -654,6 +656,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   readonly role: HumanRoleKey;
 
   private readonly modelScene: THREE.Group;
+  private readonly baseModelY: number;
   private readonly headBone: THREE.Object3D | null;
   private readonly standingHeightM: number;
   private readonly gender: CharacterGender;
@@ -695,7 +698,8 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     modelScene.scale.setScalar(heightScale);
     modelScene.updateMatrixWorld(true);
     const scaledBox = new THREE.Box3().setFromObject(modelScene);
-    modelScene.position.y = -scaledBox.min.y;
+    this.baseModelY = -scaledBox.min.y;
+    modelScene.position.y = this.baseModelY;
     modelScene.updateMatrixWorld(true);
 
     this.root.add(modelScene);
@@ -851,6 +855,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     const sitAlpha = 1 - Math.exp(-7.5 * clampedDt);
     this._sitWeight += (targetSit - this._sitWeight) * sitAlpha;
     syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this._sitWeight);
+
+    // Smoothly adapt vertical root height to the actual seat cushion surface Y (e.g. 0.45m SheenChair vs 0.48m desk chair)
+    const seatSurfaceY = opts?.seatSurfaceY ?? OFFICE_CHAIR_SEAT_Y;
+    const seatDeltaY = isSeated
+      ? Math.max(-0.08, Math.min(0.06, seatSurfaceY - OFFICE_CHAIR_SEAT_Y))
+      : 0;
+    this.modelScene.position.y = this.baseModelY + seatDeltaY * this._sitWeight;
 
     // 1. Select & crossFade animation clip cleanly
     const desiredClip = selectOfficeAnimClip(pose, this.gender, speedMps, isSeated);

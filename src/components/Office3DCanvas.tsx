@@ -16,6 +16,8 @@ import {
   CAMERA_PRESETS,
   computeCharacterFocusCamera,
   computeCorridorPath,
+  OFFICE_CHAIR_SEAT_Y,
+  resolveSeatSurfaceY,
   type CameraPreset,
   type CharacterStation3D,
 } from '../three/officeLayout';
@@ -557,10 +559,12 @@ export const Office3DCanvas = memo(function Office3DCanvas({
 
     // Progressively upgrade core furniture & desk props with Draco/WebP .glb models
     let isEffectDisposed = false;
+    let isGlbFurnitureLoaded = false;
     void officeScene
       .upgradeFurnitureWithGlbs()
       .then((upgraded) => {
         if (!isEffectDisposed && upgraded) {
+          isGlbFurnitureLoaded = true;
           setGlbFurnitureLoaded(true);
           schedulePausedRenderRef.current?.();
         }
@@ -1057,6 +1061,9 @@ export const Office3DCanvas = memo(function Office3DCanvas({
               Boolean(sim.input.isSeatedStation) &&
               sim.nav.waypoints.length === 0 &&
               !sim.nav.isStandingUp;
+            poseOptsScratch.seatSurfaceY = poseOptsScratch.isSeated
+              ? resolveSeatSurfaceY(sim.nav, isGlbFurnitureLoaded)
+              : OFFICE_CHAIR_SEAT_Y;
             poseOptsScratch.glanceYawOffset = microHabitScratch.glanceYawOffset;
             poseOptsScratch.nodPitchOffset = microHabitScratch.nodPitchOffset;
             poseOptsScratch.headRollOffset = microHabitScratch.headRollOffset;

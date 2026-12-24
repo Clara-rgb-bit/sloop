@@ -74,7 +74,7 @@ export async function upgradeFurnitureWithGlbs(
     const { matrix } = computeAnalyticGlbPlacement(sofaMeta.localBox, sofaAABB, {
       groundY: 0,
       rotationY: Math.PI / 2,
-      maxHeight: 0.96,
+      maxHeight: 0.86,
       padding: 0.04,
     });
     const sofaClone = sofaTemplate.clone(true);
@@ -98,9 +98,11 @@ export async function upgradeFurnitureWithGlbs(
   }
 
   // 2. Accent / Meeting Chairs (SheenChair) batched via THREE.InstancedMesh (casts & receives shadows)
+  //    Target world height 0.86m raises SheenChair's seat cushion top to ~0.45m (matching ergonomic seated hip height)
+  //    while keeping width <= 0.70m cleanly inside meeting-chair 0.80m spacing and lounge-chair AABB.
   if (tasks[1].status === 'fulfilled' && proceduralMeetingChairs.length > 0) {
     const chairTemplate = tasks[1].value.scene;
-    const halfSpan = 0.29;
+    const halfSpan = 0.36;
     const chairBatch = buildInstancedGlbBatch(
       chairTemplate,
       proceduralMeetingChairs.map((spot) => ({
@@ -113,6 +115,7 @@ export async function upgradeFurnitureWithGlbs(
         groundY: 0,
         rotationY: spot.facingY,
         maxHeight: 0.92,
+        targetHeight: 0.86,
         padding: 0.01,
       })),
       { name: 'glb-meeting-chairs-instanced', castShadow: true, receiveShadow: true },

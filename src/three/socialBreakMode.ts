@@ -156,9 +156,9 @@ export const SOCIAL_BREAK_ZONES: SocialBreakZone[] = [
     focalCenter: { x: -7.85, z: 1.0 },
     conversations: LOUNGE_COFFEE_CONVERSATIONS,
     slots: [
-      // North & south velvet sofa seats (1.28m spacing, facing coffee table & each other with clean backrest/legroom clearance)
-      { x: -9.28, z: 0.36, hasCoffeeCup: true, isSeated: true },
-      { x: -9.28, z: 1.64, hasCoffeeCup: false, isSeated: true },
+      // North & south velvet sofa seats (1.28m spacing, seated squarely on the sofa cushion facing coffee table)
+      { x: -9.58, z: 0.36, hasCoffeeCup: true, isSeated: true },
+      { x: -9.58, z: 1.64, hasCoffeeCup: false, isSeated: true },
       // East lounge accent chair facing -X across the coffee table toward the sofa
       { x: -6.75, z: 1.0, hasCoffeeCup: true, isSeated: true },
     ],
@@ -209,14 +209,14 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
     members: [
       {
         id: 'nOMWV1Hacco', // Clara
-        x: -9.28,
+        x: -9.58,
         z: 0.36,
         hasCoffeeCup: true,
         lines: LOUNGE_COFFEE_CONVERSATIONS.map((c) => c.lines[0]),
       },
       {
         id: 'temp-dev-engineer', // Dev Engineer
-        x: -9.28,
+        x: -9.58,
         z: 1.64,
         hasCoffeeCup: false,
         lines: LOUNGE_COFFEE_CONVERSATIONS.map((c) => c.lines[1]),
