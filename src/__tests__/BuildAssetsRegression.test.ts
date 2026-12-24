@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import {
+  DRACO_GLTF_DECODER_URLS,
+  getSharedGltfLoader,
+} from '../three/glbAssetLoader';
 
 interface MinimalFs {
   existsSync(path: string): boolean;
@@ -33,6 +38,32 @@ describe('Build & static asset slimming regression checks', () => {
     expect(
       fs.existsSync(path.resolve(cwd, 'public/models/animations/office-anims.glb')),
     ).toBe(false);
+  });
+
+  it('configures DRACOLoader with valid glTF decoder URLs instead of node_modules/.vite/libs/ paths', () => {
+    expect(typeof DRACO_GLTF_DECODER_URLS.js).toBe('string');
+    expect(typeof DRACO_GLTF_DECODER_URLS.wasm).toBe('string');
+    expect(DRACO_GLTF_DECODER_URLS.js.length).toBeGreaterThan(0);
+    expect(DRACO_GLTF_DECODER_URLS.wasm.length).toBeGreaterThan(0);
+    expect(DRACO_GLTF_DECODER_URLS.js).toMatch(/draco_wasm_wrapper/);
+    expect(DRACO_GLTF_DECODER_URLS.wasm).toMatch(/draco_decoder/);
+    expect(DRACO_GLTF_DECODER_URLS.js).not.toContain('node_modules/.vite/libs/');
+    expect(DRACO_GLTF_DECODER_URLS.wasm).not.toContain('node_modules/.vite/libs/');
+
+    const setPathSpy = vi.spyOn(DRACOLoader.prototype, 'setDecoderPath');
+    const preloadSpy = vi
+      .spyOn(DRACOLoader.prototype, 'preload')
+      .mockImplementation(function (this: DRACOLoader) {
+        return this;
+      });
+    try {
+      const loader = getSharedGltfLoader();
+      expect(loader.dracoLoader).toBeInstanceOf(DRACOLoader);
+      expect(setPathSpy).toHaveBeenCalledWith(DRACO_GLTF_DECODER_URLS);
+    } finally {
+      setPathSpy.mockRestore();
+      preloadSpy.mockRestore();
+    }
   });
 
   it('verifies production dist/ output emits only the 2 glTF Draco decoder files and no three-vrm chunk when built', async () => {

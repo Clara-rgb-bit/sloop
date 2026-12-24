@@ -38,6 +38,9 @@ function resolveBasePath(): string {
 export default defineConfig({
   base: resolveBasePath(),
   plugins: [stripStandaloneDracoUrlsPlugin(), react()],
+  optimizeDeps: {
+    exclude: ['three/examples/jsm/loaders/DRACOLoader.js'],
+  },
   build: {
     chunkSizeWarningLimit: 650,
     rollupOptions: {

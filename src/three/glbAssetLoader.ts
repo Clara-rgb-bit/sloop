@@ -1,7 +1,19 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader, DRACO_GLTF_CONFIG } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import dracoWasmWrapperUrl from 'three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js?url';
+import dracoDecoderWasmUrl from 'three/examples/jsm/libs/draco/gltf/draco_decoder.wasm?url';
 import type { Box2DAABB } from './officeLayout';
+
+/**
+ * Resolved Vite `?url` endpoints for the glTF Draco WASM decoder.
+ * Using `?url` imports in app source guarantees valid paths in both `vite dev`
+ * (avoiding `node_modules/.vite/deps/` relative URL breakage) and `vite build`.
+ */
+export const DRACO_GLTF_DECODER_URLS = {
+  js: dracoWasmWrapperUrl,
+  wasm: dracoDecoderWasmUrl,
+} as const;
 
 /**
  * Resolves a public asset path cleanly under Vite's configured base URL (`/` or subpath).
@@ -377,7 +389,7 @@ const glbTemplateCache = new Map<string, Promise<GLTF>>();
 function getDracoLoader(): DRACOLoader {
   if (!sharedDracoLoader) {
     sharedDracoLoader = new DRACOLoader();
-    sharedDracoLoader.setDecoderPath(DRACO_GLTF_CONFIG);
+    sharedDracoLoader.setDecoderPath(DRACO_GLTF_DECODER_URLS);
     sharedDracoLoader.preload();
   }
   return sharedDracoLoader;

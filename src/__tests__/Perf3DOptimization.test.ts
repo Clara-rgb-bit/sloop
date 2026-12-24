@@ -446,4 +446,49 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       expect(backingTabIndex).toBe(-1);
     });
   });
+
+  describe('5. Zero per-frame backdrop-filter on translating 3D tags', () => {
+    it('keeps backdrop-filter off .office-3d-bubble and .office-3d-pill while preserving blur on static HUD overlays', async () => {
+      const fsSpecifier = 'node:fs';
+      const pathSpecifier = 'node:path';
+      const [fs, path] = (await Promise.all([
+        import(/* @vite-ignore */ fsSpecifier),
+        import(/* @vite-ignore */ pathSpecifier),
+      ])) as [
+        { readFileSync(filePath: string, encoding: string): string },
+        { resolve(...parts: string[]): string },
+      ];
+      const proc = (globalThis as { process?: { cwd?: () => string } }).process;
+      const css = fs.readFileSync(
+        path.resolve(proc?.cwd?.() ?? '.', 'src/styles/global.css'),
+        'utf8',
+      );
+
+      const extractRuleBodies = (selector: string): string[] => {
+        const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, 'g');
+        const matches: string[] = [];
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(css)) !== null) {
+          matches.push(m[1]);
+        }
+        return matches;
+      };
+
+      const bubbleRules = extractRuleBodies('.office-3d-bubble');
+      const pillRules = extractRuleBodies('.office-3d-pill');
+      expect(bubbleRules.length).toBeGreaterThan(0);
+      expect(pillRules.length).toBeGreaterThan(0);
+
+      for (const body of [...bubbleRules, ...pillRules]) {
+        expect(body).not.toMatch(/(?:-webkit-)?backdrop-filter\s*:/i);
+      }
+
+      // Static non-translating overlays retain frosted-glass backdrop blur
+      const drawerRules = extractRuleBodies('.office-3d-detail-drawer');
+      const presetsRules = extractRuleBodies('.office-camera-presets');
+      expect(drawerRules.some((b) => /backdrop-filter\s*:\s*blur\(/i.test(b))).toBe(true);
+      expect(presetsRules.some((b) => /backdrop-filter\s*:\s*blur\(/i.test(b))).toBe(true);
+    });
+  });
 });

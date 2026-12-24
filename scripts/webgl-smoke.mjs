@@ -645,6 +645,42 @@ async function runMobileChecks(browser, baseUrl) {
 
     const overflow = await assertNoHorizontalOverflow(page, 'mobile (390x844)');
 
+    const patrolMetrics = await page.evaluate(() => {
+      const liveBar = document.querySelector('.office-live-bar');
+      const patrolBar = document.querySelector('[data-testid="clara-patrol-indicator"]');
+      const patrolRect = patrolBar ? patrolBar.getBoundingClientRect() : null;
+      return {
+        innerWidth: window.innerWidth,
+        liveBarFound: Boolean(liveBar),
+        liveBarScrollWidth: liveBar ? liveBar.scrollWidth : 0,
+        liveBarClientWidth: liveBar ? liveBar.clientWidth : 0,
+        patrolFound: Boolean(patrolRect),
+        patrolLeft: patrolRect ? patrolRect.left : 0,
+        patrolRight: patrolRect ? patrolRect.right : 0,
+        patrolWidth: patrolRect ? patrolRect.width : 0,
+      };
+    });
+
+    if (!patrolMetrics.liveBarFound) {
+      throw new Error('Mobile .office-live-bar header element not found at 390x844');
+    }
+    if (patrolMetrics.liveBarScrollWidth > patrolMetrics.liveBarClientWidth + 1) {
+      throw new Error(
+        `Mobile .office-live-bar horizontal overflow detected: scrollWidth=${patrolMetrics.liveBarScrollWidth} > clientWidth=${patrolMetrics.liveBarClientWidth}`,
+      );
+    }
+    if (!patrolMetrics.patrolFound || patrolMetrics.patrolWidth <= 0) {
+      throw new Error('Mobile [data-testid="clara-patrol-indicator"] not visible at 390x844');
+    }
+    if (
+      patrolMetrics.patrolLeft < -1 ||
+      patrolMetrics.patrolRight > patrolMetrics.innerWidth + 1
+    ) {
+      throw new Error(
+        `Mobile [data-testid="clara-patrol-indicator"] clipped outside viewport [0, ${patrolMetrics.innerWidth}]: left=${patrolMetrics.patrolLeft.toFixed(1)}, right=${patrolMetrics.patrolRight.toFixed(1)}`,
+      );
+    }
+
     if (OPTIONAL_SCREENSHOT_DIR) {
       fs.mkdirSync(OPTIONAL_SCREENSHOT_DIR, { recursive: true });
       await page.screenshot({
