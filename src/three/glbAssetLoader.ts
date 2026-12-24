@@ -557,6 +557,13 @@ export function normalizeCharacterPbrMaterials(
             mat.normalScale.y = Math.sign(mat.normalScale.y) * maxNormalScale;
           }
         }
+        // Guard untextured skin/fabric submeshes against over-glossy plastic sheen in close-up
+        if (!mat.roughnessMap && mat.roughness < 0.55) {
+          mat.roughness = 0.62;
+        }
+        if (!mat.metalnessMap && mat.metalness > 0.25) {
+          mat.metalness = 0.25;
+        }
         // Keep IBL fill natural without washing out dark garments or blowing out highlights
         if (mat.envMapIntensity > 0.85) {
           mat.envMapIntensity = 0.85;

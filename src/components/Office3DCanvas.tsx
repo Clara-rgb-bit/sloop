@@ -508,7 +508,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     rimFill.position.set(-11, 7.5, -8);
     scene.add(rimFill);
 
-    // Subtle non-shadow-casting bilateral front-left fill so all 5 flagship characters' faces & eyes
+    // Subtle non-shadow-casting bilateral front-left fill so all 11 flagship characters' faces & eyes
     // read symmetrically and crisply in close-up without washing out obsidian studio contrast
     const frontFill = new THREE.DirectionalLight(
       0xf4f8ff,
@@ -1149,7 +1149,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
               passerbyTracker.readReactionInto(sim.input.id, microHabitScratch);
             }
 
-            poseOptsScratch.hasCoffeeCup = Boolean(sim.input.hasCoffeeCup);
+            // Strict preference: never attach handheld coffee mugs to any character's hand
+            poseOptsScratch.hasCoffeeCup = false;
             poseOptsScratch.reducedMotion = isReduced;
             poseOptsScratch.isSeated = shouldRenderSeatedPose(
               isStationSeated(sim.nav.targetStation),

@@ -815,6 +815,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   private readonly actions = new Map<OfficeAnimClipName, THREE.AnimationAction>();
   private activeClipName: OfficeAnimClipName | null = null;
   private _sitWeight = 0;
+  private lastSeatDeltaY = 0;
 
   private readonly selectionRing: THREE.Mesh;
   private readonly syncPulseRing: THREE.Mesh | null;
@@ -1100,12 +1101,15 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     }
     syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this._sitWeight);
 
-    // Smoothly adapt vertical root height to the actual seat cushion surface Y (e.g. 0.45m SheenChair vs 0.48m desk chair)
+    // Smoothly adapt vertical root height to the actual seat cushion surface Y (e.g. 0.45m SheenChair vs 0.48m desk chair).
+    // Preserve lastSeatDeltaY while _sitWeight decays on stand-up so standing up from lower chairs never pops vertically.
     const seatSurfaceY = opts?.seatSurfaceY ?? OFFICE_CHAIR_SEAT_Y;
-    const seatDeltaY = isSeated
-      ? Math.max(-0.08, Math.min(0.06, seatSurfaceY - OFFICE_CHAIR_SEAT_Y))
-      : 0;
-    this.modelScene.position.y = this.baseModelY + seatDeltaY * this._sitWeight;
+    if (isSeated) {
+      this.lastSeatDeltaY = Math.max(-0.08, Math.min(0.06, seatSurfaceY - OFFICE_CHAIR_SEAT_Y));
+    } else if (this._sitWeight < 1e-4) {
+      this.lastSeatDeltaY = 0;
+    }
+    this.modelScene.position.y = this.baseModelY + this.lastSeatDeltaY * this._sitWeight;
 
     // 1. Select & crossFade animation clip cleanly (or snap directly under reducedMotion / dt === 0)
     const desiredClip = selectOfficeAnimClip(pose, this.gender, speedMps, isSeated);

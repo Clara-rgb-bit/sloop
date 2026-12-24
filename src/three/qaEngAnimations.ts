@@ -103,17 +103,17 @@ function groundedQaEngStandingLegs(sway: number): {
 
 /**
  * Ergonomic seated lower-body pose for QA Engineer (`qa-eng`):
- * Calibrated to `qa-eng.glb`'s 0.939 m bind-pose hip height (`hipsOffset.y = -0.432` -> 0.507 m)
- * so thighs rest cleanly on 0.48 m workstation / lounge sofa cushions (and adapt smoothly
- * to 0.45 m meeting & lounge accent chairs via `resolveSeatSurfaceY`) with athletic
- * sneakers planted flat at y >= 0.
+ * Calibrated to `qa-eng.glb`'s 0.939 m bind-pose hip height (`hipsOffset.y = -0.392` -> 0.547 m hips,
+ * 0.496 m thigh centerline) so thighs rest cleanly on 0.48 m workstation / lounge sofa cushions
+ * (and adapt smoothly to 0.45 m meeting & lounge accent chairs via `resolveSeatSurfaceY`) with
+ * athletic sneakers planted flat at floor level.
  */
 function relaxedQaEngSeatedLegs(): {
   hipsOffset: { x: number; y: number; z: number };
   bones: PoseMap;
 } {
   return {
-    hipsOffset: { x: 0, y: -0.432, z: 0.055 },
+    hipsOffset: { x: 0, y: -0.392, z: 0.055 },
     bones: {
       mixamorigHips: { rx: -2.2 * DEG, ry: 0, rz: 0 },
       mixamorigLeftUpLeg: { rx: -88 * DEG, ry: -1.2 * DEG, rz: -1.4 * DEG },
