@@ -1,5 +1,5 @@
 import { Suspense, useMemo, useState } from 'react';
-import { ArrowUpRight, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, RefreshCw, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import {
   PERMANENT_OFFICE_CHARACTERS,
   TEMPORARY_COLLABORATORS,
@@ -26,10 +26,13 @@ import {
 import type { OverviewMetricsData } from '../utils/metrics';
 import { BentoCard } from './BentoCard';
 import { CharacterAvatarBadge } from './CharacterAvatarBadge';
+import { ErrorBoundary } from './ErrorBoundary';
 import { Office3DSkeleton } from './Office3DSkeleton';
 import {
+  createLazyVirtualOfficeStage,
   getSyncVirtualOfficeStage,
   LazyVirtualOfficeStage,
+  triggerManualCacheBustReload,
 } from './VirtualOfficeStageLoader';
 
 interface OrchestrationHubCardProps {
@@ -78,6 +81,15 @@ export function OrchestrationHubCard({
   const [selectedCollaboratorId, setSelectedCollaboratorId] = useState<
     string | null
   >(null);
+  const [stageRetryCount, setStageRetryCount] = useState(0);
+
+  const StageLazyComponent = useMemo(
+    () =>
+      stageRetryCount === 0
+        ? LazyVirtualOfficeStage
+        : createLazyVirtualOfficeStage(),
+    [stageRetryCount],
+  );
 
   const {
     workflow,
@@ -355,13 +367,64 @@ export function OrchestrationHubCard({
       </div>
 
       {/* Unified Live Workflow-Driven 2.5D Virtual Office Stage */}
-      {SyncVirtualOfficeStage ? (
-        <SyncVirtualOfficeStage {...virtualOfficeStageProps} />
-      ) : (
-        <Suspense fallback={<Office3DSkeleton />}>
-          <LazyVirtualOfficeStage {...virtualOfficeStageProps} />
-        </Suspense>
-      )}
+      <ErrorBoundary
+        key={`stage-boundary-${stageRetryCount}`}
+        fallbackRender={({ error, retry }) => (
+          <div
+            className="office-diorama-static-fallback"
+            role="alert"
+            aria-live="polite"
+            data-testid="virtual-office-stage-load-fallback"
+          >
+            <div className="error-boundary-badge">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>3D 舞台模块加载异常</span>
+            </div>
+            <p className="office-diorama-static-title">
+              3D 虚拟办公室舞台暂未就绪（已自动重试）
+            </p>
+            <p className="office-diorama-static-desc">
+              可能是网络波动或新版本发布导致静态资源哈希更新。其它看板卡片仍可正常操作，你可点击重试或刷新页面恢复。
+            </p>
+            {error?.message && (
+              <p className="error-boundary-detail mono-value" title={error.message}>
+                {error.message}
+              </p>
+            )}
+            <div className="error-boundary-actions">
+              <button
+                type="button"
+                className="error-boundary-btn error-boundary-btn-primary"
+                data-testid="virtual-office-stage-retry-btn"
+                onClick={() => {
+                  setStageRetryCount((c) => c + 1);
+                  retry();
+                }}
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                <span>重试加载</span>
+              </button>
+              <button
+                type="button"
+                className="error-boundary-btn error-boundary-btn-secondary"
+                data-testid="virtual-office-stage-reload-btn"
+                onClick={() => triggerManualCacheBustReload()}
+              >
+                <RefreshCw size={13} aria-hidden="true" />
+                <span>刷新页面恢复</span>
+              </button>
+            </div>
+          </div>
+        )}
+      >
+        {SyncVirtualOfficeStage ? (
+          <SyncVirtualOfficeStage {...virtualOfficeStageProps} />
+        ) : (
+          <Suspense fallback={<Office3DSkeleton />}>
+            <StageLazyComponent {...virtualOfficeStageProps} />
+          </Suspense>
+        )}
+      </ErrorBoundary>
 
       {/* Selected / Inspected Character or Loop Inspector Strip */}
       {inspectedCollaborator ? (
