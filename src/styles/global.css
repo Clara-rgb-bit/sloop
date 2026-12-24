@@ -6162,6 +6162,14 @@ a.merge-action-btn {
   border-color: rgba(245, 158, 11, 0.34);
 }
 
+.draft-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
 .draft-copy-chip {
   color: #fde68a;
   border-color: rgba(245, 158, 11, 0.36);
@@ -6171,6 +6179,30 @@ a.merge-action-btn {
 .draft-copy-chip:hover {
   background: rgba(245, 158, 11, 0.22);
   color: #fffbeb;
+}
+
+.draft-edit-chip {
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.36);
+  background: rgba(14, 116, 144, 0.18);
+}
+
+.draft-edit-chip:hover {
+  background: rgba(14, 116, 144, 0.34);
+  color: #f0f9ff;
+}
+
+.draft-delete-chip,
+.draft-delete-btn {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.38);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.draft-delete-chip:hover,
+.draft-delete-btn:hover {
+  background: rgba(239, 68, 68, 0.26);
+  color: #fff1f2;
 }
 
 .workflow-progress-left-cluster {
@@ -6213,7 +6245,10 @@ a.merge-action-btn {
 .workflow-substep-pill:focus-visible,
 .workflow-substep-option:focus-visible,
 .merge-action-btn:focus-visible,
-.draft-copy-chip:focus-visible {
+.draft-copy-chip:focus-visible,
+.draft-edit-chip:focus-visible,
+.draft-delete-chip:focus-visible,
+.draft-delete-btn:focus-visible {
   outline: 2px solid var(--accent-cyan-bright);
   outline-offset: 2px;
 }

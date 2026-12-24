@@ -17,7 +17,9 @@ import {
 } from '../utils/liveLoopMetrics';
 import {
   buildTaskDispatchTemplate,
+  loadInitialTasksAndDrafts,
   loadUserTasksFromStorage,
+  saveTasksToStorage,
   saveUserTasksToStorage,
 } from '../utils/storage';
 
@@ -332,5 +334,139 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
     // 2.5D gate terminal pills in live mode without gateway telemetry show 待同步 (zero hardcoded 99.6% / 14ms / 0 告警)
     const livePills = resolveGateTerminalPills(null, 'live');
     expect(livePills.every((p) => p.shortMetric === '待同步')).toBe(true);
+  });
+
+  it('migrates legacy isLocalDraft entries from sloop_dashboard_tasks_v3 into sloop_user_tasks_v1 without duplicates', () => {
+    saveUserTasksToStorage([
+      {
+        id: 'DRAFT-DUP1',
+        title: 'Existing unified draft',
+        description: 'Already in userTasks',
+        insightSummary: 'Local draft',
+        loopId: 'nOMWV1Hacco',
+        stage: 'discovery',
+        priority: 'P1',
+        altitude: 'MEDIUM',
+        updatedAt: '刚刚',
+        isLocalDraft: true,
+      },
+    ]);
+    saveTasksToStorage([
+      {
+        id: 'DRAFT-DUP1',
+        title: 'Duplicate legacy draft',
+        description: 'Should not duplicate',
+        insightSummary: 'Legacy',
+        loopId: 'nOMWV1Hacco',
+        stage: 'discovery',
+        priority: 'P2',
+        altitude: 'LOW',
+        updatedAt: '刚刚',
+        isLocalDraft: true,
+      },
+      {
+        id: 'DRAFT-LEG2',
+        title: 'Legacy demo draft',
+        description: 'Created in old demo mode',
+        insightSummary: 'Legacy',
+        loopId: 'bJ12_be9kYk',
+        stage: 'coding',
+        priority: 'P0',
+        altitude: 'HIGH',
+        updatedAt: '刚刚',
+        isLocalDraft: true,
+      },
+    ]);
+
+    const { offlineTasks, userTasks } = loadInitialTasksAndDrafts();
+    expect(offlineTasks.some((t) => t.isLocalDraft)).toBe(false);
+    expect(userTasks.map((t) => t.id)).toEqual(['DRAFT-DUP1', 'DRAFT-LEG2']);
+    expect(userTasks[0].title).toBe('Existing unified draft');
+    expect(userTasks[1].isLocalDraft).toBe(true);
+    expect(userTasks[1].pipeline).toBeUndefined();
+  });
+
+  it('supports unified drafts across demo/live modes with per-draft Edit, Delete, read-only live tasks, and accurate PR/draft copy', async () => {
+    stubLiveGitHubFetch();
+    const user = userEvent.setup();
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('pr-github-review-link')).toBeInTheDocument();
+    });
+
+    // GitHub-derived live task must NOT expose Edit or Delete buttons
+    const liveTaskRow = screen.getByTestId('sprint-task-PR-108');
+    expect(
+      within(liveTaskRow).queryByTestId('edit-draft-PR-108'),
+    ).not.toBeInTheDocument();
+    expect(
+      within(liveTaskRow).queryByTestId('delete-draft-PR-108'),
+    ).not.toBeInTheDocument();
+
+    // CommandPalette PR stream subtitle accurately reflects auto-merge.yml (no live one-click merge)
+    await user.click(screen.getByTestId('cmd-trigger-pill'));
+    const palette = screen.getByRole('dialog', { name: '快速命令面板' });
+    expect(palette).toHaveTextContent('auto-merge.yml');
+    expect(palette).not.toHaveTextContent('一键合并');
+    await user.keyboard('{Escape}');
+
+    // Create two local drafts in live mode
+    await user.click(screen.getByRole('button', { name: '+ 新建研发任务' }));
+    let modal = screen.getByRole('dialog', { name: '新建研发任务' });
+    await user.type(within(modal).getByLabelText(/任务标题/), '草稿甲');
+    await user.click(within(modal).getByRole('button', { name: '创建任务' }));
+
+    await user.click(screen.getByRole('button', { name: '+ 新建研发任务' }));
+    modal = screen.getByRole('dialog', { name: '新建研发任务' });
+    await user.type(within(modal).getByLabelText(/任务标题/), '草稿乙');
+    await user.click(within(modal).getByRole('button', { name: '创建任务' }));
+
+    const storedAfterCreate = loadUserTasksFromStorage();
+    expect(storedAfterCreate).toHaveLength(2);
+    const draftA = storedAfterCreate.find((t) => t.title === '草稿甲')!;
+    const draftB = storedAfterCreate.find((t) => t.title === '草稿乙')!;
+
+    // Edit 草稿甲 via ActiveSprintCard Edit button -> preserves ID & updates storage
+    await user.click(screen.getByTestId(`edit-draft-${draftA.id}`));
+    const editModal = screen.getByRole('dialog', { name: '编辑本地草稿' });
+    const titleInput = within(editModal).getByLabelText(/任务标题/);
+    expect(titleInput).toHaveValue('草稿甲');
+    await user.clear(titleInput);
+    await user.type(titleInput, '草稿甲（已更新）');
+    await user.click(within(editModal).getByRole('button', { name: '保存修改' }));
+
+    expect(screen.getByText('草稿甲（已更新）')).toBeInTheDocument();
+    expect(screen.getByTestId('app-a11y-announcer')).toHaveTextContent(
+      '已更新本地草稿「草稿甲（已更新）」',
+    );
+    const storedAfterEdit = loadUserTasksFromStorage();
+    expect(storedAfterEdit.find((t) => t.id === draftA.id)?.title).toBe(
+      '草稿甲（已更新）',
+    );
+
+    // Open TaskDetailDrawer for 草稿甲（已更新） -> verify honest local draft copy & Delete from drawer
+    await user.click(
+      within(screen.getByTestId(`sprint-task-${draftA.id}`)).getByRole(
+        'button',
+        { name: new RegExp(draftA.id) },
+      ),
+    );
+    const drawer = screen.getByRole('dialog');
+    expect(drawer).toHaveTextContent('本地草稿仅保存在浏览器 localStorage');
+    expect(drawer).not.toHaveTextContent('自动创建分支与 PR 检查项');
+    expect(
+      within(drawer).getByTestId('drawer-edit-draft-btn'),
+    ).toBeInTheDocument();
+
+    // Apply a filter before deleting to ensure single-draft deletion preserves active filters and other drafts
+    await user.click(within(drawer).getByTestId('drawer-delete-draft-btn'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByText('草稿甲（已更新）')).not.toBeInTheDocument();
+    expect(screen.getByText('草稿乙')).toBeInTheDocument();
+    expect(screen.getByTestId('app-a11y-announcer')).toHaveTextContent(
+      '已删除本地草稿「草稿甲（已更新）」',
+    );
+    expect(loadUserTasksFromStorage().map((t) => t.id)).toEqual([draftB.id]);
   });
 });

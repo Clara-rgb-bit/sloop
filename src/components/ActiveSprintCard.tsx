@@ -4,8 +4,10 @@ import {
   ChevronRight,
   Copy,
   GitPullRequest,
+  Pencil,
   RotateCcw,
   Terminal,
+  Trash2,
   X,
 } from 'lucide-react';
 import { KANBAN_STAGES, PRIORITY_OPTIONS } from '../data/seedData';
@@ -43,6 +45,8 @@ interface ActiveSprintCardProps {
   onResetDemoData: () => void;
   onSelectTask: (task: KanbanTask) => void;
   onPreviewPr: (taskId: string) => void;
+  onEditDraft?: (task: KanbanTask) => void;
+  onDeleteDraft?: (taskId: string) => void;
 }
 
 export function ActiveSprintCard({
@@ -60,6 +64,8 @@ export function ActiveSprintCard({
   onResetDemoData,
   onSelectTask,
   onPreviewPr,
+  onEditDraft,
+  onDeleteDraft,
 }: ActiveSprintCardProps) {
   const [copiedDraftId, setCopiedDraftId] = useState<string | null>(null);
   const isLive = githubSource === 'live';
@@ -75,8 +81,8 @@ export function ActiveSprintCard({
     filters.priority !== 'ALL' ||
     filters.search.trim().length > 0;
 
-  const liveTasks = isLive ? tasks.filter((t) => !t.isLocalDraft) : tasks;
-  const localDraftTasks = isLive ? tasks.filter((t) => Boolean(t.isLocalDraft)) : [];
+  const liveTasks = tasks.filter((t) => !t.isLocalDraft);
+  const localDraftTasks = tasks.filter((t) => Boolean(t.isLocalDraft));
 
   const handleCopyDraftTemplate = async (task: KanbanTask) => {
     const template = buildTaskDispatchTemplate(task, loopMap.get(task.loopId));
@@ -177,20 +183,48 @@ export function ActiveSprintCard({
         </button>
 
         {task.isLocalDraft ? (
-          <button
-            type="button"
-            className="pr-preview-chip draft-copy-chip"
-            data-testid={`copy-draft-template-${task.id}`}
-            onClick={() => void handleCopyDraftTemplate(task)}
-            title="复制 GitHub Issue / Clara 派发模板"
-          >
-            {isCopied ? (
-              <Check size={12} aria-hidden="true" />
-            ) : (
-              <Copy size={12} aria-hidden="true" />
+          <div className="draft-row-actions">
+            <button
+              type="button"
+              className="pr-preview-chip draft-copy-chip"
+              data-testid={`copy-draft-template-${task.id}`}
+              onClick={() => void handleCopyDraftTemplate(task)}
+              title="复制 GitHub Issue / Clara 派发模板"
+            >
+              {isCopied ? (
+                <Check size={12} aria-hidden="true" />
+              ) : (
+                <Copy size={12} aria-hidden="true" />
+              )}
+              <span>{isCopied ? '已复制' : '复制模板'}</span>
+            </button>
+            {onEditDraft && (
+              <button
+                type="button"
+                className="pr-preview-chip draft-edit-chip"
+                data-testid={`edit-draft-${task.id}`}
+                onClick={() => onEditDraft(task)}
+                aria-label={`编辑本地草稿 ${task.title}`}
+                title="编辑此本地草稿"
+              >
+                <Pencil size={12} aria-hidden="true" />
+                <span>编辑</span>
+              </button>
             )}
-            <span>{isCopied ? '已复制' : '复制模板'}</span>
-          </button>
+            {onDeleteDraft && (
+              <button
+                type="button"
+                className="pr-preview-chip draft-delete-chip"
+                data-testid={`delete-draft-${task.id}`}
+                onClick={() => onDeleteDraft(task.id)}
+                aria-label={`删除本地草稿 ${task.title}`}
+                title="删除此本地草稿"
+              >
+                <Trash2 size={12} aria-hidden="true" />
+                <span>删除</span>
+              </button>
+            )}
+          </div>
         ) : (
           task.pipeline?.prNumber && (
             <button
@@ -429,7 +463,9 @@ export function ActiveSprintCard({
                   本地草稿（未同步 GitHub） · {localDraftTasks.length}
                 </span>
                 <span className="sprint-local-drafts-hint">
-                  仅保存在浏览器 localStorage，与实时 GitHub PR 分离显示
+                  {isLive
+                    ? '仅保存在浏览器 localStorage，与实时 GitHub PR 分离显示'
+                    : '仅保存在浏览器 localStorage，切换实时/演示模式均保留'}
                 </span>
               </div>
             )}

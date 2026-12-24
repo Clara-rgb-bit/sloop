@@ -193,7 +193,7 @@ export function TopNavbar({
                 onClick={onToggleSingleKeyShortcuts}
                 title={
                   singleKeyShortcutsEnabled
-                    ? '单键快捷键已开启（/、?、M、R、[、]、0-9），点击关闭'
+                    ? '单键快捷键已开启（/、?、M、P、R、[、]、0-9、-），点击关闭'
                     : '单键快捷键已关闭（⌘K 与 Esc 仍可用），点击开启'
                 }
               >

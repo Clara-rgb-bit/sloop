@@ -434,7 +434,7 @@ export function LivePrStreamCard({
         </div>
       ) : (
         <div className="empty-bento-state">
-          当前筛选条件下暂无关联 PR 代码流。点击「+ 新建研发任务」并勾选 PR 流水线即可预览。
+          当前暂无关联的 GitHub PR 代码流。本地草稿仅保存在浏览器中，不会自动创建 PR 流水线；提交真实 GitHub PR 后将在此实时同步。
         </div>
       )}
 

@@ -893,4 +893,153 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       vi.useRealTimers();
     }
   });
+
+  it('syncs hub-active-badge and bottom bar to 阶段 5/5 · 待机 after 4200ms release wrap-up and exposes 恢复实时 on manual idle click', async () => {
+    vi.useFakeTimers();
+    try {
+      await renderApp();
+
+      // Click 上线 (release) phase pill -> both header badge and bottom bar enter 阶段 4/5 · 上线
+      act(() => {
+        screen.getByTestId('lifecycle-phase-release').click();
+      });
+      expect(screen.getByTestId('hub-active-badge')).toHaveTextContent(
+        '阶段 4/5 · 上线',
+      );
+      expect(screen.getByTestId('lifecycle-phase-release')).toHaveAttribute(
+        'aria-current',
+        'step',
+      );
+
+      // After RELEASE_WRAPUP_DURATION_MS (4200ms), both header badge and bottom bar settle to 阶段 5/5 · 待机
+      act(() => {
+        vi.advanceTimersByTime(4300);
+      });
+      expect(screen.getByTestId('hub-active-badge')).toHaveTextContent(
+        '阶段 5/5 · 待机',
+      );
+      expect(screen.getByTestId('lifecycle-phase-idle')).toHaveAttribute(
+        'aria-current',
+        'step',
+      );
+
+      // Clear manual stage override first, then manually click 待机 -> 恢复实时 must appear
+      const restoreBtn = screen.getByRole('button', { name: '恢复实时' });
+      act(() => {
+        restoreBtn.click();
+      });
+      expect(
+        screen.queryByRole('button', { name: '恢复实时' }),
+      ).not.toBeInTheDocument();
+
+      act(() => {
+        screen.getByTestId('lifecycle-phase-idle').click();
+      });
+      expect(screen.getByTestId('hub-active-badge')).toHaveTextContent(
+        '阶段 5/5 · 待机',
+      );
+      const restoreAfterIdle = screen.getByRole('button', { name: '恢复实时' });
+      expect(restoreAfterIdle).toBeInTheDocument();
+
+      // Clicking 恢复实时 resets both manualStage and officeModeOverride back to live stage
+      act(() => {
+        restoreAfterIdle.click();
+      });
+      expect(
+        screen.queryByRole('button', { name: '恢复实时' }),
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('hub-active-badge')).not.toHaveTextContent(
+        '阶段 5/5 · 待机',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('omits hardcoded PR #1284 fallback on pr-handoff-pill when live GitHub has zero PRs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(
+            jsonResponse({
+              full_name: 'Clara-rgb-bit/sloop',
+              default_branch: 'main',
+              stargazers_count: 10,
+              open_issues_count: 0,
+              pushed_at: '2026-04-06T09:05:00Z',
+              html_url: 'https://github.com/Clara-rgb-bit/sloop',
+            }),
+          );
+        }
+        if (url === GITHUB_COMMITS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                sha: 'abc1234567890',
+                commit: {
+                  message: 'chore: sync',
+                  author: { name: 'Clara', date: '2026-04-06T09:05:00Z' },
+                },
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/commit/abc1234',
+              },
+            ]),
+          );
+        }
+        if (url === GITHUB_PULLS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        return Promise.resolve(jsonResponse({ ok: false }, 404));
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('github-data-source-badge')).toHaveTextContent(
+        'GitHub 实时同步',
+      );
+    });
+
+    const prPill = screen.getByTestId('pr-handoff-pill');
+    expect(prPill).not.toHaveTextContent('PR #1284');
+    expect(prPill).toHaveTextContent('暂无活跃 PR');
+  });
+
+  it('binds "-" shortcut to focus the 11th character (temp-ops-engineer) with active/fallback behavior and documents 11 characters in shortcuts popover', async () => {
+    const user = userEvent.setup();
+    await renderApp();
+
+    // Open shortcuts popover and verify 1-9 / 0 / - and 11 characters copy
+    await user.click(screen.getByTestId('office-shortcuts-toggle'));
+    const popover = screen.getByTestId('office-shortcuts-popover');
+    expect(popover).toHaveTextContent('1-9 / 0 / -');
+    expect(popover).toHaveTextContent('聚焦第 1–11 位角色');
+    await user.keyboard('{Escape}');
+
+    // When temp-ops-engineer is inactive (default pr_review stage), pressing '-' falls back to dispatching loop (研发主管)
+    await user.keyboard('-');
+    expect(screen.getByTestId('loop-inspector')).toHaveTextContent('研发主管');
+    expect(screen.getByTestId('office-a11y-announcer')).toHaveTextContent(
+      '已选中调度负责人',
+    );
+
+    // Switch to deploy_release where temp-ops-engineer is active, then press '-' to focus temp-ops-engineer directly
+    await user.click(screen.getByTestId('lifecycle-phase-release'));
+    await user.keyboard('-');
+    expect(screen.getByTestId('loop-inspector')).toHaveTextContent('运维工程师');
+    expect(screen.getByTestId('office-a11y-announcer')).toHaveTextContent(
+      '已选中协作角色',
+    );
+
+    // Disable single-key shortcuts -> clear selection via Escape, then '-' becomes a no-op
+    await user.keyboard('{Escape}');
+    expect(screen.getByTestId('loop-inspector')).toHaveTextContent('Clara');
+    await user.click(screen.getByTestId('navbar-shortcuts-toggle'));
+    await user.keyboard('-');
+    expect(screen.getByTestId('loop-inspector')).toHaveTextContent('Clara');
+  });
 });
