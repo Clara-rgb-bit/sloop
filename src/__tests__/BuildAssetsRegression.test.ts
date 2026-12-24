@@ -20,6 +20,7 @@ async function loadNodeFsAndPath(): Promise<{
   fs: MinimalFs;
   path: MinimalPath;
   cwd: string;
+  isCi: boolean;
 }> {
   const fsSpecifier = 'node:fs';
   const pathSpecifier = 'node:path';
@@ -27,9 +28,15 @@ async function loadNodeFsAndPath(): Promise<{
     import(/* @vite-ignore */ fsSpecifier),
     import(/* @vite-ignore */ pathSpecifier),
   ])) as [MinimalFs, MinimalPath];
-  const proc = (globalThis as { process?: { cwd?: () => string } }).process;
+  const proc = (
+    globalThis as {
+      process?: { cwd?: () => string; env?: Record<string, string | undefined> };
+    }
+  ).process;
   const cwd = proc?.cwd?.() ?? '.';
-  return { fs, path, cwd };
+  const ciRaw = proc?.env?.CI?.trim().toLowerCase() ?? '';
+  const isCi = Boolean(ciRaw) && ciRaw !== 'false' && ciRaw !== '0';
+  return { fs, path, cwd, isCi };
 }
 
 describe('Build & static asset slimming regression checks', () => {
@@ -68,10 +75,15 @@ describe('Build & static asset slimming regression checks', () => {
   });
 
   it('verifies production dist/ output emits only the 2 glTF Draco decoder files and no three-vrm chunk when built', async () => {
-    const { fs, path, cwd } = await loadNodeFsAndPath();
+    const { fs, path, cwd, isCi } = await loadNodeFsAndPath();
     const distDir = path.resolve(cwd, 'dist');
     const distAssetsDir = path.resolve(distDir, 'assets');
     if (!fs.existsSync(distAssetsDir)) {
+      if (isCi) {
+        throw new Error(
+          `Expected production build output at ${distAssetsDir} in CI. Run \`npm run build\` before executing tests.`,
+        );
+      }
       return;
     }
 
@@ -108,9 +120,14 @@ describe('Build & static asset slimming regression checks', () => {
   });
 
   it('keeps index-*.js under 100 KiB gzip, splits react-vendor and async stage/overlay chunks, and routes three/examples/jsm into three-*.js', async () => {
-    const { fs, path, cwd } = await loadNodeFsAndPath();
+    const { fs, path, cwd, isCi } = await loadNodeFsAndPath();
     const distAssetsDir = path.resolve(cwd, 'dist/assets');
     if (!fs.existsSync(distAssetsDir)) {
+      if (isCi) {
+        throw new Error(
+          `Expected production build output at ${distAssetsDir} in CI. Run \`npm run build\` before executing tests.`,
+        );
+      }
       return;
     }
 

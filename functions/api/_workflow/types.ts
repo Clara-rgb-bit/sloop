@@ -187,6 +187,7 @@ export const WORKFLOW_SIGNAL_LABEL = 'workflow-signal';
 export const WORKFLOW_SIGNAL_TITLE_PREFIX = '[workflow-signal]';
 export const WORKFLOW_GITHUB_SIGNAL_ISSUES_URL = `${GITHUB_API_BASE}/issues?state=open&labels=${WORKFLOW_SIGNAL_LABEL}&sort=updated&direction=desc&per_page=5`;
 export const WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL = `${GITHUB_API_BASE}/issues?state=open&sort=updated&direction=desc&per_page=10`;
+export const WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL = `${GITHUB_API_BASE}/issues?state=closed&labels=${WORKFLOW_SIGNAL_LABEL}&sort=updated&direction=desc&per_page=10`;
 
 export const DEFAULT_SIGNAL_TTL_MINUTES = 30;
 export const MAX_SIGNAL_TTL_MINUTES = 120;
