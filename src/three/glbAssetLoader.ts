@@ -404,6 +404,40 @@ export function getSharedGltfLoader(): GLTFLoader {
 }
 
 /**
+ * Strips all embedded `THREE.Light` and `THREE.Camera` descendants from a loaded GLB scene
+ * so imported assets never alter the studio lighting rig (preventing mid-load PBR shader
+ * recompilations) or inject stray cameras.
+ *
+ * Collects nodes during traversal without mutating `parent.children`, then removes them
+ * bottom-up after traversal while reparenting any non-light/non-camera children onto the
+ * removed node's parent via `attach()` to preserve world transforms.
+ */
+export function stripEmbeddedLightsAndCameras(root: THREE.Object3D): void {
+  const toRemove: THREE.Object3D[] = [];
+  root.traverse((obj) => {
+    if (obj !== root && (obj instanceof THREE.Light || obj instanceof THREE.Camera)) {
+      toRemove.push(obj);
+    }
+  });
+  if (toRemove.length === 0) return;
+
+  root.updateMatrixWorld(true);
+  for (let i = toRemove.length - 1; i >= 0; i -= 1) {
+    const node = toRemove[i];
+    const parent = node.parent;
+    if (!parent) continue;
+
+    const children = [...node.children];
+    for (const child of children) {
+      if (!(child instanceof THREE.Light || child instanceof THREE.Camera)) {
+        parent.attach(child);
+      }
+    }
+    parent.remove(node);
+  }
+}
+
+/**
  * Loads and caches a static `.glb` asset (furniture, props, or shared animations).
  * Callers should `.clone(true)` the returned `gltf.scene` when instancing across multiple placements.
  */
@@ -419,6 +453,10 @@ export function loadCachedGlb(relativePath: string): Promise<GLTF> {
       return res.arrayBuffer();
     })
     .then((buf) => getSharedGltfLoader().parseAsync(buf, resourceBase))
+    .then((gltf) => {
+      stripEmbeddedLightsAndCameras(gltf.scene);
+      return gltf;
+    })
     .catch((err) => {
       glbTemplateCache.delete(url);
       throw err;
@@ -518,6 +556,7 @@ export async function loadCharacterGlb(relativePath: string): Promise<THREE.Grou
   }
   const buf = await res.arrayBuffer();
   const gltf = await getSharedGltfLoader().parseAsync(buf, resourceBase);
+  stripEmbeddedLightsAndCameras(gltf.scene);
   gltf.scene.traverse((obj) => {
     obj.frustumCulled = false;
     if (obj instanceof THREE.Mesh) {

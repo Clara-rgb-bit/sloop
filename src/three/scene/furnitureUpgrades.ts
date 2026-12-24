@@ -5,6 +5,7 @@ import {
   computeAnalyticGlbPlacement,
   getGlbTemplateMetadata,
   loadCachedGlb,
+  stripEmbeddedLightsAndCameras,
 } from '../glbAssetLoader';
 
 export interface ProceduralPlantSpot {
@@ -78,6 +79,7 @@ export async function upgradeFurnitureWithGlbs(
       padding: 0.04,
     });
     const sofaClone = sofaTemplate.clone(true);
+    stripEmbeddedLightsAndCameras(sofaClone);
     sofaClone.position.set(0, 0, 0);
     sofaClone.rotation.set(0, 0, 0);
     sofaClone.scale.set(1, 1, 1);
