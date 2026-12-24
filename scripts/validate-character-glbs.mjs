@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Repeatable, zero-external-network character GLB validation script.
- * Inspects all 9 flagship Mixamo character GLBs in `public/models/characters/`
+ * Inspects all 10 flagship Mixamo character GLBs in `public/models/characters/`
  * and enforces strict binary, budget, rig, texture, and PBR material invariants.
  */
 import fs from 'node:fs';
@@ -22,12 +22,13 @@ const FLAGSHIP_CHARACTER_FILES = [
   'qa-lead.glb',
   'a11y.glb',
   'dev-eng.glb',
+  'qa-eng.glb',
 ];
 
 const MAX_CHARACTER_BYTES = 750 * 1024; // 750 KiB per character
 const MAX_TOTAL_MODELS_BYTES = 4.5 * 1024 * 1024; // 4.5 MiB total public/models/
 const MAX_CHARACTER_TRIANGLES = 45_000;
-const MIN_SKIN_JOINTS = 50;
+const MIN_SKIN_JOINTS = 44; // Supports both standard 52-joint and 4-finger 44–46-joint Mixamo rigs
 
 const MAX_BASE_COLOR_DIMENSION = 1024;
 const MAX_NORMAL_DIMENSION = 512;
