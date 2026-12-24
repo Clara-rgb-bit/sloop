@@ -1,3 +1,24 @@
+import type {
+  CanonicalRoleId,
+  GatewayCheckStatus,
+  PrePrWorkflowStageId,
+  RoleTaskStage,
+  RoleTaskState,
+  WorkflowCiStatus,
+  WorkflowCommitSummary,
+  WorkflowGatewayLoopStatus,
+  WorkflowGatewaySecurity,
+  WorkflowGatewayTelemetry,
+  WorkflowGatewayWcag,
+  WorkflowHandoffEvent,
+  WorkflowLifecyclePhase,
+  WorkflowOwnerSummary,
+  WorkflowSignalMeta,
+  WorkflowSignalWriteStageId,
+  WorkflowStageId,
+  WorkflowStatePayload,
+} from '../../../shared/workflowContracts';
+
 export interface WorkflowEnv {
   GITHUB_TOKEN?: string;
   WORKFLOW_SIGNAL_SECRET?: string;
@@ -16,161 +37,23 @@ export interface CloudflareCacheStorage {
   default?: Cache;
 }
 
-export type EdgeWorkflowStageId =
-  | 'intake_translate'
-  | 'pm_analysis'
-  | 'dev_dispatch'
-  | 'pr_review'
-  | 'qa_ci'
-  | 'gate_audit'
-  | 'deploy_release';
-
-export type PrePrWorkflowStageId =
-  | 'intake_translate'
-  | 'pm_analysis'
-  | 'dev_dispatch';
-
-export type WorkflowSignalWriteStageId = PrePrWorkflowStageId | 'idle';
-
-export type EdgeLifecyclePhase =
-  | 'intake'
-  | 'dispatch'
-  | 'working'
-  | 'release'
-  | 'idle';
-
-export type EdgeCiStatus = 'passing' | 'running' | 'failing' | 'idle';
-
-export interface EdgeWorkflowOwner {
-  loopId: string;
-  name: string;
-  department: string;
-  roleTitle: string;
-}
-
-export interface EdgeWorkflowCommit {
-  shortSha: string;
-  message: string;
-  author: string;
-  date: string;
-}
-
-export interface EdgeWorkflowSignalMeta {
-  issueNumber: number;
-  task?: string;
-  summary?: string;
-  requestedBy?: string;
-  ttlMinutes: number;
-  expiresAt: string;
-}
-
-export type EdgeCanonicalRoleId =
-  | 'clara'
-  | 'pm'
-  | 'dev-lead'
-  | 'qa-lead'
-  | 'artist'
-  | 'a11y'
-  | 'perf'
-  | 'security'
-  | 'dev-eng'
-  | 'qa-eng'
-  | 'ops';
-
-export type EdgeRoleTaskStage =
-  | 'idle'
-  | 'accepted'
-  | 'received'
-  | 'working'
-  | 'developing'
-  | 'designing'
-  | 'testing'
-  | 'analyzing'
-  | 'review'
-  | 'ci'
-  | 'handed_off'
-  | 'done';
-
-export interface EdgeRoleTaskState {
-  roleId: EdgeCanonicalRoleId;
-  loopId?: string;
-  taskId?: string;
-  taskTitle?: string;
-  stage: EdgeRoleTaskStage;
-  stageLabel: string;
-  progress: number;
-  statusText: string;
-  from?: EdgeCanonicalRoleId | null;
-  prNumber?: number | null;
-  updatedAt: string;
-  ttlMinutes: number;
-  expiresAt: string;
-}
-
-export interface EdgeWorkflowHandoffEvent {
-  from: EdgeCanonicalRoleId;
-  to: EdgeCanonicalRoleId;
-  taskId?: string;
-  taskTitle?: string;
-  prNumber?: number | null;
-  statusText?: string;
-  updatedAt: string;
-}
-
-export type EdgeGatewayCheckStatus = 'pass' | 'warn' | 'fail' | 'pending';
-
-export interface EdgeGatewayWcag {
-  status: EdgeGatewayCheckStatus;
-  complianceRate?: number;
-  summary?: string;
-  updatedAt?: string;
-}
-
-export interface EdgeGatewaySecurity {
-  status: EdgeGatewayCheckStatus;
-  highVulnCount?: number;
-  criticalVulnCount?: number;
-  blockingAlerts?: number;
-  summary?: string;
-  updatedAt?: string;
-}
-
-export interface EdgeGatewayLoopStatus {
-  status: EdgeGatewayCheckStatus;
-  value: string;
-  updatedAt?: string;
-}
-
-export interface EdgeGatewayTelemetry {
-  wcag?: EdgeGatewayWcag;
-  security?: EdgeGatewaySecurity;
-  loops?: Record<string, EdgeGatewayLoopStatus>;
-  updatedAt: string;
-}
-
-export interface EdgeWorkflowStatePayload {
-  requirementId: string;
-  requirementTitle: string;
-  stage: EdgeWorkflowStageId;
-  lifecyclePhase: EdgeLifecyclePhase;
-  stageLabel: string;
-  activeDepartment: string;
-  activeRoles: string[];
-  activeOwners: EdgeWorkflowOwner[];
-  activeTaskSummary: string;
-  broadcast: string;
-  updatedAt: string;
-  lastSyncedAt: string;
-  prNumber: number | null;
-  runId: number | null;
-  ciStatus: EdgeCiStatus;
-  source: 'live_github' | 'edge_asset' | 'default_fallback';
-  recentCommit: EdgeWorkflowCommit | null;
-  signalMeta?: EdgeWorkflowSignalMeta | null;
-  roles?: Record<string, EdgeRoleTaskState>;
-  lastHandoff?: EdgeWorkflowHandoffEvent | null;
-  gateway?: EdgeGatewayTelemetry | null;
-}
+export type EdgeWorkflowStageId = WorkflowStageId;
+export type { PrePrWorkflowStageId, WorkflowSignalWriteStageId };
+export type EdgeLifecyclePhase = WorkflowLifecyclePhase;
+export type EdgeCiStatus = WorkflowCiStatus;
+export type EdgeWorkflowOwner = WorkflowOwnerSummary;
+export type EdgeWorkflowCommit = WorkflowCommitSummary;
+export type EdgeWorkflowSignalMeta = WorkflowSignalMeta;
+export type EdgeCanonicalRoleId = CanonicalRoleId;
+export type EdgeRoleTaskStage = RoleTaskStage;
+export type EdgeRoleTaskState = RoleTaskState;
+export type EdgeWorkflowHandoffEvent = WorkflowHandoffEvent;
+export type EdgeGatewayCheckStatus = GatewayCheckStatus;
+export type EdgeGatewayWcag = WorkflowGatewayWcag;
+export type EdgeGatewaySecurity = WorkflowGatewaySecurity;
+export type EdgeGatewayLoopStatus = WorkflowGatewayLoopStatus;
+export type EdgeGatewayTelemetry = WorkflowGatewayTelemetry;
+export type EdgeWorkflowStatePayload = WorkflowStatePayload;
 
 export interface RawGitHubPull {
   number?: unknown;

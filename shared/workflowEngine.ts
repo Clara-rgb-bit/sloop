@@ -10,6 +10,15 @@ import {
   ROSTER_OWNER_LOOKUP,
   type RosterWorkflowOwner,
 } from './loopRoster';
+import {
+  STAGE_METADATA,
+  type PrePrWorkflowStageId,
+  type WorkflowCiStatus,
+  type WorkflowCommitSummary,
+  type WorkflowLifecyclePhase,
+  type WorkflowStageId,
+  type WorkflowStageMetadata,
+} from './workflowContracts';
 
 function resolveWorkflowOwnersFromRoster(
   loopIds: readonly string[],
@@ -19,35 +28,15 @@ function resolveWorkflowOwnersFromRoster(
     .filter((owner): owner is RosterWorkflowOwner => Boolean(owner));
 }
 
-export type SharedWorkflowStageId =
-  | 'intake_translate'
-  | 'pm_analysis'
-  | 'dev_dispatch'
-  | 'pr_review'
-  | 'qa_ci'
-  | 'gate_audit'
-  | 'deploy_release';
+export type SharedWorkflowStageId = WorkflowStageId;
 
-export type SharedPrePrStageId =
-  | 'intake_translate'
-  | 'pm_analysis'
-  | 'dev_dispatch';
+export type SharedPrePrStageId = PrePrWorkflowStageId;
 
-export type SharedLifecyclePhaseId =
-  | 'intake'
-  | 'dispatch'
-  | 'working'
-  | 'release'
-  | 'idle';
+export type SharedLifecyclePhaseId = WorkflowLifecyclePhase;
 
-export type SharedCiStatus = 'passing' | 'running' | 'failing' | 'idle';
+export type SharedCiStatus = WorkflowCiStatus;
 
-export interface SharedWorkflowCommit {
-  shortSha: string;
-  message: string;
-  author: string;
-  date: string;
-}
+export type SharedWorkflowCommit = WorkflowCommitSummary;
 
 export interface SharedPullRequestInput {
   number: number;
@@ -75,52 +64,13 @@ export interface SharedPrePrSignalInput {
   isFresh: boolean;
 }
 
-export interface SharedStageMeta {
-  label: string;
-  defaultDepartment: string;
-  lifecyclePhase: SharedLifecyclePhaseId;
-}
+export type SharedStageMeta = WorkflowStageMetadata;
 
 export const SHARED_WORKFLOW_IDLE_SETTLE_MS = 15 * 60 * 1000;
 export const SHARED_MAIN_RUN_RECENCY_MS = 72 * 60 * 60 * 1000;
 
-export const SHARED_STAGE_METADATA: Record<SharedWorkflowStageId, SharedStageMeta> = {
-  intake_translate: {
-    label: '需求接单转译',
-    defaultDepartment: '总控统筹中枢',
-    lifecyclePhase: 'intake',
-  },
-  pm_analysis: {
-    label: '产品经理需求拆解',
-    defaultDepartment: '产品规划部',
-    lifecyclePhase: 'intake',
-  },
-  dev_dispatch: {
-    label: '研发派发与编码',
-    defaultDepartment: '研发工程部',
-    lifecyclePhase: 'dispatch',
-  },
-  pr_review: {
-    label: 'PR 审查协作',
-    defaultDepartment: '研发工程部 · 质量保障部',
-    lifecyclePhase: 'working',
-  },
-  qa_ci: {
-    label: 'QA 测试与 CI 验证',
-    defaultDepartment: '质量保障部',
-    lifecyclePhase: 'working',
-  },
-  gate_audit: {
-    label: '专项门禁审计',
-    defaultDepartment: '专项审计门禁组',
-    lifecyclePhase: 'working',
-  },
-  deploy_release: {
-    label: '部署上线交付',
-    defaultDepartment: '运维发布部 · 总控统筹',
-    lifecyclePhase: 'release',
-  },
-};
+export const SHARED_STAGE_METADATA: Record<SharedWorkflowStageId, SharedStageMeta> =
+  STAGE_METADATA;
 
 export interface DerivedCoreWorkflowPayload {
   requirementId: string;

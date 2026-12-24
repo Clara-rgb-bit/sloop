@@ -221,22 +221,20 @@ export function App() {
 
   const handleSelectLoop = useCallback(
     (loopId: string) => {
-      setFilters((prev) => {
-        const nextLoopId = prev.loopId === loopId ? 'ALL' : loopId;
-        const loopName = loopMap.get(loopId)?.name ?? loopId;
-        setAnnouncement(
-          nextLoopId === 'ALL'
-            ? `已取消按 Loop 筛选，显示全部 ${SEED_LOOPS.length} 个 Loop 任务`
-            : `已选中编排节点：${loopName}`,
-        );
-        return {
-          ...prev,
-          loopId: nextLoopId,
-          roleGroup: 'ALL',
-        };
-      });
+      const nextLoopId = filters.loopId === loopId ? 'ALL' : loopId;
+      const loopName = loopMap.get(loopId)?.name ?? loopId;
+      setFilters((prev) => ({
+        ...prev,
+        loopId: nextLoopId,
+        roleGroup: 'ALL',
+      }));
+      setAnnouncement(
+        nextLoopId === 'ALL'
+          ? `已取消按 Loop 筛选，显示全部 ${SEED_LOOPS.length} 个 Loop 任务`
+          : `已选中编排节点：${loopName}`,
+      );
     },
-    [loopMap],
+    [filters.loopId, loopMap],
   );
 
   const handleNavigateSection = useCallback((sectionId: NavSectionId) => {
@@ -249,18 +247,21 @@ export function App() {
 
   const handleMoveStage = useCallback(
     (taskId: string, nextStage: KanbanStage) => {
+      const stageLabel =
+        KANBAN_STAGES.find((s) => s.id === nextStage)?.label ?? nextStage;
+
       if (githubSource === 'live') {
-        const isUserDraft = userTasks.some((t) => t.id === taskId);
-        if (!isUserDraft) {
+        const targetDraft = userTasks.find((t) => t.id === taskId);
+        if (!targetDraft) {
           // GitHub-derived tasks are strictly read-only in live mode
+          return;
+        }
+        if (targetDraft.stage === nextStage) {
           return;
         }
         setUserTasks((prev) =>
           prev.map((task) => {
             if (task.id !== taskId || task.stage === nextStage) return task;
-            const stageLabel =
-              KANBAN_STAGES.find((s) => s.id === nextStage)?.label ?? nextStage;
-            setAnnouncement(`已更新本地草稿「${task.title}」阶段至${stageLabel}（未同步 GitHub）`);
             return {
               ...task,
               stage: nextStage,
@@ -269,15 +270,20 @@ export function App() {
             };
           }),
         );
+        setAnnouncement(
+          `已更新本地草稿「${targetDraft.title}」阶段至${stageLabel}（未同步 GitHub）`,
+        );
+        return;
+      }
+
+      const targetTask = offlineTasks.find((t) => t.id === taskId);
+      if (!targetTask || targetTask.stage === nextStage) {
         return;
       }
 
       setOfflineTasks((prev) =>
         prev.map((task) => {
           if (task.id !== taskId || task.stage === nextStage) return task;
-          const stageLabel =
-            KANBAN_STAGES.find((s) => s.id === nextStage)?.label ?? nextStage;
-          setAnnouncement(`已将任务「${task.title}」流转至${stageLabel}`);
           return {
             ...task,
             stage: nextStage,
@@ -298,8 +304,9 @@ export function App() {
           };
         }),
       );
+      setAnnouncement(`已将任务「${targetTask.title}」流转至${stageLabel}`);
     },
-    [githubSource, userTasks],
+    [githubSource, offlineTasks, userTasks],
   );
 
   const handleMergePr = useCallback(
@@ -309,12 +316,14 @@ export function App() {
         return;
       }
 
+      const targetTask = offlineTasks.find((t) => t.id === taskId);
+      if (!targetTask || !targetTask.pipeline) {
+        return;
+      }
+
       setOfflineTasks((prev) =>
         prev.map((task) => {
           if (task.id !== taskId || !task.pipeline) return task;
-          setAnnouncement(
-            `已合并 PR #${task.pipeline.prNumber ?? task.id} 至 main，任务已标记为已完成`,
-          );
           return {
             ...task,
             stage: 'done',
@@ -332,8 +341,11 @@ export function App() {
           };
         }),
       );
+      setAnnouncement(
+        `已合并 PR #${targetTask.pipeline.prNumber ?? targetTask.id} 至 main，任务已标记为已完成`,
+      );
     },
-    [githubSource],
+    [githubSource, offlineTasks],
   );
 
   const handleCreateTask = useCallback(
@@ -377,17 +389,15 @@ export function App() {
   }, [githubSource, refreshGitHub, refreshWorkflow]);
 
   const handleToggleSingleKeyShortcuts = useCallback(() => {
-    setSingleKeyShortcutsEnabled((prev) => {
-      const next = !prev;
-      saveSingleKeyShortcutsPreference(next);
-      setAnnouncement(
-        next
-          ? '已开启单键快捷键（/、?、M、R、[、]、0-9）；⌘K 与 Esc 始终可用'
-          : '已关闭单键快捷键；⌘K 与 Esc 仍可使用',
-      );
-      return next;
-    });
-  }, []);
+    const next = !singleKeyShortcutsEnabled;
+    setSingleKeyShortcutsEnabled(next);
+    saveSingleKeyShortcutsPreference(next);
+    setAnnouncement(
+      next
+        ? '已开启单键快捷键（/、?、M、R、[、]、0-9）；⌘K 与 Esc 始终可用'
+        : '已关闭单键快捷键；⌘K 与 Esc 仍可使用',
+    );
+  }, [singleKeyShortcutsEnabled]);
 
   const handleSelectTaskRow = useCallback((task: KanbanTask) => {
     setSelectedTaskId(task.id);

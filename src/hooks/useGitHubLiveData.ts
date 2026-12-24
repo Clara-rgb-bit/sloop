@@ -78,6 +78,9 @@ export function useGitHubLiveData(
 
   const load = useCallback(
     async (forceRefresh = false, silent = false) => {
+      if (silent && activeManualRequestIdRef.current !== null) {
+        return sourceRef.current;
+      }
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
@@ -118,15 +121,16 @@ export function useGitHubLiveData(
 
         const nextSig = getGitHubSnapshotSignature(result.data);
         const hasChanged = nextSig !== lastSignatureRef.current;
+        const sourceChanged = sourceRef.current !== result.source;
         sourceRef.current = result.source;
         setSource(result.source);
         setFallbackReason(result.reason);
         setErrorMessage(result.errorMessage);
-        if (hasChanged || !silent) {
+        if (hasChanged || !silent || sourceChanged) {
           lastSignatureRef.current = nextSig;
           setData(result.data);
         }
-        if (result.source === 'live' && (hasChanged || !silent)) {
+        if (result.source === 'live' && (hasChanged || !silent || sourceChanged)) {
           setLastSyncedAt(result.data.fetchedAt);
         } else if (result.source === 'live') {
           setLastSyncedAt((prev) => prev ?? result.data.fetchedAt);
@@ -141,6 +145,7 @@ export function useGitHubLiveData(
         if (mountedRef.current) {
           if (!silent) {
             sourceRef.current = 'demo';
+            lastSignatureRef.current = getGitHubSnapshotSignature(DEMO_GITHUB_SNAPSHOT);
             setSource('demo');
             setData(DEMO_GITHUB_SNAPSHOT);
             setFallbackReason('network_error');

@@ -266,4 +266,22 @@ describe('Stitch Loop · Dark Interactive Bento Showcase (8 Loops)', () => {
     expect(screen.queryByText('旧版 10-Loop 遗留任务')).not.toBeInTheDocument();
     expect(screen.getByTestId('sprint-task-SL-408')).toBeInTheDocument();
   });
+
+  it('persists single-key shortcut toggle exactly once per click under React StrictMode', async () => {
+    const user = userEvent.setup();
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+    const { StrictMode } = await import('react');
+    await renderApp({ wrapper: StrictMode });
+
+    const toggleBtn = screen.getByRole('button', { name: /单键/ });
+    setItemSpy.mockClear();
+
+    await user.click(toggleBtn);
+
+    const shortcutWrites = setItemSpy.mock.calls.filter(
+      ([key]) => key === 'sloop_single_key_shortcuts_enabled_v1',
+    );
+    expect(shortcutWrites).toHaveLength(1);
+    setItemSpy.mockRestore();
+  });
 });
