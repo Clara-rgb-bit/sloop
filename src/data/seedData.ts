@@ -208,7 +208,7 @@ export const SEED_TASKS: KanbanTask[] = [
     id: 'SL-409',
     title: '补齐 Bento 展示台、命令面板与星图交互集成测试套件',
     description:
-      '由测试主管统一编写并执行 7 Loop 拓扑切换、⌘K 命令面板、PR 审查合并与 localStorage v3 持久化自动化测试。',
+      '由测试主管统一编写并执行 8 Loop 拓扑切换、角色联动与筛选、PR 审查合并与 localStorage v3 持久化自动化测试。',
     stage: 'review_qa',
     priority: 'P1',
     altitude: 'MEDIUM',

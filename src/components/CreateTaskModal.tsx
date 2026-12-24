@@ -48,9 +48,27 @@ export function CreateTaskModal({
   );
   const [copiedTemplate, setCopiedTemplate] = useState(false);
   const [error, setError] = useState('');
+  const copyResetTimerRef = useRef<number | null>(null);
+
+  const clearCopyResetTimer = () => {
+    if (copyResetTimerRef.current !== null) {
+      window.clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
-    if (!isOpen) return;
+    return () => {
+      clearCopyResetTimer();
+    };
+  }, []);
+
+  useEffect(() => {
+    clearCopyResetTimer();
+    if (!isOpen) {
+      setCopiedTemplate(false);
+      return;
+    }
     if (editingTask) {
       setTitle(editingTask.title);
       setDescription(editingTask.description);
@@ -104,7 +122,11 @@ export function CreateTaskModal({
       // Clipboard API may be unavailable in restricted contexts
     }
     setCopiedTemplate(true);
-    window.setTimeout(() => setCopiedTemplate(false), 2000);
+    clearCopyResetTimer();
+    copyResetTimerRef.current = window.setTimeout(() => {
+      copyResetTimerRef.current = null;
+      setCopiedTemplate(false);
+    }, 2000);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -141,6 +163,7 @@ export function CreateTaskModal({
         pipeline: undefined,
       };
       onUpdate(updatedTask);
+      clearCopyResetTimer();
       setCopiedTemplate(false);
       setError('');
       onClose();
@@ -171,6 +194,7 @@ export function CreateTaskModal({
     setPriority('P1');
     setAltitude('MEDIUM');
     setStage('discovery');
+    clearCopyResetTimer();
     setCopiedTemplate(false);
     setError('');
     onClose();

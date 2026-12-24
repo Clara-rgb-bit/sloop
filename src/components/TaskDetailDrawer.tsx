@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Check,
@@ -84,6 +84,25 @@ export function TaskDetailDrawer({
   const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [copiedTemplate, setCopiedTemplate] = useState(false);
+  const copyResetTimerRef = useRef<number | null>(null);
+
+  const clearCopyResetTimer = () => {
+    if (copyResetTimerRef.current !== null) {
+      window.clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    clearCopyResetTimer();
+    setCopiedTemplate(false);
+  }, [task?.id]);
+
+  useEffect(() => {
+    return () => {
+      clearCopyResetTimer();
+    };
+  }, []);
 
   useOverlayFocus({
     isOpen: Boolean(task),
@@ -112,7 +131,11 @@ export function TaskDetailDrawer({
       // Clipboard API may be unavailable in restricted contexts
     }
     setCopiedTemplate(true);
-    window.setTimeout(() => setCopiedTemplate(false), 2000);
+    clearCopyResetTimer();
+    copyResetTimerRef.current = window.setTimeout(() => {
+      copyResetTimerRef.current = null;
+      setCopiedTemplate(false);
+    }, 2000);
   };
 
   return (

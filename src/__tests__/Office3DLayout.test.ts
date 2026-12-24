@@ -1941,12 +1941,13 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     }
   });
 
-  it('grounds lounge, meeting, artist, and reception zones with non-overlapping polygonOffset floor inlays >= 0.004m', () => {
+  it('grounds lounge, meeting, a11y, artist, and reception zones with non-overlapping polygonOffset floor inlays >= 0.004m', () => {
     const textures = createOfficeScreenTextures();
     const built = buildOfficeScene(textures);
     const expectedNames = [
       'lounge-area-rug',
       'meeting-room-rug',
+      'a11y-zone-inlay',
       'artist-zone-inlay',
       'reception-zone-inlay',
     ];
@@ -1961,6 +1962,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       const obj = built.root.getObjectByName(name);
       expect(obj, `Expected floor inlay "${name}" to exist`).toBeInstanceOf(THREE.Mesh);
       const mesh = obj as THREE.Mesh;
+      expect(mesh.castShadow).toBe(false);
       expect(mesh.receiveShadow).toBe(true);
       expect(mesh.position.y).toBeGreaterThanOrEqual(0.004);
       const mat = mesh.material as THREE.MeshStandardMaterial;

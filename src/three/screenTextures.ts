@@ -691,7 +691,7 @@ function drawQaMonitor(ctx: CanvasRenderingContext2D, w: number, h: number) {
     '✓ VirtualOffice.test.tsx (10/10)',
     '✓ Office3DLayout.test.ts (0 clip)',
     '✓ GitHubIntegration.test.tsx',
-    '✓ App.test.tsx (WCAG & ⌘K)',
+    '✓ App.test.tsx (WCAG & A11y)',
   ];
   ctx.font = '16px ui-monospace, monospace';
   suites.forEach((s, idx) => {

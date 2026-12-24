@@ -21,10 +21,10 @@ The blocking `pr-acceptance` job inside `.github/workflows/ci.yml` validates you
   2. Run `npm run build && npm run test:webgl` and confirm desktop (`1280x800`) and mobile (`390x844`) non-blank unfiltered PNG verification, orbit/preset frame differences, and `data-glb-rigs` / `data-glb-furniture` readiness.
 
 ### 3. Deadlock-Free Navigation (`deadlock-free navigation`)
-- **What it verifies**: 3D characters navigate corridors, workstations, glass meeting room, and break lounge without deadlocks or furniture clipping, and UI keyboard navigation (`Tab`, `Escape`, `⌘K` / `Ctrl+K`, focus traps, sub-step popover) never traps or loses focus.
+- **What it verifies**: 3D characters navigate corridors, workstations, glass meeting room, and break lounge without deadlocks or furniture clipping, and UI keyboard navigation (`Tab`, `Escape`, focus traps, sub-step popover) never traps or loses focus.
 - **How to verify locally**:
   1. Run `npm test` (covers `Office3DLayout.test.ts`, `AccessibilityP1.test.tsx`, `AccessibilityP2.test.tsx`, and `VirtualOffice.test.tsx`).
-  2. Run `npm run build && npm run test:webgl` to verify `Tab`, `Control+k`, and `Escape` navigation flows.
+  2. Run `npm run build && npm run test:webgl` to verify `Tab` and `Escape` navigation flows.
 
 ### 4. Zero Console Errors (`zero console errors`)
 - **What it verifies**: Zero browser `console.error`, zero uncaught `pageerror`, zero `webglcontextlost`, zero failed network / HTTP 4xx-5xx asset requests (including `/models/`), zero Vitest `act(...)` warnings, and zero horizontal overflow on desktop (`1280x800`) and mobile (`390x844`).
