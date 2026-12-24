@@ -112,18 +112,18 @@ function relaxedSeatedLegs(): {
   bones: PoseMap;
 } {
   return {
-    hipsOffset: { x: 0, y: -0.39, z: 0.08 },
+    hipsOffset: { x: 0, y: -0.435, z: 0.06 },
     bones: {
       mixamorigHips: { rx: -3 * DEG, ry: 0, rz: 0 },
-      // Thighs forward (-85°) with relaxed natural male knee spacing
-      mixamorigLeftUpLeg: { rx: -85 * DEG, ry: -2 * DEG, rz: -1.0 * DEG },
-      mixamorigRightUpLeg: { rx: -85 * DEG, ry: 2 * DEG, rz: 1.0 * DEG },
+      // Thighs forward (-87°) with relaxed natural male knee spacing resting cleanly on 0.48m seat
+      mixamorigLeftUpLeg: { rx: -87 * DEG, ry: -2 * DEG, rz: -1.0 * DEG },
+      mixamorigRightUpLeg: { rx: -87 * DEG, ry: 2 * DEG, rz: 1.0 * DEG },
       // Shins bent 88° so feet rest flat on the floor beneath the desk
       mixamorigLeftLeg: { rx: 88 * DEG, rz: 0.8 * DEG },
       mixamorigRightLeg: { rx: 88 * DEG, rz: -0.8 * DEG },
       // Ankles level so shoes sit flat at y = 0
-      mixamorigLeftFoot: { rx: -3 * DEG },
-      mixamorigRightFoot: { rx: -3 * DEG },
+      mixamorigLeftFoot: { rx: -1 * DEG },
+      mixamorigRightFoot: { rx: -1 * DEG },
       mixamorigLeftToeBase: { rx: 0 },
       mixamorigRightToeBase: { rx: 0 },
     },

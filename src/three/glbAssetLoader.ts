@@ -19,6 +19,8 @@ export interface FitGlbToAABBOptions {
   rotationY?: number;
   /** Optional maximum allowed world height in meters */
   maxHeight?: number;
+  /** Optional explicit world height in meters (scales Y independently while keeping X/Z inside targetAABB) */
+  targetHeight?: number;
   /** Optional inset padding on X/Z so the object sits comfortably inside the AABB (default: 0.02) */
   padding?: number;
   /** Whether to enable castShadow & receiveShadow on meshes (default: true) */
@@ -56,6 +58,7 @@ export interface InstancedGlbPlacement {
   groundY?: number;
   rotationY?: number;
   maxHeight?: number;
+  targetHeight?: number;
   padding?: number;
 }
 
@@ -171,7 +174,10 @@ const _analyticUp = new THREE.Vector3(0, 1, 0);
 export function computeAnalyticGlbPlacement(
   localBox: THREE.Box3,
   targetAABB: Pick<Box2DAABB, 'minX' | 'maxX' | 'minZ' | 'maxZ'>,
-  options: Pick<FitGlbToAABBOptions, 'groundY' | 'rotationY' | 'maxHeight' | 'padding'> = {},
+  options: Pick<
+    FitGlbToAABBOptions,
+    'groundY' | 'rotationY' | 'maxHeight' | 'targetHeight' | 'padding'
+  > = {},
 ): { matrix: THREE.Matrix4; scale: number; fittedBox: THREE.Box3 } {
   const groundY = options.groundY ?? 0;
   const rotationY = options.rotationY ?? 0;
@@ -212,10 +218,14 @@ export function computeAnalyticGlbPlacement(
 
   const uniformScale = Math.min(scaleX, scaleZ, scaleY);
   const safeScale = Number.isFinite(uniformScale) && uniformScale > 0 ? uniformScale : 1;
+  const effectiveScaleY =
+    options.targetHeight && options.targetHeight > 0 && rawSizeY > 1e-5
+      ? options.targetHeight / rawSizeY
+      : safeScale;
 
   const scaledCenterX = ((rotMinX + rotMaxX) * 0.5) * safeScale;
   const scaledCenterZ = ((rotMinZ + rotMaxZ) * 0.5) * safeScale;
-  const scaledMinY = localBox.min.y * safeScale;
+  const scaledMinY = localBox.min.y * effectiveScaleY;
 
   const targetCenterX = (targetAABB.minX + targetAABB.maxX) * 0.5;
   const targetCenterZ = (targetAABB.minZ + targetAABB.maxZ) * 0.5;
@@ -226,14 +236,14 @@ export function computeAnalyticGlbPlacement(
 
   _analyticPos.set(tx, ty, tz);
   _analyticQuat.setFromAxisAngle(_analyticUp, rotationY);
-  _analyticScale.set(safeScale, safeScale, safeScale);
+  _analyticScale.set(safeScale, effectiveScaleY, safeScale);
   const matrix = new THREE.Matrix4().compose(_analyticPos, _analyticQuat, _analyticScale);
 
   const fittedBox = new THREE.Box3(
     new THREE.Vector3(rotMinX * safeScale + tx, groundY, rotMinZ * safeScale + tz),
     new THREE.Vector3(
       rotMaxX * safeScale + tx,
-      localBox.max.y * safeScale + ty,
+      localBox.max.y * effectiveScaleY + ty,
       rotMaxZ * safeScale + tz,
     ),
   );
@@ -269,6 +279,7 @@ export function buildInstancedGlbBatch(
         groundY: p.groundY,
         rotationY: p.rotationY,
         maxHeight: p.maxHeight,
+        targetHeight: p.targetHeight,
         padding: p.padding,
       }).matrix,
   );

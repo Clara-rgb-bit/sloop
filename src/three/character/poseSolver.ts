@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { HumanRoleKey } from '../../components/HumanCharacter3D';
-import type { CharacterPoseType } from '../officeLayout';
+import { OFFICE_CHAIR_SEAT_Y, type CharacterPoseType } from '../officeLayout';
 
 /**
  * Strict physiological joint limits (radians) ensuring zero joint distortion,
@@ -73,6 +73,8 @@ export interface HumanPoseOptions {
   reducedMotion?: boolean;
   /** Keep seated leg posture during seated celebration/wrap-up beats */
   isSeated?: boolean;
+  /** World-space top Y (meters) of the chair or sofa cushion (default: OFFICE_CHAIR_SEAT_Y = 0.48 m) */
+  seatSurfaceY?: number;
   /** Additive head yaw offset (radians) from passerby glance or speaker tracking */
   glanceYawOffset?: number;
   /** Additive head pitch offset (radians) from subtle nod micro-beats */
@@ -103,6 +105,11 @@ export function updateArticulatedHumanPose(
   const reducedMotion = Boolean(options?.reducedMotion);
   const baseHasCoffee = Boolean(options?.hasCoffeeCup);
   const keepSeated = Boolean(options?.isSeated);
+  const seatSurfaceY = options?.seatSurfaceY ?? OFFICE_CHAIR_SEAT_Y;
+  // Pelvis center sits +0.055 m above seat cushion top so pelvis bottom & thighs rest flush on the cushion
+  // while shoes remain grounded near y = 0 without sinking underground.
+  const seatedPelvisY = seatSurfaceY + 0.055;
+  const seatedPelvisZ = 0.04;
   const blendRate = reducedMotion ? 18 : 9.2;
   const targetWalkWeight = moveSpeed > 0.05 ? Math.min(1, moveSpeed / 0.65) : 0;
   rig.walkWeight = expDamp(rig.walkWeight, targetWalkWeight, 11, dt);
@@ -196,14 +203,14 @@ export function updateArticulatedHumanPose(
     headPitch = -0.03 - sipArc * 0.08;
     showCoffeeMug = true;
   } else if (pose === 'sit_type' || pose === 'sip_coffee') {
-    // Clean seated posture on chair cushion (y = 0.515), feet planted at y = 0, hands aligned above keyboard (~0.81 m)
+    // Clean seated posture resting squarely on chair/sofa cushion, feet planted near y = 0
     const breathe = Math.sin(t * 1.65 + phase) * 0.006;
-    pelvisY = 0.515 + breathe;
-    pelvisZ = 0.12;
-    lHip = -1.48;
-    rHip = -1.48;
-    lKnee = 1.48;
-    rKnee = 1.48;
+    pelvisY = seatedPelvisY + breathe;
+    pelvisZ = seatedPelvisZ;
+    lHip = -1.52;
+    rHip = -1.52;
+    lKnee = 1.5;
+    rKnee = 1.5;
     spineRoll = Math.sin(t * 0.42 + phase) * 0.032;
 
     // 20-second organic per-character workstation micro-behavior cycle
@@ -291,12 +298,12 @@ export function updateArticulatedHumanPose(
     // Expressive conversational speaking with alternating hand gestures, head tilts & torso sway
     const breathe = Math.sin(t * 1.9 + phase) * 0.008;
     if (keepSeated) {
-      pelvisY = 0.515 + breathe;
-      pelvisZ = 0.12;
-      lHip = -1.48;
-      rHip = -1.48;
-      lKnee = 1.48;
-      rKnee = 1.48;
+      pelvisY = seatedPelvisY + breathe;
+      pelvisZ = seatedPelvisZ;
+      lHip = -1.52;
+      rHip = -1.52;
+      lKnee = 1.5;
+      rKnee = 1.5;
     } else {
       pelvisY = rig.standingPelvisY + breathe;
     }
@@ -330,12 +337,12 @@ export function updateArticulatedHumanPose(
     // Engaged listener: relaxed weight shift, periodic listening nods, optional coffee mug sip
     const breathe = Math.sin(t * 1.7 + phase) * 0.007;
     if (keepSeated) {
-      pelvisY = 0.515 + breathe;
-      pelvisZ = 0.12;
-      lHip = -1.48;
-      rHip = -1.48;
-      lKnee = 1.48;
-      rKnee = 1.48;
+      pelvisY = seatedPelvisY + breathe;
+      pelvisZ = seatedPelvisZ;
+      lHip = -1.52;
+      rHip = -1.52;
+      lKnee = 1.5;
+      rKnee = 1.5;
     } else {
       pelvisY = rig.standingPelvisY + breathe;
     }
@@ -371,12 +378,12 @@ export function updateArticulatedHumanPose(
     const stretchW = cycle < 3.4 ? smoothstep(Math.sin((cycle / 3.4) * Math.PI)) : 0;
     const breathe = Math.sin(t * 1.6 + phase) * 0.008;
     if (keepSeated) {
-      pelvisY = 0.515 + breathe;
-      pelvisZ = 0.12;
-      lHip = -1.48;
-      rHip = -1.48;
-      lKnee = 1.48;
-      rKnee = 1.48;
+      pelvisY = seatedPelvisY + breathe;
+      pelvisZ = seatedPelvisZ;
+      lHip = -1.52;
+      rHip = -1.52;
+      lKnee = 1.5;
+      rKnee = 1.5;
     } else {
       pelvisY = rig.standingPelvisY + breathe + stretchW * 0.014;
     }
@@ -424,12 +431,12 @@ export function updateArticulatedHumanPose(
     // Subtle, lifelike Release / Live wrap-up beat: fist-pump, relieved nod, or satisfied stretch
     const breathe = Math.sin(t * 2.1 + phase) * 0.008;
     if (keepSeated) {
-      pelvisY = 0.5 + breathe;
-      pelvisZ = 0.12;
-      lHip = -1.48;
-      rHip = -1.48;
-      lKnee = 1.48;
-      rKnee = 1.48;
+      pelvisY = seatedPelvisY + breathe;
+      pelvisZ = seatedPelvisZ;
+      lHip = -1.52;
+      rHip = -1.52;
+      lKnee = 1.5;
+      rKnee = 1.5;
     } else {
       pelvisY = rig.standingPelvisY + breathe;
     }
@@ -479,12 +486,12 @@ export function updateArticulatedHumanPose(
     // Relaxed natural idle breathing + subtle weight shift (supports seated lounge idle)
     const breathe = Math.sin(t * 1.75 + phase) * 0.008;
     if (keepSeated) {
-      pelvisY = 0.515 + breathe;
-      pelvisZ = 0.12;
-      lHip = -1.48;
-      rHip = -1.48;
-      lKnee = 1.48;
-      rKnee = 1.48;
+      pelvisY = seatedPelvisY + breathe;
+      pelvisZ = seatedPelvisZ;
+      lHip = -1.52;
+      rHip = -1.52;
+      lKnee = 1.5;
+      rKnee = 1.5;
     } else {
       pelvisY = rig.standingPelvisY + breathe;
     }

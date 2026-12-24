@@ -114,18 +114,18 @@ function perfSeatedLegs(): {
   bones: PoseMap;
 } {
   return {
-    hipsOffset: { x: 0, y: -0.365, z: 0.055 },
+    hipsOffset: { x: 0, y: -0.385, z: 0.045 },
     bones: {
       mixamorigHips: { rx: -2 * DEG, ry: 0, rz: 0 },
-      // Moderate hip flexion (-81°) + subtle adduction keeps knee-length knit dress smooth & knees together
-      mixamorigLeftUpLeg: { rx: -81 * DEG, ry: 1.8 * DEG, rz: -2.0 * DEG },
-      mixamorigRightUpLeg: { rx: -81 * DEG, ry: -1.8 * DEG, rz: 2.0 * DEG },
-      // Shins bent 86° (graceful slight tuck under chair seat)
-      mixamorigLeftLeg: { rx: 86 * DEG, rz: 1.2 * DEG },
-      mixamorigRightLeg: { rx: 86 * DEG, rz: -1.2 * DEG },
+      // Moderate hip flexion (-85°) + subtle adduction keeps knee-length knit dress smooth & knees together
+      mixamorigLeftUpLeg: { rx: -85 * DEG, ry: 1.8 * DEG, rz: -2.0 * DEG },
+      mixamorigRightUpLeg: { rx: -85 * DEG, ry: -1.8 * DEG, rz: 2.0 * DEG },
+      // Shins bent 88° (graceful slight tuck under chair seat)
+      mixamorigLeftLeg: { rx: 88 * DEG, rz: 1.2 * DEG },
+      mixamorigRightLeg: { rx: 88 * DEG, rz: -1.2 * DEG },
       // Ankles level so nude pointed heels rest cleanly on the floor
-      mixamorigLeftFoot: { rx: -5 * DEG },
-      mixamorigRightFoot: { rx: -5 * DEG },
+      mixamorigLeftFoot: { rx: -3 * DEG },
+      mixamorigRightFoot: { rx: -3 * DEG },
       mixamorigLeftToeBase: { rx: 0 },
       mixamorigRightToeBase: { rx: 0 },
     },

@@ -51,6 +51,49 @@ export function isStationSeated(
   return Boolean(station.isSeated) || station.pose === 'sit_type';
 }
 
+/** World-space top Y (meters) of ergonomic workstation desk chair cushions (`seat.position.y = 0.45`, height `0.06`). */
+export const OFFICE_CHAIR_SEAT_Y = 0.48;
+/** World-space top Y (meters) of the GLB lounge velvet sofa cushion (`maxHeight = 0.86`). */
+export const LOUNGE_SOFA_SEAT_Y = 0.48;
+/** World-space top Y (meters) of the procedural fallback lounge sofa cushion (`sofaBase` height `0.46`). */
+export const PROCEDURAL_SOFA_SEAT_Y = 0.46;
+/** World-space top Y (meters) of the GLB SheenChair lounge accent chair cushion (`targetHeight = 0.86`). */
+export const LOUNGE_ACCENT_CHAIR_SEAT_Y = 0.45;
+/** World-space top Y (meters) of the GLB SheenChair meeting room chair cushions (`targetHeight = 0.86`). */
+export const MEETING_CHAIR_SEAT_Y = 0.45;
+
+/**
+ * Resolves the world-space seat cushion top Y (meters) for a seated character at `(x, z)`
+ * so both GLB and procedural rigs rest cleanly on every desk chair, sofa, lounge accent chair,
+ * and meeting room chair without floating or excessive sinking.
+ */
+export function resolveSeatSurfaceY(pt: Vec2XZ, glbFurnitureLoaded = true): number {
+  const loungeChair = FURNITURE_AABBS.find((b) => b.id === 'lounge-chair');
+  if (
+    loungeChair &&
+    pt.x >= loungeChair.minX - 0.15 &&
+    pt.x <= loungeChair.maxX + 0.15 &&
+    pt.z >= loungeChair.minZ - 0.15 &&
+    pt.z <= loungeChair.maxZ + 0.15
+  ) {
+    return glbFurnitureLoaded ? LOUNGE_ACCENT_CHAIR_SEAT_Y : OFFICE_CHAIR_SEAT_Y;
+  }
+  const loungeSofa = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa');
+  if (
+    loungeSofa &&
+    pt.x >= loungeSofa.minX &&
+    pt.x <= loungeSofa.maxX &&
+    pt.z >= loungeSofa.minZ &&
+    pt.z <= loungeSofa.maxZ
+  ) {
+    return glbFurnitureLoaded ? LOUNGE_SOFA_SEAT_Y : PROCEDURAL_SOFA_SEAT_Y;
+  }
+  if (pt.x >= 0.3 && pt.x <= 2.7 && pt.z >= -4.45 && pt.z <= -1.55) {
+    return glbFurnitureLoaded ? MEETING_CHAIR_SEAT_Y : OFFICE_CHAIR_SEAT_Y;
+  }
+  return OFFICE_CHAIR_SEAT_Y;
+}
+
 export interface CameraPreset {
   id: 'overview' | 'desks' | 'meeting' | 'gates';
   label: string;
@@ -146,7 +189,7 @@ export const FURNITURE_AABBS: Box2DAABB[] = [
   // Zone 1: Left Lounge & Whiteboard
   { id: 'lounge-sofa', zone: 'lounge', minX: -10.4, maxX: -8.8, minZ: -0.5, maxZ: 2.5 },
   { id: 'lounge-coffee-table', zone: 'lounge', minX: -8.35, maxX: -7.35, minZ: 0.5, maxZ: 1.5 },
-  { id: 'lounge-chair', zone: 'lounge', minX: -7.04, maxX: -6.46, minZ: 0.71, maxZ: 1.29 },
+  { id: 'lounge-chair', zone: 'lounge', minX: -7.04, maxX: -6.46, minZ: 0.64, maxZ: 1.36 },
   { id: 'lounge-planter', zone: 'lounge', minX: -7.2, maxX: -6.45, minZ: 2.0, maxZ: 3.6 },
   { id: 'lounge-tree-pot', zone: 'lounge', minX: -10.2, maxX: -9.3, minZ: 3.4, maxZ: 4.3 },
 

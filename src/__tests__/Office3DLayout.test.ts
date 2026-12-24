@@ -25,11 +25,18 @@ import {
   findNearestCorridorNode,
   FURNITURE_AABBS,
   isStationSeated,
+  LOUNGE_ACCENT_CHAIR_SEAT_Y,
+  LOUNGE_SOFA_SEAT_Y,
+  MEETING_CHAIR_SEAT_Y,
   NAVIGATION_OBSTACLES,
+  OFFICE_CHAIR_SEAT_Y,
   PERMANENT_STATIONS_3D,
   pointIntersectsFurniture,
+  PROCEDURAL_SOFA_SEAT_Y,
+  resolveSeatSurfaceY,
   segmentIntersectsObstacles,
 } from '../three/officeLayout';
+import { computeAnalyticGlbPlacement } from '../three/glbAssetLoader';
 import {
   BREAK_ARTIST_CHILL_STATION,
   BREAK_DESK_CHILL_STATION,
@@ -1826,6 +1833,78 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
 
     built.dispose();
     textures.dispose();
+  });
+
+  it('aligns procedural seated pelvis height and sofa/chair cushion elevations across every seat type without floating', () => {
+    // 1. Workstation desk chairs (4-seat island, Clara, Artist, Receptionist, A11y, Perf) -> 0.48m
+    const deskChairs = [
+      { x: -4.8, z: 4.38 },
+      { x: -2.7, z: 4.38 },
+      { x: -4.8, z: 1.92 },
+      { x: -2.7, z: 1.92 },
+      { x: 1.85, z: 1.18 },
+      { x: 5.85, z: 3.43 },
+      { x: 1.95, z: 4.58 },
+      { x: 6.1, z: -0.62 },
+      { x: 9.05, z: 4.58 },
+    ];
+    for (const seat of deskChairs) {
+      expect(resolveSeatSurfaceY(seat, true)).toBe(OFFICE_CHAIR_SEAT_Y);
+      expect(resolveSeatSurfaceY(seat, false)).toBe(OFFICE_CHAIR_SEAT_Y);
+    }
+
+    // 2. Lounge sofa seats sit squarely over the velvet sofa cushion (X ∈ [-9.95, -9.40]), not floating in front
+    const loungeSlots = getAllBreakZoneSlots().filter((s) => s.label.startsWith('lounge_coffee:'));
+    const sofaSlots = loungeSlots.filter((s) => s.station.x < -8.8);
+    expect(sofaSlots).toHaveLength(2);
+    for (const { station } of sofaSlots) {
+      expect(station.x).toBeGreaterThanOrEqual(-9.95);
+      expect(station.x).toBeLessThanOrEqual(-9.4);
+      expect(resolveSeatSurfaceY(station, true)).toBe(LOUNGE_SOFA_SEAT_Y);
+      expect(resolveSeatSurfaceY(station, false)).toBe(PROCEDURAL_SOFA_SEAT_Y);
+    }
+
+    // 3. Lounge accent chair and meeting room chairs resolve to upgraded SheenChair seat height (0.45m)
+    expect(resolveSeatSurfaceY({ x: -6.75, z: 1.0 }, true)).toBe(LOUNGE_ACCENT_CHAIR_SEAT_Y);
+    expect(resolveSeatSurfaceY({ x: -6.75, z: 1.0 }, false)).toBe(OFFICE_CHAIR_SEAT_Y);
+    for (const cx of [0.7, 1.5, 2.3]) {
+      expect(resolveSeatSurfaceY({ x: cx, z: -4.05 }, true)).toBe(MEETING_CHAIR_SEAT_Y);
+      expect(resolveSeatSurfaceY({ x: cx, z: -1.95 }, true)).toBe(MEETING_CHAIR_SEAT_Y);
+    }
+
+    // 4. SheenChair GLB placement with targetHeight=0.86 yields an ergonomic ~0.45m cushion top (not 0.25m)
+    const sheenLocalBox = new THREE.Box3(
+      new THREE.Vector3(-0.4139, 0, -0.2759),
+      new THREE.Vector3(0.4124, 0.6862, 0.2935),
+    );
+    const { fittedBox } = computeAnalyticGlbPlacement(
+      sheenLocalBox,
+      { minX: -6.75 - 0.36, maxX: -6.75 + 0.36, minZ: 1.0 - 0.36, maxZ: 1.0 + 0.36 },
+      { groundY: 0, rotationY: -Math.PI / 2, maxHeight: 0.92, targetHeight: 0.86, padding: 0.01 },
+    );
+    expect(fittedBox.min.y).toBeCloseTo(0, 4);
+    expect(fittedBox.max.y).toBeCloseTo(0.86, 3);
+    const sheenSeatTopY = 0.3581 * (0.86 / 0.6862);
+    expect(sheenSeatTopY).toBeGreaterThanOrEqual(0.44);
+    expect(sheenSeatTopY).toBeLessThanOrEqual(0.46);
+
+    // 5. Procedural rigs track seatSurfaceY accurately across every seated pose and seat height
+    const rig = buildArticulatedHuman('seat-align-proc', 'permanent', 'qa-lead');
+    for (const seatY of [OFFICE_CHAIR_SEAT_Y, PROCEDURAL_SOFA_SEAT_Y, LOUNGE_ACCENT_CHAIR_SEAT_Y]) {
+      for (const pose of ['sit_type', 'sip_coffee', 'chat_talk', 'chat_listen', 'stretch', 'celebrate', 'idle'] as const) {
+        for (let step = 0; step < 40; step++) {
+          updateArticulatedHumanPose(rig, pose, 0, step * 0.05, 0.04, false, false, {
+            isSeated: true,
+            seatSurfaceY: seatY,
+          });
+        }
+        // Pelvis center rests +0.055m above cushion top (±0.015m for breathing) and stays centered on cushion
+        expect(rig.pelvis.position.y, `${pose} @ seatY=${seatY}`).toBeGreaterThan(seatY + 0.04);
+        expect(rig.pelvis.position.y, `${pose} @ seatY=${seatY}`).toBeLessThan(seatY + 0.07);
+        expect(rig.pelvis.position.z, `${pose} @ seatY=${seatY}`).toBeLessThanOrEqual(0.05);
+      }
+    }
+    rig.dispose();
   });
 
   it('keeps the directional shadow frustum tightly fitted around all 8 office floor/wall bounds', () => {
