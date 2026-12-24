@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Repeatable, zero-external-network character GLB validation script.
- * Inspects all 10 flagship Mixamo character GLBs in `public/models/characters/`
+ * Inspects all 11 flagship Mixamo character GLBs in `public/models/characters/`
  * and enforces strict binary, budget, rig, texture, and PBR material invariants.
  */
 import fs from 'node:fs';
@@ -23,6 +23,7 @@ const FLAGSHIP_CHARACTER_FILES = [
   'a11y.glb',
   'dev-eng.glb',
   'qa-eng.glb',
+  'ops.glb',
 ];
 
 const MAX_CHARACTER_BYTES = 750 * 1024; // 750 KiB per character

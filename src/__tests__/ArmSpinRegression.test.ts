@@ -9,6 +9,7 @@ import { buildQaLeadCustomClips } from '../three/qaLeadAnimations';
 import { buildA11yCustomClips } from '../three/a11yAnimations';
 import { buildDevEngCustomClips } from '../three/devEngAnimations';
 import { buildQaEngCustomClips } from '../three/qaEngAnimations';
+import { buildOpsCustomClips } from '../three/opsAnimations';
 import { buildReceptionistCustomClips } from '../three/receptionistAnimations';
 import {
   FLAGSHIP_CHARACTER_CONFIGS,
@@ -126,6 +127,7 @@ const FLAGSHIP_SUITES: ReadonlyArray<{
   { role: 'pm', glbFile: 'pm.glb', buildClips: buildPmCustomClips },
   { role: 'qa-lead', glbFile: 'qa-lead.glb', buildClips: buildQaLeadCustomClips },
   { role: 'qa-eng', glbFile: 'qa-eng.glb', buildClips: buildQaEngCustomClips },
+  { role: 'ops', glbFile: 'ops.glb', buildClips: buildOpsCustomClips },
   { role: 'a11y', glbFile: 'a11y.glb', buildClips: buildA11yCustomClips },
   { role: 'artist', glbFile: 'artist.glb', buildClips: buildArtistCustomClips },
   { role: 'perf', glbFile: 'perf.glb', buildClips: buildPerfCustomClips },

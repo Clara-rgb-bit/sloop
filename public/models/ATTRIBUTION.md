@@ -32,6 +32,7 @@ All 3D models, animations, and decoders bundled under `public/models/` and `publ
 | `a11y.glb` | Custom Accessibility Specialist (无障碍体验官) character (`OpsEngineer_rigged.fbx` Mixamo humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, meshoptimizer decimated ~18.5k tris, Draco + WebP optimized, 1.77 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
 | `dev-eng.glb` | Custom Dev Engineer (研发工程师) character (`Developer_rigged.fbx` Mixamo humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, meshoptimizer decimated ~18.5k tris, Draco + WebP optimized, 1.76 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
 | `qa-eng.glb` | Custom QA Engineer (测试工程师) character (`QA_Tester_rigged.fbx` Mixamo 4-finger humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, meshoptimizer decimated ~18.5k tris, Draco + WebP optimized, 1.75 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
+| `ops.glb` | Custom Ops Engineer (运维工程师) character (`OpsV2_rigged.fbx` Mixamo 5-finger humanoid rig + 2K PBR albedo/normal/roughness/metallic textures, smooth welded normals, meshoptimizer decimated ~18.5k tris, Draco + WebP optimized, 1.77 m) | Provided by `Clara-rgb-bit` for `Clara-rgb-bit/sloop` | Project custom asset (MITNC-1.0 / repository license) |
 
 ## Draco Decoder (`public/draco/`)
 

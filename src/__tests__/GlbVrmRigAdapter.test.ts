@@ -23,6 +23,7 @@ import {
   REF_WALK_SPEED_A11Y,
   REF_WALK_SPEED_DEV_ENG,
   REF_WALK_SPEED_QA_ENG,
+  REF_WALK_SPEED_OPS,
   retargetUalClipToMixamo,
   SEAT_TRANSITION_CROSSFADE_SEC,
   selectOfficeAnimClip,
@@ -44,6 +45,7 @@ import { buildQaLeadCustomClips, QA_LEAD_REF_WALK_SPEED } from '../three/qaLeadA
 import { buildA11yCustomClips, A11Y_REF_WALK_SPEED } from '../three/a11yAnimations';
 import { buildDevEngCustomClips, DEV_ENG_REF_WALK_SPEED } from '../three/devEngAnimations';
 import { buildQaEngCustomClips, QA_ENG_REF_WALK_SPEED } from '../three/qaEngAnimations';
+import { buildOpsCustomClips, OPS_REF_WALK_SPEED } from '../three/opsAnimations';
 import { getSharedCharPool } from '../three/character/characterMaterials';
 import {
   CORRIDOR_NODES,
@@ -1163,15 +1165,72 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     qaEngAdapter.dispose();
   });
 
-  it('returns null for non-pilot roles so remaining temporary characters remain on ProceduralRigAdapter', async () => {
-    const opsResult = await loadFlagshipCharacterRigAdapter('temp-ops-engineer', 'temp', 'ops');
-    expect(opsResult).toBeNull();
+  it('builds persona-aligned Mixamo clips for Ops Engineer (ops / temp-ops-engineer) and wires temp flagship config', () => {
+    const { scene: opsScene, hips: opsHips } = createMockMixamoCharacter();
+    const opsClips = buildOpsCustomClips(opsScene);
+    expect(opsClips.has('Idle_Loop')).toBe(true);
+    expect(opsClips.has('Idle_Talking_Loop')).toBe(true);
+    expect(opsClips.has('Walk_Loop')).toBe(true);
+    expect(opsClips.has('Walk_Formal_Loop')).toBe(true);
+    expect(opsClips.has('Sitting_Idle_Loop')).toBe(true);
+    expect(opsClips.has('Sitting_Talking_Loop')).toBe(true);
+    expect(opsClips.has('Sitting_Stretch_Loop')).toBe(true);
+    expect(opsClips.has('Interact')).toBe(true);
+    expect(opsClips.has('Dance_Loop')).toBe(true);
+
+    const opsSitHipsPos = opsClips
+      .get('Sitting_Idle_Loop')!
+      .tracks.find((t) => t.name === 'mixamorigHips.position')!;
+    expect(opsSitHipsPos).toBeDefined();
+    expect(opsSitHipsPos.values[1]).toBeLessThan(opsHips.position.y - 0.2);
+
+    const opsConfig = FLAGSHIP_CHARACTER_CONFIGS.ops!;
+    expect(opsConfig.modelPath).toBe('models/characters/ops.glb');
+    expect(opsConfig.targetHeightM).toBe(1.77);
+    expect(opsConfig.gender).toBe('male');
+    expect(opsConfig.accentColor).toBe(0xf59e0b);
+    expect(REF_WALK_SPEED_OPS).toBe(OPS_REF_WALK_SPEED);
+
+    const opsAdapter = new GlbSkinnedRigAdapter(
+      'temp-ops-engineer',
+      'temp',
+      opsConfig,
+      opsScene,
+    );
+    expect(opsAdapter.root.userData.kind).toBe('temp');
+    expect(opsAdapter.root.userData.role).toBe('ops');
+    expect(opsAdapter.getActiveClipName()).toBe('Idle_Loop');
+    expect(opsAdapter.getCoffeeMugMesh()).toBeNull();
+    opsAdapter.updatePose('walk', 1.48, 1.0, 0.033, false, false);
+    expect(opsAdapter.getActiveClipName()).toBe('Walk_Loop');
+    expect(opsAdapter.getActiveTimeScale()).toBeCloseTo(1.48 / OPS_REF_WALK_SPEED, 3);
+    opsAdapter.updatePose('sit_type', 0, 1.5, 0.033, false, false, { isSeated: true });
+    expect(opsAdapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    opsAdapter.updatePose('present_discuss', 0, 2.0, 0.033, false, false, { isSeated: false });
+    expect(opsAdapter.getActiveClipName()).toBe('Idle_Talking_Loop');
+    opsAdapter.updatePose('chat_talk', 0, 2.5, 0.033, false, false, { isSeated: true });
+    expect(opsAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+    opsAdapter.updatePose('stretch', 0, 3.0, 0.033, false, false, { isSeated: true });
+    expect(opsAdapter.getActiveClipName()).toBe('Sitting_Stretch_Loop');
+    opsAdapter.updatePose('celebrate', 0, 3.5, 0.033, false, false, { isSeated: false });
+    expect(opsAdapter.getActiveClipName()).toBe('Dance_Loop');
+    opsAdapter.dispose();
+  });
+
+  it('registers all 11 flagship GLB roles and returns null for unknown non-flagship roles', async () => {
+    const unknownResult = await loadFlagshipCharacterRigAdapter(
+      'temp-unknown',
+      'temp',
+      'unknown-role' as unknown as 'ops',
+    );
+    expect(unknownResult).toBeNull();
     expect(Object.keys(FLAGSHIP_CHARACTER_CONFIGS).sort()).toEqual([
       'a11y',
       'artist',
       'clara',
       'dev-eng',
       'dev-lead',
+      'ops',
       'perf',
       'pm',
       'qa-eng',
@@ -1180,7 +1239,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     ]);
   });
 
-  it('keeps public/models/ total asset size within the 4.5 MB budget with perf.glb, pm.glb, qa-lead.glb, a11y.glb, dev-eng.glb, and qa-eng.glb present', async () => {
+  it('keeps public/models/ total asset size within the 4.5 MB budget with all 11 flagship GLBs including ops.glb present', async () => {
     interface MinimalDirent {
       name: string;
       isDirectory(): boolean;
@@ -1210,17 +1269,20 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     const a11yGlbPath = path.join(modelsRoot, 'characters', 'a11y.glb');
     const devEngGlbPath = path.join(modelsRoot, 'characters', 'dev-eng.glb');
     const qaEngGlbPath = path.join(modelsRoot, 'characters', 'qa-eng.glb');
+    const opsGlbPath = path.join(modelsRoot, 'characters', 'ops.glb');
     expect(fs.existsSync(perfGlbPath)).toBe(true);
     expect(fs.existsSync(pmGlbPath)).toBe(true);
     expect(fs.existsSync(qaLeadGlbPath)).toBe(true);
     expect(fs.existsSync(a11yGlbPath)).toBe(true);
     expect(fs.existsSync(devEngGlbPath)).toBe(true);
     expect(fs.existsSync(qaEngGlbPath)).toBe(true);
+    expect(fs.existsSync(opsGlbPath)).toBe(true);
     expect(fs.statSync(pmGlbPath).size).toBeLessThanOrEqual(750 * 1024);
     expect(fs.statSync(qaLeadGlbPath).size).toBeLessThanOrEqual(750 * 1024);
     expect(fs.statSync(a11yGlbPath).size).toBeLessThanOrEqual(750 * 1024);
     expect(fs.statSync(devEngGlbPath).size).toBeLessThanOrEqual(750 * 1024);
     expect(fs.statSync(qaEngGlbPath).size).toBeLessThanOrEqual(750 * 1024);
+    expect(fs.statSync(opsGlbPath).size).toBeLessThanOrEqual(750 * 1024);
 
     let totalBytes = 0;
     const walk = (dir: string) => {
@@ -1280,7 +1342,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(mat.envMapIntensity).toBeLessThanOrEqual(0.85);
   });
 
-  it('keeps resting Idle_Loop and Sitting_Idle_Loop head/neck poses symmetrically centered at t=0 across all 10 flagship characters', () => {
+  it('keeps resting Idle_Loop and Sitting_Idle_Loop head/neck poses symmetrically centered at t=0 across all 11 flagship characters', () => {
     const builders = [
       { name: 'clara', build: buildClaraCustomClips },
       { name: 'dev-lead', build: buildDevLeadCustomClips },
@@ -1288,6 +1350,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
       { name: 'pm', build: buildPmCustomClips },
       { name: 'qa-lead', build: buildQaLeadCustomClips },
       { name: 'qa-eng', build: buildQaEngCustomClips },
+      { name: 'ops', build: buildOpsCustomClips },
       { name: 'a11y', build: buildA11yCustomClips },
       { name: 'artist', build: buildArtistCustomClips },
       { name: 'receptionist', build: buildReceptionistCustomClips },
@@ -1354,7 +1417,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     adapter.dispose();
   });
 
-  it('calibrates seated hip drop across all 10 flagship GLB rigs and adapts vertical root height per seatSurfaceY', () => {
+  it('calibrates seated hip drop across all 11 flagship GLB rigs and adapts vertical root height per seatSurfaceY', () => {
     const builders = [
       { role: 'clara' as const, build: buildClaraCustomClips },
       { role: 'dev-lead' as const, build: buildDevLeadCustomClips },
@@ -1362,6 +1425,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
       { role: 'pm' as const, build: buildPmCustomClips },
       { role: 'qa-lead' as const, build: buildQaLeadCustomClips },
       { role: 'qa-eng' as const, build: buildQaEngCustomClips },
+      { role: 'ops' as const, build: buildOpsCustomClips },
       { role: 'a11y' as const, build: buildA11yCustomClips },
       { role: 'artist' as const, build: buildArtistCustomClips },
       { role: 'perf' as const, build: buildPerfCustomClips },
