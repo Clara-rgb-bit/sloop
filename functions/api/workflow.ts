@@ -8,11 +8,13 @@ import { getSharedGitHubSnapshot } from './_githubSnapshot';
 import {
   GITHUB_API_BASE,
   MAX_TASK_LENGTH,
+  WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL,
   WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
   WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
   WORKFLOW_SIGNAL_LABEL,
   WORKFLOW_SIGNAL_TITLE_PREFIX,
   type CloudflareCacheStorage,
+  type EdgeGatewayTelemetry,
   type EdgeRoleTaskState,
   type EdgeWorkflowCommit,
   type EdgeWorkflowHandoffEvent,
@@ -86,6 +88,7 @@ export {
   WORKFLOW_SIGNAL_TITLE_PREFIX,
   WORKFLOW_GITHUB_SIGNAL_ISSUES_URL,
   WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL,
+  WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL,
 } from './_workflow/types';
 
 export {
@@ -384,11 +387,72 @@ async function fetchLatestPrePrSignal(
   return resolveSignalFromIssueAndComments(matchedIssue, comments, nowMs);
 }
 
+const MAX_CLOSED_GATEWAY_ISSUES_TO_SCAN = 10;
+
+function hasCompleteGatewayTelemetry(
+  gateway: EdgeGatewayTelemetry | null | undefined,
+): boolean {
+  return Boolean(gateway?.wcag && gateway?.security && gateway?.loops);
+}
+
+function resolveEffectiveGateway(
+  liveGateway: EdgeGatewayTelemetry | null | undefined,
+  fallbackGateway: EdgeGatewayTelemetry | null | undefined,
+  effectiveIso: string,
+): EdgeGatewayTelemetry | null {
+  if (liveGateway && fallbackGateway) {
+    return mergeGatewayTelemetry(
+      fallbackGateway,
+      liveGateway,
+      liveGateway.updatedAt ?? effectiveIso,
+    );
+  }
+  return liveGateway ?? fallbackGateway ?? null;
+}
+
+async function fetchLatestClosedGatewayFallback(
+  headers: Record<string, string>,
+  nowMs: number = Date.now(),
+): Promise<EdgeGatewayTelemetry | null> {
+  const closedIssues = await fetchJsonSafe<RawGitHubIssue[]>(
+    WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL,
+    headers,
+  );
+  if (!Array.isArray(closedIssues) || closedIssues.length === 0) {
+    return null;
+  }
+
+  let scanned = 0;
+  for (const issue of closedIssues) {
+    if (scanned >= MAX_CLOSED_GATEWAY_ISSUES_TO_SCAN) {
+      break;
+    }
+    if (
+      typeof issue.number !== 'number' ||
+      issue.state !== 'closed' ||
+      issue.pull_request !== undefined ||
+      !isTrustedSignalAuthor(issue)
+    ) {
+      continue;
+    }
+    scanned += 1;
+
+    const comments = await fetchTrustedSignalComments(issue, headers);
+    const parsed = resolveSignalFromIssueAndComments(issue, comments, nowMs);
+    if (parsed?.gateway) {
+      return parsed.gateway;
+    }
+  }
+
+  return null;
+}
+
 function buildPrePrSignalPayload(
   signal: ParsedWorkflowSignal & { stage: PrePrWorkflowStageId },
   recentCommit: EdgeWorkflowCommit | null,
   syncedAtIso: string,
   roles?: Record<string, EdgeRoleTaskState>,
+  fallbackGateway: EdgeGatewayTelemetry | null = null,
 ): EdgeWorkflowStatePayload {
   const meta = STAGE_METADATA[signal.stage];
   const rolesByStage: Record<PrePrWorkflowStageId, string[]> = {
@@ -408,6 +472,12 @@ function buildPrePrSignalPayload(
     pm_analysis: `产品经理正在拆解需求${requesterSegment} · ${activeTaskSummary}`,
     dev_dispatch: `研发主管正在派发与协同开发${requesterSegment} · ${activeTaskSummary}`,
   };
+
+  const effectiveGateway = resolveEffectiveGateway(
+    signal.gateway,
+    fallbackGateway,
+    signal.updatedAt,
+  );
 
   return {
     requirementId: `ISSUE #${signal.issueNumber}`,
@@ -437,7 +507,7 @@ function buildPrePrSignalPayload(
     },
     ...(roles && Object.keys(roles).length > 0 ? { roles } : {}),
     ...(signal.lastHandoff ? { lastHandoff: signal.lastHandoff } : {}),
-    ...(signal.gateway ? { gateway: signal.gateway } : {}),
+    ...(effectiveGateway ? { gateway: effectiveGateway } : {}),
   };
 }
 
@@ -470,12 +540,18 @@ function attachExtendedTelemetry(
   payload: EdgeWorkflowStatePayload,
   roles: Record<string, EdgeRoleTaskState>,
   prePrSignal: ParsedWorkflowSignal | null,
+  fallbackGateway: EdgeGatewayTelemetry | null = null,
 ): EdgeWorkflowStatePayload {
+  const effectiveGateway = resolveEffectiveGateway(
+    prePrSignal?.gateway,
+    fallbackGateway,
+    prePrSignal?.updatedAt ?? payload.updatedAt,
+  );
   return {
     ...payload,
     ...(Object.keys(roles).length > 0 ? { roles } : {}),
     ...(prePrSignal?.lastHandoff ? { lastHandoff: prePrSignal.lastHandoff } : {}),
-    ...(prePrSignal?.gateway ? { gateway: prePrSignal.gateway } : {}),
+    ...(effectiveGateway ? { gateway: effectiveGateway } : {}),
   };
 }
 
@@ -533,6 +609,7 @@ function deriveEdgeWorkflowFromGitHub(
   syncedAtIso: string,
   prePrSignal: ParsedWorkflowSignal | null = null,
   nowMs: number = Date.now(),
+  fallbackGateway: EdgeGatewayTelemetry | null = null,
 ): EdgeWorkflowStatePayload | null {
   const trustedPulls = pulls.filter(isTrustedPullRequest);
   const resolvedRoles = applyGitHubRoleFallback(
@@ -566,6 +643,7 @@ function deriveEdgeWorkflowFromGitHub(
       recentCommit,
       syncedAtIso,
       resolvedRoles,
+      fallbackGateway,
     );
   }
 
@@ -574,6 +652,7 @@ function deriveEdgeWorkflowFromGitHub(
       coreResult.payload,
       resolvedRoles,
       prePrSignal,
+      fallbackGateway,
     );
   }
 
@@ -583,13 +662,15 @@ function deriveEdgeWorkflowFromGitHub(
       recentCommit,
       syncedAtIso,
       resolvedRoles,
+      fallbackGateway,
     );
   }
 
   if (
     Object.keys(resolvedRoles).length > 0 ||
     prePrSignal?.gateway ||
-    prePrSignal?.lastHandoff
+    prePrSignal?.lastHandoff ||
+    fallbackGateway
   ) {
     const activeRoleStates = Object.values(resolvedRoles).filter(
       (r) => r.stage !== 'idle',
@@ -616,7 +697,7 @@ function deriveEdgeWorkflowFromGitHub(
         broadcast: leadRole
           ? `${ROLE_DISPLAY_NAMES[leadRole.roleId]} · ${leadRole.statusText}（${leadRole.progress}%）`
           : 'Clara 已同步最新门禁与团队状态',
-        updatedAt: prePrSignal?.updatedAt ?? syncedAtIso,
+        updatedAt: prePrSignal?.updatedAt ?? fallbackGateway?.updatedAt ?? syncedAtIso,
         lastSyncedAt: syncedAtIso,
         prNumber: leadRole?.prNumber ?? null,
         runId: null,
@@ -626,6 +707,7 @@ function deriveEdgeWorkflowFromGitHub(
       },
       resolvedRoles,
       prePrSignal,
+      fallbackGateway,
     );
   }
 
@@ -710,6 +792,10 @@ async function computeWorkflowGetOutcome(
     fetchLatestPrePrSignal(headers, nowMs),
   ]);
 
+  const fallbackGateway = hasCompleteGatewayTelemetry(prePrSignal?.gateway)
+    ? null
+    : await fetchLatestClosedGatewayFallback(headers, nowMs);
+
   const snapshotPayload = snapshotResult.ok ? snapshotResult.payload : null;
   const failedEndpoints = new Set(
     Array.isArray(snapshotPayload?.failedEndpoints)
@@ -734,7 +820,8 @@ async function computeWorkflowGetOutcome(
   if (
     Array.isArray(rawPulls) ||
     Array.isArray(rawActions?.workflow_runs) ||
-    prePrSignal !== null
+    prePrSignal !== null ||
+    fallbackGateway !== null
   ) {
     const livePayload = deriveEdgeWorkflowFromGitHub(
       Array.isArray(rawPulls) ? rawPulls : [],
@@ -743,6 +830,7 @@ async function computeWorkflowGetOutcome(
       syncedAtIso,
       prePrSignal,
       nowMs,
+      fallbackGateway,
     );
     if (livePayload) {
       const bodyText = JSON.stringify(livePayload);
@@ -1140,9 +1228,21 @@ export async function onRequestPost(
       );
     }
 
+    const nowMs = Date.parse(nowIso) || Date.now();
     try {
       const closeResults = await Promise.all(
         issuesToClose.map(async (issue) => {
+          const issueComments = await fetchTrustedSignalComments(
+            issue,
+            ghHeaders,
+          );
+          const parsedIssue = resolveSignalFromIssueAndComments(
+            issue,
+            issueComments,
+            nowMs,
+          );
+          const preservedGateway = parsedIssue?.gateway ?? undefined;
+
           const signal = createAbortSignal(8000);
           const patchRes = await fetch(
             `${GITHUB_API_BASE}/issues/${issue.number}`,
@@ -1155,6 +1255,7 @@ export async function onRequestPost(
                 body: buildSignalIssueBody({
                   stage: 'idle',
                   updatedAt: nowIso,
+                  ...(preservedGateway ? { gateway: preservedGateway } : {}),
                 }),
               }),
               ...(signal ? { signal } : {}),
@@ -1234,9 +1335,14 @@ export async function onRequestPost(
     handoffEvent = transitioned.handoffEvent;
   }
 
+  const persistedClosedGateway =
+    !existingIssue && !hasCompleteGatewayTelemetry(payload.gateway)
+      ? await fetchLatestClosedGatewayFallback(ghHeaders, nowMs)
+      : null;
+  const baseGateway = existingParsed?.gateway ?? persistedClosedGateway ?? null;
   const mergedGateway = payload.gateway
-    ? mergeGatewayTelemetry(existingParsed?.gateway ?? null, payload.gateway, nowIso)
-    : existingParsed?.gateway ?? undefined;
+    ? mergeGatewayTelemetry(baseGateway, payload.gateway, nowIso)
+    : (baseGateway ?? undefined);
 
   const effectiveStage =
     payload.stage === 'idle'

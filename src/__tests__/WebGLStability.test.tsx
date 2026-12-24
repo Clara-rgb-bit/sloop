@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, cleanup, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { render as renderComponent, cleanup, waitFor, act } from '@testing-library/react';
 import * as THREE from 'three';
+import { allowConsoleErrorsInCurrentTest } from '../test/setup';
 import {
   isWebGLAvailable,
   resetWebGLSupportCacheForTest,
@@ -9,13 +10,16 @@ import {
   disposeGlbTemplateCache,
   getGlbTemplateCacheSize,
 } from '../three/glbAssetLoader';
-import { buildOfficeScene } from '../three/officeSceneBuilder';
-import { createOfficeScreenTextures } from '../three/screenTextures';
+import * as officeSceneBuilder from '../three/officeSceneBuilder';
+import * as furnitureUpgradesModule from '../three/scene/furnitureUpgrades';
+import * as screenTexturesModule from '../three/screenTextures';
+import * as rigAdapterModule from '../three/rigAdapter';
 import { VirtualOfficeStage } from '../components/VirtualOfficeStage';
 import {
   Office3DCanvas,
   type Office3DCharacterInput,
 } from '../components/Office3DCanvas';
+import { WEBGL_CONTEXT_RESTORE_TIMEOUT_MS } from '../components/office3d/overlayLayout';
 import { DEMO_GITHUB_SNAPSHOT } from '../services/github';
 import {
   DEFAULT_WORKFLOW_STATE,
@@ -23,10 +27,340 @@ import {
 } from '../services/workflowState';
 import { SEED_LOOPS } from '../data/seedData';
 
+interface MockEnvTarget {
+  texture: THREE.Texture;
+  dispose: ReturnType<typeof vi.fn>;
+}
+
+interface MockPmremInstance {
+  fromScene: ReturnType<typeof vi.fn>;
+  dispose: ReturnType<typeof vi.fn>;
+}
+
+interface MockRendererInstance {
+  domElement: HTMLCanvasElement;
+  shadowMap: { enabled: boolean; type: number };
+  toneMapping: number;
+  toneMappingExposure: number;
+  outputColorSpace: string;
+  setPixelRatio: ReturnType<typeof vi.fn>;
+  setSize: ReturnType<typeof vi.fn>;
+  render: ReturnType<typeof vi.fn>;
+  dispose: ReturnType<typeof vi.fn>;
+}
+
+interface MockControlsInstance {
+  target: THREE.Vector3;
+  enableDamping: boolean;
+  dampingFactor: number;
+  minPolarAngle: number;
+  maxPolarAngle: number;
+  minAzimuthAngle: number;
+  maxAzimuthAngle: number;
+  minDistance: number;
+  maxDistance: number;
+  panSpeed: number;
+  update: ReturnType<typeof vi.fn>;
+  dispose: ReturnType<typeof vi.fn>;
+  addEventListener: ReturnType<typeof vi.fn>;
+  removeEventListener: ReturnType<typeof vi.fn>;
+  emit: (eventName: string) => void;
+  getListenerCount: (eventName: string) => number;
+}
+
+interface WebGLMockHarness {
+  rendererThrows: boolean;
+  lastRenderer: MockRendererInstance | null;
+  pmremInstances: MockPmremInstance[];
+  envTargets: MockEnvTarget[];
+  lastControls: MockControlsInstance | null;
+  reset: () => void;
+}
+
+const HARNESS_KEY = '__sloopWebglMockHarness__';
+
+function getMockHarness(): WebGLMockHarness {
+  const store = globalThis as Record<string, unknown>;
+  if (!store[HARNESS_KEY]) {
+    store[HARNESS_KEY] = {
+      rendererThrows: false,
+      lastRenderer: null,
+      pmremInstances: [],
+      envTargets: [],
+      lastControls: null,
+      reset() {
+        this.rendererThrows = false;
+        this.lastRenderer = null;
+        this.pmremInstances = [];
+        this.envTargets = [];
+        this.lastControls = null;
+      },
+    } satisfies WebGLMockHarness;
+  }
+  return store[HARNESS_KEY] as WebGLMockHarness;
+}
+
+vi.mock('three', async (importOriginal) => {
+  const { vi: mockVi } = await import('vitest');
+  const actual = await importOriginal<typeof import('three')>();
+
+  const getHarness = (): WebGLMockHarness => {
+    const store = globalThis as Record<string, unknown>;
+    if (!store['__sloopWebglMockHarness__']) {
+      const created: WebGLMockHarness = {
+        rendererThrows: false,
+        lastRenderer: null,
+        pmremInstances: [],
+        envTargets: [],
+        lastControls: null,
+        reset() {
+          created.rendererThrows = false;
+          created.lastRenderer = null;
+          created.pmremInstances = [];
+          created.envTargets = [];
+          created.lastControls = null;
+        },
+      };
+      store['__sloopWebglMockHarness__'] = created;
+    }
+    return store['__sloopWebglMockHarness__'] as WebGLMockHarness;
+  };
+
+  class MockWebGLRenderer {
+    domElement: HTMLCanvasElement;
+    shadowMap = { enabled: false, type: actual.PCFShadowMap };
+    toneMapping = actual.NoToneMapping;
+    toneMappingExposure = 1;
+    outputColorSpace = actual.SRGBColorSpace;
+    setPixelRatio = mockVi.fn();
+    setSize = mockVi.fn();
+    render = mockVi.fn();
+    dispose = mockVi.fn();
+
+    constructor() {
+      const harness = getHarness();
+      if (harness.rendererThrows) {
+        throw new Error('Error creating WebGL context in jsdom');
+      }
+      this.domElement = document.createElement('canvas');
+      harness.lastRenderer = this as unknown as MockRendererInstance;
+    }
+  }
+
+  class MockPMREMGenerator {
+    fromScene = mockVi.fn(() => {
+      const harness = getHarness();
+      const target: MockEnvTarget = {
+        texture: new actual.Texture(),
+        dispose: mockVi.fn(),
+      };
+      harness.envTargets.push(target);
+      return target;
+    });
+    dispose = mockVi.fn();
+
+    constructor() {
+      getHarness().pmremInstances.push(this as unknown as MockPmremInstance);
+    }
+  }
+
+  return {
+    ...actual,
+    WebGLRenderer: MockWebGLRenderer,
+    PMREMGenerator: MockPMREMGenerator,
+  };
+});
+
+vi.mock('three/examples/jsm/controls/OrbitControls.js', async () => {
+  const { vi: mockVi } = await import('vitest');
+  const threeMod = await import('three');
+
+  const getHarness = (): WebGLMockHarness =>
+    (globalThis as Record<string, unknown>)['__sloopWebglMockHarness__'] as WebGLMockHarness;
+
+  class MockOrbitControls {
+    target = new threeMod.Vector3();
+    enableDamping = false;
+    dampingFactor = 0.05;
+    minPolarAngle = 0;
+    maxPolarAngle = Math.PI;
+    minAzimuthAngle = -Infinity;
+    maxAzimuthAngle = Infinity;
+    minDistance = 0;
+    maxDistance = Infinity;
+    panSpeed = 1;
+    private listeners = new Map<string, Set<() => void>>();
+
+    update = mockVi.fn(() => false);
+    dispose = mockVi.fn();
+    addEventListener = mockVi.fn((type: string, listener: () => void) => {
+      let set = this.listeners.get(type);
+      if (!set) {
+        set = new Set();
+        this.listeners.set(type, set);
+      }
+      set.add(listener);
+    });
+    removeEventListener = mockVi.fn((type: string, listener: () => void) => {
+      this.listeners.get(type)?.delete(listener);
+    });
+
+    emit(eventName: string) {
+      const set = this.listeners.get(eventName);
+      if (!set) return;
+      for (const listener of Array.from(set)) {
+        listener();
+      }
+    }
+
+    getListenerCount(eventName: string): number {
+      return this.listeners.get(eventName)?.size ?? 0;
+    }
+
+    constructor() {
+      const harness = getHarness();
+      if (harness) {
+        harness.lastControls = this as unknown as MockControlsInstance;
+      }
+    }
+  }
+
+  return {
+    OrbitControls: MockOrbitControls,
+  };
+});
+
+const mockHarness = getMockHarness();
+
+interface MockObserverHandles {
+  resizeObserverDisconnect: ReturnType<typeof vi.fn>;
+  intersectionObserverDisconnect: ReturnType<typeof vi.fn>;
+  triggerIntersection: (isIntersecting: boolean) => void;
+}
+
+function installObserverMocks(): MockObserverHandles {
+  const resizeObserverDisconnect = vi.fn();
+  const intersectionObserverDisconnect = vi.fn();
+  let intersectionCb: IntersectionObserverCallback | null = null;
+  let intersectionInstance: IntersectionObserver | null = null;
+
+  class MockResizeObserver {
+    observe = vi.fn();
+    unobserve = vi.fn();
+    disconnect = resizeObserverDisconnect;
+    constructor(_cb: ResizeObserverCallback) {}
+  }
+
+  class MockIntersectionObserver {
+    observe = vi.fn();
+    unobserve = vi.fn();
+    disconnect = intersectionObserverDisconnect;
+    constructor(cb: IntersectionObserverCallback) {
+      intersectionCb = cb;
+      intersectionInstance = this as unknown as IntersectionObserver;
+    }
+  }
+
+  vi.stubGlobal('ResizeObserver', MockResizeObserver);
+  vi.stubGlobal('IntersectionObserver', MockIntersectionObserver);
+
+  return {
+    resizeObserverDisconnect,
+    intersectionObserverDisconnect,
+    triggerIntersection(isIntersecting: boolean) {
+      if (intersectionCb && intersectionInstance) {
+        intersectionCb(
+          [{ isIntersecting } as IntersectionObserverEntry],
+          intersectionInstance,
+        );
+      }
+    },
+  };
+}
+
+interface RafController {
+  pending: Map<number, FrameRequestCallback>;
+  requestSpy: ReturnType<typeof vi.fn>;
+  cancelSpy: ReturnType<typeof vi.fn>;
+  flushOne: (timestamp?: number) => boolean;
+}
+
+function installRafMocks(): RafController {
+  let nextId = 1;
+  const pending = new Map<number, FrameRequestCallback>();
+  const requestSpy = vi.fn((cb: FrameRequestCallback) => {
+    const id = nextId++;
+    pending.set(id, cb);
+    return id;
+  });
+  const cancelSpy = vi.fn((id: number) => {
+    pending.delete(id);
+  });
+
+  vi.stubGlobal('requestAnimationFrame', requestSpy);
+  vi.stubGlobal('cancelAnimationFrame', cancelSpy);
+
+  return {
+    pending,
+    requestSpy,
+    cancelSpy,
+    flushOne(timestamp = 16) {
+      const first = pending.entries().next();
+      if (first.done) return false;
+      const [id, cb] = first.value;
+      pending.delete(id);
+      cb(timestamp);
+      return true;
+    },
+  };
+}
+
+function makeTestCharacters(): Office3DCharacterInput[] {
+  return [
+    {
+      id: 'nOMWV1Hacco',
+      kind: 'permanent',
+      roleKey: 'clara',
+      displayName: 'Clara',
+      accent: 'violet',
+      station: { x: 0, z: 0, facingY: 0, pose: 'idle' },
+      bubble: '正在巡检',
+      isSelected: true,
+      isSpeaking: true,
+      isWorkingRole: true,
+      isClara: true,
+      taskCount: 3,
+    },
+  ];
+}
+
+function setDocumentHidden(hidden: boolean): void {
+  Object.defineProperty(document, 'hidden', {
+    configurable: true,
+    get: () => hidden,
+  });
+}
+
 describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & Resource Disposal', () => {
+  beforeEach(() => {
+    mockHarness.reset();
+    setDocumentHidden(false);
+    vi.spyOn(
+      rigAdapterModule,
+      'loadFlagshipCharacterRigAdapter',
+    ).mockResolvedValue(null);
+    vi.spyOn(
+      furnitureUpgradesModule,
+      'upgradeFurnitureWithGlbs',
+    ).mockResolvedValue(false);
+  });
+
   afterEach(() => {
     cleanup();
     resetWebGLSupportCacheForTest();
+    setDocumentHidden(false);
+    mockHarness.reset();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.useRealTimers();
   });
@@ -59,8 +393,8 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
   });
 
   it('disposes officeScene instanced meshes without disposing sharedTemplateResource-flagged assets, and exposes disposeGlbTemplateCache', () => {
-    const screenTextures = createOfficeScreenTextures();
-    const officeScene = buildOfficeScene(screenTextures);
+    const screenTextures = screenTexturesModule.createOfficeScreenTextures();
+    const officeScene = officeSceneBuilder.buildOfficeScene(screenTextures);
 
     // Mark a synthetic mesh with sharedTemplateResource = true and verify dispose() skips it
     const sharedGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -98,6 +432,8 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
   });
 
   it('degrades VirtualOfficeStage cleanly to 2D OfficeDioramaFallback when WebGL renderer initialization fails', async () => {
+    allowConsoleErrorsInCurrentTest();
+    mockHarness.rendererThrows = true;
     resetWebGLSupportCacheForTest();
     vi.spyOn(window.navigator, 'userAgent', 'get').mockReturnValue(
       'Mozilla/5.0 Chrome/120.0.0.0',
@@ -117,9 +453,6 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
       return el;
     });
 
-    // Silence expected React error boundary / WebGL constructor error logs in test stderr
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-
     const workflow = deriveLiveWorkflowState({
       githubSource: 'demo',
       pulls: DEMO_GITHUB_SNAPSHOT.pulls,
@@ -128,7 +461,7 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
       fallbackState: DEFAULT_WORKFLOW_STATE,
     });
 
-    const { container } = render(
+    const { container } = renderComponent(
       <VirtualOfficeStage
         loops={SEED_LOOPS}
         selectedLoopId="ALL"
@@ -149,7 +482,7 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
       />,
     );
 
-    // THREE.WebGLRenderer will throw in jsdom -> triggers onFatalError or Office3DErrorBoundary -> degrades to fallback2d
+    // THREE.WebGLRenderer throws -> triggers onFatalError -> degrades to fallback2d
     await waitFor(
       () => {
         const stage = container.querySelector('[data-render-mode="fallback2d"]');
@@ -160,8 +493,8 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
   });
 
   it('omits compact 26x26px role-initials badges while preserving expanded nameplates and speech bubbles for selected, working, and speaking characters', () => {
-    // Silence expected jsdom WebGLRenderer constructor error log in test stderr
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    installObserverMocks();
+    installRafMocks();
 
     const characters: Office3DCharacterInput[] = [
       {
@@ -218,7 +551,7 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
       },
     ];
 
-    const { container } = render(
+    const { container } = renderComponent(
       <Office3DCanvas
         characters={characters}
         isEntranceActive={false}
@@ -253,26 +586,12 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
   });
 
   it('clears focusedCharacterId via onResetFocus when selecting a non-overview camera preset without snapping back to overview', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    installObserverMocks();
+    installRafMocks();
     const onResetFocus = vi.fn();
-    const characters: Office3DCharacterInput[] = [
-      {
-        id: 'nOMWV1Hacco',
-        kind: 'permanent',
-        roleKey: 'clara',
-        displayName: 'Clara',
-        accent: 'violet',
-        station: { x: 0, z: 0, facingY: 0, pose: 'idle' },
-        bubble: '正在巡检',
-        isSelected: true,
-        isSpeaking: false,
-        isWorkingRole: true,
-        isClara: true,
-        taskCount: 2,
-      },
-    ];
+    const characters = makeTestCharacters();
 
-    const { container, rerender } = render(
+    const { container, rerender } = renderComponent(
       <Office3DCanvas
         characters={characters}
         isEntranceActive={false}
@@ -291,7 +610,9 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     );
     expect(presetButtons.length).toBeGreaterThanOrEqual(2);
     const nonOverviewBtn = presetButtons[1];
-    nonOverviewBtn.click();
+    act(() => {
+      nonOverviewBtn.click();
+    });
 
     expect(onResetFocus).toHaveBeenCalledTimes(1);
 
@@ -315,5 +636,277 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
       expect(nonOverviewBtn.getAttribute('aria-pressed')).toBe('true');
       expect(presetButtons[0].getAttribute('aria-pressed')).toBe('false');
     });
+  });
+
+  it('handles webglcontextlost and webglcontextrestored by preventing default, cancelling RAF, rebuilding PMREM env map, and resuming playback', () => {
+    vi.useFakeTimers();
+    installObserverMocks();
+    const raf = installRafMocks();
+    const onFatalError = vi.fn();
+
+    renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={onFatalError}
+      />,
+    );
+
+    const renderer = mockHarness.lastRenderer!;
+    expect(renderer).not.toBeNull();
+    expect(mockHarness.pmremInstances).toHaveLength(1);
+    expect(mockHarness.envTargets).toHaveLength(1);
+    expect(raf.pending.size).toBe(1);
+
+    const initialPmrem = mockHarness.pmremInstances[0];
+    const initialEnvTarget = mockHarness.envTargets[0];
+
+    // Dispatch webglcontextlost
+    const lostEvent = new Event('webglcontextlost', { cancelable: true });
+    renderer.domElement.dispatchEvent(lostEvent);
+
+    expect(lostEvent.defaultPrevented).toBe(true);
+    expect(raf.cancelSpy).toHaveBeenCalled();
+    expect(raf.pending.size).toBe(0);
+
+    // Restore before 5s timeout elapses
+    vi.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_TIMEOUT_MS - 1000);
+    expect(onFatalError).not.toHaveBeenCalled();
+
+    renderer.domElement.dispatchEvent(new Event('webglcontextrestored'));
+
+    // Environment map rebuilt: previous resources disposed, new PMREMGenerator & envTarget created
+    expect(initialEnvTarget.dispose).toHaveBeenCalledTimes(1);
+    expect(initialPmrem.dispose).toHaveBeenCalledTimes(1);
+    expect(mockHarness.pmremInstances).toHaveLength(2);
+    expect(mockHarness.envTargets).toHaveLength(2);
+    expect(mockHarness.pmremInstances[1].fromScene).toHaveBeenCalledTimes(1);
+
+    // RAF playback resumed and advancing past timeout does NOT trigger fatal error
+    expect(raf.pending.size).toBe(1);
+    vi.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_TIMEOUT_MS + 1000);
+    expect(onFatalError).not.toHaveBeenCalled();
+
+    // Flushing resumed RAF renders a frame cleanly
+    expect(raf.flushOne(32)).toBe(true);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+  });
+
+  it('triggers onFatalError when webglcontextlost is not restored within WEBGL_CONTEXT_RESTORE_TIMEOUT_MS (5000ms)', () => {
+    vi.useFakeTimers();
+    installObserverMocks();
+    installRafMocks();
+    const onFatalError = vi.fn();
+
+    renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={onFatalError}
+      />,
+    );
+
+    const renderer = mockHarness.lastRenderer!;
+    const lostEvent = new Event('webglcontextlost', { cancelable: true });
+    renderer.domElement.dispatchEvent(lostEvent);
+    expect(lostEvent.defaultPrevented).toBe(true);
+
+    vi.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_TIMEOUT_MS - 1);
+    expect(onFatalError).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(1);
+    expect(onFatalError).toHaveBeenCalledTimes(1);
+    expect(onFatalError.mock.calls[0][0]).toBeInstanceOf(Error);
+    expect((onFatalError.mock.calls[0][0] as Error).message).toMatch(
+      /timed out/i,
+    );
+  });
+
+  it('pauses and resumes RAF playback in response to document visibilitychange and IntersectionObserver', () => {
+    const observers = installObserverMocks();
+    const raf = installRafMocks();
+
+    renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    expect(raf.pending.size).toBe(1);
+
+    // Tab becomes hidden -> RAF cancels
+    setDocumentHidden(true);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(raf.cancelSpy).toHaveBeenCalled();
+    expect(raf.pending.size).toBe(0);
+
+    // Tab becomes visible again -> RAF resumes
+    setDocumentHidden(false);
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(raf.pending.size).toBe(1);
+
+    // Canvas scrolls out of viewport -> RAF cancels
+    observers.triggerIntersection(false);
+    expect(raf.pending.size).toBe(0);
+
+    // Canvas scrolls back into viewport -> RAF resumes
+    observers.triggerIntersection(true);
+    expect(raf.pending.size).toBe(1);
+  });
+
+  it('renders a single paused frame when OrbitControls emits change while isPaused is true', () => {
+    installObserverMocks();
+    const raf = installRafMocks();
+
+    renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        isPaused={true}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    const renderer = mockHarness.lastRenderer!;
+    const controls = mockHarness.lastControls!;
+
+    // Flush the initial paused frame scheduled on mount
+    expect(raf.pending.size).toBe(1);
+    expect(raf.flushOne(16)).toBe(true);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    // Paused mode does not schedule a continuous RAF loop
+    expect(raf.pending.size).toBe(0);
+
+    // Emitting a controls 'change' event schedules exactly one paused frame
+    controls.emit('change');
+    expect(raf.pending.size).toBe(1);
+    expect(raf.flushOne(32)).toBe(true);
+    expect(renderer.render).toHaveBeenCalledTimes(2);
+    expect(raf.pending.size).toBe(0);
+  });
+
+  it('clears timers, disconnects observers, removes listeners, and disposes GPU resources on unmount', () => {
+    vi.useFakeTimers();
+    const observers = installObserverMocks();
+    const raf = installRafMocks();
+
+    const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
+    const clearTimeoutSpy = vi.spyOn(window, 'clearTimeout');
+    const docRemoveSpy = vi.spyOn(document, 'removeEventListener');
+
+    let officeSceneDisposeSpy: ReturnType<typeof vi.spyOn> | null = null;
+    const origBuildOfficeScene = officeSceneBuilder.buildOfficeScene;
+    vi.spyOn(officeSceneBuilder, 'buildOfficeScene').mockImplementation((textures) => {
+      const built = origBuildOfficeScene(textures);
+      officeSceneDisposeSpy = vi.spyOn(built, 'dispose');
+      return built;
+    });
+
+    let screenTexturesDisposeSpy: ReturnType<typeof vi.spyOn> | null = null;
+    const origCreateScreenTextures = screenTexturesModule.createOfficeScreenTextures;
+    vi.spyOn(screenTexturesModule, 'createOfficeScreenTextures').mockImplementation(
+      (snapshot) => {
+        const textures = origCreateScreenTextures(snapshot);
+        screenTexturesDisposeSpy = vi.spyOn(textures, 'dispose');
+        return textures;
+      },
+    );
+
+    const rigDisposeSpy = vi.spyOn(
+      rigAdapterModule.ProceduralRigAdapter.prototype,
+      'dispose',
+    );
+
+    const { unmount } = renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    const renderer = mockHarness.lastRenderer!;
+    const controls = mockHarness.lastControls!;
+    const pmrem = mockHarness.pmremInstances[0];
+    const envTarget = mockHarness.envTargets[0];
+    const canvasRemoveSpy = vi.spyOn(renderer.domElement, 'removeEventListener');
+
+    // Start a pending context-lost timeout so unmount must clear it too
+    renderer.domElement.dispatchEvent(
+      new Event('webglcontextlost', { cancelable: true }),
+    );
+
+    unmount();
+
+    // Timers & RAF cleared
+    expect(clearIntervalSpy).toHaveBeenCalled();
+    expect(clearTimeoutSpy).toHaveBeenCalled();
+    expect(raf.pending.size).toBe(0);
+
+    // Observers disconnected
+    expect(observers.resizeObserverDisconnect).toHaveBeenCalledTimes(1);
+    expect(observers.intersectionObserverDisconnect).toHaveBeenCalledTimes(1);
+
+    // Listeners removed
+    expect(docRemoveSpy).toHaveBeenCalledWith(
+      'visibilitychange',
+      expect.any(Function),
+    );
+    expect(canvasRemoveSpy).toHaveBeenCalledWith(
+      'webglcontextlost',
+      expect.any(Function),
+      false,
+    );
+    expect(canvasRemoveSpy).toHaveBeenCalledWith(
+      'webglcontextrestored',
+      expect.any(Function),
+      false,
+    );
+    expect(controls.removeEventListener).toHaveBeenCalledWith(
+      'start',
+      expect.any(Function),
+    );
+    expect(controls.removeEventListener).toHaveBeenCalledWith(
+      'change',
+      expect.any(Function),
+    );
+    expect(controls.getListenerCount('change')).toBe(0);
+
+    // GPU & scene resources disposed
+    expect(rigDisposeSpy).toHaveBeenCalled();
+    expect(officeSceneDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(screenTexturesDisposeSpy).toHaveBeenCalledTimes(1);
+    expect(controls.dispose).toHaveBeenCalledTimes(1);
+    expect(envTarget.dispose).toHaveBeenCalledTimes(1);
+    expect(pmrem.dispose).toHaveBeenCalledTimes(1);
+    expect(renderer.dispose).toHaveBeenCalledTimes(1);
+    expect(renderer.domElement.parentNode).toBeNull();
   });
 });

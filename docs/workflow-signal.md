@@ -180,7 +180,19 @@ curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \
 
 ### Gateway / Specialized Loop Telemetry (`gateway`)
 
-Security (`前台`) and Accessibility (`无障碍体验官`) loops or CI jobs can push real gateway telemetry without overwriting active role states:
+Security (`前台`) and Accessibility (`无障碍体验官`) loops, CI jobs, and Clara's patrol dispatches can push real gateway telemetry without overwriting active role states:
+
+- **Required Patrol Sync Fields**: Every scheduled patrol call to `push_workflow_signal` (via `/api/mcp` or `POST /api/workflow/signal`) **must** populate all three sections of `gateway` so `SecurityGatewayCard` never regresses to pending placeholders:
+  - `gateway.wcag`: `{ status, complianceRate, summary }`
+  - `gateway.security`: `{ status, highVulnCount, criticalVulnCount, blockingAlerts, summary }`
+  - `gateway.loops`: `{ a11y: { status, value }, perf: { status, value }, security: { status, value } }`
+- **Closed-Issue Gateway Fallback (`GET /api/workflow`)**:
+  - Because `auto-merge.yml` closes transient open `workflow-signal` issues after PR merges, `GET /api/workflow` automatically scans up to **10** recent **closed** trusted `workflow-signal` issues (`state=closed&labels=workflow-signal&sort=updated&direction=desc&per_page=10`, ignoring pull requests and untrusted authors) whenever no open `workflow-signal` issue exists or when the open issue omits or only partially populates `gateway`.
+  - If the active open issue already contains a complete `gateway` (`wcag`, `security`, and `loops`), closed issues are **not** queried.
+  - If the active open issue contains a partial `gateway` update, its fields are merged over the newest closed-issue fallback snapshot via `mergeGatewayTelemetry`.
+- **Persistence Across `idle` & New Signal Creation (`POST /api/workflow/signal`)**:
+  - Posting `{"stage": "idle"}` closes open `workflow-signal` issues while preserving any existing `gateway` block inside the closed issue body.
+  - Creating a new open `workflow-signal` issue without `payload.gateway` (or with a partial `gateway`) automatically carries forward the latest persisted `gateway` snapshot from closed trusted `workflow-signal` issues.
 
 ```bash
 curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \

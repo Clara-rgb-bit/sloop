@@ -38,13 +38,8 @@ if (
   });
 }
 
-const DISALLOWED_CONSOLE_ERROR_PATTERNS: readonly RegExp[] = [
-  /not wrapped in act\(/i,
-  /HTMLCanvasElement\.prototype\.getContext/i,
-];
-
 let allowConsoleErrorsForCurrentTest = false;
-let capturedConsoleErrorViolations: string[] = [];
+let capturedConsoleErrors: string[] = [];
 let consoleErrorSpy: ReturnType<typeof vi.spyOn> | null = null;
 
 /**
@@ -71,14 +66,14 @@ function formatConsoleArgs(args: unknown[]): string {
 
 beforeEach(() => {
   allowConsoleErrorsForCurrentTest = false;
-  capturedConsoleErrorViolations = [];
+  capturedConsoleErrors = [];
   const originalConsoleError = console.error.bind(console);
   consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
     const message = formatConsoleArgs(args);
-    if (DISALLOWED_CONSOLE_ERROR_PATTERNS.some((pattern) => pattern.test(message))) {
-      capturedConsoleErrorViolations.push(message);
+    capturedConsoleErrors.push(message);
+    if (!allowConsoleErrorsForCurrentTest) {
+      originalConsoleError(...args);
     }
-    originalConsoleError(...args);
   });
 });
 
@@ -86,14 +81,14 @@ afterEach(() => {
   consoleErrorSpy?.mockRestore();
   consoleErrorSpy = null;
 
-  const violations = capturedConsoleErrorViolations;
+  const violations = capturedConsoleErrors;
   const isAllowed = allowConsoleErrorsForCurrentTest;
-  capturedConsoleErrorViolations = [];
+  capturedConsoleErrors = [];
   allowConsoleErrorsForCurrentTest = false;
 
   if (!isAllowed && violations.length > 0) {
     throw new Error(
-      `Unexpected React act(...) warning or jsdom canvas error detected in console.error (${violations.length}):\n${violations.join('\n---\n')}`,
+      `Unexpected console.error call(s) detected in test (${violations.length}). Call allowConsoleErrorsInCurrentTest() if this error path is intentional:\n${violations.join('\n---\n')}`,
     );
   }
 });
