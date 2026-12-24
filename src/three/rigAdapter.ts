@@ -19,6 +19,7 @@ import {
   RECEPTIONIST_REF_WALK_SPEED,
 } from './receptionistAnimations';
 import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from './perfAnimations';
+import { buildPmCustomClips, PM_REF_WALK_SPEED } from './pmAnimations';
 import { buildBoneLookup, captureRestFrames } from './mixamoAnimationFactory';
 
 export interface RigPoseUpdateOptions {
@@ -113,8 +114,8 @@ export interface FlagshipCharacterConfig {
 }
 
 /**
- * Flagship skinned Mixamo PBR GLB characters (Clara 1.68 m, Dev Lead 1.78 m, Artist 1.66 m, Performance 1.67 m, Receptionist 1.67 m).
- * Remaining 5 roles stay on ProceduralRigAdapter for seamless mixed-rig coexistence.
+ * Flagship skinned Mixamo PBR GLB characters (Clara 1.68 m, Dev Lead 1.78 m, PM 1.76 m, Artist 1.66 m, Performance 1.67 m, Receptionist 1.67 m).
+ * Remaining 4 roles stay on ProceduralRigAdapter for seamless mixed-rig coexistence.
  */
 export const FLAGSHIP_CHARACTER_CONFIGS: Partial<Record<HumanRoleKey, FlagshipCharacterConfig>> = {
   clara: {
@@ -130,6 +131,13 @@ export const FLAGSHIP_CHARACTER_CONFIGS: Partial<Record<HumanRoleKey, FlagshipCh
     gender: 'male',
     targetHeightM: 1.78,
     accentColor: 0x38bdf8,
+  },
+  pm: {
+    role: 'pm',
+    modelPath: 'models/characters/pm.glb',
+    gender: 'male',
+    targetHeightM: 1.76,
+    accentColor: 0xa78bfa,
   },
   artist: {
     role: 'artist',
@@ -671,6 +679,7 @@ export function computeClipCrossfadeSec(
 export const REF_WALK_SPEED_FEMALE = CLARA_REF_WALK_SPEED;
 export const REF_WALK_SPEED_ARTIST = ARTIST_REF_WALK_SPEED;
 export const REF_WALK_SPEED_PERF = PERF_REF_WALK_SPEED;
+export const REF_WALK_SPEED_PM = PM_REF_WALK_SPEED;
 export const REF_WALK_SPEED_MALE = DEV_LEAD_REF_WALK_SPEED;
 export const WALK_TIMESCALE_MIN = 0.55;
 export const WALK_TIMESCALE_MAX = 1.85;
@@ -908,6 +917,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
         action.setLoop(THREE.LoopRepeat, Infinity);
         this.actions.set(clipName, action);
       }
+    } else if (config.role === 'pm') {
+      const customClips = buildPmCustomClips(modelScene);
+      for (const [clipName, clip] of customClips) {
+        const action = this.mixer.clipAction(clip);
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        this.actions.set(clipName, action);
+      }
     } else if (config.role === 'artist') {
       const customClips = buildArtistCustomClips(modelScene);
       for (const [clipName, clip] of customClips) {
@@ -1051,11 +1067,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
             ? REF_WALK_SPEED_ARTIST
             : this.role === 'perf'
               ? REF_WALK_SPEED_PERF
-              : this.role === 'sec'
-                ? RECEPTIONIST_REF_WALK_SPEED
-                : this.gender === 'female'
-                  ? REF_WALK_SPEED_FEMALE
-                  : REF_WALK_SPEED_MALE;
+              : this.role === 'pm'
+                ? REF_WALK_SPEED_PM
+                : this.role === 'sec'
+                  ? RECEPTIONIST_REF_WALK_SPEED
+                  : this.gender === 'female'
+                    ? REF_WALK_SPEED_FEMALE
+                    : REF_WALK_SPEED_MALE;
         const velocityScale = Math.max(
           WALK_TIMESCALE_MIN,
           Math.min(WALK_TIMESCALE_MAX, speedMps / refSpeed),

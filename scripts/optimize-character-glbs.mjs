@@ -29,6 +29,7 @@ const FLAGSHIP_CHARACTER_FILES = [
   'clara.glb',
   'dev-lead.glb',
   'perf.glb',
+  'pm.glb',
   'receptionist.glb',
 ];
 

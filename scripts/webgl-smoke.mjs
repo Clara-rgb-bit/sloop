@@ -18,10 +18,11 @@ const FAILURE_SCREENSHOT_TIMEOUT_MS = 15_000;
 const CLEAR_COLOR_RGB = { r: 15, g: 23, b: 42 }; // Three.js #0f172a clearColor
 
 const DETERMINISTIC_NOW_ISO = '2026-06-01T12:00:00.000Z';
-// Flagship GLB characters: clara, dev-lead, artist, receptionist (roleKey "sec"), perf
+// Flagship GLB characters: clara, dev-lead, pm, artist, receptionist (roleKey "sec"), perf
 const EXPECTED_FLAGSHIP_GLB_RIG_GROUPS = [
   ['clara'],
   ['dev-lead'],
+  ['pm'],
   ['artist'],
   ['sec', 'receptionist'],
   ['perf'],
@@ -1097,7 +1098,7 @@ async function runDesktopChecks(browser, baseUrl) {
     await assertNoCollectedErrors(errors, 'Desktop');
 
     console.log(
-      `[webgl-smoke] Desktop 1280x800 PASS: canvas=${Math.round(box.width)}x${Math.round(box.height)}, glbRigs=5/5, glbFurniture=loaded, lifecyclePhases=5/5, substeps=3/3, breakMode=true, keyboardNav=true, compactBadges=0, expandedTagsOnSelect=${expandedTagCount}, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
+      `[webgl-smoke] Desktop 1280x800 PASS: canvas=${Math.round(box.width)}x${Math.round(box.height)}, glbRigs=${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}/${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}, glbFurniture=loaded, lifecyclePhases=5/5, substeps=3/3, breakMode=true, keyboardNav=true, compactBadges=0, expandedTagsOnSelect=${expandedTagCount}, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
     );
 
     await context.tracing.stop();
@@ -1215,7 +1216,7 @@ async function runMobileChecks(browser, baseUrl) {
     await assertNoCollectedErrors(errors, 'Mobile');
 
     console.log(
-      `[webgl-smoke] Mobile 390x844 PASS: renderMode=webgl3d, canvas=${Math.round(mobileBox.width)}x${Math.round(mobileBox.height)}, glbRigs=5/5, glbFurniture=loaded, nonBlank=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
+      `[webgl-smoke] Mobile 390x844 PASS: renderMode=webgl3d, canvas=${Math.round(mobileBox.width)}x${Math.round(mobileBox.height)}, glbRigs=${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}/${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}, glbFurniture=loaded, nonBlank=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
     );
 
     await context.tracing.stop();
