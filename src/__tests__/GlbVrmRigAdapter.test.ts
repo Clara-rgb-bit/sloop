@@ -20,6 +20,7 @@ import {
   REF_WALK_SPEED_PERF,
   REF_WALK_SPEED_PM,
   REF_WALK_SPEED_QA_LEAD,
+  REF_WALK_SPEED_A11Y,
   retargetUalClipToMixamo,
   SEAT_TRANSITION_CROSSFADE_SEC,
   selectOfficeAnimClip,
@@ -38,6 +39,7 @@ import {
 import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from '../three/perfAnimations';
 import { buildPmCustomClips, PM_REF_WALK_SPEED } from '../three/pmAnimations';
 import { buildQaLeadCustomClips, QA_LEAD_REF_WALK_SPEED } from '../three/qaLeadAnimations';
+import { buildA11yCustomClips, A11Y_REF_WALK_SPEED } from '../three/a11yAnimations';
 import { getSharedCharPool } from '../three/character/characterMaterials';
 import {
   CORRIDOR_NODES,
@@ -1007,10 +1009,57 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     qaAdapter.dispose();
   });
 
-  it('returns null for non-pilot roles so remaining 3 characters remain on ProceduralRigAdapter', async () => {
-    const result = await loadFlagshipCharacterRigAdapter('Up1trh_F8Hw', 'permanent', 'a11y');
+  it('builds persona-aligned custom Mixamo clips and GlbSkinnedRigAdapter transitions for Accessibility Specialist (a11y)', () => {
+    const { scene: a11yScene, hips: a11yHips } = createMockMixamoCharacter();
+    const a11yClips = buildA11yCustomClips(a11yScene);
+    expect(a11yClips.size).toBeGreaterThanOrEqual(8);
+    expect(a11yClips.has('Idle_Loop')).toBe(true);
+    expect(a11yClips.has('Idle_Talking_Loop')).toBe(true);
+    expect(a11yClips.has('Walk_Loop')).toBe(true);
+    expect(a11yClips.has('Walk_Formal_Loop')).toBe(true);
+    expect(a11yClips.has('Sitting_Idle_Loop')).toBe(true);
+    expect(a11yClips.has('Sitting_Talking_Loop')).toBe(true);
+    expect(a11yClips.has('Sitting_Stretch_Loop')).toBe(true);
+    expect(a11yClips.has('Interact')).toBe(true);
+    expect(a11yClips.has('Dance_Loop')).toBe(true);
+
+    const a11ySitHipsPos = a11yClips
+      .get('Sitting_Idle_Loop')!
+      .tracks.find((t) => t.name === 'mixamorigHips.position')!;
+    expect(a11ySitHipsPos).toBeDefined();
+    expect(a11ySitHipsPos.values[1]).toBeLessThan(a11yHips.position.y - 0.2);
+
+    const a11yConfig = FLAGSHIP_CHARACTER_CONFIGS.a11y!;
+    expect(a11yConfig.modelPath).toBe('models/characters/a11y.glb');
+    expect(a11yConfig.targetHeightM).toBe(1.77);
+    expect(a11yConfig.gender).toBe('male');
+    expect(a11yConfig.accentColor).toBe(0x22d3ee);
+    expect(REF_WALK_SPEED_A11Y).toBe(A11Y_REF_WALK_SPEED);
+
+    const a11yAdapter = new GlbSkinnedRigAdapter('Up1trh_F8Hw', 'permanent', a11yConfig, a11yScene);
+    expect(a11yAdapter.getActiveClipName()).toBe('Idle_Loop');
+    expect(a11yAdapter.getCoffeeMugMesh()).toBeNull();
+    a11yAdapter.updatePose('walk', 1.48, 1.0, 0.033, false, false);
+    expect(a11yAdapter.getActiveClipName()).toBe('Walk_Loop');
+    expect(a11yAdapter.getActiveTimeScale()).toBeCloseTo(1.48 / A11Y_REF_WALK_SPEED, 3);
+    a11yAdapter.updatePose('sit_type', 0, 1.5, 0.033, false, false, { isSeated: true });
+    expect(a11yAdapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    a11yAdapter.updatePose('present_discuss', 0, 2.0, 0.033, false, false, { isSeated: false });
+    expect(a11yAdapter.getActiveClipName()).toBe('Idle_Talking_Loop');
+    a11yAdapter.updatePose('chat_talk', 0, 2.5, 0.033, false, false, { isSeated: true });
+    expect(a11yAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+    a11yAdapter.updatePose('stretch', 0, 3.0, 0.033, false, false, { isSeated: true });
+    expect(a11yAdapter.getActiveClipName()).toBe('Sitting_Stretch_Loop');
+    a11yAdapter.updatePose('celebrate', 0, 3.5, 0.033, false, false, { isSeated: false });
+    expect(a11yAdapter.getActiveClipName()).toBe('Dance_Loop');
+    a11yAdapter.dispose();
+  });
+
+  it('returns null for non-pilot roles so remaining temporary characters remain on ProceduralRigAdapter', async () => {
+    const result = await loadFlagshipCharacterRigAdapter('temp-dev-1', 'temp', 'dev-eng');
     expect(result).toBeNull();
     expect(Object.keys(FLAGSHIP_CHARACTER_CONFIGS).sort()).toEqual([
+      'a11y',
       'artist',
       'clara',
       'dev-lead',
@@ -1021,7 +1070,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     ]);
   });
 
-  it('keeps public/models/ total asset size within the 4.5 MB budget with perf.glb, pm.glb, and qa-lead.glb present', async () => {
+  it('keeps public/models/ total asset size within the 4.5 MB budget with perf.glb, pm.glb, qa-lead.glb, and a11y.glb present', async () => {
     interface MinimalDirent {
       name: string;
       isDirectory(): boolean;
@@ -1048,11 +1097,14 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     const perfGlbPath = path.join(modelsRoot, 'characters', 'perf.glb');
     const pmGlbPath = path.join(modelsRoot, 'characters', 'pm.glb');
     const qaLeadGlbPath = path.join(modelsRoot, 'characters', 'qa-lead.glb');
+    const a11yGlbPath = path.join(modelsRoot, 'characters', 'a11y.glb');
     expect(fs.existsSync(perfGlbPath)).toBe(true);
     expect(fs.existsSync(pmGlbPath)).toBe(true);
     expect(fs.existsSync(qaLeadGlbPath)).toBe(true);
+    expect(fs.existsSync(a11yGlbPath)).toBe(true);
     expect(fs.statSync(pmGlbPath).size).toBeLessThanOrEqual(750 * 1024);
     expect(fs.statSync(qaLeadGlbPath).size).toBeLessThanOrEqual(750 * 1024);
+    expect(fs.statSync(a11yGlbPath).size).toBeLessThanOrEqual(750 * 1024);
 
     let totalBytes = 0;
     const walk = (dir: string) => {
@@ -1112,12 +1164,13 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(mat.envMapIntensity).toBeLessThanOrEqual(0.85);
   });
 
-  it('keeps resting Idle_Loop and Sitting_Idle_Loop head/neck poses symmetrically centered at t=0 across all 7 flagship characters', () => {
+  it('keeps resting Idle_Loop and Sitting_Idle_Loop head/neck poses symmetrically centered at t=0 across all 8 flagship characters', () => {
     const builders = [
       { name: 'clara', build: buildClaraCustomClips },
       { name: 'dev-lead', build: buildDevLeadCustomClips },
       { name: 'pm', build: buildPmCustomClips },
       { name: 'qa-lead', build: buildQaLeadCustomClips },
+      { name: 'a11y', build: buildA11yCustomClips },
       { name: 'artist', build: buildArtistCustomClips },
       { name: 'receptionist', build: buildReceptionistCustomClips },
       { name: 'perf', build: buildPerfCustomClips },
@@ -1183,12 +1236,13 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     adapter.dispose();
   });
 
-  it('calibrates seated hip drop across all 7 flagship GLB rigs and adapts vertical root height per seatSurfaceY', () => {
+  it('calibrates seated hip drop across all 8 flagship GLB rigs and adapts vertical root height per seatSurfaceY', () => {
     const builders = [
       { role: 'clara' as const, build: buildClaraCustomClips },
       { role: 'dev-lead' as const, build: buildDevLeadCustomClips },
       { role: 'pm' as const, build: buildPmCustomClips },
       { role: 'qa-lead' as const, build: buildQaLeadCustomClips },
+      { role: 'a11y' as const, build: buildA11yCustomClips },
       { role: 'artist' as const, build: buildArtistCustomClips },
       { role: 'perf' as const, build: buildPerfCustomClips },
       { role: 'sec' as const, build: buildReceptionistCustomClips },
