@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Repeatable, zero-external-network character GLB validation script.
- * Inspects all 5 flagship Mixamo character GLBs in `public/models/characters/`
+ * Inspects all 6 flagship Mixamo character GLBs in `public/models/characters/`
  * and enforces strict binary, budget, rig, texture, and PBR material invariants.
  */
 import fs from 'node:fs';
@@ -18,6 +18,7 @@ const FLAGSHIP_CHARACTER_FILES = [
   'artist.glb',
   'receptionist.glb',
   'perf.glb',
+  'pm.glb',
 ];
 
 const MAX_CHARACTER_BYTES = 750 * 1024; // 750 KiB per character
@@ -431,7 +432,7 @@ function main() {
   if (failed) {
     process.exit(1);
   }
-  console.log('All 5 flagship character GLBs passed validation.');
+  console.log(`All ${FLAGSHIP_CHARACTER_FILES.length} flagship character GLBs passed validation.`);
 }
 
 main();
