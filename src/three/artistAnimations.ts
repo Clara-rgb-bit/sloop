@@ -130,17 +130,17 @@ function neatArtistSeatedLegs(): {
   bones: PoseMap;
 } {
   return {
-    hipsOffset: { x: 0, y: -0.365, z: 0.065 },
+    hipsOffset: { x: 0, y: -0.39, z: 0.05 },
     bones: {
       mixamorigHips: { rx: -2 * DEG, ry: 0, rz: 0 },
-      // Thighs forward (-84°) and neatly adducted together for pleated mini skirt
-      mixamorigLeftUpLeg: { rx: -84 * DEG, ry: 2 * DEG, rz: -2.2 * DEG },
-      mixamorigRightUpLeg: { rx: -84 * DEG, ry: -2 * DEG, rz: 2.2 * DEG },
+      // Thighs forward (-86°) and neatly adducted together for pleated mini skirt
+      mixamorigLeftUpLeg: { rx: -86 * DEG, ry: 2 * DEG, rz: -2.2 * DEG },
+      mixamorigRightUpLeg: { rx: -86 * DEG, ry: -2 * DEG, rz: 2.2 * DEG },
       // Shins bent 90° so Mary Jane shoes plant cleanly on floor at y = 0
       mixamorigLeftLeg: { rx: 90 * DEG, rz: 1.2 * DEG },
       mixamorigRightLeg: { rx: 90 * DEG, rz: -1.2 * DEG },
-      mixamorigLeftFoot: { rx: -6 * DEG },
-      mixamorigRightFoot: { rx: -6 * DEG },
+      mixamorigLeftFoot: { rx: -4 * DEG },
+      mixamorigRightFoot: { rx: -4 * DEG },
       mixamorigLeftToeBase: { rx: 0 },
       mixamorigRightToeBase: { rx: 0 },
     },

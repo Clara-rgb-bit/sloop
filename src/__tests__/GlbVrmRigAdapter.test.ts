@@ -37,6 +37,8 @@ import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from '../three/perfAnimatio
 import {
   CORRIDOR_NODES,
   FURNITURE_AABBS,
+  LOUNGE_ACCENT_CHAIR_SEAT_Y,
+  OFFICE_CHAIR_SEAT_Y,
   pointIntersectsFurniture,
   type CharacterPoseType,
 } from '../three/officeLayout';
@@ -1071,6 +1073,75 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     // Standing up to walk switches cleanly to Walk_Formal_Loop
     adapter.updatePose('walk', 1.12, 1.1, 0.05, false, false, { isSeated: false });
     expect(adapter.getActiveClipName()).toBe('Walk_Formal_Loop');
+
+    adapter.dispose();
+  });
+
+  it('calibrates seated hip drop across all 5 flagship GLB rigs and adapts vertical root height per seatSurfaceY', () => {
+    const builders = [
+      { role: 'clara' as const, build: buildClaraCustomClips },
+      { role: 'dev-lead' as const, build: buildDevLeadCustomClips },
+      { role: 'artist' as const, build: buildArtistCustomClips },
+      { role: 'perf' as const, build: buildPerfCustomClips },
+      { role: 'sec' as const, build: buildReceptionistCustomClips },
+    ];
+
+    for (const { role, build } of builders) {
+      const { scene, hips } = createMockMixamoCharacter();
+      const restHipsLocalY = hips.position.y;
+      const parentScaleY = hips.parent!.getWorldScale(new THREE.Vector3()).y;
+      const clips = build(scene);
+
+      for (const clipName of ['Sitting_Idle_Loop', 'Sitting_Talking_Loop'] as const) {
+        const clip = clips.get(clipName)!;
+        const hipsPosTrack = clip.tracks.find((t) => t.name === 'mixamorigHips.position')!;
+        expect(hipsPosTrack, `${role} ${clipName} missing hips position track`).toBeDefined();
+        const worldDropY = (restHipsLocalY - hipsPosTrack.values[1]) * parentScaleY;
+        // Every flagship rig lowers hips by 0.38m..0.45m so thighs rest cleanly on 0.48m seat cushions
+        expect(worldDropY, `${role} ${clipName} seated hip drop`).toBeGreaterThanOrEqual(0.38);
+        expect(worldDropY, `${role} ${clipName} seated hip drop`).toBeLessThanOrEqual(0.45);
+      }
+    }
+
+    // Verify GlbSkinnedRigAdapter lowers modelScene smoothly on lower 0.45m lounge accent chair and restores on stand
+    const { scene } = createMockMixamoCharacter();
+    const adapter = new GlbSkinnedRigAdapter(
+      'nOMWV1Hacco',
+      'permanent',
+      FLAGSHIP_CHARACTER_CONFIGS.clara!,
+      scene,
+    );
+    const standingModelY = scene.position.y;
+
+    // Seated on 0.48m desk chair -> zero extra delta beyond calibrated animation hipsOffset
+    for (let i = 0; i < 30; i++) {
+      adapter.updatePose('sit_type', 0, i * 0.05, 0.05, false, false, {
+        isSeated: true,
+        seatSurfaceY: OFFICE_CHAIR_SEAT_Y,
+      });
+    }
+    expect(scene.position.y).toBeCloseTo(standingModelY, 4);
+
+    // Seated on 0.45m lounge accent chair -> lowered by ~0.03m
+    for (let i = 0; i < 30; i++) {
+      adapter.updatePose('chat_talk', 0, i * 0.05, 0.05, false, false, {
+        isSeated: true,
+        seatSurfaceY: LOUNGE_ACCENT_CHAIR_SEAT_Y,
+      });
+    }
+    expect(scene.position.y).toBeCloseTo(
+      standingModelY + (LOUNGE_ACCENT_CHAIR_SEAT_Y - OFFICE_CHAIR_SEAT_Y),
+      3,
+    );
+
+    // Standing up returns modelScene.position.y cleanly back to grounded standingModelY
+    for (let i = 0; i < 40; i++) {
+      adapter.updatePose('idle', 0, i * 0.05, 0.05, false, false, {
+        isSeated: false,
+        seatSurfaceY: OFFICE_CHAIR_SEAT_Y,
+      });
+    }
+    expect(scene.position.y).toBeCloseTo(standingModelY, 3);
 
     adapter.dispose();
   });
