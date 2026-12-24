@@ -28,6 +28,7 @@ const FLAGSHIP_CHARACTER_FILES = [
   'a11y.glb',
   'artist.glb',
   'clara.glb',
+  'dev-eng.glb',
   'dev-lead.glb',
   'perf.glb',
   'pm.glb',
