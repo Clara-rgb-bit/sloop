@@ -24,6 +24,7 @@ import { buildQaLeadCustomClips, QA_LEAD_REF_WALK_SPEED } from './qaLeadAnimatio
 import { buildA11yCustomClips, A11Y_REF_WALK_SPEED } from './a11yAnimations';
 import { buildDevEngCustomClips, DEV_ENG_REF_WALK_SPEED } from './devEngAnimations';
 import { buildQaEngCustomClips, QA_ENG_REF_WALK_SPEED } from './qaEngAnimations';
+import { buildOpsCustomClips, OPS_REF_WALK_SPEED } from './opsAnimations';
 import { buildBoneLookup, captureRestFrames } from './mixamoAnimationFactory';
 
 export interface RigPoseUpdateOptions {
@@ -118,8 +119,9 @@ export interface FlagshipCharacterConfig {
 }
 
 /**
- * Flagship skinned Mixamo PBR GLB characters (Clara 1.68 m, Dev Lead 1.78 m, PM 1.76 m, QA Lead 1.77 m, Accessibility 1.77 m, Artist 1.66 m, Performance 1.67 m, Receptionist 1.67 m, Dev Engineer 1.76 m, QA Engineer 1.75 m).
- * Remaining temporary/overflow role (`ops`) stays on ProceduralRigAdapter for seamless mixed-rig coexistence.
+ * Flagship skinned Mixamo PBR GLB characters — all 11/11 office roles (8 permanent Loops + 3 temp collaborators):
+ * Clara 1.68 m, Dev Lead 1.78 m, Dev Engineer 1.76 m, PM 1.76 m, QA Lead 1.77 m, QA Engineer 1.75 m,
+ * Ops Engineer 1.77 m, Accessibility 1.77 m, Artist 1.66 m, Performance 1.67 m, Receptionist 1.67 m.
  */
 export const FLAGSHIP_CHARACTER_CONFIGS: Partial<Record<HumanRoleKey, FlagshipCharacterConfig>> = {
   clara: {
@@ -163,6 +165,13 @@ export const FLAGSHIP_CHARACTER_CONFIGS: Partial<Record<HumanRoleKey, FlagshipCh
     gender: 'male',
     targetHeightM: 1.75,
     accentColor: 0x10b981,
+  },
+  ops: {
+    role: 'ops',
+    modelPath: 'models/characters/ops.glb',
+    gender: 'male',
+    targetHeightM: 1.77,
+    accentColor: 0xf59e0b,
   },
   a11y: {
     role: 'a11y',
@@ -716,6 +725,7 @@ export const REF_WALK_SPEED_QA_LEAD = QA_LEAD_REF_WALK_SPEED;
 export const REF_WALK_SPEED_A11Y = A11Y_REF_WALK_SPEED;
 export const REF_WALK_SPEED_DEV_ENG = DEV_ENG_REF_WALK_SPEED;
 export const REF_WALK_SPEED_QA_ENG = QA_ENG_REF_WALK_SPEED;
+export const REF_WALK_SPEED_OPS = OPS_REF_WALK_SPEED;
 export const REF_WALK_SPEED_MALE = DEV_LEAD_REF_WALK_SPEED;
 export const WALK_TIMESCALE_MIN = 0.55;
 export const WALK_TIMESCALE_MAX = 1.85;
@@ -988,6 +998,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
         action.setLoop(THREE.LoopRepeat, Infinity);
         this.actions.set(clipName, action);
       }
+    } else if (config.role === 'ops') {
+      const customClips = buildOpsCustomClips(modelScene);
+      for (const [clipName, clip] of customClips) {
+        const action = this.mixer.clipAction(clip);
+        action.setLoop(THREE.LoopRepeat, Infinity);
+        this.actions.set(clipName, action);
+      }
     } else if (config.role === 'artist') {
       const customClips = buildArtistCustomClips(modelScene);
       for (const [clipName, clip] of customClips) {
@@ -1141,11 +1158,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
                       ? REF_WALK_SPEED_DEV_ENG
                       : this.role === 'qa-eng'
                         ? REF_WALK_SPEED_QA_ENG
-                        : this.role === 'sec'
-                          ? RECEPTIONIST_REF_WALK_SPEED
-                          : this.gender === 'female'
-                            ? REF_WALK_SPEED_FEMALE
-                            : REF_WALK_SPEED_MALE;
+                        : this.role === 'ops'
+                          ? REF_WALK_SPEED_OPS
+                          : this.role === 'sec'
+                            ? RECEPTIONIST_REF_WALK_SPEED
+                            : this.gender === 'female'
+                              ? REF_WALK_SPEED_FEMALE
+                              : REF_WALK_SPEED_MALE;
         const velocityScale = Math.max(
           WALK_TIMESCALE_MIN,
           Math.min(WALK_TIMESCALE_MAX, speedMps / refSpeed),

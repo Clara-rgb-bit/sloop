@@ -30,6 +30,7 @@ const FLAGSHIP_CHARACTER_FILES = [
   'clara.glb',
   'dev-eng.glb',
   'dev-lead.glb',
+  'ops.glb',
   'perf.glb',
   'pm.glb',
   'qa-eng.glb',
