@@ -22,6 +22,7 @@ import {
   REF_WALK_SPEED_QA_LEAD,
   REF_WALK_SPEED_A11Y,
   REF_WALK_SPEED_DEV_ENG,
+  REF_WALK_SPEED_QA_ENG,
   retargetUalClipToMixamo,
   SEAT_TRANSITION_CROSSFADE_SEC,
   selectOfficeAnimClip,
@@ -42,6 +43,7 @@ import { buildPmCustomClips, PM_REF_WALK_SPEED } from '../three/pmAnimations';
 import { buildQaLeadCustomClips, QA_LEAD_REF_WALK_SPEED } from '../three/qaLeadAnimations';
 import { buildA11yCustomClips, A11Y_REF_WALK_SPEED } from '../three/a11yAnimations';
 import { buildDevEngCustomClips, DEV_ENG_REF_WALK_SPEED } from '../three/devEngAnimations';
+import { buildQaEngCustomClips, QA_ENG_REF_WALK_SPEED } from '../three/qaEngAnimations';
 import { getSharedCharPool } from '../three/character/characterMaterials';
 import {
   CORRIDOR_NODES,
@@ -1109,10 +1111,60 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     devEngAdapter.dispose();
   });
 
+  it('builds persona-aligned Mixamo clips for QA Engineer (qa-eng / temp-test-engineer) and wires temp flagship config', () => {
+    const { scene: qaEngScene, hips: qaEngHips } = createMockMixamoCharacter();
+    const qaEngClips = buildQaEngCustomClips(qaEngScene);
+    expect(qaEngClips.has('Idle_Loop')).toBe(true);
+    expect(qaEngClips.has('Idle_Talking_Loop')).toBe(true);
+    expect(qaEngClips.has('Walk_Loop')).toBe(true);
+    expect(qaEngClips.has('Walk_Formal_Loop')).toBe(true);
+    expect(qaEngClips.has('Sitting_Idle_Loop')).toBe(true);
+    expect(qaEngClips.has('Sitting_Talking_Loop')).toBe(true);
+    expect(qaEngClips.has('Sitting_Stretch_Loop')).toBe(true);
+    expect(qaEngClips.has('Interact')).toBe(true);
+    expect(qaEngClips.has('Dance_Loop')).toBe(true);
+
+    const qaEngSitHipsPos = qaEngClips
+      .get('Sitting_Idle_Loop')!
+      .tracks.find((t) => t.name === 'mixamorigHips.position')!;
+    expect(qaEngSitHipsPos).toBeDefined();
+    expect(qaEngSitHipsPos.values[1]).toBeLessThan(qaEngHips.position.y - 0.2);
+
+    const qaEngConfig = FLAGSHIP_CHARACTER_CONFIGS['qa-eng']!;
+    expect(qaEngConfig.modelPath).toBe('models/characters/qa-eng.glb');
+    expect(qaEngConfig.targetHeightM).toBe(1.75);
+    expect(qaEngConfig.gender).toBe('male');
+    expect(qaEngConfig.accentColor).toBe(0x10b981);
+    expect(REF_WALK_SPEED_QA_ENG).toBe(QA_ENG_REF_WALK_SPEED);
+
+    const qaEngAdapter = new GlbSkinnedRigAdapter(
+      'temp-test-engineer',
+      'temp',
+      qaEngConfig,
+      qaEngScene,
+    );
+    expect(qaEngAdapter.root.userData.kind).toBe('temp');
+    expect(qaEngAdapter.root.userData.role).toBe('qa-eng');
+    expect(qaEngAdapter.getActiveClipName()).toBe('Idle_Loop');
+    expect(qaEngAdapter.getCoffeeMugMesh()).toBeNull();
+    qaEngAdapter.updatePose('walk', 1.48, 1.0, 0.033, false, false);
+    expect(qaEngAdapter.getActiveClipName()).toBe('Walk_Loop');
+    expect(qaEngAdapter.getActiveTimeScale()).toBeCloseTo(1.48 / QA_ENG_REF_WALK_SPEED, 3);
+    qaEngAdapter.updatePose('sit_type', 0, 1.5, 0.033, false, false, { isSeated: true });
+    expect(qaEngAdapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+    qaEngAdapter.updatePose('present_discuss', 0, 2.0, 0.033, false, false, { isSeated: false });
+    expect(qaEngAdapter.getActiveClipName()).toBe('Idle_Talking_Loop');
+    qaEngAdapter.updatePose('chat_talk', 0, 2.5, 0.033, false, false, { isSeated: true });
+    expect(qaEngAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+    qaEngAdapter.updatePose('stretch', 0, 3.0, 0.033, false, false, { isSeated: true });
+    expect(qaEngAdapter.getActiveClipName()).toBe('Sitting_Stretch_Loop');
+    qaEngAdapter.updatePose('celebrate', 0, 3.5, 0.033, false, false, { isSeated: false });
+    expect(qaEngAdapter.getActiveClipName()).toBe('Dance_Loop');
+    qaEngAdapter.dispose();
+  });
+
   it('returns null for non-pilot roles so remaining temporary characters remain on ProceduralRigAdapter', async () => {
-    const qaResult = await loadFlagshipCharacterRigAdapter('temp-test-engineer', 'temp', 'qa-eng');
     const opsResult = await loadFlagshipCharacterRigAdapter('temp-ops-engineer', 'temp', 'ops');
-    expect(qaResult).toBeNull();
     expect(opsResult).toBeNull();
     expect(Object.keys(FLAGSHIP_CHARACTER_CONFIGS).sort()).toEqual([
       'a11y',
@@ -1122,12 +1174,13 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
       'dev-lead',
       'perf',
       'pm',
+      'qa-eng',
       'qa-lead',
       'sec',
     ]);
   });
 
-  it('keeps public/models/ total asset size within the 4.5 MB budget with perf.glb, pm.glb, qa-lead.glb, a11y.glb, and dev-eng.glb present', async () => {
+  it('keeps public/models/ total asset size within the 4.5 MB budget with perf.glb, pm.glb, qa-lead.glb, a11y.glb, dev-eng.glb, and qa-eng.glb present', async () => {
     interface MinimalDirent {
       name: string;
       isDirectory(): boolean;
@@ -1156,15 +1209,18 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     const qaLeadGlbPath = path.join(modelsRoot, 'characters', 'qa-lead.glb');
     const a11yGlbPath = path.join(modelsRoot, 'characters', 'a11y.glb');
     const devEngGlbPath = path.join(modelsRoot, 'characters', 'dev-eng.glb');
+    const qaEngGlbPath = path.join(modelsRoot, 'characters', 'qa-eng.glb');
     expect(fs.existsSync(perfGlbPath)).toBe(true);
     expect(fs.existsSync(pmGlbPath)).toBe(true);
     expect(fs.existsSync(qaLeadGlbPath)).toBe(true);
     expect(fs.existsSync(a11yGlbPath)).toBe(true);
     expect(fs.existsSync(devEngGlbPath)).toBe(true);
+    expect(fs.existsSync(qaEngGlbPath)).toBe(true);
     expect(fs.statSync(pmGlbPath).size).toBeLessThanOrEqual(750 * 1024);
     expect(fs.statSync(qaLeadGlbPath).size).toBeLessThanOrEqual(750 * 1024);
     expect(fs.statSync(a11yGlbPath).size).toBeLessThanOrEqual(750 * 1024);
     expect(fs.statSync(devEngGlbPath).size).toBeLessThanOrEqual(750 * 1024);
+    expect(fs.statSync(qaEngGlbPath).size).toBeLessThanOrEqual(750 * 1024);
 
     let totalBytes = 0;
     const walk = (dir: string) => {
@@ -1224,13 +1280,14 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(mat.envMapIntensity).toBeLessThanOrEqual(0.85);
   });
 
-  it('keeps resting Idle_Loop and Sitting_Idle_Loop head/neck poses symmetrically centered at t=0 across all 9 flagship characters', () => {
+  it('keeps resting Idle_Loop and Sitting_Idle_Loop head/neck poses symmetrically centered at t=0 across all 10 flagship characters', () => {
     const builders = [
       { name: 'clara', build: buildClaraCustomClips },
       { name: 'dev-lead', build: buildDevLeadCustomClips },
       { name: 'dev-eng', build: buildDevEngCustomClips },
       { name: 'pm', build: buildPmCustomClips },
       { name: 'qa-lead', build: buildQaLeadCustomClips },
+      { name: 'qa-eng', build: buildQaEngCustomClips },
       { name: 'a11y', build: buildA11yCustomClips },
       { name: 'artist', build: buildArtistCustomClips },
       { name: 'receptionist', build: buildReceptionistCustomClips },
@@ -1297,13 +1354,14 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     adapter.dispose();
   });
 
-  it('calibrates seated hip drop across all 9 flagship GLB rigs and adapts vertical root height per seatSurfaceY', () => {
+  it('calibrates seated hip drop across all 10 flagship GLB rigs and adapts vertical root height per seatSurfaceY', () => {
     const builders = [
       { role: 'clara' as const, build: buildClaraCustomClips },
       { role: 'dev-lead' as const, build: buildDevLeadCustomClips },
       { role: 'dev-eng' as const, build: buildDevEngCustomClips },
       { role: 'pm' as const, build: buildPmCustomClips },
       { role: 'qa-lead' as const, build: buildQaLeadCustomClips },
+      { role: 'qa-eng' as const, build: buildQaEngCustomClips },
       { role: 'a11y' as const, build: buildA11yCustomClips },
       { role: 'artist' as const, build: buildArtistCustomClips },
       { role: 'perf' as const, build: buildPerfCustomClips },
