@@ -14,25 +14,150 @@ const VALID_STAGES = new Set([
 
 const VALID_PRIORITIES = new Set(['P0', 'P1', 'P2', 'P3']);
 const VALID_ALTITUDES = new Set(['HIGH', 'MEDIUM', 'LOW']);
+const VALID_CODING_STATUSES = new Set([
+  'queued',
+  'running',
+  'completed',
+  'failed',
+]);
+const VALID_PR_STATUSES = new Set([
+  'draft',
+  'open',
+  'changes_requested',
+  'merged',
+]);
+const VALID_CI_CHECK_STATUSES = new Set([
+  'passed',
+  'running',
+  'failed',
+  'pending',
+]);
+const VALID_DIFF_LINE_TYPES = new Set(['context', 'add', 'remove']);
 
-function isValidTask(item: unknown): item is KanbanTask {
-  if (!item || typeof item !== 'object') return false;
-  const candidate = item as Record<string, unknown>;
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function isValidDiffLine(item: unknown): boolean {
+  if (!isPlainRecord(item)) return false;
   return (
-    typeof candidate.id === 'string' &&
-    typeof candidate.title === 'string' &&
-    typeof candidate.description === 'string' &&
-    typeof candidate.loopId === 'string' &&
-    VALID_LOOP_IDS.has(candidate.loopId) &&
-    typeof candidate.insightSummary === 'string' &&
-    typeof candidate.updatedAt === 'string' &&
-    typeof candidate.stage === 'string' &&
-    VALID_STAGES.has(candidate.stage) &&
-    typeof candidate.priority === 'string' &&
-    VALID_PRIORITIES.has(candidate.priority) &&
-    typeof candidate.altitude === 'string' &&
-    VALID_ALTITUDES.has(candidate.altitude)
+    typeof item.type === 'string' &&
+    VALID_DIFF_LINE_TYPES.has(item.type) &&
+    typeof item.lineNumber === 'number' &&
+    Number.isFinite(item.lineNumber) &&
+    typeof item.content === 'string'
   );
+}
+
+function isValidDiffPreview(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  return (
+    typeof value.filePath === 'string' &&
+    typeof value.additions === 'number' &&
+    Number.isFinite(value.additions) &&
+    typeof value.deletions === 'number' &&
+    Number.isFinite(value.deletions) &&
+    Array.isArray(value.lines) &&
+    value.lines.every(isValidDiffLine)
+  );
+}
+
+function isValidCICheckItem(item: unknown): boolean {
+  if (!isPlainRecord(item)) return false;
+  return (
+    typeof item.name === 'string' &&
+    typeof item.status === 'string' &&
+    VALID_CI_CHECK_STATUSES.has(item.status) &&
+    typeof item.duration === 'string'
+  );
+}
+
+function isValidPipeline(value: unknown): boolean {
+  if (!isPlainRecord(value)) return false;
+  if (
+    typeof value.codingTaskId !== 'string' ||
+    value.codingTaskId.trim().length === 0
+  ) {
+    return false;
+  }
+  if (
+    typeof value.codingStatus !== 'string' ||
+    !VALID_CODING_STATUSES.has(value.codingStatus)
+  ) {
+    return false;
+  }
+  if (typeof value.branch !== 'string' || value.branch.trim().length === 0) {
+    return false;
+  }
+  if (
+    value.prNumber !== undefined &&
+    (typeof value.prNumber !== 'number' || !Number.isFinite(value.prNumber))
+  ) {
+    return false;
+  }
+  if (value.prTitle !== undefined && typeof value.prTitle !== 'string') {
+    return false;
+  }
+  if (value.prUrl !== undefined && typeof value.prUrl !== 'string') {
+    return false;
+  }
+  if (
+    value.prStatus !== undefined &&
+    (typeof value.prStatus !== 'string' || !VALID_PR_STATUSES.has(value.prStatus))
+  ) {
+    return false;
+  }
+  if (!Array.isArray(value.checks) || !value.checks.every(isValidCICheckItem)) {
+    return false;
+  }
+  if (value.diffPreview !== undefined && !isValidDiffPreview(value.diffPreview)) {
+    return false;
+  }
+  return true;
+}
+
+export function isValidTask(item: unknown): item is KanbanTask {
+  if (!isPlainRecord(item)) return false;
+  const candidate = item;
+  if (
+    typeof candidate.id !== 'string' ||
+    typeof candidate.title !== 'string' ||
+    typeof candidate.description !== 'string' ||
+    typeof candidate.loopId !== 'string' ||
+    !VALID_LOOP_IDS.has(candidate.loopId) ||
+    typeof candidate.insightSummary !== 'string' ||
+    typeof candidate.updatedAt !== 'string' ||
+    typeof candidate.stage !== 'string' ||
+    !VALID_STAGES.has(candidate.stage) ||
+    typeof candidate.priority !== 'string' ||
+    !VALID_PRIORITIES.has(candidate.priority) ||
+    typeof candidate.altitude !== 'string' ||
+    !VALID_ALTITUDES.has(candidate.altitude)
+  ) {
+    return false;
+  }
+  if (
+    candidate.solutionProposal !== undefined &&
+    typeof candidate.solutionProposal !== 'string'
+  ) {
+    return false;
+  }
+  if (
+    candidate.progress !== undefined &&
+    (typeof candidate.progress !== 'number' || !Number.isFinite(candidate.progress))
+  ) {
+    return false;
+  }
+  if (
+    candidate.isLocalDraft !== undefined &&
+    typeof candidate.isLocalDraft !== 'boolean'
+  ) {
+    return false;
+  }
+  if (candidate.pipeline !== undefined && !isValidPipeline(candidate.pipeline)) {
+    return false;
+  }
+  return true;
 }
 
 export function loadTasksFromStorage(): KanbanTask[] {
@@ -40,10 +165,23 @@ export function loadTasksFromStorage(): KanbanTask[] {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return SEED_TASKS;
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) return SEED_TASKS;
+    if (!Array.isArray(parsed) || parsed.length === 0) {
+      console.warn(
+        `[storage] Dropped malformed ${STORAGE_KEY} payload; falling back to seed tasks.`,
+      );
+      return SEED_TASKS;
+    }
     const valid = parsed.filter(isValidTask);
+    if (valid.length < parsed.length) {
+      console.warn(
+        `[storage] Dropped ${parsed.length - valid.length} malformed task record(s) from ${STORAGE_KEY}.`,
+      );
+    }
     return valid.length > 0 ? valid : SEED_TASKS;
   } catch {
+    console.warn(
+      `[storage] Failed to parse ${STORAGE_KEY}; falling back to seed tasks.`,
+    );
     return SEED_TASKS;
   }
 }
@@ -69,14 +207,28 @@ export function loadUserTasksFromStorage(): KanbanTask[] {
     const raw = window.localStorage.getItem(USER_TASKS_STORAGE_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isValidTask).map((task) => ({
+    if (!Array.isArray(parsed)) {
+      console.warn(
+        `[storage] Dropped malformed ${USER_TASKS_STORAGE_KEY} payload.`,
+      );
+      return [];
+    }
+    const valid = parsed.filter(isValidTask);
+    if (valid.length < parsed.length) {
+      console.warn(
+        `[storage] Dropped ${parsed.length - valid.length} malformed user draft record(s) from ${USER_TASKS_STORAGE_KEY}.`,
+      );
+    }
+    return valid.map((task) => ({
       ...task,
       isLocalDraft: true,
       // Never retain fabricated pull/1290..1379 synthetic pipelines on local drafts
       pipeline: undefined,
     }));
   } catch {
+    console.warn(
+      `[storage] Failed to parse ${USER_TASKS_STORAGE_KEY}; returning empty user drafts.`,
+    );
     return [];
   }
 }

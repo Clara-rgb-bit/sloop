@@ -100,14 +100,108 @@ interface CachedGitHubEntry {
 
 let memoryCache: CachedGitHubEntry | null = null;
 
-function isValidSnapshot(candidate: unknown): candidate is GitHubLiveSnapshot {
-  if (!candidate || typeof candidate !== 'object') return false;
-  const obj = candidate as Record<string, unknown>;
+const VALID_PR_STATES = new Set<string>(['OPEN', 'MERGED', 'CLOSED']);
+const VALID_RUN_CONCLUSIONS = new Set<string>([
+  'success',
+  'failure',
+  'cancelled',
+  'skipped',
+  'in_progress',
+  'queued',
+  'neutral',
+]);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function isValidRepoInfo(value: unknown): value is GitHubRepoInfo {
+  if (!isPlainObject(value)) return false;
   return (
-    Boolean(obj.repo && typeof obj.repo === 'object') &&
-    Array.isArray(obj.pulls) &&
-    Array.isArray(obj.workflowRuns) &&
-    typeof obj.fetchedAt === 'number'
+    typeof value.fullName === 'string' &&
+    typeof value.defaultBranch === 'string' &&
+    typeof value.stargazersCount === 'number' &&
+    Number.isFinite(value.stargazersCount) &&
+    typeof value.openIssuesCount === 'number' &&
+    Number.isFinite(value.openIssuesCount) &&
+    typeof value.pushedAt === 'string' &&
+    typeof value.htmlUrl === 'string'
+  );
+}
+
+function isValidCommitSummary(value: unknown): value is GitHubCommitSummary {
+  if (!isPlainObject(value)) return false;
+  return (
+    typeof value.sha === 'string' &&
+    typeof value.shortSha === 'string' &&
+    typeof value.message === 'string' &&
+    typeof value.author === 'string' &&
+    typeof value.date === 'string' &&
+    typeof value.url === 'string'
+  );
+}
+
+function isValidPullRequest(value: unknown): value is GitHubPullRequest {
+  if (!isPlainObject(value)) return false;
+  return (
+    typeof value.number === 'number' &&
+    Number.isFinite(value.number) &&
+    typeof value.title === 'string' &&
+    typeof value.state === 'string' &&
+    VALID_PR_STATES.has(value.state) &&
+    typeof value.isDraft === 'boolean' &&
+    typeof value.branch === 'string' &&
+    typeof value.author === 'string' &&
+    typeof value.updatedAt === 'string' &&
+    (value.mergedAt === undefined ||
+      value.mergedAt === null ||
+      typeof value.mergedAt === 'string') &&
+    typeof value.url === 'string'
+  );
+}
+
+function isValidWorkflowRun(value: unknown): value is GitHubWorkflowRun {
+  if (!isPlainObject(value)) return false;
+  return (
+    typeof value.id === 'number' &&
+    Number.isFinite(value.id) &&
+    typeof value.name === 'string' &&
+    typeof value.status === 'string' &&
+    typeof value.conclusion === 'string' &&
+    VALID_RUN_CONCLUSIONS.has(value.conclusion) &&
+    typeof value.branch === 'string' &&
+    typeof value.updatedAt === 'string' &&
+    typeof value.url === 'string'
+  );
+}
+
+export function isValidSnapshot(
+  candidate: unknown,
+): candidate is GitHubLiveSnapshot {
+  if (!isPlainObject(candidate)) return false;
+  if (!isValidRepoInfo(candidate.repo)) return false;
+  if (
+    candidate.latestCommit !== null &&
+    candidate.latestCommit !== undefined &&
+    !isValidCommitSummary(candidate.latestCommit)
+  ) {
+    return false;
+  }
+  if (
+    !Array.isArray(candidate.pulls) ||
+    !candidate.pulls.every(isValidPullRequest)
+  ) {
+    return false;
+  }
+  if (
+    !Array.isArray(candidate.workflowRuns) ||
+    !candidate.workflowRuns.every(isValidWorkflowRun)
+  ) {
+    return false;
+  }
+  return (
+    typeof candidate.fetchedAt === 'number' &&
+    Number.isFinite(candidate.fetchedAt)
   );
 }
 
@@ -115,17 +209,26 @@ export function readGitHubCache(now = Date.now()): GitHubLiveSnapshot | null {
   if (memoryCache && memoryCache.expiresAt > now) {
     return memoryCache.snapshot;
   }
+  memoryCache = null;
 
   try {
     if (typeof window === 'undefined' || !window.localStorage) return null;
     const raw = window.localStorage.getItem(GITHUB_CACHE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CachedGitHubEntry>;
+    const parsed: unknown = JSON.parse(raw);
     if (
-      typeof parsed.expiresAt === 'number' &&
-      parsed.expiresAt > now &&
-      isValidSnapshot(parsed.snapshot)
+      !isPlainObject(parsed) ||
+      typeof parsed.expiresAt !== 'number' ||
+      !Number.isFinite(parsed.expiresAt) ||
+      !isValidSnapshot(parsed.snapshot)
     ) {
+      window.localStorage.removeItem(GITHUB_CACHE_KEY);
+      console.warn(
+        `[github] Evicted malformed ${GITHUB_CACHE_KEY} cache entry.`,
+      );
+      return null;
+    }
+    if (parsed.expiresAt > now) {
       memoryCache = {
         snapshot: parsed.snapshot,
         expiresAt: parsed.expiresAt,
@@ -134,7 +237,14 @@ export function readGitHubCache(now = Date.now()): GitHubLiveSnapshot | null {
     }
     window.localStorage.removeItem(GITHUB_CACHE_KEY);
   } catch {
-    // Ignore storage read/parse errors
+    try {
+      window.localStorage.removeItem(GITHUB_CACHE_KEY);
+    } catch {
+      // Ignore storage removal errors
+    }
+    console.warn(
+      `[github] Evicted unreadable ${GITHUB_CACHE_KEY} cache entry.`,
+    );
   }
   return null;
 }

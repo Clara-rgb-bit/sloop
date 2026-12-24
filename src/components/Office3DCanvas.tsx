@@ -24,6 +24,7 @@ import {
 import {
   createNavAgentState,
   deconflictTargetStations,
+  shouldRenderSeatedPose,
   stepCharacterNavigation,
   type NavAgentState,
   type NavStepResult,
@@ -1057,10 +1058,10 @@ export const Office3DCanvas = memo(function Office3DCanvas({
 
             poseOptsScratch.hasCoffeeCup = Boolean(sim.input.hasCoffeeCup);
             poseOptsScratch.reducedMotion = isReduced;
-            poseOptsScratch.isSeated =
-              Boolean(sim.input.isSeatedStation) &&
-              sim.nav.waypoints.length === 0 &&
-              !sim.nav.isStandingUp;
+            poseOptsScratch.isSeated = shouldRenderSeatedPose(
+              Boolean(sim.input.isSeatedStation),
+              sim.nav,
+            );
             poseOptsScratch.seatSurfaceY = poseOptsScratch.isSeated
               ? resolveSeatSurfaceY(sim.nav, isGlbFurnitureLoaded)
               : OFFICE_CHAIR_SEAT_Y;

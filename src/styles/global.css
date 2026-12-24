@@ -6362,6 +6362,186 @@ a.merge-action-btn {
   }
 }
 
+/* ============================================================================
+   Layered React Error Boundaries (Root Shell, Bento Card, 2D Diorama Static)
+   ============================================================================ */
+.error-boundary-root {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: #09090b;
+  color: #f4f4f5;
+}
+
+.error-boundary-root-panel {
+  width: 100%;
+  max-width: 520px;
+  padding: 28px;
+  border-radius: 16px;
+  background: #111114;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.error-boundary-card {
+  border-color: rgba(248, 113, 113, 0.35);
+}
+
+.error-boundary-card-content {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding: 20px;
+  min-height: 180px;
+}
+
+.error-boundary-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+}
+
+.error-boundary-root-title {
+  margin: 0;
+  font-size: 1.25rem;
+  line-height: 1.35;
+  color: #f4f4f5;
+}
+
+.error-boundary-card-title {
+  margin: 0;
+  font-size: 0.98rem;
+  line-height: 1.35;
+  color: #f4f4f5;
+}
+
+.error-boundary-root-desc,
+.error-boundary-card-desc {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  color: #d4d4d8;
+}
+
+.error-boundary-detail {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #18181b;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e4e4e7;
+  font-size: 0.76rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.error-boundary-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.error-boundary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.error-boundary-btn:focus-visible {
+  outline: 2px solid #22d3ee;
+  outline-offset: 2px;
+}
+
+.error-boundary-btn-primary {
+  background: #0891b2;
+  color: #ffffff;
+  border-color: #22d3ee;
+}
+
+.error-boundary-btn-primary:hover {
+  background: #0e7490;
+}
+
+.error-boundary-btn-secondary {
+  background: #27272a;
+  color: #f4f4f5;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.error-boundary-btn-secondary:hover {
+  background: #3f3f46;
+}
+
+.office-diorama-static-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  padding: 24px;
+  background: radial-gradient(
+    ellipse at 50% 42%,
+    rgba(17, 24, 39, 0.96) 0%,
+    rgba(9, 9, 11, 0.99) 78%
+  );
+  color: #f4f4f5;
+  border-radius: inherit;
+}
+
+.office-diorama-static-badge {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #67e8f9;
+  background: rgba(6, 182, 212, 0.16);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+}
+
+.office-diorama-static-title {
+  margin: 0;
+  font-size: 0.94rem;
+  font-weight: 600;
+  color: #f4f4f5;
+}
+
+.office-diorama-static-desc {
+  margin: 0;
+  max-width: 420px;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: #d4d4d8;
+}
+
+
 
 
 

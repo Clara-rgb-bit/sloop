@@ -106,6 +106,7 @@ import {
   saveMotionPausePreference,
 } from '../utils/motionPreference';
 import { CharacterAvatarBadge } from './CharacterAvatarBadge';
+import { ErrorBoundary } from './ErrorBoundary';
 import type { HumanPosture } from './HumanCharacter3D';
 import {
   getSyncOffice2DFallback,
@@ -179,16 +180,67 @@ class Office3DErrorBoundary extends Component<
   }
 }
 
+function OfficeDioramaStaticStatus({
+  stage,
+  onRetry,
+}: {
+  stage: WorkflowStageId;
+  onRetry?: () => void;
+}) {
+  const stageMeta =
+    WORKFLOW_STAGES.find((item) => item.id === stage) ?? WORKFLOW_STAGES[0];
+  return (
+    <div
+      className="office-diorama-static-fallback"
+      role="status"
+      aria-live="polite"
+      data-testid="office-diorama-static-fallback"
+    >
+      <div className="office-diorama-static-badge">2D 降级静态视图</div>
+      <p className="office-diorama-static-title">
+        虚拟办公室 2D 图形模块加载失败（当前阶段：{stageMeta.label}）
+      </p>
+      <p className="office-diorama-static-desc">
+        编排控制栏与其余看板卡片仍可正常操作，你可点击重试重新加载 2D 场景。
+      </p>
+      {onRetry && (
+        <button
+          type="button"
+          className="error-boundary-btn error-boundary-btn-primary"
+          onClick={onRetry}
+          data-testid="office-diorama-static-retry"
+        >
+          重试加载 2D 视图
+        </button>
+      )}
+    </div>
+  );
+}
+
 function OfficeDioramaFallback({ stage }: { stage: WorkflowStageId }) {
   const syncFallback = getSyncOffice2DFallback();
   if (syncFallback) {
     const SyncDiorama = syncFallback.OfficeDioramaSvg;
-    return <SyncDiorama stage={stage} />;
+    return (
+      <ErrorBoundary
+        fallbackRender={({ retry }) => (
+          <OfficeDioramaStaticStatus stage={stage} onRetry={retry} />
+        )}
+      >
+        <SyncDiorama stage={stage} />
+      </ErrorBoundary>
+    );
   }
   return (
-    <Suspense fallback={<Office3DSkeleton />}>
-      <LazyOfficeDioramaSvg stage={stage} />
-    </Suspense>
+    <ErrorBoundary
+      fallbackRender={({ retry }) => (
+        <OfficeDioramaStaticStatus stage={stage} onRetry={retry} />
+      )}
+    >
+      <Suspense fallback={<Office3DSkeleton />}>
+        <LazyOfficeDioramaSvg stage={stage} />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 

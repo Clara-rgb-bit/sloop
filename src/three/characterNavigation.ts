@@ -1,9 +1,12 @@
 import {
-  CHAIR_AABB_IDS,
   clampPointOutsideObstacles,
+  collectContainingChairIdsInto,
   computeCorridorPath,
   CORRIDOR_NODES,
+  findNearestCorridorNode,
+  getContainingChairIds,
   isStationSeated,
+  minDistanceToObstacles,
   pointIntersectsFurniture,
   segmentIntersectsObstacles,
   type CharacterPoseType,
@@ -41,7 +44,9 @@ export const NAV_CONSTANTS = {
   sidestepDurationSec: 0.52,
   /** Furniture collision radius for walking characters */
   furnitureMargin: 0.2,
-  /** Maximum Level-2 stuck reroutes before settling cleanly */
+  /** Maximum physical distance from a seated targetStation to enter seated state */
+  seatedArrivalTolerance: 0.25,
+  /** Maximum Level-2 stuck reroutes before corridor-node recovery */
   maxStuckReroutes: 5,
 } as const;
 
@@ -98,6 +103,16 @@ const _navDirectCand: Vec2XZ = { x: 0, z: 0 };
 const _navRightProbe: Vec2XZ = { x: 0, z: 0 };
 const _navLeftProbe: Vec2XZ = { x: 0, z: 0 };
 const _navSepCand: Vec2XZ = { x: 0, z: 0 };
+const _navEscapeCand: Vec2XZ = { x: 0, z: 0 };
+const _navEscapeCandidates: Vec2XZ[] = [
+  _navCandFull,
+  _navCandX,
+  _navCandZ,
+  _navDirectCand,
+];
+const _navPosScratch: Vec2XZ = { x: 0, z: 0 };
+const _navIgnoreChairsA = new Set<string>();
+const _navIgnoreChairsB = new Set<string>();
 
 function setStepResult(
   results: Map<string, NavStepResult>,
@@ -149,12 +164,71 @@ export function createNavAgentState(
 }
 
 /**
- * Checks whether a position is free of furniture, ignoring chair AABBs when
- * the character is entering/exiting a seated chair station.
+ * Returns true only when `pos` is physically within arrival proximity of a seated `targetStation`.
+ */
+export function isWithinSeatedStationProximity(
+  pos: Vec2XZ,
+  targetStation: CharacterStation3D,
+  tolerance: number = NAV_CONSTANTS.seatedArrivalTolerance,
+): boolean {
+  if (!isStationSeated(targetStation)) return false;
+  return Math.hypot(targetStation.x - pos.x, targetStation.z - pos.z) <= tolerance;
+}
+
+/**
+ * Gates seated pose rendering strictly on physical proximity to a seated target station.
+ */
+export function shouldRenderSeatedPose(
+  isSeatedStation: boolean,
+  nav: Pick<
+    NavAgentState,
+    'x' | 'z' | 'waypoints' | 'isStandingUp' | 'isSeated' | 'targetStation'
+  >,
+): boolean {
+  return (
+    isSeatedStation &&
+    nav.isSeated &&
+    nav.waypoints.length === 0 &&
+    !nav.isStandingUp &&
+    isWithinSeatedStationProximity(nav, nav.targetStation)
+  );
+}
+
+/**
+ * Populates a reusable Set with only the chair AABB IDs local to `agent`:
+ * - chairs currently containing `(agent.x, agent.z)` (for exiting a chair)
+ * - chairs containing a seated `agent.targetStation` when within approach distance
+ */
+function populateAgentChairExclusions(
+  agent: NavAgentState,
+  out: Set<string>,
+  distToGoal?: number,
+): Set<string> | undefined {
+  out.clear();
+  // Use a containment pad strictly smaller than furnitureMargin (0.20) for current position
+  // so a walking agent outside 0.20m of an unrelated chair never adds it to its ignore set.
+  const currentPad = Math.max(0.05, NAV_CONSTANTS.furnitureMargin - 0.05);
+  const targetPad = NAV_CONSTANTS.furnitureMargin + 0.02;
+  _navPosScratch.x = agent.x;
+  _navPosScratch.z = agent.z;
+  collectContainingChairIdsInto(_navPosScratch, out, currentPad);
+  if (isStationSeated(agent.targetStation)) {
+    const dGoal =
+      distToGoal ??
+      Math.hypot(agent.targetStation.x - agent.x, agent.targetStation.z - agent.z);
+    if (dGoal <= 1.15) {
+      collectContainingChairIdsInto(agent.targetStation, out, targetPad);
+    }
+  }
+  return out.size > 0 ? out : undefined;
+}
+
+/**
+ * Checks whether a position is free of furniture, ignoring only per-agent local chair AABBs.
  */
 function isWalkablePoint(
   pt: Vec2XZ,
-  allowChairs: boolean,
+  ignoreChairIds?: Set<string>,
   margin: number = NAV_CONSTANTS.furnitureMargin,
 ): boolean {
   if (
@@ -165,11 +239,7 @@ function isWalkablePoint(
   ) {
     return false;
   }
-  return !pointIntersectsFurniture(
-    pt,
-    margin,
-    allowChairs ? CHAIR_AABB_IDS : undefined,
-  );
+  return !pointIntersectsFurniture(pt, margin, ignoreChairIds);
 }
 
 /**
@@ -179,22 +249,95 @@ function isWalkablePoint(
 function isWalkableStep(
   from: Vec2XZ,
   to: Vec2XZ,
-  allowChairs: boolean,
+  ignoreChairIds?: Set<string>,
   margin: number = NAV_CONSTANTS.furnitureMargin,
 ): boolean {
-  if (!isWalkablePoint(to, allowChairs, margin)) return false;
-  return !segmentIntersectsObstacles(
-    from,
-    to,
-    margin,
-    allowChairs ? CHAIR_AABB_IDS : undefined,
+  if (!isWalkablePoint(to, ignoreChairIds, margin)) return false;
+  return !segmentIntersectsObstacles(from, to, margin, ignoreChairIds);
+}
+
+/**
+ * Clamps a candidate position strictly outside all non-ignored obstacles using the
+ * unified `NAV_CONSTANTS.furnitureMargin` contract.
+ */
+export function clampOutsideForAgent(
+  pt: Vec2XZ,
+  ignoreChairIds?: Set<string>,
+  margin: number = NAV_CONSTANTS.furnitureMargin,
+): Vec2XZ {
+  return clampToStudio(
+    clampPointOutsideObstacles(pt, margin, ignoreChairIds),
   );
 }
 
-function clampOutsideForAgent(pt: Vec2XZ, allowChairs: boolean): Vec2XZ {
-  return clampToStudio(
-    clampPointOutsideObstacles(pt, 0.16, allowChairs ? CHAIR_AABB_IDS : undefined),
-  );
+/**
+ * Escape-only fallback when an agent starts inside an obstacle's margin band:
+ * accepts a move only if it stays inside studio bounds, never crosses solid obstacle interiors,
+ * and strictly increases obstacle clearance.
+ */
+function tryEscapeObstacleMargin(
+  agent: NavAgentState,
+  from: Vec2XZ,
+  candidates: Vec2XZ[],
+  stepDist: number,
+  ignoreChairIds?: Set<string>,
+): boolean {
+  const curClearance = minDistanceToObstacles(from, ignoreChairIds);
+  if (curClearance >= NAV_CONSTANTS.furnitureMargin) {
+    return false;
+  }
+
+  let bestX = from.x;
+  let bestZ = from.z;
+  let bestClearance = curClearance + 1e-4;
+  let found = false;
+
+  const evaluateCandidate = (cand: Vec2XZ) => {
+    if (
+      cand.x < WALK_MIN_X ||
+      cand.x > WALK_MAX_X ||
+      cand.z < WALK_MIN_Z ||
+      cand.z > WALK_MAX_Z
+    ) {
+      return;
+    }
+    if (segmentIntersectsObstacles(from, cand, 0, ignoreChairIds)) {
+      return;
+    }
+    const clearance = minDistanceToObstacles(cand, ignoreChairIds);
+    if (clearance > 0 && clearance > bestClearance) {
+      bestClearance = clearance;
+      bestX = cand.x;
+      bestZ = cand.z;
+      found = true;
+    }
+  };
+
+  for (let i = 0; i < candidates.length; i++) {
+    evaluateCandidate(candidates[i]);
+  }
+
+  // Also test stepping directly toward the nearest strictly-outside clamped position
+  const clamped = clampOutsideForAgent(from, ignoreChairIds, NAV_CONSTANTS.furnitureMargin);
+  const escDx = clamped.x - from.x;
+  const escDz = clamped.z - from.z;
+  const escLen = Math.hypot(escDx, escDz);
+  if (escLen > 1e-4) {
+    const moveLen = Math.min(escLen, Math.max(stepDist, 0.04));
+    clampToStudioInto(
+      from.x + (escDx / escLen) * moveLen,
+      from.z + (escDz / escLen) * moveLen,
+      _navEscapeCand,
+    );
+    evaluateCandidate(_navEscapeCand);
+  }
+
+  if (found) {
+    agent.x = bestX;
+    agent.z = bestZ;
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -248,7 +391,7 @@ export function deconflictTargetStations(
           x: st.x + Math.cos(angle) * r,
           z: st.z + Math.sin(angle) * r,
         });
-        if (!conflicts(cand.x, cand.z) && isWalkablePoint(cand, false, 0.16)) {
+        if (!conflicts(cand.x, cand.z) && isWalkablePoint(cand, undefined, NAV_CONSTANTS.furnitureMargin)) {
           chosen = { ...st, x: cand.x, z: cand.z };
           found = true;
           break;
@@ -272,11 +415,11 @@ function findAlternateCorridorPath(
   goal: Vec2XZ,
   others: NavAgentState[],
 ): Vec2XZ[] {
-  const ignoreChairs =
-    pointIntersectsFurniture({ x: agent.x, z: agent.z }, 0.16) &&
-    !pointIntersectsFurniture({ x: agent.x, z: agent.z }, 0.16, CHAIR_AABB_IDS)
-      ? CHAIR_AABB_IDS
-      : undefined;
+  const localChairs = getContainingChairIds(
+    { x: agent.x, z: agent.z },
+    NAV_CONSTANTS.furnitureMargin + 0.02,
+  );
+  const ignoreChairs = localChairs.size > 0 ? localChairs : undefined;
   let bestNode: (typeof CORRIDOR_NODES)[number] | null = null;
   let bestScore = Infinity;
   let bestFallbackNode: (typeof CORRIDOR_NODES)[number] | null = null;
@@ -299,7 +442,14 @@ function findAlternateCorridorPath(
 
     const score = distToAgent * 0.75 + distToGoal + crowdPenalty;
     // Never pick an alternate corridor node across a glass wall or desk unless all nodes are obstructed
-    if (segmentIntersectsObstacles({ x: agent.x, z: agent.z }, node, 0.16, ignoreChairs)) {
+    if (
+      segmentIntersectsObstacles(
+        { x: agent.x, z: agent.z },
+        node,
+        NAV_CONSTANTS.furnitureMargin,
+        ignoreChairs,
+      )
+    ) {
       const penalizedScore = score + 25;
       if (penalizedScore < bestFallbackScore) {
         bestFallbackScore = penalizedScore;
@@ -387,7 +537,7 @@ export function stepCharacterNavigation(
     }
 
     if (agent.waypoints.length === 0) {
-      agent.isSeated = isStationSeated(agent.targetStation);
+      agent.isSeated = isWithinSeatedStationProximity(agent, agent.targetStation);
       agent.stuckCount = 0;
       agent.progressTimer = 0;
       agent.sidestepTimer = 0;
@@ -415,12 +565,15 @@ export function stepCharacterNavigation(
             const returnSpeed = Math.min(baseSpeed * 0.75, Math.max(0.45, homeDist * 1.6));
             agent.currentSpeed = expDampScalar(agent.currentSpeed, returnSpeed, 8.5, clampedDt);
             const step = Math.min(homeDist, agent.currentSpeed * clampedDt);
+            _navCurPos.x = agent.x;
+            _navCurPos.z = agent.z;
             const cand = clampToStudioInto(
               agent.x + (homeDx / homeDist) * step,
               agent.z + (homeDz / homeDist) * step,
               _navCandFull,
             );
-            if (isWalkablePoint(cand, false, 0.14)) {
+            const homeIgnore = populateAgentChairExclusions(agent, _navIgnoreChairsA, homeDist);
+            if (isWalkableStep(_navCurPos, cand, homeIgnore, NAV_CONSTANTS.furnitureMargin)) {
               agent.x = cand.x;
               agent.z = cand.z;
               setStepResult(results, agent.id, 'walk', Math.atan2(homeDx, homeDz));
@@ -439,18 +592,26 @@ export function stepCharacterNavigation(
 
     // Pop any intermediate waypoints already within pass-through radius, OR bypassed
     // because another character is standing on top of that corridor junction —
-    // ONLY when the line segment to the next waypoint is strictly clear of all walls/furniture.
+    // ONLY when the line segment to the next waypoint is strictly clear of all walls/furniture
+    // (ignoring only the agent's own local chair IDs).
     while (agent.waypoints.length > 1) {
       const wp = agent.waypoints[0];
       const nextWp = agent.waypoints[1];
+      const lastWp = agent.waypoints[agent.waypoints.length - 1];
       const dWp = Math.hypot(wp.x - agent.x, wp.z - agent.z);
+      const dGoal = Math.hypot(lastWp.x - agent.x, lastWp.z - agent.z);
       _navCurPos.x = agent.x;
       _navCurPos.z = agent.z;
+      const skipIgnoreChairs = populateAgentChairExclusions(
+        agent,
+        _navIgnoreChairsA,
+        dGoal,
+      );
       const canSeeNext = !segmentIntersectsObstacles(
         _navCurPos,
         nextWp,
-        0.16,
-        isStationSeated(agent.targetStation) ? CHAIR_AABB_IDS : undefined,
+        NAV_CONSTANTS.furnitureMargin,
+        skipIgnoreChairs,
       );
       if (dWp <= NAV_CONSTANTS.intermediateWpRadius && canSeeNext) {
         agent.waypoints.shift();
@@ -497,7 +658,7 @@ export function stepCharacterNavigation(
       agent.waypoints.shift();
       if (agent.waypoints.length === 0) {
         agent.currentSpeed = expDampScalar(agent.currentSpeed, 0, 11.0, clampedDt);
-        agent.isSeated = isStationSeated(agent.targetStation);
+        agent.isSeated = isWithinSeatedStationProximity(agent, agent.targetStation);
         agent.stuckCount = 0;
         agent.progressTimer = 0;
         agent.sidestepTimer = 0;
@@ -532,13 +693,14 @@ export function stepCharacterNavigation(
         ? Math.min(1, Math.max(0.32, distToGoal / 0.55))
         : 1;
 
-    // Allow chair AABBs when close to starting or ending seated chair
+    // Ignore ONLY local chair AABBs (current chair being exited, or target chair within approach distance)
     _navCurPos.x = agent.x;
     _navCurPos.z = agent.z;
-    const allowChairs =
-      (isStationSeated(agent.targetStation) && distToGoal < 1.1) ||
-      (pointIntersectsFurniture(_navCurPos, 0.16) &&
-        !pointIntersectsFurniture(_navCurPos, 0.16, CHAIR_AABB_IDS));
+    const ignoreChairs = populateAgentChairExclusions(
+      agent,
+      _navIgnoreChairsA,
+      distToGoal,
+    );
 
     // 1. Dynamic Inter-Character Avoidance (Right-hand passing + Yield priority + Stationary routing)
     let steerX = 0;
@@ -559,15 +721,26 @@ export function stepCharacterNavigation(
       const otherDir = _navDesiredDirs.get(other.id);
       const otherIsStationary = !otherDir || other.isSeated;
 
-      // Only apply directional sidestep if the other character is ahead or closely alongside
-      if (ahead > -0.3) {
-        // Check if right-hand sidestep is clear of walls/furniture (using segment check so probes never jump thin glass walls)
-        _navRightProbe.x = agent.x + rightX * 0.58;
-        _navRightProbe.z = agent.z + rightZ * 0.58;
-        _navLeftProbe.x = agent.x - rightX * 0.58;
-        _navLeftProbe.z = agent.z - rightZ * 0.58;
-        const rightClear = isWalkableStep(_navCurPos, _navRightProbe, allowChairs, 0.18);
-        const leftClear = isWalkableStep(_navCurPos, _navLeftProbe, allowChairs, 0.18);
+      // Only apply directional sidestep if the other character is ahead (stationary obstacles behind us should not steer us sideways)
+      if (ahead > (otherIsStationary ? 0.05 : -0.3)) {
+        // Check if right-hand sidestep is clear of walls/furniture (using 0.42m probe so
+        // head-on passing works cleanly inside 1.15m-wide aisles without flipping both agents to the same side)
+        _navRightProbe.x = agent.x + rightX * 0.42;
+        _navRightProbe.z = agent.z + rightZ * 0.42;
+        _navLeftProbe.x = agent.x - rightX * 0.42;
+        _navLeftProbe.z = agent.z - rightZ * 0.42;
+        const rightClear = isWalkableStep(
+          _navCurPos,
+          _navRightProbe,
+          ignoreChairs,
+          NAV_CONSTANTS.furnitureMargin,
+        );
+        const leftClear = isWalkableStep(
+          _navCurPos,
+          _navLeftProbe,
+          ignoreChairs,
+          NAV_CONSTANTS.furnitureMargin,
+        );
 
         let sideSign = 1; // Default right-hand passing rule
         if (otherIsStationary) {
@@ -643,32 +816,41 @@ export function stepCharacterNavigation(
     const moveX = (vx / normV) * stepDist;
     const moveZ = (vz / normV) * stepDist;
 
-    // 3. Furniture- & wall-safe movement clamping with axis-sliding fallback
+    // 3. Furniture- & wall-safe movement clamping with axis-sliding & escape-only fallback
     _navCurPos.x = agent.x;
     _navCurPos.z = agent.z;
     const candFull = clampToStudioInto(agent.x + moveX, agent.z + moveZ, _navCandFull);
-    if (isWalkableStep(_navCurPos, candFull, allowChairs)) {
+    if (isWalkableStep(_navCurPos, candFull, ignoreChairs, NAV_CONSTANTS.furnitureMargin)) {
       agent.x = candFull.x;
       agent.z = candFull.z;
     } else {
       const candX = clampToStudioInto(agent.x + moveX, agent.z, _navCandX);
       const candZ = clampToStudioInto(agent.x, agent.z + moveZ, _navCandZ);
-      const xOk = isWalkableStep(_navCurPos, candX, allowChairs);
-      const zOk = isWalkableStep(_navCurPos, candZ, allowChairs);
+      const xOk = isWalkableStep(_navCurPos, candX, ignoreChairs, NAV_CONSTANTS.furnitureMargin);
+      const zOk = isWalkableStep(_navCurPos, candZ, ignoreChairs, NAV_CONSTANTS.furnitureMargin);
       if (xOk && (!zOk || Math.abs(moveX) >= Math.abs(moveZ))) {
         agent.x = candX.x;
       } else if (zOk) {
         agent.z = candZ.z;
       } else {
-        // Fallback: gently step directly toward active waypoint only if segment stays strictly clear
         const directCand = clampToStudioInto(
           agent.x + dirX * stepDist * 0.6,
           agent.z + dirZ * stepDist * 0.6,
           _navDirectCand,
         );
-        if (isWalkableStep(_navCurPos, directCand, allowChairs, 0.14)) {
+        if (isWalkableStep(_navCurPos, directCand, ignoreChairs, NAV_CONSTANTS.furnitureMargin)) {
           agent.x = directCand.x;
           agent.z = directCand.z;
+        } else {
+          // Escape-only fallback: if starting inside an obstacle margin, only accept a move
+          // that strictly increases obstacle clearance without entering solid AABBs
+          tryEscapeObstacleMargin(
+            agent,
+            _navCurPos,
+            _navEscapeCandidates,
+            stepDist,
+            ignoreChairs,
+          );
         }
       }
     }
@@ -690,34 +872,54 @@ export function stepCharacterNavigation(
           // Level 1 recovery: clean lateral sidestep impulse on the clearest side
           _navCurPos.x = agent.x;
           _navCurPos.z = agent.z;
-          _navRightProbe.x = agent.x + rightX * 0.6;
-          _navRightProbe.z = agent.z + rightZ * 0.6;
+          _navRightProbe.x = agent.x + rightX * 0.42;
+          _navRightProbe.z = agent.z + rightZ * 0.42;
           const rightOpen = isWalkableStep(
             _navCurPos,
             _navRightProbe,
-            allowChairs,
-            0.16,
+            ignoreChairs,
+            NAV_CONSTANTS.furnitureMargin,
           );
           const sign = rightOpen ? 1 : -1;
           agent.sidestepDirX = rightX * sign;
           agent.sidestepDirZ = rightZ * sign;
           agent.sidestepTimer = NAV_CONSTANTS.sidestepDurationSec;
         } else if (agent.stuckCount > NAV_CONSTANTS.maxStuckReroutes) {
-          // Bounded fallback: settle cleanly instead of oscillating indefinitely
-          agent.waypoints = [];
+          // Relocate recovery routing to the nearest unobstructed corridor node and recompute path
+          // (never clear waypoints while still far from the target station)
+          _navCurPos.x = agent.x;
+          _navCurPos.z = agent.z;
+          const recoveryNode = findNearestCorridorNode(
+            _navCurPos,
+            ignoreChairs,
+            NAV_CONSTANTS.furnitureMargin,
+          );
+          const distToRecovery = Math.hypot(
+            recoveryNode.x - agent.x,
+            recoveryNode.z - agent.z,
+          );
+          if (distToRecovery > 0.35) {
+            const recoveryTail = computeCorridorPath(
+              { x: recoveryNode.x, z: recoveryNode.z },
+              finalWp,
+            );
+            agent.waypoints = [
+              { x: recoveryNode.x, z: recoveryNode.z },
+              ...recoveryTail,
+            ];
+          } else {
+            agent.waypoints = findAlternateCorridorPath(agent, finalWp, agents);
+          }
           agent.stuckCount = 0;
-          agent.progressTimer = 0;
           agent.sidestepTimer = 0;
-          agent.currentSpeed = expDampScalar(agent.currentSpeed, 0, 11.0, clampedDt);
-          setStepResult(results, agent.id, agent.targetStation.pose, agent.targetStation.facingY);
-          continue;
+          agent.sidestepDirX = 0;
+          agent.sidestepDirZ = 0;
         } else {
           // Level 2 recovery: reroute through an alternate uncongested corridor node
           agent.waypoints = findAlternateCorridorPath(agent, finalWp, agents);
-          const sign = agent.stuckCount % 2 === 0 ? 1 : -1;
-          agent.sidestepDirX = rightX * sign;
-          agent.sidestepDirZ = rightZ * sign;
-          agent.sidestepTimer = NAV_CONSTANTS.sidestepDurationSec * 0.85;
+          agent.sidestepTimer = 0;
+          agent.sidestepDirX = 0;
+          agent.sidestepDirZ = 0;
         }
       } else if (netProgress >= 0.24) {
         agent.stuckCount = 0;
@@ -737,18 +939,28 @@ export function stepCharacterNavigation(
       const b = agents[j];
       const aArrived = a.waypoints.length === 0;
       const bArrived = b.waypoints.length === 0;
-      const aSeatedLock = a.isSeated && aArrived;
-      const bSeatedLock = b.isSeated && bArrived;
+      const aSeatedLock =
+        a.isSeated &&
+        aArrived &&
+        isWithinSeatedStationProximity(a, a.targetStation);
+      const bSeatedLock =
+        b.isSeated &&
+        bArrived &&
+        isWithinSeatedStationProximity(b, b.targetStation);
       if (aSeatedLock && bSeatedLock) continue;
 
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       const d = Math.hypot(dx, dz);
-      if (d >= minClear) continue;
+      // Allow two actively walking agents to pass side-by-side in 1.15m narrow aisles
+      // while preserving full minCharClearance around arrived/seated characters.
+      const pairMinClear =
+        !aArrived && !bArrived ? Math.min(minClear, 0.96) : minClear;
+      if (d >= pairMinClear) continue;
 
       const nx = d > 0.001 ? dx / d : 1;
       const nz = d > 0.001 ? dz / d : 0;
-      const overlap = (minClear - d) * (1 - Math.exp(-10 * clampedDt));
+      const overlap = (pairMinClear - d) * (1 - Math.exp(-10 * clampedDt));
 
       let shareA = 0.5;
       let shareB = 0.5;
@@ -768,23 +980,23 @@ export function stepCharacterNavigation(
       }
 
       if (shareA > 0) {
-        const allowChairA = isStationSeated(a.targetStation);
+        const ignoreChairA = populateAgentChairExclusions(a, _navIgnoreChairsA);
         _navCurPos.x = a.x;
         _navCurPos.z = a.z;
         clampToStudioInto(a.x - nx * overlap * shareA, a.z - nz * overlap * shareA, _navSepCand);
-        const na = clampOutsideForAgent(_navSepCand, allowChairA);
-        if (isWalkableStep(_navCurPos, na, allowChairA, 0.16)) {
+        const na = clampOutsideForAgent(_navSepCand, ignoreChairA, NAV_CONSTANTS.furnitureMargin);
+        if (isWalkableStep(_navCurPos, na, ignoreChairA, NAV_CONSTANTS.furnitureMargin)) {
           a.x = na.x;
           a.z = na.z;
         }
       }
       if (shareB > 0) {
-        const allowChairB = isStationSeated(b.targetStation);
+        const ignoreChairB = populateAgentChairExclusions(b, _navIgnoreChairsB);
         _navCurPos.x = b.x;
         _navCurPos.z = b.z;
         clampToStudioInto(b.x + nx * overlap * shareB, b.z + nz * overlap * shareB, _navSepCand);
-        const nb = clampOutsideForAgent(_navSepCand, allowChairB);
-        if (isWalkableStep(_navCurPos, nb, allowChairB, 0.16)) {
+        const nb = clampOutsideForAgent(_navSepCand, ignoreChairB, NAV_CONSTANTS.furnitureMargin);
+        if (isWalkableStep(_navCurPos, nb, ignoreChairB, NAV_CONSTANTS.furnitureMargin)) {
           b.x = nb.x;
           b.z = nb.z;
         }
