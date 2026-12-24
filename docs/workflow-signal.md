@@ -114,7 +114,7 @@ All status labels and progress percentages are computed **strictly deterministic
 | `artist` | `5lVbOYZ1IK4` | 美工 | `artist`, `art`, `designer`, `5lVbOYZ1IK4` |
 | `a11y` | `Up1trh_F8Hw` | 无障碍体验官 | `accessibility`, `Up1trh_F8Hw` |
 | `perf` | `6q03Q_Kh-H4` | 疯狂性能专家 | `performance`, `6q03Q_Kh-H4` |
-| `security` | `Z5RnqIOqgY4` | 保安 | `sec`, `Z5RnqIOqgY4` |
+| `security` | `Z5RnqIOqgY4` | 前台 | `sec`, `Z5RnqIOqgY4` |
 | `dev-eng` | — | 研发工程师 | `temp-dev-engineer` |
 | `qa-eng` | — | 测试工程师 | `temp-test-engineer` |
 | `ops` | — | 运维工程师 | `temp-ops-engineer` |
@@ -180,7 +180,7 @@ curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \
 
 ### Gateway / Specialized Loop Telemetry (`gateway`)
 
-Security (`保安`) and Accessibility (`无障碍体验官`) loops or CI jobs can push real gateway telemetry without overwriting active role states:
+Security (`前台`) and Accessibility (`无障碍体验官`) loops or CI jobs can push real gateway telemetry without overwriting active role states:
 
 ```bash
 curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \

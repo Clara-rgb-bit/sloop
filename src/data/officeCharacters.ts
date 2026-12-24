@@ -243,7 +243,7 @@ export const CLARA_PATROL_LOOP: ClaraPatrolWaypoint[] = [
   {
     id: 'patrol-security',
     targetLoopId: 'Z5RnqIOqgY4',
-    departmentLabel: '保安',
+    departmentLabel: '前台',
     position: { x: 84, y: 68 },
     bubble: '同步各部门最新进展',
     patrolStatus: 'Clara 巡检同步 · 平时巡检溜达：巡检安全门禁终端',
@@ -303,7 +303,7 @@ export const CLARA_DEPARTMENT_RESPONSES: Record<
   },
   Z5RnqIOqgY4: {
     targetLoopId: 'Z5RnqIOqgY4',
-    departmentLabel: '保安',
+    departmentLabel: '前台',
     position: { x: 86, y: 67 },
     bubble: '仅在无法确认时升级请示老板',
     patrolStatus: 'Clara 巡检同步 · 随叫随到：安全策略核验，无法确认时请示老板',
@@ -553,7 +553,7 @@ export const PERMANENT_OFFICE_CHARACTERS: Record<
     loopId: 'Z5RnqIOqgY4',
     roleKey: 'sec',
     defaultPosture: 'seated',
-    displayName: '保安',
+    displayName: '前台',
     roleTitle: '前台接待 · 安全门禁',
     zone: 'gates',
     stationLabel: '入口接待前台 · 安全门禁',

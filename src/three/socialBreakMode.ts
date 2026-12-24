@@ -157,10 +157,10 @@ export const SOCIAL_BREAK_ZONES: SocialBreakZone[] = [
     conversations: LOUNGE_COFFEE_CONVERSATIONS,
     slots: [
       // North & south velvet sofa seats (1.28m spacing, seated squarely on the sofa cushion facing coffee table)
-      { x: -9.58, z: 0.36, hasCoffeeCup: true, isSeated: true },
+      { x: -9.58, z: 0.36, hasCoffeeCup: false, isSeated: true },
       { x: -9.58, z: 1.64, hasCoffeeCup: false, isSeated: true },
       // East lounge accent chair facing -X across the coffee table toward the sofa
-      { x: -6.75, z: 1.0, hasCoffeeCup: true, isSeated: true },
+      { x: -6.75, z: 1.0, hasCoffeeCup: false, isSeated: true },
     ],
   },
   {
@@ -168,8 +168,8 @@ export const SOCIAL_BREAK_ZONES: SocialBreakZone[] = [
     label: '白板与数据墙前',
     conversations: WHITEBOARD_PAIR_CONVERSATIONS,
     slots: [
-      { x: -7.2, z: -2.65, hasCoffeeCup: true },
-      { x: -5.65, z: -2.35, hasCoffeeCup: true },
+      { x: -7.2, z: -2.65, hasCoffeeCup: false },
+      { x: -5.65, z: -2.35, hasCoffeeCup: false },
       { x: -6.35, z: -3.95, hasCoffeeCup: false },
     ],
   },
@@ -178,8 +178,8 @@ export const SOCIAL_BREAK_ZONES: SocialBreakZone[] = [
     label: '玻璃会议室看板交流',
     conversations: MEETING_ROOM_CONVERSATIONS,
     slots: [
-      { x: 1.5, z: -1.35, hasCoffeeCup: true },
-      { x: -0.55, z: -3.75, hasCoffeeCup: true },
+      { x: 1.5, z: -1.35, hasCoffeeCup: false },
+      { x: -0.55, z: -3.75, hasCoffeeCup: false },
       { x: -0.55, z: -1.85, hasCoffeeCup: false },
     ],
   },
@@ -188,9 +188,9 @@ export const SOCIAL_BREAK_ZONES: SocialBreakZone[] = [
     label: '茶水间与东侧走廊',
     conversations: PANTRY_CORRIDOR_CONVERSATIONS,
     slots: [
-      { x: 6.95, z: 0.95, hasCoffeeCup: true },
+      { x: 6.95, z: 0.95, hasCoffeeCup: false },
       { x: 6.2, z: 2.45, hasCoffeeCup: false },
-      { x: 8.25, z: 1.85, hasCoffeeCup: true },
+      { x: 8.25, z: 1.85, hasCoffeeCup: false },
     ],
   },
 ];
@@ -211,7 +211,7 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
         id: 'nOMWV1Hacco', // Clara
         x: -9.58,
         z: 0.36,
-        hasCoffeeCup: true,
+        hasCoffeeCup: false,
         lines: LOUNGE_COFFEE_CONVERSATIONS.map((c) => c.lines[0]),
       },
       {
@@ -233,14 +233,14 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
         id: 'yEfP99g5IZw', // Product Manager
         x: -7.2,
         z: -2.65,
-        hasCoffeeCup: true,
+        hasCoffeeCup: false,
         lines: WHITEBOARD_PAIR_CONVERSATIONS.map((c) => c.lines[0]),
       },
       {
         id: '6q03Q_Kh-H4', // Performance
         x: -5.65,
         z: -2.35,
-        hasCoffeeCup: true,
+        hasCoffeeCup: false,
         lines: WHITEBOARD_PAIR_CONVERSATIONS.map((c) => c.lines[1]),
       },
     ],
@@ -255,14 +255,14 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
         id: 'bJ12_be9kYk', // Dev Lead
         x: 1.5,
         z: -1.35,
-        hasCoffeeCup: true,
+        hasCoffeeCup: false,
         lines: MEETING_ROOM_CONVERSATIONS.map((c) => c.lines[0]),
       },
       {
         id: 'KLtMgzvhtP8', // Test Lead
         x: -0.55,
         z: -3.75,
-        hasCoffeeCup: true,
+        hasCoffeeCup: false,
         lines: MEETING_ROOM_CONVERSATIONS.map((c) => c.lines[1]),
       },
     ],
@@ -277,7 +277,7 @@ export const SOCIAL_BREAK_CLUSTERS: SocialBreakCluster[] = [
         id: 'temp-ops-engineer', // Ops Engineer
         x: 6.95,
         z: 0.95,
-        hasCoffeeCup: true,
+        hasCoffeeCup: false,
         lines: PANTRY_CORRIDOR_CONVERSATIONS.map((c) => c.lines[0]),
       },
       {
@@ -986,7 +986,7 @@ export function computeBreakCharacterState(
         `break-solo:${charId}:${sessionSeed}`,
       ),
       isSpeaking: (safeTick + stroller.loopIndex) % 4 === 2,
-      hasCoffeeCup: station.pose === 'sip_coffee',
+      hasCoffeeCup: false,
     };
   }
 

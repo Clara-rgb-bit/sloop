@@ -543,6 +543,32 @@ export function normalizeCharacterPbrMaterials(
 }
 
 /**
+ * Enables safe frustum culling on skinned character meshes by expanding each mesh's geometry
+ * bounding sphere generously (scale-invariant 1.75x radius, min 0.85 units) so seated, standing,
+ * walking, and arm-swing animations never pop out near viewport edges while off-screen characters
+ * skip main-pass rendering cleanly.
+ */
+export function applyPaddedSkinnedFrustumCulling(
+  root: THREE.Object3D,
+  radiusScale = 1.75,
+  minRadius = 0.85,
+): void {
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const geo = obj.geometry;
+    if (geo) {
+      if (!geo.boundingSphere) {
+        geo.computeBoundingSphere();
+      }
+      if (geo.boundingSphere) {
+        geo.boundingSphere.radius = Math.max(geo.boundingSphere.radius * radiusScale, minRadius);
+      }
+    }
+    obj.frustumCulled = true;
+  });
+}
+
+/**
  * Loads a fresh skinned `.glb` character instance via `GLTFLoader` + `DRACOLoader`
  * (each character instance gets its own independent skeleton and scene graph so multiple
  * animations never collide).
@@ -558,12 +584,12 @@ export async function loadCharacterGlb(relativePath: string): Promise<THREE.Grou
   const gltf = await getSharedGltfLoader().parseAsync(buf, resourceBase);
   stripEmbeddedLightsAndCameras(gltf.scene);
   gltf.scene.traverse((obj) => {
-    obj.frustumCulled = false;
     if (obj instanceof THREE.Mesh) {
       obj.castShadow = true;
       obj.receiveShadow = true;
     }
   });
+  applyPaddedSkinnedFrustumCulling(gltf.scene);
   normalizeCharacterPbrMaterials(gltf.scene, { anisotropy: 4 });
   return gltf.scene;
 }

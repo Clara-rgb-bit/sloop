@@ -38,7 +38,7 @@ describe('8-Loop Shared Roster Parity & Artist Routing', () => {
       ['5lVbOYZ1IK4', 'artist', '美工'],
       ['Up1trh_F8Hw', 'a11y', '无障碍体验官'],
       ['6q03Q_Kh-H4', 'perf', '疯狂性能专家'],
-      ['Z5RnqIOqgY4', 'security', '保安'],
+      ['Z5RnqIOqgY4', 'security', '前台'],
     ];
 
     for (const [loopId, roleId, displayName] of expectedRoster) {
@@ -68,6 +68,7 @@ describe('8-Loop Shared Roster Parity & Artist Routing', () => {
       ['Optimize System Performance', 'perf'],
       ['security', 'security'],
       ['sec', 'security'],
+      ['前台', 'security'],
       ['Harden Application Security', 'security'],
     ];
 

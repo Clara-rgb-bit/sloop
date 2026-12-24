@@ -76,7 +76,7 @@ export const DEFAULT_WALL_SCREENS_SNAPSHOT: WallScreensSnapshot = {
     { roleId: 'artist', name: '美工', isWorking: false, stageLabel: '待命', progress: 0 },
     { roleId: 'a11y', name: '无障碍体验官', isWorking: false, stageLabel: '待命', progress: 0 },
     { roleId: 'perf', name: '疯狂性能专家', isWorking: false, stageLabel: '待命', progress: 0 },
-    { roleId: 'security', name: '保安', isWorking: false, stageLabel: '待命', progress: 0 },
+    { roleId: 'security', name: '前台', isWorking: false, stageLabel: '待命', progress: 0 },
   ],
   stageLabel: '待机同步中',
   ciPassRate: 100,
