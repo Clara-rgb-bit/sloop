@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -68,6 +68,16 @@ export function ActiveSprintCard({
   onDeleteDraft,
 }: ActiveSprintCardProps) {
   const [copiedDraftId, setCopiedDraftId] = useState<string | null>(null);
+  const copyResetTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyResetTimerRef.current !== null) {
+        window.clearTimeout(copyResetTimerRef.current);
+        copyResetTimerRef.current = null;
+      }
+    };
+  }, []);
   const isLive = githubSource === 'live';
   const activeSyncedRoles = Object.values(workflowRoles ?? {}).filter(
     (role): role is RoleTaskState =>
@@ -92,7 +102,11 @@ export function ActiveSprintCard({
       // Clipboard API may be unavailable in restricted contexts
     }
     setCopiedDraftId(task.id);
-    window.setTimeout(() => {
+    if (copyResetTimerRef.current !== null) {
+      window.clearTimeout(copyResetTimerRef.current);
+    }
+    copyResetTimerRef.current = window.setTimeout(() => {
+      copyResetTimerRef.current = null;
       setCopiedDraftId((prev) => (prev === task.id ? null : prev));
     }, 2000);
   };

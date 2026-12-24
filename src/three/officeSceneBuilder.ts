@@ -194,6 +194,22 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       polygonOffsetUnits: -1,
     }),
   );
+  const a11yInlayTex = createWovenRugTexture(
+    '#162432',
+    'rgba(45, 212, 191, 0.08)',
+    'rgba(34, 211, 238, 0.24)',
+  );
+  ownedTextures.push(a11yInlayTex);
+  const a11yInlayMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: a11yInlayTex,
+      roughness: 0.88,
+      metalness: 0.04,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
   const meetingRugTex = createWovenRugTexture(
     '#162030',
     'rgba(148, 163, 184, 0.07)',
@@ -519,11 +535,12 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   sofaBack.castShadow = true;
   proceduralSofaGroup.add(sofaBack);
 
-  const sofaArmTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.98, 0.56, 0.22)), sofaTealMat);
+  const sofaArmGeo = trackGeo(new THREE.BoxGeometry(0.98, 0.56, 0.22));
+  const sofaArmTop = new THREE.Mesh(sofaArmGeo, sofaTealMat);
   sofaArmTop.position.set(-9.68, 0.28, -0.28);
   proceduralSofaGroup.add(sofaArmTop);
 
-  const sofaArmBot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.98, 0.56, 0.22)), sofaTealMat);
+  const sofaArmBot = new THREE.Mesh(sofaArmGeo, sofaTealMat);
   sofaArmBot.position.set(-9.68, 0.28, 2.28);
   proceduralSofaGroup.add(sofaArmBot);
 
@@ -824,25 +841,28 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   }
 
   // Top perimeter steel header beams (side beams butt cleanly inside front/back beams with zero corner Z-fighting)
-  const beamFront = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(mrW + 0.14, 0.14, 0.14)), brushedMetalMat);
+  const mrHeaderXGeo = trackGeo(new THREE.BoxGeometry(mrW + 0.14, 0.14, 0.14));
+  const beamFront = new THREE.Mesh(mrHeaderXGeo, brushedMetalMat);
   beamFront.position.set(mrCX, mrH, mrMaxZ);
   root.add(beamFront);
-  const beamBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(mrW + 0.14, 0.14, 0.14)), brushedMetalMat);
+  const beamBack = new THREE.Mesh(mrHeaderXGeo, brushedMetalMat);
   beamBack.position.set(mrCX, mrH, mrMinZ);
   root.add(beamBack);
-  const beamLeft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.14, mrD - 0.14)), brushedMetalMat);
+  const mrHeaderZGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.14, mrD - 0.14));
+  const beamLeft = new THREE.Mesh(mrHeaderZGeo, brushedMetalMat);
   beamLeft.position.set(mrMinX, mrH, mrCZ);
   root.add(beamLeft);
-  const beamRight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.14, mrD - 0.14)), brushedMetalMat);
+  const beamRight = new THREE.Mesh(mrHeaderZGeo, brushedMetalMat);
   beamRight.position.set(mrMaxX, mrH, mrCZ);
   root.add(beamRight);
 
   // Semi-transparent glass wall panels (open doorway on front-left X ∈ [-1.55, 0.2])
-  const glassLeft = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, postHeight - 0.04, mrD - 0.14)), glassMat);
+  const mrSideGlassGeo = trackGeo(new THREE.BoxGeometry(0.05, postHeight - 0.04, mrD - 0.14));
+  const glassLeft = new THREE.Mesh(mrSideGlassGeo, glassMat);
   glassLeft.position.set(mrMinX, postHeight / 2, mrCZ);
   root.add(glassLeft);
 
-  const glassRight = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.05, postHeight - 0.04, mrD - 0.14)), glassMat);
+  const glassRight = new THREE.Mesh(mrSideGlassGeo, glassMat);
   glassRight.position.set(mrMaxX, postHeight / 2, mrCZ);
   root.add(glassRight);
 
@@ -1013,6 +1033,17 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   // =========================================================================
   // ZONE 5: FRONT-CENTER WEB ACCESSIBILITY TESTING WORKSTATION
   // =========================================================================
+  // Subtle architectural floor inlay grounding a11y desk & chair (X ∈ [0.825, 3.075], Z ∈ [3.00, 5.10], aligned with artist-zone-inlay)
+  const a11yZoneInlay = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(2.25, 0.01, 2.1)),
+    a11yInlayMat,
+  );
+  a11yZoneInlay.name = 'a11y-zone-inlay';
+  a11yZoneInlay.position.set(1.95, 0.006, 4.05);
+  a11yZoneInlay.castShadow = false;
+  a11yZoneInlay.receiveShadow = true;
+  root.add(a11yZoneInlay);
+
   const a11yDeskTop = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(1.75, 0.05, 0.84)),
     darkDeskMat,
