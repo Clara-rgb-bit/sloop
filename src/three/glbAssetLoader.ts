@@ -670,6 +670,7 @@ export function disposeObject3DResources(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
+  const skeletons = new Set<THREE.Skeleton>();
   const instancedMeshes: THREE.InstancedMesh[] = [];
 
   root.traverse((obj) => {
@@ -679,6 +680,9 @@ export function disposeObject3DResources(root: THREE.Object3D): void {
     if (obj instanceof THREE.Mesh) {
       if (obj.userData?.sharedTemplateResource) {
         return;
+      }
+      if (obj instanceof THREE.SkinnedMesh && obj.skeleton) {
+        skeletons.add(obj.skeleton);
       }
       if (obj.geometry) geometries.add(obj.geometry);
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -695,6 +699,7 @@ export function disposeObject3DResources(root: THREE.Object3D): void {
   });
 
   instancedMeshes.forEach((im) => im.dispose());
+  skeletons.forEach((sk) => sk.dispose());
   geometries.forEach((g) => g.dispose());
   materials.forEach((m) => m.dispose());
   textures.forEach((t) => t.dispose());

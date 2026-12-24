@@ -368,7 +368,7 @@ export function buildRandomOfficeEvent(
     visitors.forEach((id, idx) => {
       stationByParticipant[id] = BOBA_VISITOR_SLOTS[idx];
       basePoseByParticipant[id] = 'chat_listen';
-      coffeeCupByParticipant[id] = true;
+      coffeeCupByParticipant[id] = false;
     });
 
     const script = pickFromShuffleBag(
@@ -446,7 +446,7 @@ export function buildRandomOfficeEvent(
         pose: 'chat_listen',
       };
       basePoseByParticipant[id] = 'chat_listen';
-      coffeeCupByParticipant[id] = true;
+      coffeeCupByParticipant[id] = false;
     });
 
     const script = pickFromShuffleBag(

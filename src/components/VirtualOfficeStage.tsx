@@ -692,7 +692,7 @@ export function VirtualOfficeStage({
       ),
     [stageDef.activeTempIds],
   );
-  // Execution specialists not currently dispatched still occupy their ambient stations so all 10 roles remain alive
+  // Execution specialists not currently dispatched still occupy their ambient stations so all 11 roles remain alive
   const ambientResidents = useMemo(
     () =>
       TEMPORARY_COLLABORATORS.filter(
@@ -1223,10 +1223,15 @@ export function VirtualOfficeStage({
   );
 
   const focusedCharacterId = useMemo(() => {
-    if (selectedCollaboratorId) return selectedCollaboratorId;
+    if (
+      selectedCollaboratorId &&
+      activeTempCollaborators.some((c) => c.id === selectedCollaboratorId)
+    ) {
+      return selectedCollaboratorId;
+    }
     if (selectedLoopId !== 'ALL') return selectedLoopId;
     return null;
-  }, [selectedCollaboratorId, selectedLoopId]);
+  }, [selectedCollaboratorId, activeTempCollaborators, selectedLoopId]);
 
   const focusedDetail = useMemo(
     () =>
@@ -1898,7 +1903,7 @@ export function VirtualOfficeStage({
                         id={`office-roster-group-${group.id}`}
                         className="office-roster-group-title"
                       >
-                        {group.label}
+                        {group.label} · {group.items.length}
                       </div>
                       <div className="office-roster-list">
                         {group.items.map((char) => {
@@ -1907,6 +1912,20 @@ export function VirtualOfficeStage({
                               char.isSpeaking ||
                               char.kind === 'temp',
                           );
+                          const permMeta =
+                            char.kind === 'permanent'
+                              ? PERMANENT_OFFICE_CHARACTERS[char.id]
+                              : undefined;
+                          const tempMeta =
+                            char.kind !== 'permanent'
+                              ? TEMPORARY_COLLABORATORS.find(
+                                  (c) => c.id === char.id,
+                                )
+                              : undefined;
+                          const roleMeta = permMeta ?? tempMeta;
+                          const itemTitle = roleMeta
+                            ? `${char.displayName} · ${roleMeta.roleTitle}（${roleMeta.stationLabel}）`
+                            : char.displayName;
                           return (
                             <button
                               key={`${char.kind}-${char.id}`}
@@ -1914,6 +1933,7 @@ export function VirtualOfficeStage({
                               data-roster-item="true"
                               data-testid={`office-roster-item-${char.id}`}
                               className={`office-roster-item accent-${char.accent}${char.isSelected ? ' is-selected' : ''}`}
+                              title={itemTitle}
                               aria-pressed={char.isSelected}
                               aria-current={char.isSelected ? 'true' : undefined}
                               onClick={() => handleSelectRosterCharacter(char)}
@@ -2565,7 +2585,7 @@ export function VirtualOfficeStage({
             );
           })}
 
-          {/* Ambient On-Duty Station Presence for Non-Dispatched Execution Roles (keeps all 10 roles alive) */}
+          {/* Ambient On-Duty Station Presence for Non-Dispatched Execution Roles (keeps all 11 roles alive) */}
           {ambientResidents.map((resident) => {
             const pos =
               mobile2DPositions?.get(`ambient:${resident.id}`) ??

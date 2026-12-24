@@ -611,6 +611,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const simMap = simMapRef.current;
     simMap.clear();
     const vrmUpgradeRequested = new Set<string>();
+    const rigLoadControllers = new Map<string, AbortController>();
     const hitProxies: THREE.Mesh[] = [];
     const rebuildHitProxies = () => {
       hitProxies.length = 0;
@@ -677,11 +678,17 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       // Remove departed characters
       for (const [id, sim] of simMap.entries()) {
         if (!nextIds.has(id)) {
+          const charController = rigLoadControllers.get(id);
+          if (charController) {
+            charController.abort();
+            rigLoadControllers.delete(id);
+          }
           scene.remove(sim.rig.root);
           sim.rig.dispose();
           simMap.delete(id);
           vrmUpgradeRequested.delete(id);
           tagScreenPosRef.current.delete(id);
+          setHoveredCharId((prev) => (prev === id ? null : prev));
           proxiesDirty = true;
         }
       }
@@ -710,22 +717,27 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           });
           proxiesDirty = true;
 
-          // Asynchronously hot-swap flagship pilot characters (Clara & Dev Lead) to custom Mixamo GLB rigs
+          // Asynchronously hot-swap all 11 flagship characters to custom Mixamo GLB rigs
           if (FLAGSHIP_CHARACTER_CONFIGS[item.roleKey] && !vrmUpgradeRequested.has(item.id)) {
             vrmUpgradeRequested.add(item.id);
             const charId = item.id;
             const charKind = item.kind;
             const roleKey = item.roleKey;
+            const charController = new AbortController();
+            rigLoadControllers.set(charId, charController);
             void loadFlagshipCharacterRigAdapter(
               charId,
               charKind,
               roleKey,
-              rigLoadAbortController.signal,
+              charController.signal,
             )
               .then((glbRig) => {
+                if (rigLoadControllers.get(charId) === charController) {
+                  rigLoadControllers.delete(charId);
+                }
                 if (!glbRig) return;
                 const liveSim = simMap.get(charId);
-                if (isEffectDisposed || !liveSim) {
+                if (isEffectDisposed || charController.signal.aborted || !liveSim) {
                   glbRig.dispose();
                   return;
                 }
@@ -750,7 +762,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
                   liveSim.input.isSelected || propsRef.current.hoveredCharId === liveSim.input.id,
                   Boolean(liveSim.input.isSyncPulsing),
                   {
-                    hasCoffeeCup: Boolean(liveSim.input.hasCoffeeCup),
+                    hasCoffeeCup: false,
                     reducedMotion: Boolean(propsRef.current.reducedMotion),
                     isSeated,
                     seatSurfaceY,
@@ -764,6 +776,9 @@ export const Office3DCanvas = memo(function Office3DCanvas({
                 schedulePausedRenderRef.current?.();
               })
               .catch(() => {
+                if (rigLoadControllers.get(charId) === charController) {
+                  rigLoadControllers.delete(charId);
+                }
                 vrmUpgradeRequested.delete(charId);
                 // Keep ProceduralRigAdapter active seamlessly on load failure
               });
@@ -981,6 +996,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const microHabitScratch = createMicroHabitScratch();
     const prevCamPos = new THREE.Vector3();
     const prevControlsTarget = new THREE.Vector3();
+    const tagScreenPosMap = tagScreenPosRef.current;
     const PAUSED_DAMPING_EPSILON_SQ = 1e-8;
 
     const renderFrame = (now: number, advanceSimulation: boolean) => {
@@ -1438,6 +1454,18 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       isDisposed = true;
       isEffectDisposed = true;
       rigLoadAbortController.abort();
+      for (const controller of rigLoadControllers.values()) {
+        controller.abort();
+      }
+      rigLoadControllers.clear();
+      vrmUpgradeRequested.clear();
+      tagScreenPosMap.clear();
+      allSimsBuf.length = 0;
+      navAgentsBuf.length = 0;
+      navResultsBuf.clear();
+      rawProjectedBuf.length = 0;
+      rawProjectedPool.length = 0;
+      laidOutMapBuf.clear();
       syncCharactersRef.current = null;
       syncWallScreensRef.current = null;
       updateRafPlaybackRef.current = null;

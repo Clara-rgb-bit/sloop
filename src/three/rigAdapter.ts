@@ -1246,6 +1246,11 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     if (this.disposed) return;
     this.disposed = true;
     this.mixer.stopAllAction();
+    for (const action of this.actions.values()) {
+      this.mixer.uncacheClip(action.getClip());
+    }
+    this.actions.clear();
+    this.activeClipName = null;
     this.mixer.uncacheRoot(this.modelScene);
     this.extraGeometries.forEach((g) => g.dispose());
     this.extraMaterials.forEach((m) => m.dispose());
