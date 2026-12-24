@@ -54,7 +54,7 @@ import { createOfficeScreenTextures } from '../three/screenTextures';
 
 describe('Phase 2: Living Human Office + Random Office Events + Environmental Life', () => {
   describe('1. Lightweight Random Office Events Engine', () => {
-    it('enforces cooldown (22–40s) and duration (10–16s) bounds', () => {
+    it('enforces calm cooldown (45–80s) and duration (12–18s) bounds', () => {
       expect(getNextRandomEventCooldownMs(() => 0)).toBe(EVENT_COOLDOWN_MIN_MS);
       expect(getNextRandomEventCooldownMs(() => 1)).toBe(EVENT_COOLDOWN_MAX_MS);
       expect(getRandomEventDurationMs(() => 0)).toBe(EVENT_DURATION_MIN_MS);
@@ -63,10 +63,10 @@ describe('Phase 2: Living Human Office + Random Office Events + Environmental Li
       for (const t of [0.1, 0.35, 0.5, 0.82]) {
         const cd = getNextRandomEventCooldownMs(() => t);
         const dur = getRandomEventDurationMs(() => t);
-        expect(cd).toBeGreaterThanOrEqual(22_000);
-        expect(cd).toBeLessThanOrEqual(40_000);
-        expect(dur).toBeGreaterThanOrEqual(10_000);
-        expect(dur).toBeLessThanOrEqual(16_000);
+        expect(cd).toBeGreaterThanOrEqual(45_000);
+        expect(cd).toBeLessThanOrEqual(80_000);
+        expect(dur).toBeGreaterThanOrEqual(12_000);
+        expect(dur).toBeLessThanOrEqual(18_000);
       }
     });
 
@@ -116,25 +116,25 @@ describe('Phase 2: Living Human Office + Random Office Events + Environmental Li
       ).toBe(false);
 
       const ctrl = createRandomOfficeEventController(101, () => 0.5);
-      // t=0 schedules cooldown (31_000ms)
+      // t=0 schedules cooldown (62_500ms)
       expect(ctrl.tick(0, eligible)).toBeNull();
-      expect(ctrl.getNextTriggerAtMs()).toBe(31_000);
+      expect(ctrl.getNextTriggerAtMs()).toBe(62_500);
 
       // Before cooldown expires -> still null
-      expect(ctrl.tick(20_000, eligible)).toBeNull();
+      expect(ctrl.tick(45_000, eligible)).toBeNull();
 
       // At cooldown expiration -> triggers beat 0
-      const beat0 = ctrl.tick(31_000, eligible);
+      const beat0 = ctrl.tick(62_500, eligible);
       expect(beat0).not.toBeNull();
       expect(beat0?.beatIndex).toBe(0);
       expect(ctrl.getActiveEvent()).not.toBeNull();
 
       // Mid-event advances to beat 1
-      const beat1 = ctrl.tick(36_000, eligible);
+      const beat1 = ctrl.tick(68_500, eligible);
       expect(beat1?.beatIndex).toBe(1);
 
       // Real workflow stage arrives -> IMMEDIATELY cancels cleanly
-      expect(ctrl.tick(36_500, { ...eligible, isBreakMode: false })).toBeNull();
+      expect(ctrl.tick(69_000, { ...eligible, isBreakMode: false })).toBeNull();
       expect(ctrl.getActiveEvent()).toBeNull();
       expect(ctrl.getCurrentBeatIndex()).toBeNull();
       expect(ctrl.getNextTriggerAtMs()).toBeNull();
@@ -395,8 +395,8 @@ describe('Phase 2: Living Human Office + Random Office Events + Environmental Li
       expect(procRig.leftKnee.rotation.x).toBeLessThanOrEqual(JOINT_LIMITS.kneePitchMax + 1e-6);
       procRig.dispose();
 
-      // GLB rig seated stretch selects seated clip and applies additive head micro-rotation
-      expect(selectOfficeAnimClip('stretch', 'female', 0, true)).toBe('Sitting_Talking_Loop');
+      // GLB rig seated stretch selects Sitting_Stretch_Loop and applies additive head micro-rotation
+      expect(selectOfficeAnimClip('stretch', 'female', 0, true)).toBe('Sitting_Stretch_Loop');
       expect(selectOfficeAnimClip('stretch', 'female', 0, false)).toBe('Interact');
 
       const mockModel = new THREE.Group();

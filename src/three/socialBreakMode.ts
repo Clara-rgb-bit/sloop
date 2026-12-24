@@ -473,13 +473,23 @@ export function createRandomBreakSeed(rng: () => number = Math.random): number {
   return Math.max(1, Math.floor(rng() * 0x7fffffff));
 }
 
+/** Calm human-paced randomized interval (7.0s–11.0s) between break ticks. */
+export const BREAK_TICK_MIN_MS = 7_000;
+export const BREAK_TICK_MAX_MS = 11_000;
+
+/** Calm formation epoch duration range (10–14 ticks ≈ 70–154s) so characters stay settled longer. */
+export const FORMATION_EPOCH_MIN_TICKS = 10;
+export const FORMATION_EPOCH_MAX_TICKS = 14;
+
 /**
- * Returns a human-paced randomized interval (3.6s–5.6s) between break ticks so
- * dialogue cadence and cluster regrouping feel organic rather than metronomic.
+ * Returns a calm, human-paced randomized interval (7.0s–11.0s) between break ticks so
+ * dialogue cadence and cluster regrouping feel relaxed and unhurried.
  */
 export function getNextBreakTickDelayMs(rng: () => number = Math.random): number {
   const clamped = Math.max(0, Math.min(1, rng()));
-  return Math.round(3600 + clamped * 2000);
+  return Math.round(
+    BREAK_TICK_MIN_MS + clamped * (BREAK_TICK_MAX_MS - BREAK_TICK_MIN_MS),
+  );
 }
 
 function hashSeed(a: number, b: number, c = 0): number {
@@ -512,8 +522,8 @@ function shuffleWithRng<T>(items: readonly T[], rng: () => number): T[] {
 }
 
 /**
- * Returns the varied duration (5–8 ticks) for a given formation epoch so characters
- * stay long enough for 2–3 conversations before organically reshuffling groups & zones.
+ * Returns the varied duration (10–14 ticks) for a given formation epoch so characters
+ * stay calmly settled for ~1.5–2.5 minutes before a small subset organically regroups.
  */
 export function getFormationDurationTicks(
   epochIndex: number,
@@ -521,7 +531,8 @@ export function getFormationDurationTicks(
 ): number {
   const safeEpoch = Math.max(0, Math.floor(epochIndex));
   const h = hashSeed(sessionSeed, safeEpoch, 0x517cc1b7);
-  return 5 + (h % 4);
+  const span = FORMATION_EPOCH_MAX_TICKS - FORMATION_EPOCH_MIN_TICKS + 1;
+  return FORMATION_EPOCH_MIN_TICKS + (h % span);
 }
 
 /**
@@ -590,8 +601,8 @@ function buildCandidateFormation(
   const shuffledChars = shuffleWithRng(ALL_BREAK_CHARACTER_IDS, rng);
   const shuffledZones = shuffleWithRng(SOCIAL_BREAK_ZONES, rng);
 
-  // Mix 2-person and 3-person clusters: either [3, 3, 2, 2] + 1 stroller OR [3, 2, 2, 2] + 2 strollers
-  const baseSizes: number[] = rng() < 0.52 ? [3, 3, 2, 2] : [3, 2, 2, 2];
+  // Bias toward cozy settled clusters: [3, 3, 2, 2] + 1 stroller (~70%) or [3, 2, 2, 2] + 2 strollers (~30%)
+  const baseSizes: number[] = rng() < 0.7 ? [3, 3, 2, 2] : [3, 2, 2, 2];
   const clusterSizes = shuffleWithRng(baseSizes, rng);
 
   const clusters: ActiveBreakCluster[] = [];
@@ -656,6 +667,170 @@ function buildCandidateFormation(
   };
 }
 
+/**
+ * Builds a calm incremental transition from `prev` where the majority of characters (~5–6)
+ * remain comfortably settled in their current cluster & seat while only 1 member per cluster
+ * plus the previous stroller(s) (~5–6 total) casually rotate to a fresh cluster or stroll.
+ */
+function buildCalmNextFormation(
+  prev: BreakFormation,
+  epochIndex: number,
+  epochDuration: number,
+  sessionSeed: number,
+  attempt: number,
+): BreakFormation {
+  const rng = createSeededRng(
+    hashSeed(sessionSeed + 37, epochIndex * 43 + attempt * 101, 0x165667b1),
+  );
+
+  const zoneById = new Map(SOCIAL_BREAK_ZONES.map((z) => [z.id, z]));
+  const prevStrollerIds = new Set(prev.strollers.map((s) => s.id));
+  // Gentle fairness hint: ensure every character gets an occasional stroll across epochs
+  const fairStrollerHintId =
+    ALL_BREAK_CHARACTER_IDS[
+      (Math.abs(sessionSeed) + epochIndex) % ALL_BREAK_CHARACTER_IDS.length
+    ];
+  const leavers: Array<{ id: string; fromClusterId: SocialBreakCluster['id'] }> = [];
+  const settledByCluster = new Map<SocialBreakCluster['id'], ActiveBreakClusterMember[]>();
+
+  // Keep all members except 1 leaver per cluster calmly settled in place
+  for (const cluster of prev.clusters) {
+    const hintIdx =
+      !prevStrollerIds.has(fairStrollerHintId)
+        ? cluster.members.findIndex((m) => m.id === fairStrollerHintId)
+        : -1;
+    const leaveIdx = hintIdx !== -1 ? hintIdx : Math.floor(rng() * cluster.members.length);
+    const settled: ActiveBreakClusterMember[] = [];
+    cluster.members.forEach((m, idx) => {
+      if (idx === leaveIdx) {
+        leavers.push({ id: m.id, fromClusterId: cluster.id });
+      } else {
+        settled.push({ ...m });
+      }
+    });
+    settledByCluster.set(cluster.id, settled);
+  }
+
+  // Pick 1 or 2 new strollers strictly from cluster leavers so no stroller repeats back-to-back
+  const targetStrollerCount = rng() < 0.7 ? 1 : 2;
+  const shuffledLeavers = shuffleWithRng(leavers, rng);
+  // Put the fairness-hinted leaver first when present so everyone strolls periodically
+  const hintedPos = shuffledLeavers.findIndex((l) => l.id === fairStrollerHintId);
+  if (hintedPos > 0) {
+    const [hinted] = shuffledLeavers.splice(hintedPos, 1);
+    shuffledLeavers.unshift(hinted);
+  }
+  const newStrollerEntries = shuffledLeavers.slice(0, targetStrollerCount);
+  const remainingLeavers = shuffledLeavers.slice(targetStrollerCount);
+
+  const strollers: ActiveBreakStroller[] = newStrollerEntries.map((entry, idx) => ({
+    id: entry.id,
+    loopIndex: (idx % 2) as 0 | 1,
+    waypointOffset: Math.floor(rng() * 3),
+  }));
+
+  // Pool of incoming characters to join clusters: old strollers + non-strolling leavers
+  const incoming: Array<{ id: string; avoidClusterId?: SocialBreakCluster['id'] }> = [
+    ...prev.strollers.map((s) => ({ id: s.id })),
+    ...remainingLeavers.map((l) => ({ id: l.id, avoidClusterId: l.fromClusterId })),
+  ];
+  const shuffledIncoming = shuffleWithRng(incoming, rng);
+
+  // Target cluster sizes: ensure every cluster has >= 2 and <= 3 members
+  const clusterOrder = shuffleWithRng(prev.clusters, rng);
+  const targetSizeByCluster = new Map<SocialBreakCluster['id'], number>();
+  let totalTargetClusterMembers = 0;
+  for (const cluster of clusterOrder) {
+    const settledCount = settledByCluster.get(cluster.id)?.length ?? 0;
+    const minSize = Math.max(2, settledCount);
+    targetSizeByCluster.set(cluster.id, minSize);
+    totalTargetClusterMembers += minSize;
+  }
+
+  const desiredTotalInClusters = ALL_BREAK_CHARACTER_IDS.length - targetStrollerCount;
+  // Distribute remaining slots up to 3 per cluster
+  for (const cluster of clusterOrder) {
+    if (totalTargetClusterMembers >= desiredTotalInClusters) break;
+    const cur = targetSizeByCluster.get(cluster.id) ?? 2;
+    if (cur < 3) {
+      targetSizeByCluster.set(cluster.id, cur + 1);
+      totalTargetClusterMembers += 1;
+    }
+  }
+
+  // Build slot needs list (each entry is a cluster needing one more member)
+  const openClusterIds: SocialBreakCluster['id'][] = [];
+  for (const cluster of clusterOrder) {
+    const settledCount = settledByCluster.get(cluster.id)?.length ?? 0;
+    const need = (targetSizeByCluster.get(cluster.id) ?? 2) - settledCount;
+    for (let i = 0; i < need; i++) {
+      openClusterIds.push(cluster.id);
+    }
+  }
+
+  // Assign each incoming character to an open cluster slot, preferring a different zone than they just left
+  const assignedToCluster = new Map<SocialBreakCluster['id'], string[]>();
+  const availableSlots = [...openClusterIds];
+  for (const person of shuffledIncoming) {
+    let pickIdx = availableSlots.findIndex((cid) => cid !== person.avoidClusterId);
+    if (pickIdx === -1) pickIdx = 0;
+    const chosenClusterId = availableSlots.splice(pickIdx, 1)[0];
+    if (!chosenClusterId) continue;
+    const list = assignedToCluster.get(chosenClusterId) ?? [];
+    list.push(person.id);
+    assignedToCluster.set(chosenClusterId, list);
+  }
+
+  const clusters: ActiveBreakCluster[] = SOCIAL_BREAK_ZONES.map((zone) => {
+    const settled = settledByCluster.get(zone.id) ?? [];
+    const newcomers = assignedToCluster.get(zone.id) ?? [];
+    // Find zone slots not currently occupied by settled members
+    const occupiedKeys = new Set(settled.map((m) => `${m.x.toFixed(2)},${m.z.toFixed(2)}`));
+    const freeSlots = shuffleWithRng(
+      zone.slots.filter((s) => !occupiedKeys.has(`${s.x.toFixed(2)},${s.z.toFixed(2)}`)),
+      rng,
+    );
+
+    const members: ActiveBreakClusterMember[] = [...settled];
+    newcomers.forEach((charId, idx) => {
+      const slot = freeSlots[idx] ?? zone.slots[members.length % zone.slots.length];
+      members.push({
+        id: charId,
+        x: slot.x,
+        z: slot.z,
+        hasCoffeeCup: slot.hasCoffeeCup,
+        ...(slot.isSeated ? { isSeated: true } : {}),
+      });
+    });
+
+    let sumX = 0;
+    let sumZ = 0;
+    for (const m of members) {
+      sumX += m.x;
+      sumZ += m.z;
+    }
+
+    const canonicalZone = zoneById.get(zone.id) ?? zone;
+    return {
+      id: canonicalZone.id,
+      label: canonicalZone.label,
+      center: canonicalZone.focalCenter ?? {
+        x: sumX / Math.max(1, members.length),
+        z: sumZ / Math.max(1, members.length),
+      },
+      members,
+      conversations: canonicalZone.conversations,
+    };
+  });
+
+  return {
+    epochIndex,
+    epochDuration,
+    clusters,
+    strollers,
+  };
+}
+
 const FORMATION_CACHE = new Map<string, BreakFormation>();
 const MAX_FORMATION_CACHE_SIZE = 160;
 
@@ -673,13 +848,23 @@ function getOrBuildFormationEpoch(
       : null;
   const epochDuration = getFormationDurationTicks(epochIndex, sessionSeed);
 
-  let chosen = buildCandidateFormation(epochIndex, epochDuration, sessionSeed, 0);
+  let chosen = prev
+    ? buildCalmNextFormation(prev, epochIndex, epochDuration, sessionSeed, 0)
+    : buildCandidateFormation(epochIndex, epochDuration, sessionSeed, 0);
   if (prev) {
     for (let attempt = 1; attempt <= 12; attempt++) {
       if (!hasBackToBackFormationOverlap(prev, chosen)) {
         break;
       }
-      chosen = buildCandidateFormation(epochIndex, epochDuration, sessionSeed, attempt);
+      chosen = buildCalmNextFormation(prev, epochIndex, epochDuration, sessionSeed, attempt);
+    }
+    if (hasBackToBackFormationOverlap(prev, chosen)) {
+      for (let attempt = 1; attempt <= 12; attempt++) {
+        if (!hasBackToBackFormationOverlap(prev, chosen)) {
+          break;
+        }
+        chosen = buildCandidateFormation(epochIndex, epochDuration, sessionSeed, attempt);
+      }
     }
   }
 
@@ -731,11 +916,11 @@ export function computeBreakCharacterState(
     const memberIdx = cluster.members.findIndex((m) => m.id === charId);
     if (memberIdx !== -1) {
       const member = cluster.members[memberIdx];
-      // 3-tick cadence per cluster: beat 0 (opener) -> beat 1 (reply) -> beat 2 (pause)
-      // Keeps at most 2-3 bubbles visible simultaneously while delivering complete paired banter.
-      const cyclePos = (safeTick + cIdx) % 3;
-      const clusterShowsBubble = cyclePos !== 2;
-      const roundIdx = Math.floor((safeTick + cIdx) / 3);
+      // Calm 4-tick cadence per cluster: beat 0 (opener) -> beat 1 (reply) -> beats 2-3 (calm breathing room)
+      // Keeps speech bubbles unhurried and avoids rapid back-to-back chatter.
+      const cyclePos = (safeTick + cIdx) % 4;
+      const clusterShowsBubble = cyclePos === 0 || cyclePos === 1;
+      const roundIdx = Math.floor((safeTick + cIdx) / 4);
 
       const conv = pickFromShuffleBag(
         cluster.conversations,
@@ -781,17 +966,17 @@ export function computeBreakCharacterState(
     }
   }
 
-  // 2. Active solo corridor stroller (moves across open waypoints, never frozen in one spot)
+  // 2. Active solo corridor stroller (lingers calmly 2 ticks per waypoint before strolling on)
   const stroller = formation.strollers.find((s) => s.id === charId);
   if (stroller) {
     const waypoints =
       stroller.loopIndex === 0
         ? BREAK_STROLL_WAYPOINTS
         : BREAK_SECONDARY_STROLL_WAYPOINTS;
-    const wpIdx = (tickInEpoch + stroller.waypointOffset) % waypoints.length;
+    const wpIdx = (Math.floor(tickInEpoch / 2) + stroller.waypointOffset) % waypoints.length;
     const station = waypoints[wpIdx];
     const pool = getSoloBubblePoolForCharacter(charId);
-    const speakTurn = Math.floor(safeTick / 3);
+    const speakTurn = Math.floor(safeTick / 4);
 
     return {
       station,
@@ -800,7 +985,7 @@ export function computeBreakCharacterState(
         speakTurn,
         `break-solo:${charId}:${sessionSeed}`,
       ),
-      isSpeaking: (safeTick + stroller.loopIndex) % 3 === 2,
+      isSpeaking: (safeTick + stroller.loopIndex) % 4 === 2,
       hasCoffeeCup: station.pose === 'sip_coffee',
     };
   }

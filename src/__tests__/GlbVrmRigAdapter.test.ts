@@ -34,6 +34,7 @@ import {
   RECEPTIONIST_REF_WALK_SPEED,
 } from '../three/receptionistAnimations';
 import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from '../three/perfAnimations';
+import { getSharedCharPool } from '../three/character/characterMaterials';
 import {
   CORRIDOR_NODES,
   FURNITURE_AABBS,
@@ -1092,7 +1093,11 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
       const parentScaleY = hips.parent!.getWorldScale(new THREE.Vector3()).y;
       const clips = build(scene);
 
-      for (const clipName of ['Sitting_Idle_Loop', 'Sitting_Talking_Loop'] as const) {
+      for (const clipName of [
+        'Sitting_Idle_Loop',
+        'Sitting_Talking_Loop',
+        'Sitting_Stretch_Loop',
+      ] as const) {
         const clip = clips.get(clipName)!;
         const hipsPosTrack = clip.tracks.find((t) => t.name === 'mixamorigHips.position')!;
         expect(hipsPosTrack, `${role} ${clipName} missing hips position track`).toBeDefined();
@@ -1144,5 +1149,143 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(scene.position.y).toBeCloseTo(standingModelY, 3);
 
     adapter.dispose();
+  });
+
+  it('routes seated stretch to Sitting_Stretch_Loop and treats it as a seated clip for crossfades', () => {
+    expect(selectOfficeAnimClip('stretch', 'female', 0, true)).toBe('Sitting_Stretch_Loop');
+    expect(selectOfficeAnimClip('stretch', 'male', 0, true)).toBe('Sitting_Stretch_Loop');
+    expect(selectOfficeAnimClip('stretch', 'female', 0, false)).toBe('Interact');
+
+    expect(computeClipCrossfadeSec('Sitting_Idle_Loop', 'Sitting_Stretch_Loop')).toBe(
+      DEFAULT_CROSSFADE_SEC,
+    );
+    expect(computeClipCrossfadeSec('Sitting_Stretch_Loop', 'Idle_Loop')).toBe(
+      SEAT_TRANSITION_CROSSFADE_SEC,
+    );
+    expect(computeClipCrossfadeSec('Idle_Loop', 'Sitting_Stretch_Loop')).toBe(
+      SEAT_TRANSITION_CROSSFADE_SEC,
+    );
+  });
+
+  it('applies rest-frame character-space head glance/nod/roll even when mixamorigHead has a rotated bind pose', () => {
+    const { scene, headBone } = createMockMixamoCharacter();
+    // Rotate parent neck bone by 90 deg around Z in bind pose to verify world-basis conversion
+    const neck = headBone.parent!;
+    neck.quaternion.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+    scene.updateMatrixWorld(true);
+
+    const adapter = new GlbSkinnedRigAdapter(
+      'clara-head-basis',
+      'permanent',
+      FLAGSHIP_CHARACTER_CONFIGS.clara!,
+      scene,
+    );
+
+    // Baseline frame with zero offsets
+    adapter.updatePose('idle', 0, 0, 0, false, false, {
+      glanceYawOffset: 0,
+      nodPitchOffset: 0,
+      headRollOffset: 0,
+    });
+    scene.updateMatrixWorld(true);
+    const baseWorldQ = headBone.getWorldQuaternion(new THREE.Quaternion());
+
+    // Apply pure character-space yaw (+0.32 rad around +Y)
+    const yawRad = 0.32;
+    adapter.updatePose('idle', 0, 0, 0, false, false, {
+      glanceYawOffset: yawRad,
+      nodPitchOffset: 0,
+      headRollOffset: 0,
+    });
+    scene.updateMatrixWorld(true);
+    const glaredWorldQ = headBone.getWorldQuaternion(new THREE.Quaternion());
+
+    // Relative world rotation delta = glaredWorldQ * inv(baseWorldQ) should be pure +Y yaw
+    const deltaWorldQ = glaredWorldQ.clone().multiply(baseWorldQ.clone().invert()).normalize();
+    const expectedYawQ = new THREE.Quaternion().setFromAxisAngle(
+      new THREE.Vector3(0, 1, 0),
+      yawRad,
+    );
+    expect(Math.abs(deltaWorldQ.dot(expectedYawQ))).toBeGreaterThan(0.999);
+
+    adapter.dispose();
+  });
+
+  it('animates waveWeight, stretchBoost, coffeeMug visibility, reducedMotion gating, and preserves shared mug pool on dispose', () => {
+    const { scene, headBone, rightArm, rightForeArm } = createMockMixamoCharacter();
+    const spine2 = scene.getObjectByName('mixamorigSpine2')!;
+    const adapter = new GlbSkinnedRigAdapter(
+      'clara-micro-habits',
+      'permanent',
+      FLAGSHIP_CHARACTER_CONFIGS.clara!,
+      scene,
+    );
+
+    const mug = adapter.getCoffeeMugMesh();
+    expect(mug).not.toBeNull();
+    expect(mug?.visible).toBe(false);
+    expect(mug?.userData.sharedTemplateResource).toBe(true);
+
+    // Baseline pose (dt=0 so mixer stays at exact same sample)
+    adapter.updatePose('idle', 0, 1.0, 0, false, false, {});
+    const baseHeadQ = headBone.quaternion.clone();
+    const baseSpine2Q = spine2.quaternion.clone();
+    const baseRightArmQ = rightArm.quaternion.clone();
+    const baseRightForeArmQ = rightForeArm.quaternion.clone();
+
+    // 1. stretchBoost rotates spine2 when standing idle
+    adapter.updatePose('idle', 0, 1.0, 0, false, false, { stretchBoost: 0.85 });
+    expect(spine2.quaternion.angleTo(baseSpine2Q)).toBeGreaterThan(0.02);
+
+    // 2. waveWeight raises right arm & forearm when standing without coffee mug
+    adapter.updatePose('idle', 0, 1.0, 0, false, false, { waveWeight: 0.9, hasCoffeeCup: false });
+    expect(rightArm.quaternion.angleTo(baseRightArmQ)).toBeGreaterThan(0.15);
+    expect(rightForeArm.quaternion.angleTo(baseRightForeArmQ)).toBeGreaterThan(0.15);
+
+    // 3. hasCoffeeCup shows mug and suppresses passerby wave; stretch & celebrate hide mug
+    adapter.updatePose('idle', 0, 1.0, 0, false, false, { waveWeight: 0.9, hasCoffeeCup: true });
+    expect(mug?.visible).toBe(true);
+    adapter.updatePose('stretch', 0, 1.0, 0, false, false, { hasCoffeeCup: true, isSeated: true });
+    expect(adapter.getActiveClipName()).toBe('Sitting_Stretch_Loop');
+    expect(mug?.visible).toBe(false);
+    adapter.updatePose('celebrate', 0, 1.0, 0, false, false, { hasCoffeeCup: true });
+    expect(mug?.visible).toBe(false);
+
+    // 4. reducedMotion skips all additive bone overlays and keeps quaternions unchanged
+    adapter.updatePose('idle', 0, 1.0, 0, false, false, { reducedMotion: true });
+    const frozenHeadQ = headBone.quaternion.clone();
+    const frozenSpine2Q = spine2.quaternion.clone();
+    const frozenArmQ = rightArm.quaternion.clone();
+    adapter.updatePose('idle', 0, 1.5, 0.05, false, false, {
+      reducedMotion: true,
+      glanceYawOffset: 0.4,
+      nodPitchOffset: 0.2,
+      stretchBoost: 1.0,
+      waveWeight: 1.0,
+    });
+    expect(headBone.quaternion.angleTo(frozenHeadQ)).toBeLessThan(1e-5);
+    expect(spine2.quaternion.angleTo(frozenSpine2Q)).toBeLessThan(1e-5);
+    expect(rightArm.quaternion.angleTo(frozenArmQ)).toBeLessThan(1e-5);
+    expect(baseHeadQ.length()).toBeCloseTo(1, 5);
+
+    // 5. dispose() must NOT dispose shared getSharedCharPool() mug geometry or material
+    const pool = getSharedCharPool();
+    let mugGeoDisposed = false;
+    let mugMatDisposed = false;
+    const onGeoDispose = () => {
+      mugGeoDisposed = true;
+    };
+    const onMatDispose = () => {
+      mugMatDisposed = true;
+    };
+    pool.coffeeMugGeo.addEventListener('dispose', onGeoDispose);
+    pool.coffeeMugMat.addEventListener('dispose', onMatDispose);
+
+    adapter.dispose();
+
+    pool.coffeeMugGeo.removeEventListener('dispose', onGeoDispose);
+    pool.coffeeMugMat.removeEventListener('dispose', onMatDispose);
+    expect(mugGeoDisposed).toBe(false);
+    expect(mugMatDisposed).toBe(false);
   });
 });

@@ -19,7 +19,8 @@ import {
   RECEPTIONIST_REF_WALK_SPEED,
 } from './receptionistAnimations';
 import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from './perfAnimations';
-import { buildBoneLookup } from './mixamoAnimationFactory';
+import { buildBoneLookup, captureRestFrames } from './mixamoAnimationFactory';
+import { getSharedCharPool } from './character/characterMaterials';
 
 export interface RigPoseUpdateOptions {
   hasCoffeeCup?: boolean;
@@ -162,6 +163,7 @@ export type OfficeAnimClipName =
   | 'Sitting_Enter'
   | 'Sitting_Idle_Loop'
   | 'Sitting_Talking_Loop'
+  | 'Sitting_Stretch_Loop'
   | 'Sitting_Exit'
   | 'Interact'
   | 'Dance_Loop';
@@ -186,7 +188,7 @@ export function selectOfficeAnimClip(
     case 'chat_talk':
       return isSeated ? 'Sitting_Talking_Loop' : 'Idle_Talking_Loop';
     case 'stretch':
-      return isSeated ? 'Sitting_Talking_Loop' : 'Interact';
+      return isSeated ? 'Sitting_Stretch_Loop' : 'Interact';
     case 'celebrate':
       return isSeated ? 'Sitting_Talking_Loop' : 'Dance_Loop';
     case 'patrol':
@@ -604,6 +606,7 @@ function isSeatedAnimClip(clip: OfficeAnimClipName | null): boolean {
   return (
     clip === 'Sitting_Idle_Loop' ||
     clip === 'Sitting_Talking_Loop' ||
+    clip === 'Sitting_Stretch_Loop' ||
     clip === 'Sitting_Enter' ||
     clip === 'Sitting_Exit'
   );
@@ -644,9 +647,52 @@ export const REF_WALK_SPEED_MALE = DEV_LEAD_REF_WALK_SPEED;
 export const WALK_TIMESCALE_MIN = 0.55;
 export const WALK_TIMESCALE_MAX = 1.85;
 
-// Zero-alloc scratch objects for additive GLB head micro-habits
-const _glbHeadMicroEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-const _glbHeadMicroQuat = new THREE.Quaternion();
+// Zero-alloc scratch objects for character-space additive GLB micro-habits
+const _glbAdditiveEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _glbCharDeltaQuat = new THREE.Quaternion();
+const _glbLocalDeltaQuat = new THREE.Quaternion();
+
+interface GlbBoneAdditiveBasis {
+  bone: THREE.Object3D;
+  parentRestWorldQuat: THREE.Quaternion;
+  parentRestWorldQuatInv: THREE.Quaternion;
+}
+
+const GLB_MICRO_HABIT_BONES = [
+  'mixamorigHead',
+  'mixamorigSpine1',
+  'mixamorigSpine2',
+  'mixamorigLeftShoulder',
+  'mixamorigRightShoulder',
+  'mixamorigRightArm',
+  'mixamorigRightForeArm',
+] as const;
+
+function clampAngle(val: number, min: number, max: number): number {
+  return val < min ? min : val > max ? max : val;
+}
+
+/**
+ * Applies a character-space Euler rotation delta (`rx`, `ry`, `rz` in radians) as a
+ * zero-allocation additive overlay onto an animated Mixamo bone using its cached
+ * bind-pose parent world basis:
+ * `q_new = (inv(R_parent_rest) * D_char * R_parent_rest) * q_anim`.
+ */
+function applyCharSpaceAdditiveDelta(
+  basis: GlbBoneAdditiveBasis | null,
+  rx: number,
+  ry: number,
+  rz: number,
+): void {
+  if (!basis) return;
+  _glbAdditiveEuler.set(rx, ry, rz, 'YXZ');
+  _glbCharDeltaQuat.setFromEuler(_glbAdditiveEuler);
+  _glbLocalDeltaQuat
+    .copy(basis.parentRestWorldQuatInv)
+    .multiply(_glbCharDeltaQuat)
+    .multiply(basis.parentRestWorldQuat);
+  basis.bone.quaternion.premultiply(_glbLocalDeltaQuat).normalize();
+}
 
 export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   readonly root: THREE.Group;
@@ -657,7 +703,14 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
 
   private readonly modelScene: THREE.Group;
   private readonly baseModelY: number;
-  private readonly headBone: THREE.Object3D | null;
+  private readonly headBasis: GlbBoneAdditiveBasis | null;
+  private readonly spine1Basis: GlbBoneAdditiveBasis | null;
+  private readonly spine2Basis: GlbBoneAdditiveBasis | null;
+  private readonly leftShoulderBasis: GlbBoneAdditiveBasis | null;
+  private readonly rightShoulderBasis: GlbBoneAdditiveBasis | null;
+  private readonly rightArmBasis: GlbBoneAdditiveBasis | null;
+  private readonly rightForeArmBasis: GlbBoneAdditiveBasis | null;
+  private readonly coffeeMug: THREE.Mesh | null;
   private readonly standingHeightM: number;
   private readonly gender: CharacterGender;
   private readonly mixer: THREE.AnimationMixer;
@@ -719,7 +772,6 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.headWorldAnchor.name = 'head-world-anchor';
     const boneLookup = buildBoneLookup(modelScene);
     const headBone = boneLookup.get('mixamorigHead') ?? null;
-    this.headBone = headBone;
     if (headBone) {
       const headWorldScale = headBone.getWorldScale(new THREE.Vector3());
       const localOffsetY = 0.34 / Math.max(0.01, headWorldScale.y);
@@ -728,6 +780,49 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     } else {
       this.headWorldAnchor.position.set(0, config.targetHeightM + 0.14, 0);
       this.root.add(this.headWorldAnchor);
+    }
+
+    // Cache bind-pose rest-frame parent basis quaternions for zero-alloc additive micro-habits
+    const restFrames = captureRestFrames(modelScene, GLB_MICRO_HABIT_BONES);
+    const makeBasis = (boneName: string): GlbBoneAdditiveBasis | null => {
+      const frame = restFrames.get(boneName);
+      if (!frame) return null;
+      return {
+        bone: frame.node,
+        parentRestWorldQuat: frame.parentRestWorldQuatInv.clone().invert(),
+        parentRestWorldQuatInv: frame.parentRestWorldQuatInv.clone(),
+      };
+    };
+    this.headBasis = makeBasis('mixamorigHead');
+    this.spine1Basis = makeBasis('mixamorigSpine1');
+    this.spine2Basis = makeBasis('mixamorigSpine2');
+    this.leftShoulderBasis = makeBasis('mixamorigLeftShoulder');
+    this.rightShoulderBasis = makeBasis('mixamorigRightShoulder');
+    this.rightArmBasis = makeBasis('mixamorigRightArm');
+    this.rightForeArmBasis = makeBasis('mixamorigRightForeArm');
+
+    // Attach reusable pooled coffee mug prop to mixamorigRightHand (zero draw calls when hidden;
+    // flagged sharedTemplateResource so dispose() never disposes shared pool GPU resources)
+    const rightHandBone = boneLookup.get('mixamorigRightHand') ?? null;
+    if (rightHandBone) {
+      const pool = getSharedCharPool();
+      const handWorldScale = rightHandBone.getWorldScale(new THREE.Vector3());
+      const invX = 1 / Math.max(0.01, handWorldScale.x);
+      const invY = 1 / Math.max(0.01, handWorldScale.y);
+      const invZ = 1 / Math.max(0.01, handWorldScale.z);
+      const mugMesh = new THREE.Mesh(pool.coffeeMugGeo, pool.coffeeMugMat);
+      mugMesh.name = 'glb-coffee-mug';
+      mugMesh.scale.set(invX, invY, invZ);
+      mugMesh.position.set(0, 0.055 * invY, 0.028 * invZ);
+      mugMesh.rotation.set(Math.PI * 0.42, 0, 0);
+      mugMesh.castShadow = false;
+      mugMesh.receiveShadow = false;
+      mugMesh.visible = false;
+      mugMesh.userData.sharedTemplateResource = true;
+      rightHandBone.add(mugMesh);
+      this.coffeeMug = mugMesh;
+    } else {
+      this.coffeeMug = null;
     }
 
     // Floor selection & Clara sync pulse rings (matching ProceduralRigAdapter visual language)
@@ -838,6 +933,10 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     return this.actions.get(this.activeClipName)?.timeScale ?? 1;
   }
 
+  getCoffeeMugMesh(): THREE.Mesh | null {
+    return this.coffeeMug;
+  }
+
   updatePose(
     pose: CharacterPoseType,
     speedMps: number,
@@ -913,19 +1012,51 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       this.mixer.update(clampedDt);
     }
 
-    // 3b. Subtle additive head glance/nod/roll micro-habits on Mixamo head bone (zero-alloc)
-    if (!opts?.reducedMotion && this.headBone && opts) {
-      const yaw = opts.glanceYawOffset ?? 0;
-      const pitch = opts.nodPitchOffset ?? 0;
-      const roll = opts.headRollOffset ?? 0;
+    // 3b. Zero-alloc character-space additive micro-habits (head glance/nod/roll, micro-stretch, passerby wave)
+    const hasCoffeeCup = Boolean(opts?.hasCoffeeCup);
+    const showCoffeeMug = hasCoffeeCup && pose !== 'stretch' && pose !== 'celebrate';
+    if (this.coffeeMug) {
+      this.coffeeMug.visible = showCoffeeMug;
+    }
+
+    if (!opts?.reducedMotion && opts) {
+      const yaw = clampAngle(opts.glanceYawOffset ?? 0, -0.65, 0.65);
+      const pitch = clampAngle(opts.nodPitchOffset ?? 0, -0.45, 0.45);
+      const roll = clampAngle(opts.headRollOffset ?? 0, -0.35, 0.35);
       if (
         Math.abs(yaw) > 0.002 ||
         Math.abs(pitch) > 0.002 ||
         Math.abs(roll) > 0.002
       ) {
-        _glbHeadMicroEuler.set(pitch, yaw, roll, 'YXZ');
-        _glbHeadMicroQuat.setFromEuler(_glbHeadMicroEuler);
-        this.headBone.quaternion.multiply(_glbHeadMicroQuat);
+        applyCharSpaceAdditiveDelta(this.headBasis, pitch, yaw, roll);
+      }
+
+      const isWalking = speedMps > 0.08 || pose === 'walk';
+      const stretchBoost = opts.stretchBoost ?? 0;
+      if (stretchBoost > 0.01 && !isWalking) {
+        const sb = clampAngle(stretchBoost, 0, 1);
+        applyCharSpaceAdditiveDelta(this.spine1Basis, -0.04 * sb, 0, 0);
+        applyCharSpaceAdditiveDelta(this.spine2Basis, -0.05 * sb, 0, 0);
+        applyCharSpaceAdditiveDelta(this.leftShoulderBasis, 0, 0, 0.08 * sb);
+        applyCharSpaceAdditiveDelta(this.rightShoulderBasis, 0, 0, -0.08 * sb);
+      }
+
+      const waveWeight = opts.waveWeight ?? 0;
+      if (waveWeight > 0.04 && !isSeated && !hasCoffeeCup) {
+        const ww = clampAngle(waveWeight, 0, 1);
+        const waveOsc = Math.sin(elapsedSec * 9.5) * 0.14 * ww;
+        applyCharSpaceAdditiveDelta(
+          this.rightArmBasis,
+          clampAngle(-0.82 * ww, -1.05, 0),
+          0,
+          clampAngle((-0.28 + waveOsc * 0.5) * ww, -0.55, 0.05),
+        );
+        applyCharSpaceAdditiveDelta(
+          this.rightForeArmBasis,
+          clampAngle(-0.68 * ww, -0.95, 0),
+          0,
+          clampAngle((-0.18 + waveOsc) * ww, -0.45, 0.25),
+        );
       }
     }
 

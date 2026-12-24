@@ -279,3 +279,96 @@ export function setClipWithAlias(
   aliasClip.name = aliasName;
   clips.set(aliasName, aliasClip);
 }
+
+/**
+ * Builds a shared procedural `Sitting_Stretch_Loop` clip that preserves each character's
+ * calibrated seated lower-body leg & hip pose while smoothly animating an ergonomic
+ * seated upper-spine, shoulder, neck, and bilateral arm stretch within safe anatomical limits.
+ */
+export function buildSittingStretchLoopClip(
+  frames: Map<string, BoneRestFrame>,
+  seatedLegs: {
+    hipsOffset: { x: number; y: number; z: number };
+    bones: PoseMap;
+  },
+  duration = 5.2,
+  sampleCount = 28,
+): THREE.AnimationClip {
+  return sampleClip('Sitting_Stretch_Loop', duration, sampleCount, frames, (phase) => {
+    const theta = phase * Math.PI * 2;
+    const rawEnv = 0.5 - 0.5 * Math.cos(theta); // 0 -> 1 -> 0 periodic smooth envelope
+    // Smooth cubic ease for an unhurried peak hold without snapping
+    const stretchW = rawEnv * rawEnv * (3 - 2 * rawEnv);
+    const breath = Math.sin(theta);
+    const gentleRoll = Math.sin(theta * 2) * stretchW;
+
+    return {
+      hipsOffset: {
+        x: seatedLegs.hipsOffset.x,
+        y: seatedLegs.hipsOffset.y + stretchW * 0.008,
+        z: seatedLegs.hipsOffset.z,
+      },
+      bones: {
+        ...seatedLegs.bones,
+        mixamorigSpine: {
+          rx: (2.0 - 5.0 * stretchW) * DEG,
+          rz: gentleRoll * 1.4 * DEG,
+        },
+        mixamorigSpine1: {
+          rx: (1.5 - 5.5 * stretchW) * DEG,
+          rz: gentleRoll * 1.6 * DEG,
+        },
+        mixamorigSpine2: {
+          rx: (1.0 - 4.5 * stretchW) * DEG,
+          ry: Math.sin(theta) * 2.5 * DEG * stretchW,
+        },
+        mixamorigNeck: {
+          rx: (2.0 - 6.0 * stretchW) * DEG,
+          rz: gentleRoll * 2.5 * DEG,
+        },
+        mixamorigHead: {
+          rx: (2.0 - 8.0 * stretchW) * DEG,
+          ry: Math.sin(theta) * 4.5 * DEG * stretchW,
+          rz: gentleRoll * 4.0 * DEG,
+        },
+        mixamorigLeftShoulder: {
+          rx: (-3.0 * stretchW) * DEG,
+          rz: (-1.5 + 8.5 * stretchW + breath * 0.8) * DEG,
+        },
+        mixamorigRightShoulder: {
+          rx: (-3.0 * stretchW) * DEG,
+          rz: (1.5 - 8.5 * stretchW - breath * 0.8) * DEG,
+        },
+        // Arms sweep cleanly forward and upward from relaxed seated sides (no torso or backrest clipping)
+        mixamorigLeftArm: {
+          rx: (-14.0 - 56.0 * stretchW) * DEG,
+          ry: (-6.0 - 8.0 * stretchW) * DEG,
+          rz: (-22.0 + 36.0 * stretchW) * DEG,
+        },
+        mixamorigRightArm: {
+          rx: (-14.0 - 56.0 * stretchW) * DEG,
+          ry: (6.0 + 8.0 * stretchW) * DEG,
+          rz: (22.0 - 36.0 * stretchW) * DEG,
+        },
+        mixamorigLeftForeArm: {
+          rx: (-38.0 - 24.0 * stretchW) * DEG,
+          rz: (-8.0 + 12.0 * stretchW) * DEG,
+          twistY: (56.0 - 24.0 * stretchW) * DEG,
+        },
+        mixamorigRightForeArm: {
+          rx: (-38.0 - 24.0 * stretchW) * DEG,
+          rz: (8.0 - 12.0 * stretchW) * DEG,
+          twistY: (-56.0 + 24.0 * stretchW) * DEG,
+        },
+        mixamorigLeftHand: {
+          rx: (4.0 - 10.0 * stretchW) * DEG,
+          rz: (-3.0 + 5.0 * stretchW) * DEG,
+        },
+        mixamorigRightHand: {
+          rx: (4.0 - 10.0 * stretchW) * DEG,
+          rz: (3.0 - 5.0 * stretchW) * DEG,
+        },
+      },
+    };
+  });
+}

@@ -24,13 +24,13 @@ export const RANDOM_OFFICE_EVENT_IDS: readonly RandomOfficeEventId[] = [
 
 export const RECEPTIONIST_LOOP_ID = 'Z5RnqIOqgY4';
 
-/** Cooldown range between random office events (22s–40s jittered). */
-export const EVENT_COOLDOWN_MIN_MS = 22_000;
-export const EVENT_COOLDOWN_MAX_MS = 40_000;
+/** Cooldown range between random office events (45s–80s jittered) for calm, unhurried pacing. */
+export const EVENT_COOLDOWN_MIN_MS = 45_000;
+export const EVENT_COOLDOWN_MAX_MS = 80_000;
 
-/** Active duration range of a random office event (10s–16s). */
-export const EVENT_DURATION_MIN_MS = 10_000;
-export const EVENT_DURATION_MAX_MS = 16_000;
+/** Active duration range of a random office event (12s–18s). */
+export const EVENT_DURATION_MIN_MS = 12_000;
+export const EVENT_DURATION_MAX_MS = 18_000;
 
 /** Strict upper bound for concise overhead bubbles during random events. */
 export const RANDOM_EVENT_MAX_BUBBLE_CHARS = 22;
@@ -62,7 +62,7 @@ export function canTriggerRandomOfficeEvent(
 }
 
 /**
- * Returns a jittered cooldown interval in `[22_000, 40_000]` ms between random events.
+ * Returns a jittered cooldown interval in `[45_000, 80_000]` ms between random events.
  */
 export function getNextRandomEventCooldownMs(
   rng: () => number = Math.random,
@@ -74,7 +74,7 @@ export function getNextRandomEventCooldownMs(
 }
 
 /**
- * Returns an active event duration in `[10_000, 16_000]` ms.
+ * Returns an active event duration in `[12_000, 18_000]` ms.
  */
 export function getRandomEventDurationMs(
   rng: () => number = Math.random,
@@ -611,7 +611,7 @@ export interface RandomOfficeEventController {
 
 /**
  * Deterministic stateful controller for the Random Office Events engine.
- * Enforces strict workflow precedence, jittered cooldowns (22–40s), active duration (10–16s),
+ * Enforces strict workflow precedence, jittered cooldowns (45–80s), active duration (12–18s),
  * and shuffle-bag anti-repetition.
  */
 export function createRandomOfficeEventController(

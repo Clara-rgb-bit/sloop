@@ -218,8 +218,8 @@ describe('Randomized Social Break Clustering & Artist Participation', () => {
         const formation = resolveBreakFormation(tickCursor, seed);
         expect(formation.epochIndex).toBe(epoch);
         seenDurations.add(formation.epochDuration);
-        expect(formation.epochDuration).toBeGreaterThanOrEqual(5);
-        expect(formation.epochDuration).toBeLessThanOrEqual(8);
+        expect(formation.epochDuration).toBeGreaterThanOrEqual(10);
+        expect(formation.epochDuration).toBeLessThanOrEqual(14);
 
         // Every one of the 11 characters is accounted for exactly once
         const assignedIds = [
@@ -268,13 +268,28 @@ describe('Randomized Social Break Clustering & Artist Participation', () => {
     // Distinct session seeds produce genuinely distinct initial formations
     expect(initialSignatures.size).toBe(seeds.length);
 
-    // Rotation timing helpers stay within expected bounds and vary cleanly
-    expect(getNextBreakTickDelayMs(() => 0)).toBe(3600);
-    expect(getNextBreakTickDelayMs(() => 1)).toBe(5600);
-    expect(getNextBreakTickDelayMs(() => 0.5)).toBe(4600);
+    // Rotation timing helpers stay within calm bounds (7–11s tick, 10–14 ticks/epoch) and vary cleanly
+    expect(getNextBreakTickDelayMs(() => 0)).toBe(7000);
+    expect(getNextBreakTickDelayMs(() => 1)).toBe(11000);
+    expect(getNextBreakTickDelayMs(() => 0.5)).toBe(9000);
     expect(createRandomBreakSeed(() => 0.123)).not.toBe(createRandomBreakSeed(() => 0.789));
-    expect(getFormationDurationTicks(0, 123)).toBeGreaterThanOrEqual(5);
-    expect(getFormationDurationTicks(0, 123)).toBeLessThanOrEqual(8);
+    expect(getFormationDurationTicks(0, 123)).toBeGreaterThanOrEqual(10);
+    expect(getFormationDurationTicks(0, 123)).toBeLessThanOrEqual(14);
+
+    // Calm partial-mover transitions: majority of characters remain settled in their current cluster across epochs
+    const f0 = resolveBreakFormation(0, 42);
+    const f1 = resolveBreakFormation(f0.epochDuration, 42);
+    const zoneByChar0 = new Map<string, string>();
+    for (const c of f0.clusters) {
+      for (const m of c.members) zoneByChar0.set(m.id, c.id);
+    }
+    let stayedSettled = 0;
+    for (const c of f1.clusters) {
+      for (const m of c.members) {
+        if (zoneByChar0.get(m.id) === c.id) stayedSettled++;
+      }
+    }
+    expect(stayedSettled).toBeGreaterThanOrEqual(5);
   });
 
   it('keeps Artist (美工妹子 / 5lVbOYZ1IK4) actively moving, chatting, and joining randomized clusters across zones', () => {
@@ -285,7 +300,7 @@ describe('Randomized Social Break Clustering & Artist Participation', () => {
     let clusterTicks = 0;
     let strollTicks = 0;
 
-    for (let tick = 0; tick < 120; tick++) {
+    for (let tick = 0; tick < 240; tick++) {
       const state = computeBreakCharacterState('5lVbOYZ1IK4', tick, 77)!;
       expect(state).not.toBeNull();
       visitedCoords.add(`${state.station.x.toFixed(2)},${state.station.z.toFixed(2)}`);
@@ -305,7 +320,7 @@ describe('Randomized Social Break Clustering & Artist Participation', () => {
     }
 
     // Artist actively participates in randomized clusters across multiple zones & partners (never parked in one spot!)
-    expect(clusterTicks).toBeGreaterThanOrEqual(70);
+    expect(clusterTicks).toBeGreaterThanOrEqual(140);
     expect(visitedZones.size).toBeGreaterThanOrEqual(3);
     expect(visitedCoords.size).toBeGreaterThanOrEqual(6);
     expect(partners.size).toBeGreaterThanOrEqual(6);

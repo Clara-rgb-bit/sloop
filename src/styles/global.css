@@ -5004,108 +5004,6 @@ textarea:focus-visible {
   }
 }
 
-@media (max-width: 720px) {
-  .virtual-office-stage {
-    min-height: 390px;
-    height: auto;
-    aspect-ratio: 1000 / 560;
-  }
-
-  .showcase-subtitle {
-    white-space: normal;
-  }
-
-  .sprite-figure-wrap {
-    width: 56px;
-    height: 76px;
-  }
-
-  .office-sprite.is-gate-role .sprite-figure-wrap,
-  .office-sprite.is-temp-collaborator .sprite-figure-wrap,
-  .office-sprite.is-ambient-resident .sprite-figure-wrap {
-    width: 50px;
-    height: 68px;
-  }
-
-  .workflow-steps-track {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .office-live-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 5px;
-    max-width: 100%;
-    overflow: visible;
-  }
-
-  .office-live-controls {
-    display: flex;
-    flex-wrap: wrap;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    flex-shrink: 1;
-    gap: 4px;
-  }
-
-  .office-live-controls .office-subtle-btn {
-    padding: 2px 7px;
-    font-size: 0.64rem;
-  }
-
-  .office-live-status {
-    flex-wrap: wrap;
-    gap: 4px;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-  }
-
-  .office-live-headline {
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: normal;
-    line-height: 1.35;
-  }
-
-  .office-clara-patrol-bar {
-    width: 100%;
-    max-width: 100%;
-    flex-wrap: nowrap;
-    padding: 2px 7px;
-    font-size: 0.64rem;
-    overflow: hidden;
-  }
-
-  .virtual-office-stage.is-webgl-3d {
-    min-height: 410px;
-    height: 430px;
-    aspect-ratio: auto;
-  }
-
-  .office-camera-presets {
-    left: 10px;
-    right: 10px;
-    bottom: 10px;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 4px;
-    padding: 5px 7px;
-  }
-
-  .office-camera-label {
-    display: none;
-  }
-
-  .office-3d-pill {
-    font-size: 0.62rem;
-    padding: 2px 6px;
-  }
-}
-
 /* ============================================================================
    Three.js WebGL 3D Virtual Office Canvas & Floating HUD Controls
    ============================================================================ */
@@ -5295,22 +5193,21 @@ textarea:focus-visible {
   max-width: 204px;
   padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(7, 11, 19, 0.9);
+  background: rgba(8, 12, 20, 0.94);
   border: 1px solid rgba(56, 189, 248, 0.42);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.56);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 16px rgba(0, 0, 0, 0.56);
   color: #e2e8f0;
   font-size: 0.68rem;
   line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  backdrop-filter: blur(12px);
   animation: office-tag-expand 170ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .office-3d-tag.is-break-bubble .office-3d-bubble {
   border-color: rgba(245, 158, 11, 0.48);
-  background: rgba(15, 17, 26, 0.92);
+  background: rgba(15, 17, 26, 0.94);
   color: #fef3c7;
 }
 
@@ -5318,14 +5215,14 @@ textarea:focus-visible {
   border-color: rgba(34, 211, 238, 0.68);
   background: rgba(7, 15, 28, 0.94);
   color: #e0f2fe;
-  box-shadow: 0 8px 22px rgba(6, 182, 212, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(6, 182, 212, 0.28);
 }
 
 .office-3d-tag.is-beat-receiver .office-3d-bubble {
   border-color: rgba(52, 211, 153, 0.72);
   background: rgba(6, 20, 18, 0.94);
   color: #d1fae5;
-  box-shadow: 0 8px 22px rgba(16, 185, 129, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(16, 185, 129, 0.28);
 }
 
 .office-3d-pill {
@@ -5334,22 +5231,21 @@ textarea:focus-visible {
   gap: 5px;
   padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(8, 12, 20, 0.84);
-  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(8, 12, 20, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.26);
   color: #f1f5f9;
   font-size: 0.68rem;
   font-weight: 500;
   white-space: nowrap;
-  backdrop-filter: blur(10px);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 12px rgba(0, 0, 0, 0.5);
   animation: office-tag-expand 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .office-3d-tag.is-selected .office-3d-pill,
 .office-3d-tag.is-hovered .office-3d-pill {
   border-color: rgba(34, 211, 238, 0.72);
-  background: rgba(10, 20, 34, 0.94);
-  box-shadow: 0 0 16px rgba(34, 211, 238, 0.3);
+  background: rgba(10, 20, 34, 0.96);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 16px rgba(34, 211, 238, 0.3);
 }
 
 .office-3d-pill-count {
@@ -5647,6 +5543,84 @@ textarea:focus-visible {
 }
 
 @media (max-width: 720px) {
+  .virtual-office-stage {
+    min-height: 390px;
+    height: auto;
+    aspect-ratio: 1000 / 560;
+  }
+
+  .showcase-subtitle {
+    white-space: normal;
+  }
+
+  .sprite-figure-wrap {
+    width: 56px;
+    height: 76px;
+  }
+
+  .office-sprite.is-gate-role .sprite-figure-wrap,
+  .office-sprite.is-temp-collaborator .sprite-figure-wrap,
+  .office-sprite.is-ambient-resident .sprite-figure-wrap {
+    width: 50px;
+    height: 68px;
+  }
+
+  .workflow-steps-track {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .office-live-bar {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 5px;
+    max-width: 100%;
+    overflow: visible;
+  }
+
+  .office-live-controls {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    flex-shrink: 1;
+    gap: 4px;
+  }
+
+  .office-live-controls .office-subtle-btn {
+    padding: 2px 7px;
+    font-size: 0.64rem;
+  }
+
+  .office-live-status {
+    flex-wrap: wrap;
+    gap: 4px;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .office-live-headline {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: normal;
+    line-height: 1.35;
+  }
+
+  .office-clara-patrol-bar {
+    flex-basis: auto;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    flex-wrap: nowrap;
+    padding: 2px 7px;
+    font-size: 0.64rem;
+    overflow: hidden;
+  }
+
   .virtual-office-stage.is-webgl-3d {
     min-height: 420px;
     height: 450px;
