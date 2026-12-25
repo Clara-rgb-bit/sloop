@@ -22,6 +22,7 @@ import type {
 export interface WorkflowEnv {
   GITHUB_TOKEN?: string;
   WORKFLOW_SIGNAL_SECRET?: string;
+  TASK_DISPATCH_SECRET?: string;
   ASSETS?: {
     fetch(request: Request | string): Promise<Response>;
   };
@@ -191,6 +192,7 @@ export const WORKFLOW_GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per
 export const WORKFLOW_GITHUB_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
 export const WORKFLOW_GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=1`;
 export const WORKFLOW_SIGNAL_LABEL = 'workflow-signal';
+export const STITCH_TASK_LABEL = 'stitch-task';
 export const WORKFLOW_SIGNAL_TITLE_PREFIX = '[workflow-signal]';
 export const WORKFLOW_GITHUB_SIGNAL_ISSUES_URL = `${GITHUB_API_BASE}/issues?state=open&labels=${WORKFLOW_SIGNAL_LABEL}&sort=updated&direction=desc&per_page=5`;
 export const WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL = `${GITHUB_API_BASE}/issues?state=open&creator=${GITHUB_REPO_OWNER}&sort=updated&direction=desc&per_page=10`;

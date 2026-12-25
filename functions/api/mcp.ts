@@ -1,5 +1,12 @@
 import {
+  GITHUB_API_BASE,
+  GITHUB_REPO,
+  STITCH_TASK_LABEL,
+  type RawGitHubIssue,
+} from './_workflow/types';
+import {
   extractBearerToken,
+  isTrustedSignalAuthor,
   onRequestGet as workflowOnRequestGet,
   onRequestPost as workflowOnRequestPost,
   timingSafeEqualString,
@@ -75,6 +82,18 @@ const ROLE_STAGE_ENUM = [
 ] as const;
 
 const GATEWAY_STATUS_ENUM = ['pass', 'warn', 'fail', 'pending'] as const;
+
+const TASK_ISSUE_MUTABLE_LABELS = [
+  'stitch-in-progress',
+  'stitch-blocked',
+] as const;
+type TaskIssueMutableLabel = (typeof TASK_ISSUE_MUTABLE_LABELS)[number];
+const TASK_ISSUE_MUTABLE_LABEL_SET: ReadonlySet<string> = new Set(
+  TASK_ISSUE_MUTABLE_LABELS,
+);
+const MAX_TASK_COMMENT_LENGTH = 1000;
+const MCP_GITHUB_USER_AGENT =
+  'sloop-workflow-mcp/1.0 (+https://github.com/Clara-rgb-bit/sloop)';
 
 const HANDOFF_INPUT_SCHEMA = {
   type: 'object',
@@ -287,6 +306,47 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: {
       type: 'object',
       properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_task_issue',
+    description:
+      'Update lifecycle labels (strictly allowlisted to stitch-in-progress and stitch-blocked) and/or post a progress comment on an open, trusted stitch-task GitHub Issue in Clara-rgb-bit/sloop.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        issueNumber: {
+          type: 'integer',
+          minimum: 1,
+          description: 'Target open stitch-task GitHub Issue number (positive integer).',
+        },
+        addLabels: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: [...TASK_ISSUE_MUTABLE_LABELS],
+          },
+          description:
+            'Optional labels to add (strictly allowlisted to stitch-in-progress, stitch-blocked).',
+        },
+        removeLabels: {
+          type: 'array',
+          items: {
+            type: 'string',
+            enum: [...TASK_ISSUE_MUTABLE_LABELS],
+          },
+          description:
+            'Optional labels to remove (strictly allowlisted to stitch-in-progress, stitch-blocked).',
+        },
+        comment: {
+          type: 'string',
+          maxLength: MAX_TASK_COMMENT_LENGTH,
+          description:
+            'Optional status comment to post on the stitch-task issue (max 1000 chars).',
+        },
+      },
+      required: ['issueNumber'],
       additionalProperties: false,
     },
   },
@@ -531,6 +591,345 @@ async function invokeWorkflowStatusRead(
   };
 }
 
+function createAbortSignal(timeoutMs = 8000): AbortSignal | undefined {
+  return typeof AbortSignal !== 'undefined' &&
+    typeof AbortSignal.timeout === 'function'
+    ? AbortSignal.timeout(timeoutMs)
+    : undefined;
+}
+
+function sanitizeTaskComment(raw: string): string {
+  const normalized = raw.replace(/\r\n?/g, '\n');
+  let cleaned = '';
+  for (let i = 0; i < normalized.length; i += 1) {
+    const code = normalized.charCodeAt(i);
+    if (code === 0x0a || code === 0x09) {
+      cleaned += normalized[i];
+    } else if (code < 0x20 || code === 0x7f) {
+      cleaned += ' ';
+    } else if (code !== 0x3c && code !== 0x3e) {
+      cleaned += normalized[i];
+    }
+  }
+  return cleaned.trim();
+}
+
+function parseAllowlistedTaskLabels(
+  value: unknown,
+  fieldName: 'addLabels' | 'removeLabels',
+):
+  | { ok: true; labels: TaskIssueMutableLabel[] }
+  | { ok: false; message: string } {
+  if (value === undefined) {
+    return { ok: true, labels: [] };
+  }
+  if (!Array.isArray(value)) {
+    return {
+      ok: false,
+      message: `Invalid params for 'update_task_issue': '${fieldName}' must be an array of strings.`,
+    };
+  }
+  const seen = new Set<TaskIssueMutableLabel>();
+  for (const item of value) {
+    if (typeof item !== 'string') {
+      return {
+        ok: false,
+        message: `Invalid params for 'update_task_issue': every entry in '${fieldName}' must be a string.`,
+      };
+    }
+    const normalized = item.trim();
+    if (!TASK_ISSUE_MUTABLE_LABEL_SET.has(normalized)) {
+      return {
+        ok: false,
+        message: `Invalid params for 'update_task_issue': label '${normalized.slice(0, 40)}' is not allowlisted. Allowed labels: ${TASK_ISSUE_MUTABLE_LABELS.join(', ')}.`,
+      };
+    }
+    seen.add(normalized as TaskIssueMutableLabel);
+  }
+  return { ok: true, labels: Array.from(seen) };
+}
+
+function extractIssueLabelNames(rawLabels: unknown): string[] {
+  if (!Array.isArray(rawLabels)) return [];
+  const names: string[] = [];
+  for (const item of rawLabels) {
+    if (typeof item === 'string' && item.trim()) {
+      names.push(item.trim());
+    } else if (
+      item &&
+      typeof item === 'object' &&
+      typeof (item as { name?: unknown }).name === 'string' &&
+      (item as { name: string }).name.trim()
+    ) {
+      names.push((item as { name: string }).name.trim());
+    }
+  }
+  return names;
+}
+
+interface ValidatedUpdateTaskIssueArgs {
+  issueNumber: number;
+  addLabels: TaskIssueMutableLabel[];
+  removeLabels: TaskIssueMutableLabel[];
+  comment?: string;
+}
+
+async function invokeUpdateTaskIssue(
+  context: WorkflowPagesContext<WorkflowEnv>,
+  input: ValidatedUpdateTaskIssueArgs,
+): Promise<{ ok: boolean; body: unknown }> {
+  const githubToken = context.env?.GITHUB_TOKEN?.trim();
+  if (!githubToken) {
+    return {
+      ok: false,
+      body: {
+        status: 503,
+        error: 'service_unavailable',
+        message: 'GITHUB_TOKEN is not configured on this server.',
+      },
+    };
+  }
+
+  const ghHeaders: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+    'User-Agent': MCP_GITHUB_USER_AGENT,
+    'X-GitHub-Api-Version': '2022-11-28',
+    Authorization: `Bearer ${githubToken}`,
+    'Content-Type': 'application/json',
+  };
+
+  const issueBaseUrl = `${GITHUB_API_BASE}/issues/${input.issueNumber}`;
+  let targetIssue: RawGitHubIssue;
+  try {
+    const signal = createAbortSignal(8000);
+    const getRes = await fetch(issueBaseUrl, {
+      method: 'GET',
+      headers: ghHeaders,
+      ...(signal ? { signal } : {}),
+    });
+    if (getRes.status === 404) {
+      return {
+        ok: false,
+        body: {
+          status: 404,
+          error: 'not_found',
+          message: `Issue #${input.issueNumber} was not found in ${GITHUB_REPO}.`,
+        },
+      };
+    }
+    if (getRes.status === 401 || getRes.status === 403) {
+      return {
+        ok: false,
+        body: {
+          status: getRes.status,
+          error: 'github_permission_denied',
+          message: `GitHub API returned HTTP ${getRes.status} reading issue #${input.issueNumber}.`,
+        },
+      };
+    }
+    if (!getRes.ok) {
+      return {
+        ok: false,
+        body: {
+          status: getRes.status,
+          error: 'github_upstream_error',
+          message: `GitHub API returned HTTP ${getRes.status} reading issue #${input.issueNumber}.`,
+        },
+      };
+    }
+    targetIssue = (await getRes.json()) as RawGitHubIssue;
+  } catch {
+    return {
+      ok: false,
+      body: {
+        status: 502,
+        error: 'github_upstream_error',
+        message: `Network error reading issue #${input.issueNumber} from GitHub.`,
+      },
+    };
+  }
+
+  if (targetIssue.pull_request !== undefined) {
+    return {
+      ok: false,
+      body: {
+        status: 400,
+        error: 'invalid_target',
+        message: `#${input.issueNumber} is a pull request, not a stitch-task issue.`,
+      },
+    };
+  }
+
+  if (targetIssue.state !== 'open') {
+    return {
+      ok: false,
+      body: {
+        status: 409,
+        error: 'issue_not_open',
+        message: `Issue #${input.issueNumber} is not open (state=${String(targetIssue.state ?? 'unknown')}).`,
+      },
+    };
+  }
+
+  if (!isTrustedSignalAuthor(targetIssue)) {
+    return {
+      ok: false,
+      body: {
+        status: 403,
+        error: 'untrusted_author',
+        message: `Issue #${input.issueNumber} was not created by a trusted repository author.`,
+      },
+    };
+  }
+
+  const labelSet = new Set(extractIssueLabelNames(targetIssue.labels));
+  const hasStitchTaskLabel = Array.from(labelSet).some(
+    (name) => name.toLowerCase() === STITCH_TASK_LABEL,
+  );
+  if (!hasStitchTaskLabel) {
+    return {
+      ok: false,
+      body: {
+        status: 403,
+        error: 'missing_stitch_task_label',
+        message: `Issue #${input.issueNumber} does not carry the required '${STITCH_TASK_LABEL}' label.`,
+      },
+    };
+  }
+
+  try {
+    if (input.addLabels.length > 0) {
+      const signal = createAbortSignal(8000);
+      const addRes = await fetch(`${issueBaseUrl}/labels`, {
+        method: 'POST',
+        headers: ghHeaders,
+        body: JSON.stringify({ labels: input.addLabels }),
+        ...(signal ? { signal } : {}),
+      });
+      if (addRes.status === 401 || addRes.status === 403) {
+        return {
+          ok: false,
+          body: {
+            status: addRes.status,
+            error: 'github_permission_denied',
+            message: `GitHub API returned HTTP ${addRes.status} adding labels to issue #${input.issueNumber}. Ensure GITHUB_TOKEN has Issues: Read & Write permission.`,
+          },
+        };
+      }
+      if (!addRes.ok) {
+        return {
+          ok: false,
+          body: {
+            status: addRes.status,
+            error: 'github_upstream_error',
+            message: `GitHub API returned HTTP ${addRes.status} adding labels to issue #${input.issueNumber}.`,
+          },
+        };
+      }
+      for (const lbl of input.addLabels) {
+        labelSet.add(lbl);
+      }
+    }
+
+    for (const label of input.removeLabels) {
+      const signal = createAbortSignal(8000);
+      const delRes = await fetch(
+        `${issueBaseUrl}/labels/${encodeURIComponent(label)}`,
+        {
+          method: 'DELETE',
+          headers: ghHeaders,
+          ...(signal ? { signal } : {}),
+        },
+      );
+      if (delRes.status === 404) {
+        // Ignore 404 when label is already absent
+        labelSet.delete(label);
+        continue;
+      }
+      if (delRes.status === 401 || delRes.status === 403) {
+        return {
+          ok: false,
+          body: {
+            status: delRes.status,
+            error: 'github_permission_denied',
+            message: `GitHub API returned HTTP ${delRes.status} removing label '${label}' from issue #${input.issueNumber}.`,
+          },
+        };
+      }
+      if (!delRes.ok) {
+        return {
+          ok: false,
+          body: {
+            status: delRes.status,
+            error: 'github_upstream_error',
+            message: `GitHub API returned HTTP ${delRes.status} removing label '${label}' from issue #${input.issueNumber}.`,
+          },
+        };
+      }
+      labelSet.delete(label);
+    }
+
+    let commentUrl: string | undefined;
+    if (input.comment) {
+      const signal = createAbortSignal(8000);
+      const commentRes = await fetch(`${issueBaseUrl}/comments`, {
+        method: 'POST',
+        headers: ghHeaders,
+        body: JSON.stringify({ body: input.comment }),
+        ...(signal ? { signal } : {}),
+      });
+      if (commentRes.status === 401 || commentRes.status === 403) {
+        return {
+          ok: false,
+          body: {
+            status: commentRes.status,
+            error: 'github_permission_denied',
+            message: `GitHub API returned HTTP ${commentRes.status} commenting on issue #${input.issueNumber}.`,
+          },
+        };
+      }
+      if (!commentRes.ok) {
+        return {
+          ok: false,
+          body: {
+            status: commentRes.status,
+            error: 'github_upstream_error',
+            message: `GitHub API returned HTTP ${commentRes.status} commenting on issue #${input.issueNumber}.`,
+          },
+        };
+      }
+      const commentData = (await parseResponseBodySafe(commentRes)) as {
+        html_url?: unknown;
+      };
+      if (
+        typeof commentData?.html_url === 'string' &&
+        commentData.html_url.startsWith('https://')
+      ) {
+        commentUrl = commentData.html_url;
+      }
+    }
+
+    return {
+      ok: true,
+      body: {
+        ok: true,
+        issueNumber: input.issueNumber,
+        labels: Array.from(labelSet),
+        ...(commentUrl ? { commentUrl } : {}),
+      },
+    };
+  } catch {
+    return {
+      ok: false,
+      body: {
+        status: 502,
+        error: 'github_upstream_error',
+        message: `Network error updating issue #${input.issueNumber} on GitHub.`,
+      },
+    };
+  }
+}
+
 async function handleToolsCall(
   id: JsonRpcId,
   params: Record<string, unknown> | undefined,
@@ -639,6 +1038,86 @@ async function handleToolsCall(
           },
       !result.ok,
     );
+  }
+
+  if (toolName === 'update_task_issue') {
+    if (
+      typeof args.issueNumber !== 'number' ||
+      !Number.isInteger(args.issueNumber) ||
+      args.issueNumber <= 0
+    ) {
+      return jsonRpcError(
+        id,
+        JSONRPC_INVALID_PARAMS,
+        "Invalid params for 'update_task_issue': 'issueNumber' must be a positive integer.",
+      );
+    }
+
+    const addLabelsResult = parseAllowlistedTaskLabels(
+      args.addLabels,
+      'addLabels',
+    );
+    if (!addLabelsResult.ok) {
+      return jsonRpcError(id, JSONRPC_INVALID_PARAMS, addLabelsResult.message);
+    }
+
+    const removeLabelsResult = parseAllowlistedTaskLabels(
+      args.removeLabels,
+      'removeLabels',
+    );
+    if (!removeLabelsResult.ok) {
+      return jsonRpcError(
+        id,
+        JSONRPC_INVALID_PARAMS,
+        removeLabelsResult.message,
+      );
+    }
+
+    let sanitizedComment: string | undefined;
+    if (args.comment !== undefined) {
+      if (typeof args.comment !== 'string') {
+        return jsonRpcError(
+          id,
+          JSONRPC_INVALID_PARAMS,
+          "Invalid params for 'update_task_issue': 'comment' must be a string.",
+        );
+      }
+      const trimmedComment = args.comment.trim();
+      if (trimmedComment.length > MAX_TASK_COMMENT_LENGTH) {
+        return jsonRpcError(
+          id,
+          JSONRPC_INVALID_PARAMS,
+          `Invalid params for 'update_task_issue': 'comment' must not exceed ${MAX_TASK_COMMENT_LENGTH} characters.`,
+        );
+      }
+      if (trimmedComment.length > 0) {
+        const cleaned = sanitizeTaskComment(trimmedComment);
+        if (cleaned) {
+          sanitizedComment = cleaned;
+        }
+      }
+    }
+
+    if (
+      addLabelsResult.labels.length === 0 &&
+      removeLabelsResult.labels.length === 0 &&
+      !sanitizedComment
+    ) {
+      return jsonRpcError(
+        id,
+        JSONRPC_INVALID_PARAMS,
+        "Invalid params for 'update_task_issue': at least one of 'addLabels', 'removeLabels', or 'comment' is required.",
+      );
+    }
+
+    const result = await invokeUpdateTaskIssue(context, {
+      issueNumber: args.issueNumber,
+      addLabels: addLabelsResult.labels,
+      removeLabels: removeLabelsResult.labels,
+      ...(sanitizedComment ? { comment: sanitizedComment } : {}),
+    });
+
+    return buildToolTextResponse(id, result.body, !result.ok);
   }
 
   return jsonRpcError(

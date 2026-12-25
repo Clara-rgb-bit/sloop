@@ -247,6 +247,7 @@ curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \
 | `push_workflow_signal` | Push pre-PR `stage` (`intake_translate`, `pm_analysis`, `dev_dispatch`, `idle`), `task`, `summary`, `ttlMinutes`, `requestedBy`, `roles`, `handoff`, and/or `gateway` telemetry. | `POST /api/workflow/signal` |
 | `handoff_role` | Atomically hand off a task from `from` role to `to` role (`taskId`, `taskTitle`, `statusText`, `prNumber`, `ttlMinutes`, plus optional `stage`/`summary`). | `POST /api/workflow/signal` |
 | `get_workflow_status` | Read live `/api/workflow` state (overall stage, active owners, per-role task states, last handoff, and gateway telemetry). | `GET /api/workflow` |
+| `update_task_issue` | Update lifecycle labels (`stitch-in-progress`, `stitch-blocked` only) and/or post a progress comment on an open, trusted `stitch-task` Issue. | GitHub Issues API |
 
 ### Example `tools/call` Request
 
@@ -271,5 +272,49 @@ curl -X POST https://sloop-4tt.pages.dev/api/mcp \
     }
   }'
 ```
+
+---
+
+## 6. Authenticated Web Task Dispatch (`POST /api/workflow/dispatch`) & Closed-Loop `stitch-task` Lifecycle
+
+`functions/api/workflow/dispatch.ts` enables authenticated users in the web UI (`CreateTaskModal`) to dispatch real tasks directly as GitHub Issues in `Clara-rgb-bit/sloop` while keeping anonymous visitors safely in local browser draft mode.
+
+### Environment Variables (Cloudflare Pages)
+
+- `TASK_DISPATCH_SECRET` (optional) or `WORKFLOW_SIGNAL_SECRET`: Shared Bearer secret for authenticating `POST /api/workflow/dispatch` (`TASK_DISPATCH_SECRET` takes precedence when configured).
+- `GITHUB_TOKEN`: GitHub token with **`Issues: Read & Write`** permission on `Clara-rgb-bit/sloop`.
+
+### Request & Response Contract
+
+- **Endpoint**: `POST /api/workflow/dispatch` (`OPTIONS` returns `204` with `Allow: POST, OPTIONS` and `Cache-Control: no-store`)
+- **Authentication**: `Authorization: Bearer <TASK_DISPATCH_SECRET | WORKFLOW_SIGNAL_SECRET>`
+- **Request Body**:
+  - `title` *(required, 1–120 chars)*: Task title (control chars & markdown injection stripped).
+  - `description` *(optional, max 2000 chars)*: Task background or acceptance criteria.
+  - `priority` *(optional, default `'P1'`)*: `'P0' | 'P1' | 'P2' | 'P3'`.
+  - `altitude` *(optional, default `'MEDIUM'`)*: `'HIGH' | 'MEDIUM' | 'LOW'`.
+  - `loopId` *(optional, 1–32 chars)*: Alphanumeric / `_` / `-` Loop identifier.
+  - `targetRole` *(optional, max 40 chars)*: Canonical role ID or role label.
+  - `requestedBy` *(optional)*: GitHub username handle (emails/PII rejected).
+- **Label Separation**: Created task issues carry **only** `labels: ["stitch-task"]` and title `[Task][<priority>] <title>`. They never carry `workflow-signal` or `[workflow-signal]`, and `.github/workflows/auto-merge.yml` explicitly excludes `stitch-task` issues from stale-signal cleanup.
+- **Live Signal Push**: Immediately after issue creation, the endpoint performs a best-effort internal `POST /api/workflow/signal` (`intake_translate` + Clara `accepted` at 15%) when `WORKFLOW_SIGNAL_SECRET` is configured. Signal push failures are non-fatal (`201 Created` with `signalUpdated: false` and `warning`).
+
+### Status Codes
+
+- `201 Created`: `{ ok: true, issueNumber, issueUrl, title, labels, signalUpdated, warning? }`
+- `400 Bad Request` (`error: 'invalid_payload'`): Malformed JSON or failed field validation.
+- `401 Unauthorized` (`error: 'unauthorized'`): Missing or invalid Bearer token.
+- `403 Forbidden` (`error: 'github_permission_denied'`): `GITHUB_TOKEN` lacks `Issues: Read & Write` permission on `Clara-rgb-bit/sloop`.
+- `502 Bad Gateway` (`error: 'github_upstream_error'`): Upstream GitHub API or network failure.
+- `503 Service Unavailable` (`error: 'service_unavailable'`): Missing `TASK_DISPATCH_SECRET`/`WORKFLOW_SIGNAL_SECRET` or `GITHUB_TOKEN`.
+
+### Closed-Loop `stitch-task` Lifecycle
+
+1. **Web Dispatch (`stitch-task`)**: Authenticated user submits via `POST /api/workflow/dispatch` → creates open GitHub Issue labeled `stitch-task` and pushes `intake_translate` live signal.
+2. **Clara Patrol Claim (`update_task_issue`)**: Clara patrol discovers open `stitch-task` issues and claims them via MCP `update_task_issue` (strictly allowlisted to `stitch-in-progress` and `stitch-blocked`, plus optional progress comment).
+3. **Implementation & PR**: Implementing PR references `Closes #<issue_number>` in the PR body.
+4. **Auto-Merge & Auto-Close**: Once CI passes, `.github/workflows/auto-merge.yml` squash-merges the PR (which automatically closes `#<issue_number>` via GitHub's `Closes #N` keyword) while never touching other open `stitch-task` issues.
+5. **Release & Settle**: `/api/workflow` transitions through `deploy_release` (15-minute window) and settles cleanly back to `idle`.
+
 
 
