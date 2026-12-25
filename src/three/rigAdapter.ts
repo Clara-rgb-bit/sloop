@@ -110,6 +110,109 @@ function syncHitProxyForSitWeight(
   hitProxy.position.y = centerY;
 }
 
+const CONTACT_SHADOW_Y = 0.008;
+const CONTACT_SHADOW_RADIUS = 0.36;
+const CONTACT_SHADOW_STANDING_OPACITY = 0.42;
+const CONTACT_SHADOW_SEATED_OPACITY = 0.18;
+const CONTACT_SHADOW_SEATED_SCALE = 0.78;
+
+let sharedContactShadowGeo: THREE.CircleGeometry | null = null;
+let sharedContactShadowTex: THREE.CanvasTexture | null = null;
+let sharedContactShadowRefCount = 0;
+
+function createContactShadowTexture(): THREE.CanvasTexture | null {
+  if (
+    typeof document === 'undefined' ||
+    (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent))
+  ) {
+    return null;
+  }
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const half = size / 2;
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0, 'rgba(4, 8, 18, 0.92)');
+  grad.addColorStop(0.45, 'rgba(4, 8, 18, 0.48)');
+  grad.addColorStop(0.8, 'rgba(4, 8, 18, 0.12)');
+  grad.addColorStop(1, 'rgba(4, 8, 18, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function acquireSharedContactShadowResources(): {
+  geometry: THREE.CircleGeometry;
+  texture: THREE.CanvasTexture | null;
+} {
+  if (!sharedContactShadowGeo) {
+    sharedContactShadowGeo = new THREE.CircleGeometry(CONTACT_SHADOW_RADIUS, 24);
+  }
+  if (!sharedContactShadowTex) {
+    sharedContactShadowTex = createContactShadowTexture();
+  }
+  sharedContactShadowRefCount += 1;
+  return { geometry: sharedContactShadowGeo, texture: sharedContactShadowTex };
+}
+
+function releaseSharedContactShadowResources(): void {
+  sharedContactShadowRefCount = Math.max(0, sharedContactShadowRefCount - 1);
+  if (sharedContactShadowRefCount === 0) {
+    sharedContactShadowGeo?.dispose();
+    sharedContactShadowGeo = null;
+    sharedContactShadowTex?.dispose();
+    sharedContactShadowTex = null;
+  }
+}
+
+export function getSharedContactShadowRefCount(): number {
+  return sharedContactShadowRefCount;
+}
+
+function createCharacterContactShadow(): {
+  mesh: THREE.Mesh;
+  material: THREE.MeshBasicMaterial;
+} {
+  const { geometry, texture } = acquireSharedContactShadowResources();
+  const material = new THREE.MeshBasicMaterial({
+    color: texture ? 0xffffff : 0x040812,
+    map: texture,
+    transparent: true,
+    opacity: CONTACT_SHADOW_STANDING_OPACITY,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'contact-shadow';
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = CONTACT_SHADOW_Y;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = 1;
+  mesh.userData = { isContactShadow: true, sharedTemplateResource: true };
+  return { mesh, material };
+}
+
+function syncContactShadowForSitWeight(
+  contactShadow: THREE.Mesh,
+  material: THREE.MeshBasicMaterial,
+  sitWeight: number,
+): void {
+  const clamped = Math.max(0, Math.min(1, sitWeight));
+  const scale = 1 - (1 - CONTACT_SHADOW_SEATED_SCALE) * clamped;
+  contactShadow.scale.set(scale, scale, 1);
+  material.opacity =
+    CONTACT_SHADOW_STANDING_OPACITY +
+    (CONTACT_SHADOW_SEATED_OPACITY - CONTACT_SHADOW_STANDING_OPACITY) * clamped;
+}
+
 export type CharacterGender = 'female' | 'male';
 
 export interface FlagshipCharacterConfig {
@@ -647,8 +750,11 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
   readonly hitProxy: THREE.Mesh;
   private readonly hitProxyGeo: THREE.CylinderGeometry;
   private readonly hitProxyMat: THREE.MeshBasicMaterial;
+  private readonly contactShadow: THREE.Mesh;
+  private readonly contactShadowMat: THREE.MeshBasicMaterial;
   private readonly standingHeightM = DEFAULT_PROCEDURAL_HEIGHT_M;
   readonly isGlbRig = false;
+  private disposed = false;
 
   constructor(
     characterId: string,
@@ -661,6 +767,11 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
     this.hitProxyGeo = proxy.geometry;
     this.hitProxyMat = proxy.material;
     this.rig.root.add(this.hitProxy);
+
+    const shadow = createCharacterContactShadow();
+    this.contactShadow = shadow.mesh;
+    this.contactShadowMat = shadow.material;
+    this.rig.root.add(this.contactShadow);
   }
 
   get root(): THREE.Group {
@@ -699,9 +810,15 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
       opts,
     );
     syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this.rig.sitWeight);
+    syncContactShadowForSitWeight(this.contactShadow, this.contactShadowMat, this.rig.sitWeight);
   }
 
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.rig.root.remove(this.contactShadow);
+    this.contactShadowMat.dispose();
+    releaseSharedContactShadowResources();
     this.hitProxyGeo.dispose();
     this.hitProxyMat.dispose();
     this.rig.dispose();
@@ -875,6 +992,8 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
 
   private readonly selectionRing: THREE.Mesh;
   private readonly syncPulseRing: THREE.Mesh | null;
+  private readonly contactShadow: THREE.Mesh;
+  private readonly contactShadowMat: THREE.MeshBasicMaterial;
   private readonly extraGeometries: THREE.BufferGeometry[] = [];
   private readonly extraMaterials: THREE.Material[] = [];
 
@@ -918,6 +1037,12 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.extraGeometries.push(proxy.geometry);
     this.extraMaterials.push(proxy.material);
     this.root.add(this.hitProxy);
+
+    // Soft radial ground contact shadow disc (replaces costly skinned shadow-map pass)
+    const shadow = createCharacterContactShadow();
+    this.contactShadow = shadow.mesh;
+    this.contactShadowMat = shadow.material;
+    this.root.add(this.contactShadow);
 
     // Softly curl finger joints so hands look natural and relaxed instead of splayed
     applyRelaxedFingerCurl(modelScene, 0.25);
@@ -1087,6 +1212,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       this._sitWeight += (targetSit - this._sitWeight) * sitAlpha;
     }
     syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this._sitWeight);
+    syncContactShadowForSitWeight(this.contactShadow, this.contactShadowMat, this._sitWeight);
 
     // Smoothly adapt vertical root height to the actual seat cushion surface Y (e.g. 0.45m SheenChair vs 0.48m desk chair).
     // Preserve lastSeatDeltaY while _sitWeight decays on stand-up so standing up from lower chairs never pops vertically.
@@ -1240,6 +1366,9 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.actions.clear();
     this.activeClipName = null;
     this.mixer.uncacheRoot(this.modelScene);
+    this.root.remove(this.contactShadow);
+    this.contactShadowMat.dispose();
+    releaseSharedContactShadowResources();
     this.extraGeometries.forEach((g) => g.dispose());
     this.extraMaterials.forEach((m) => m.dispose());
     disposeObject3DResources(this.modelScene);

@@ -15,13 +15,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NodeIO } from '@gltf-transform/core';
-import { ALL_EXTENSIONS, KHRLightsPunctual } from '@gltf-transform/extensions';
+import {
+  ALL_EXTENSIONS,
+  EXTTextureWebP,
+  KHRLightsPunctual,
+  KHRMaterialsVariants,
+} from '@gltf-transform/extensions';
 import { draco, prune, simplify, weld } from '@gltf-transform/functions';
 import { MeshoptSimplifier } from 'meshoptimizer';
 import draco3d from 'draco3dgltf';
+import sharp from 'sharp';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FURNITURE_DIR = path.resolve(__dirname, '../public/models/furniture');
+const MAX_FURNITURE_TEXTURE_SIZE = 256;
 
 const TARGETS = [
   { file: 'coffee-mug.glb', maxTriangles: 2000, targetRatio: 0.012, error: 0.02 },
@@ -30,6 +37,126 @@ const TARGETS = [
   { file: 'sheen-chair.glb', maxTriangles: 4500, targetRatio: 0.11, error: 0.02 },
   { file: 'glam-velvet-sofa.glb', maxTriangles: 5000, targetRatio: 1.0, error: 0.02 },
 ];
+
+/**
+ * Strips all KHR_materials_variants mappings and extension definitions from a glTF Document
+ * so unused variant materials and textures can be pruned cleanly.
+ */
+function stripMaterialsVariants(doc) {
+  const root = doc.getRoot();
+  let strippedMappings = 0;
+
+  for (const mesh of root.listMeshes()) {
+    for (const prim of mesh.listPrimitives()) {
+      const mappingList = prim.getExtension(KHRMaterialsVariants.EXTENSION_NAME);
+      if (mappingList) {
+        prim.setExtension(KHRMaterialsVariants.EXTENSION_NAME, null);
+        if (typeof mappingList.dispose === 'function') {
+          mappingList.dispose();
+        }
+        strippedMappings += 1;
+      }
+    }
+  }
+
+  for (const ext of root.listExtensionsUsed()) {
+    if (ext.extensionName === KHRMaterialsVariants.EXTENSION_NAME) {
+      if (typeof ext.listVariants === 'function') {
+        for (const variant of ext.listVariants()) {
+          variant.dispose();
+        }
+      }
+      ext.dispose();
+      if (strippedMappings === 0) strippedMappings += 1;
+    }
+  }
+
+  return strippedMappings;
+}
+
+function renormalizeNormalPixels(data, channels) {
+  for (let i = 0; i < data.length; i += channels) {
+    let nx = (data[i] / 255) * 2 - 1;
+    let ny = (data[i + 1] / 255) * 2 - 1;
+    let nz = (data[i + 2] / 255) * 2 - 1;
+    const len = Math.hypot(nx, ny, nz);
+    if (len > 1e-5) {
+      nx /= len;
+      ny /= len;
+      nz /= len;
+    } else {
+      nx = 0;
+      ny = 0;
+      nz = 1;
+    }
+    data[i] = Math.round(Math.min(255, Math.max(0, (nx * 0.5 + 0.5) * 255)));
+    data[i + 1] = Math.round(Math.min(255, Math.max(0, (ny * 0.5 + 0.5) * 255)));
+    data[i + 2] = Math.round(Math.min(255, Math.max(0, (nz * 0.5 + 0.5) * 255)));
+  }
+}
+
+async function downscaleFurnitureTextures(doc, maxSize = MAX_FURNITURE_TEXTURE_SIZE) {
+  const normalTextures = new Set();
+  for (const mat of doc.getRoot().listMaterials()) {
+    const normalTex = mat.getNormalTexture();
+    if (normalTex) normalTextures.add(normalTex);
+  }
+
+  let resizedCount = 0;
+  for (const tex of doc.getRoot().listTextures()) {
+    const imageBytes = tex.getImage();
+    const size = tex.getSize();
+    const mimeType = tex.getMimeType();
+    if (!imageBytes || !size) continue;
+
+    const [w, h] = size;
+    if (w <= maxSize && h <= maxSize && mimeType === 'image/webp') {
+      continue;
+    }
+
+    const srcBuffer = Buffer.from(imageBytes.buffer, imageBytes.byteOffset, imageBytes.byteLength);
+    let outBytes;
+    if (normalTextures.has(tex)) {
+      const { data, info } = await sharp(srcBuffer)
+        .resize(maxSize, maxSize, {
+          fit: 'inside',
+          kernel: sharp.kernel.lanczos3,
+          withoutEnlargement: true,
+        })
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+
+      renormalizeNormalPixels(data, info.channels);
+
+      const out = await sharp(data, {
+        raw: { width: info.width, height: info.height, channels: info.channels },
+      })
+        .webp({ quality: 90, effort: 6, smartSubsample: false })
+        .toBuffer();
+      outBytes = new Uint8Array(out);
+    } else {
+      const out = await sharp(srcBuffer)
+        .resize(maxSize, maxSize, {
+          fit: 'inside',
+          kernel: sharp.kernel.lanczos3,
+          withoutEnlargement: true,
+        })
+        .webp({ quality: 88, effort: 6 })
+        .toBuffer();
+      outBytes = new Uint8Array(out);
+    }
+
+    tex.setImage(outBytes);
+    tex.setMimeType('image/webp');
+    resizedCount += 1;
+  }
+
+  if (resizedCount > 0) {
+    doc.createExtension(EXTTextureWebP).setRequired(true);
+  }
+
+  return resizedCount;
+}
 
 /**
  * Strips all KHR_lights_punctual lights/extensions and embedded cameras from a glTF Document.
@@ -100,11 +227,22 @@ async function main() {
     const doc = await io.read(filePath);
     const beforeTris = countTriangles(doc);
     const { strippedLights, strippedCameras } = stripLightsAndCameras(doc);
+    const strippedVariants = stripMaterialsVariants(doc);
+    if (strippedVariants > 0) {
+      await doc.transform(prune());
+    }
+    const resizedTextures = await downscaleFurnitureTextures(doc, MAX_FURNITURE_TEXTURE_SIZE);
     const needsSimplify = beforeTris > spec.maxTriangles;
 
-    if (!needsSimplify && strippedLights === 0 && strippedCameras === 0) {
+    if (
+      !needsSimplify &&
+      strippedLights === 0 &&
+      strippedCameras === 0 &&
+      strippedVariants === 0 &&
+      resizedTextures === 0
+    ) {
       console.log(
-        `[skip] ${spec.file}: already within budget (${beforeTris} <= ${spec.maxTriangles} tris, 0 lights/cameras, ${beforeBytes} B)`,
+        `[skip] ${spec.file}: already within budget (${beforeTris} <= ${spec.maxTriangles} tris, 0 lights/cameras/variants, ${beforeBytes} B)`,
       );
       continue;
     }

@@ -50,9 +50,10 @@ const FURNITURE_DOUBLE_SIDED_ALLOWLIST = {
   'mech-keyboard.glb': new Set(['Black rubber', 'Keycap material']),
 };
 
-const MAX_BASE_COLOR_DIMENSION = 1024;
-const MAX_NORMAL_DIMENSION = 512;
-const MAX_METALLIC_ROUGHNESS_DIMENSION = 512;
+const MAX_BASE_COLOR_DIMENSION = 512;
+const MAX_NORMAL_DIMENSION = 256;
+const MAX_METALLIC_ROUGHNESS_DIMENSION = 256;
+const MAX_FURNITURE_TEXTURE_DIMENSION = 256;
 
 const REQUIRED_MIXAMO_CORE_NODES = [
   'mixamorigHips',
@@ -457,6 +458,19 @@ function validateFurnitureFile(fileName) {
     );
   }
 
+  const extensionsUsed = Array.isArray(gltf.extensionsUsed) ? gltf.extensionsUsed : [];
+  const extensionsRequired = Array.isArray(gltf.extensionsRequired) ? gltf.extensionsRequired : [];
+  const hasRootVariantsExt =
+    extensionsUsed.includes('KHR_materials_variants') ||
+    extensionsRequired.includes('KHR_materials_variants') ||
+    Boolean(gltf.extensions?.KHR_materials_variants);
+  const hasPrimVariantsExt = (Array.isArray(gltf.meshes) ? gltf.meshes : []).some((mesh) =>
+    (mesh.primitives ?? []).some((prim) => Boolean(prim.extensions?.KHR_materials_variants)),
+  );
+  if (hasRootVariantsExt || hasPrimVariantsExt) {
+    errors.push('unexpected KHR_materials_variants extension on furniture GLB');
+  }
+
   const images = Array.isArray(gltf.images) ? gltf.images : [];
   const bufferViews = Array.isArray(gltf.bufferViews) ? gltf.bufferViews : [];
   const imageDimensions = new Map();
@@ -489,9 +503,12 @@ function validateFurnitureFile(fileName) {
             errors.push(`images[${i}] failed to parse embedded WebP dimensions`);
           } else {
             imageDimensions.set(i, dims);
-            if (dims.width > MAX_BASE_COLOR_DIMENSION || dims.height > MAX_BASE_COLOR_DIMENSION) {
+            if (
+              dims.width > MAX_FURNITURE_TEXTURE_DIMENSION ||
+              dims.height > MAX_FURNITURE_TEXTURE_DIMENSION
+            ) {
               errors.push(
-                `images[${i}] is ${dims.width}x${dims.height}, exceeding maximum budget ${MAX_BASE_COLOR_DIMENSION}x${MAX_BASE_COLOR_DIMENSION}`,
+                `images[${i}] is ${dims.width}x${dims.height}, exceeding furniture budget ${MAX_FURNITURE_TEXTURE_DIMENSION}x${MAX_FURNITURE_TEXTURE_DIMENSION}`,
               );
             }
           }

@@ -40,9 +40,13 @@ import {
 } from '../three/humanCharacterBuilder';
 import {
   FLAGSHIP_CHARACTER_CONFIGS,
+  getSharedContactShadowRefCount,
   GlbSkinnedRigAdapter,
   ProceduralRigAdapter,
 } from '../three/rigAdapter';
+import { OFFICE_RENDER_STABILITY } from '../components/office3d/overlayLayout';
+import * as glbAssetLoaderModule from '../three/glbAssetLoader';
+import { upgradeFurnitureWithGlbs } from '../three/scene/furnitureUpgrades';
 import {
   createNavAgentState,
   stepCharacterNavigation,
@@ -999,6 +1003,215 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       expect(domRefs.has('nOMWV1Hacco')).toBe(false);
       expect(screenPosRefs.has('nOMWV1Hacco')).toBe(false);
       expect(callbacks.has('nOMWV1Hacco')).toBe(false);
+    });
+  });
+
+  describe('9. Performance Batch 1 — Static 1024 Shadow Map, Contact Shadows & Tightened GLB Budgets', () => {
+    it('sets OFFICE_RENDER_STABILITY.shadowMapSize to 1024 globally', () => {
+      expect(OFFICE_RENDER_STABILITY.shadowMapSize).toBe(1024);
+    });
+
+    it('disables castShadow while keeping receiveShadow on skinned character GLBs', async () => {
+      const dummyGroup = new THREE.Group();
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 1.7, 0.4),
+        new THREE.MeshStandardMaterial({ color: 0xffffff }),
+      );
+      mesh.castShadow = true;
+      mesh.receiveShadow = false;
+      dummyGroup.add(mesh);
+
+      const preloadSpy = vi
+        .spyOn(DRACOLoader.prototype, 'preload')
+        .mockImplementation(() => DRACOLoader.prototype);
+      const parseSpy = vi
+        .spyOn(GLTFLoader.prototype, 'parseAsync')
+        .mockResolvedValue({ scene: dummyGroup } as unknown as GLTF);
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new ArrayBuffer(8),
+      }) as unknown as typeof fetch;
+
+      try {
+        const loaded = await loadCharacterGlb('models/characters/clara-shadow-test.glb');
+        let checkedMeshes = 0;
+        loaded.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            checkedMeshes += 1;
+            expect(obj.castShadow).toBe(false);
+            expect(obj.receiveShadow).toBe(true);
+          }
+        });
+        expect(checkedMeshes).toBeGreaterThan(0);
+        disposeObject3DResources(loaded);
+      } finally {
+        preloadSpy.mockRestore();
+        parseSpy.mockRestore();
+        globalThis.fetch = origFetch;
+      }
+    });
+
+    it('disables castShadow on instanced sheen-chair.glb and potted-plant.glb while preserving glam-velvet-sofa.glb castShadow', async () => {
+      const makeTemplate = () => {
+        const g = new THREE.Group();
+        const m = new THREE.Mesh(
+          new THREE.BoxGeometry(0.6, 0.8, 0.6),
+          new THREE.MeshStandardMaterial({ color: 0x888888 }),
+        );
+        g.add(m);
+        return { scene: g } as unknown as GLTF;
+      };
+
+      const loadCachedSpy = vi
+        .spyOn(glbAssetLoaderModule, 'loadCachedGlb')
+        .mockImplementation(async () => makeTemplate());
+
+      try {
+        const glbUpgradeRoot = new THREE.Group();
+        const proceduralSofaGroup = new THREE.Group();
+        const chairSpotGroup = new THREE.Group();
+        const plantSpotGroup = new THREE.Group();
+        const kbMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.4, 0.04, 0.16),
+          new THREE.MeshBasicMaterial(),
+        );
+
+        const result = await upgradeFurnitureWithGlbs({
+          glbUpgradeRoot,
+          proceduralSofaGroup,
+          proceduralMeetingChairs: [{ group: chairSpotGroup, x: 1.5, z: -2.2, facingY: 0 }],
+          proceduralPlants: [
+            { group: plantSpotGroup, x: -5.0, z: -2.0, scale: 1, maxRadius: 0.4, maxHeight: 1.2 },
+          ],
+          proceduralKeyboards: [{ mesh: kbMesh, x: -3.0, y: 0.776, z: 3.0, facingY: 0 }],
+          isDisposed: () => false,
+        });
+
+        expect(result.status).toBe('loaded');
+
+        const sofaGroup = glbUpgradeRoot.getObjectByName('glb-lounge-sofa');
+        expect(sofaGroup).toBeDefined();
+        sofaGroup?.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            expect(obj.castShadow).toBe(true);
+            expect(obj.receiveShadow).toBe(true);
+          }
+        });
+
+        const chairBatch = glbUpgradeRoot.getObjectByName('glb-meeting-chairs-instanced');
+        expect(chairBatch).toBeDefined();
+        chairBatch?.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            expect(obj.castShadow).toBe(false);
+            expect(obj.receiveShadow).toBe(true);
+          }
+        });
+
+        const plantBatch = glbUpgradeRoot.getObjectByName('glb-potted-plants-instanced');
+        expect(plantBatch).toBeDefined();
+        plantBatch?.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            expect(obj.castShadow).toBe(false);
+            expect(obj.receiveShadow).toBe(true);
+          }
+        });
+
+        disposeObject3DResources(glbUpgradeRoot);
+        kbMesh.geometry.dispose();
+        (kbMesh.material as THREE.Material).dispose();
+      } finally {
+        loadCachedSpy.mockRestore();
+      }
+    });
+
+    it('attaches shared contact shadow discs at y=0.008 with depthWrite=false, modulates with sitWeight, and disposes cleanly', () => {
+      const refBefore = getSharedContactShadowRefCount();
+      const procRig = new ProceduralRigAdapter('shadow-proc', 'permanent', 'pm');
+      const mockModel = new THREE.Group();
+      const bodyMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 1.68, 0.3),
+        new THREE.MeshStandardMaterial(),
+      );
+      bodyMesh.position.y = 0.84;
+      mockModel.add(bodyMesh);
+      const glbRig = new GlbSkinnedRigAdapter(
+        'shadow-glb',
+        'permanent',
+        FLAGSHIP_CHARACTER_CONFIGS.clara!,
+        mockModel,
+      );
+
+      expect(getSharedContactShadowRefCount()).toBe(refBefore + 2);
+
+      const procShadow = procRig.root.getObjectByName('contact-shadow') as THREE.Mesh;
+      const glbShadow = glbRig.root.getObjectByName('contact-shadow') as THREE.Mesh;
+      expect(procShadow).toBeInstanceOf(THREE.Mesh);
+      expect(glbShadow).toBeInstanceOf(THREE.Mesh);
+
+      // Shared CircleGeometry across both rig adapters
+      expect(procShadow.geometry).toBe(glbShadow.geometry);
+
+      for (const shadow of [procShadow, glbShadow]) {
+        expect(shadow.position.y).toBeCloseTo(0.008, 4);
+        expect(shadow.castShadow).toBe(false);
+        expect(shadow.receiveShadow).toBe(false);
+        const mat = shadow.material as THREE.MeshBasicMaterial;
+        expect(mat.transparent).toBe(true);
+        expect(mat.depthWrite).toBe(false);
+      }
+
+      // Standing vs seated smoothly scales down and fades opacity
+      glbRig.updatePose('idle', 0, 0, 0, false, false, { isSeated: false, reducedMotion: true });
+      const standingScale = glbShadow.scale.x;
+      const standingOpacity = (glbShadow.material as THREE.MeshBasicMaterial).opacity;
+
+      glbRig.updatePose('sit_type', 0, 0, 0, false, false, { isSeated: true, reducedMotion: true });
+      const seatedScale = glbShadow.scale.x;
+      const seatedOpacity = (glbShadow.material as THREE.MeshBasicMaterial).opacity;
+
+      expect(seatedScale).toBeLessThan(standingScale);
+      expect(seatedOpacity).toBeLessThan(standingOpacity);
+
+      procRig.dispose();
+      glbRig.dispose();
+      expect(getSharedContactShadowRefCount()).toBe(refBefore);
+    });
+
+    it('tightens validate-character-glbs.mjs limits to 512/256/256 and rejects KHR_materials_variants on furniture GLBs', async () => {
+      const fsSpecifier = 'node:fs';
+      const pathSpecifier = 'node:path';
+      const [fs, path] = (await Promise.all([
+        import(/* @vite-ignore */ fsSpecifier),
+        import(/* @vite-ignore */ pathSpecifier),
+      ])) as [
+        { readFileSync(filePath: string, encoding?: string): string | Uint8Array },
+        { resolve(...parts: string[]): string },
+      ];
+      const proc = (globalThis as { process?: { cwd?: () => string } }).process;
+      const cwd = proc?.cwd?.() ?? '.';
+      const validatorSrc = fs.readFileSync(
+        path.resolve(cwd, 'scripts/validate-character-glbs.mjs'),
+        'utf8',
+      ) as string;
+
+      expect(validatorSrc).toMatch(/MAX_BASE_COLOR_DIMENSION\s*=\s*512\b/);
+      expect(validatorSrc).toMatch(/MAX_NORMAL_DIMENSION\s*=\s*256\b/);
+      expect(validatorSrc).toMatch(/MAX_METALLIC_ROUGHNESS_DIMENSION\s*=\s*256\b/);
+      expect(validatorSrc).toMatch(/MAX_FURNITURE_TEXTURE_DIMENSION\s*=\s*256\b/);
+      expect(validatorSrc).toContain('KHR_materials_variants');
+
+      // Also verify live furniture GLBs contain zero KHR_materials_variants extensions
+      for (const file of ['glam-velvet-sofa.glb', 'sheen-chair.glb']) {
+        const buf = fs.readFileSync(
+          path.resolve(cwd, `public/models/furniture/${file}`),
+        ) as Uint8Array;
+        const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+        const jsonChunkLength = view.getUint32(12, true);
+        const jsonText = new TextDecoder('utf-8').decode(buf.subarray(20, 20 + jsonChunkLength));
+        expect(jsonText).not.toContain('KHR_materials_variants');
+      }
     });
   });
 });

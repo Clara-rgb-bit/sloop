@@ -39,7 +39,7 @@ interface MockPmremInstance {
 
 interface MockRendererInstance {
   domElement: HTMLCanvasElement;
-  shadowMap: { enabled: boolean; type: number };
+  shadowMap: { enabled: boolean; type: number; autoUpdate: boolean; needsUpdate: boolean };
   toneMapping: number;
   toneMappingExposure: number;
   outputColorSpace: string;
@@ -128,7 +128,12 @@ vi.mock('three', async (importOriginal) => {
 
   class MockWebGLRenderer {
     domElement: HTMLCanvasElement;
-    shadowMap = { enabled: false, type: actual.PCFShadowMap };
+    shadowMap = {
+      enabled: false,
+      type: actual.PCFShadowMap,
+      autoUpdate: true,
+      needsUpdate: false,
+    };
     toneMapping = actual.NoToneMapping;
     toneMappingExposure = 1;
     outputColorSpace = actual.SRGBColorSpace;
@@ -672,9 +677,16 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
 
     const renderer = mockHarness.lastRenderer!;
     expect(renderer).not.toBeNull();
+    expect(raf.pending.size).toBe(1);
+    // Deferred PMREM has not run synchronously before frame 0
+    expect(mockHarness.pmremInstances).toHaveLength(0);
+    expect(mockHarness.envTargets).toHaveLength(0);
+
+    // Flush frame 0 and let deferred PMREM complete
+    expect(raf.flushOne(16)).toBe(true);
+    vi.advanceTimersByTime(300);
     expect(mockHarness.pmremInstances).toHaveLength(1);
     expect(mockHarness.envTargets).toHaveLength(1);
-    expect(raf.pending.size).toBe(1);
 
     const initialPmrem = mockHarness.pmremInstances[0];
     const initialEnvTarget = mockHarness.envTargets[0];
@@ -691,6 +703,7 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     vi.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_TIMEOUT_MS - 1000);
     expect(onFatalError).not.toHaveBeenCalled();
 
+    renderer.shadowMap.needsUpdate = false;
     renderer.domElement.dispatchEvent(new Event('webglcontextrestored'));
 
     // Environment map rebuilt: previous resources disposed, new PMREMGenerator & envTarget created
@@ -699,15 +712,16 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     expect(mockHarness.pmremInstances).toHaveLength(2);
     expect(mockHarness.envTargets).toHaveLength(2);
     expect(mockHarness.pmremInstances[1].fromScene).toHaveBeenCalledTimes(1);
+    expect(renderer.shadowMap.needsUpdate).toBe(true);
 
     // RAF playback resumed and advancing past timeout does NOT trigger fatal error
     expect(raf.pending.size).toBe(1);
     vi.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_TIMEOUT_MS + 1000);
     expect(onFatalError).not.toHaveBeenCalled();
 
-    // Flushing resumed RAF renders a frame cleanly
+    // Flushing resumed RAF renders a frame cleanly (frame 0 + post-restore frame)
     expect(raf.flushOne(32)).toBe(true);
-    expect(renderer.render).toHaveBeenCalledTimes(1);
+    expect(renderer.render).toHaveBeenCalledTimes(2);
   });
 
   it('triggers onFatalError when webglcontextlost is not restored within WEBGL_CONTEXT_RESTORE_TIMEOUT_MS (5000ms)', () => {
@@ -867,8 +881,13 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
 
     const renderer = mockHarness.lastRenderer!;
     const controls = mockHarness.lastControls!;
+    // Flush frame 0 and let deferred PMREM complete so unmount disposal of envTarget & pmrem is exercised
+    expect(raf.flushOne(16)).toBe(true);
+    vi.advanceTimersByTime(300);
     const pmrem = mockHarness.pmremInstances[0];
     const envTarget = mockHarness.envTargets[0];
+    expect(pmrem).toBeDefined();
+    expect(envTarget).toBeDefined();
     const canvasRemoveSpy = vi.spyOn(renderer.domElement, 'removeEventListener');
 
     // Start a pending context-lost timeout so unmount must clear it too
@@ -1054,5 +1073,202 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
       });
     }
     expect(loadRigSpy.mock.calls.length).toBeLessThanOrEqual(3);
+  });
+
+  it('defers PMREM environment baking until after GLB fetches start and frame 0 renders', () => {
+    vi.useFakeTimers();
+    installObserverMocks();
+    const raf = installRafMocks();
+    const callOrder: string[] = [];
+
+    vi.spyOn(furnitureUpgradesModule, 'upgradeFurnitureWithGlbs').mockImplementation(async () => {
+      callOrder.push('upgradeFurnitureWithGlbs');
+      expect(mockHarness.pmremInstances).toHaveLength(0);
+      return {
+        status: 'loaded',
+        loadedAssets: [],
+        failedAssets: [],
+        loadedCount: 0,
+        totalCount: 5,
+        hasSeatingGlbs: false,
+      };
+    });
+
+    vi.spyOn(rigAdapterModule, 'loadFlagshipCharacterRigAdapter').mockImplementation(async () => {
+      callOrder.push('loadFlagshipCharacterRigAdapter');
+      expect(mockHarness.pmremInstances).toHaveLength(0);
+      return null;
+    });
+
+    renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    // Both furniture and character GLB loads started synchronously before any PMREM baking
+    expect(callOrder).toContain('upgradeFurnitureWithGlbs');
+    expect(callOrder).toContain('loadFlagshipCharacterRigAdapter');
+    expect(mockHarness.pmremInstances).toHaveLength(0);
+
+    // Frame 0 paints immediately with studio lights before PMREM runs
+    expect(raf.flushOne(16)).toBe(true);
+    expect(mockHarness.lastRenderer!.render).toHaveBeenCalledTimes(1);
+    expect(mockHarness.pmremInstances).toHaveLength(0);
+
+    // Deferred PMREM runs asynchronously after frame 0
+    vi.advanceTimersByTime(300);
+    expect(mockHarness.pmremInstances).toHaveLength(1);
+    expect(mockHarness.pmremInstances[0].fromScene).toHaveBeenCalledTimes(1);
+    expect(mockHarness.envTargets).toHaveLength(1);
+  });
+
+  it('cancels pending deferred PMREM cleanly on unmount and webglcontextlost without allocating env targets', () => {
+    vi.useFakeTimers();
+    installObserverMocks();
+    const raf = installRafMocks();
+
+    // Case 1: unmount while deferred PMREM is pending
+    const { unmount } = renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+    expect(raf.flushOne(16)).toBe(true);
+    expect(mockHarness.pmremInstances).toHaveLength(0);
+    unmount();
+    vi.advanceTimersByTime(500);
+    expect(mockHarness.pmremInstances).toHaveLength(0);
+    expect(mockHarness.envTargets).toHaveLength(0);
+
+    // Case 2: webglcontextlost while deferred PMREM is pending
+    mockHarness.reset();
+    const raf2 = installRafMocks();
+    renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+    const renderer2 = mockHarness.lastRenderer!;
+    expect(raf2.flushOne(16)).toBe(true);
+    expect(mockHarness.pmremInstances).toHaveLength(0);
+    renderer2.domElement.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    vi.advanceTimersByTime(500);
+    expect(mockHarness.pmremInstances).toHaveLength(0);
+    expect(mockHarness.envTargets).toHaveLength(0);
+  });
+
+  it('triggers a paused render refresh when deferred PMREM attaches while isPaused is true', () => {
+    vi.useFakeTimers();
+    installObserverMocks();
+    const raf = installRafMocks();
+
+    renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        isPaused={true}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    const renderer = mockHarness.lastRenderer!;
+    // Frame 0 paused render
+    expect(raf.pending.size).toBe(1);
+    expect(raf.flushOne(16)).toBe(true);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    expect(raf.pending.size).toBe(0);
+    expect(mockHarness.pmremInstances).toHaveLength(0);
+
+    // Deferred PMREM fires and schedules a paused refresh frame for IBL lighting
+    vi.advanceTimersByTime(300);
+    expect(mockHarness.pmremInstances).toHaveLength(1);
+    expect(raf.pending.size).toBe(1);
+    expect(raf.flushOne(32)).toBe(true);
+    expect(renderer.render).toHaveBeenCalledTimes(2);
+    expect(raf.pending.size).toBe(0);
+  });
+
+  it('bakes static shadow map with autoUpdate=false and updates needsUpdate only on mount, GLB furniture upgrade, and context restore', async () => {
+    installObserverMocks();
+    installRafMocks();
+
+    let resolveFurniture!: (value: furnitureUpgradesModule.FurnitureGlbUpgradeResult) => void;
+    const furniturePromise = new Promise<furnitureUpgradesModule.FurnitureGlbUpgradeResult>(
+      (resolve) => {
+        resolveFurniture = resolve;
+      },
+    );
+    vi.spyOn(furnitureUpgradesModule, 'upgradeFurnitureWithGlbs').mockReturnValue(
+      furniturePromise,
+    );
+
+    renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    const renderer = mockHarness.lastRenderer!;
+    expect(renderer.shadowMap.enabled).toBe(true);
+    expect(renderer.shadowMap.autoUpdate).toBe(false);
+    expect(renderer.shadowMap.needsUpdate).toBe(true);
+
+    // Simulate Three.js clearing needsUpdate after initial bake
+    renderer.shadowMap.needsUpdate = false;
+
+    // Resolving furniture GLB upgrade triggers a single shadow-map rebake
+    await act(async () => {
+      resolveFurniture({
+        status: 'loaded',
+        loadedAssets: ['glam-velvet-sofa.glb', 'sheen-chair.glb', 'potted-plant.glb'],
+        failedAssets: [],
+        loadedCount: 3,
+        totalCount: 5,
+        hasSeatingGlbs: true,
+      });
+      await furniturePromise;
+    });
+    expect(renderer.shadowMap.needsUpdate).toBe(true);
+
+    // Context restore also triggers a shadow-map rebake
+    renderer.shadowMap.needsUpdate = false;
+    renderer.domElement.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    renderer.domElement.dispatchEvent(new Event('webglcontextrestored'));
+    expect(renderer.shadowMap.autoUpdate).toBe(false);
+    expect(renderer.shadowMap.needsUpdate).toBe(true);
   });
 });

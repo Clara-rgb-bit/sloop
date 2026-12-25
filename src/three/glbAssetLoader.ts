@@ -664,7 +664,7 @@ export async function loadCharacterGlb(
   stripEmbeddedLightsAndCameras(gltf.scene);
   gltf.scene.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
+      obj.castShadow = false;
       obj.receiveShadow = true;
     }
   });
