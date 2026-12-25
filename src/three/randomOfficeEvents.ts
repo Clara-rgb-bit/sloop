@@ -1,9 +1,9 @@
 import { pickFromShuffleBag } from './dialogueSelector';
 import {
+  A11Y_LOOP_ID,
   ALL_BREAK_CHARACTER_IDS,
-  ARTIST_LOOP_ID,
   computeFacingAngle,
-  DEV_LEAD_LOOP_ID,
+  PERF_LOOP_ID,
   SOCIAL_BREAK_ZONES,
 } from './socialBreakMode';
 import type { CharacterPoseType, CharacterStation3D } from './officeLayout';
@@ -162,9 +162,9 @@ const BOBA_VISITOR_SLOTS: readonly CharacterStation3D[] = [
     pose: 'chat_listen',
   },
   {
-    x: 7.55,
-    z: 5.05,
-    facingY: computeFacingAngle({ x: 7.55, z: 5.05 }, { x: 9.05, z: 4.58 }),
+    x: 8.55,
+    z: 0.9,
+    facingY: computeFacingAngle({ x: 8.55, z: 0.9 }, { x: 9.05, z: 3.85 }),
     pose: 'chat_listen',
   },
 ];
@@ -285,26 +285,26 @@ const SECRET_PANTRY_NOTE_SCRIPTS: readonly RandomEventScript[] = [
   {
     beats: [
       [
-        { participantIndex: 0, text: '茶水间这份小甜点留给你的', pose: 'chat_talk' },
+        { participantIndex: 0, text: '茶水间这份低糖甜点留给你的', pose: 'chat_talk' },
         { participantIndex: 1, text: '嘘，手写便利贴我收好啦～', pose: 'chat_talk' },
       ],
-      [{ participantIndex: 2, text: '咦，你们俩也在聊新需求？', pose: 'chat_talk' }],
+      [{ participantIndex: 2, text: '咦，你们俩又在茶水间辩论？', pose: 'chat_talk' }],
       [
-        { participantIndex: 0, text: '嗯！正在严抠圆角和光影！', pose: 'present_discuss' },
-        { participantIndex: 1, text: '对对，纯对齐渲染管线精度', pose: 'chat_talk' },
+        { participantIndex: 0, text: '嗯！Draw Call 必须压进预算！', pose: 'present_discuss' },
+        { participantIndex: 1, text: '对对，焦点环和 ARIA 寸步不让', pose: 'chat_talk' },
       ],
     ],
   },
   {
     beats: [
       [
-        { participantIndex: 1, text: '刚散会，今晚去看插画展吗', pose: 'chat_talk' },
+        { participantIndex: 1, text: '刚散会，今晚去逛书店吗？', pose: 'chat_talk' },
         { participantIndex: 0, text: '好，七点老地方，别说漏嘴', pose: 'chat_talk' },
       ],
       [{ participantIndex: 2, text: '前台说刚到两份神秘甜点哦', pose: 'chat_talk' }],
       [
-        { participantIndex: 0, text: '咳，Shader 精度马上发你', pose: 'present_discuss' },
-        { participantIndex: 1, text: '收到，立刻按规范改材质！', pose: 'chat_talk' },
+        { participantIndex: 0, text: '咳，帧率预算表我马上发你', pose: 'present_discuss' },
+        { participantIndex: 1, text: '收到，对比度 AA 规范已同步！', pose: 'chat_talk' },
       ],
     ],
   },
@@ -328,8 +328,8 @@ const NEWYEAR_CANDY_SHARE_SCRIPTS: readonly RandomEventScript[] = [
     beats: [
       [{ participantIndex: 0, text: '来前台领新年红包糖沾喜气！', pose: 'celebrate' }],
       [
-        { participantIndex: 1, text: '新年 Flag：60fps 零告警！', pose: 'celebrate' },
-        { participantIndex: 2, text: '顺便许愿跨年天气晴朗～', pose: 'chat_talk' },
+        { participantIndex: 1, text: '新年 Flag：60fps 零卡顿！', pose: 'celebrate' },
+        { participantIndex: 2, text: '我的 Flag：全站无障碍 AA 绿！', pose: 'chat_talk' },
       ],
       [{ participantIndex: 3, text: '金桔大吉，今年年终奖稳了', pose: 'celebrate' }],
     ],
@@ -568,17 +568,19 @@ export function buildRandomOfficeEvent(
   }
 
   if (eventId === 'secret_pantry_note') {
-    // Main CP (`dev-lead` × `artist`) quietly exchanging a snack/sticky note at pantry,
-    // interrupted by a colleague (`qa-lead` or `sec`/前台) triggering an instant cover-up.
+    // Main CP (`perf` × `a11y`) quietly exchanging a snack/sticky note at pantry,
+    // interrupted by a colleague (`qa-lead` or `sec`/前台) triggering an instant perf-vs-a11y cover-up.
     const observerPool = ['KLtMgzvhtP8', RECEPTIONIST_LOOP_ID] as const;
     const observerId = pickFromShuffleBag(
       observerPool,
       step,
       `secret-pantry-observer:${sessionSeed}`,
     );
-    const participantIds = [DEV_LEAD_LOOP_ID, ARTIST_LOOP_ID, observerId];
+    const participantIds = [PERF_LOOP_ID, A11Y_LOOP_ID, observerId];
+    // Place the secret couple deeper in the pantry (slots 0 & 2) and the interrupting colleague at the corridor entrance (slot 1)
+    const pantrySlotOrder = [1, 0, 2] as const;
     participantIds.forEach((id, idx) => {
-      const slot = PANTRY_ZONE.slots[idx];
+      const slot = PANTRY_ZONE.slots[pantrySlotOrder[idx]];
       stationByParticipant[id] = {
         x: slot.x,
         z: slot.z,
@@ -610,12 +612,12 @@ export function buildRandomOfficeEvent(
   }
 
   if (eventId === 'newyear_candy_share') {
-    // Receptionist (`前台`) hosts New Year candy & kumquat sharing with `dev-lead` × `artist` crossover + 1 colleague.
+    // Receptionist (`前台`) hosts New Year candy & kumquat sharing with `perf` × `a11y` crossover + 1 colleague.
     const extraPool = ALL_BREAK_CHARACTER_IDS.filter(
       (id) =>
         id !== RECEPTIONIST_LOOP_ID &&
-        id !== DEV_LEAD_LOOP_ID &&
-        id !== ARTIST_LOOP_ID,
+        id !== PERF_LOOP_ID &&
+        id !== A11Y_LOOP_ID,
     );
     const extraGuest = pickDistinctParticipants(
       extraPool,
@@ -625,15 +627,15 @@ export function buildRandomOfficeEvent(
     )[0];
     const participantIds = [
       RECEPTIONIST_LOOP_ID,
-      DEV_LEAD_LOOP_ID,
-      ARTIST_LOOP_ID,
+      PERF_LOOP_ID,
+      A11Y_LOOP_ID,
       extraGuest,
     ];
     stationByParticipant[RECEPTIONIST_LOOP_ID] = BOBA_RECEPTION_HOST_STATION;
     basePoseByParticipant[RECEPTIONIST_LOOP_ID] = 'chat_talk';
     coffeeCupByParticipant[RECEPTIONIST_LOOP_ID] = false;
 
-    [DEV_LEAD_LOOP_ID, ARTIST_LOOP_ID, extraGuest].forEach((id, idx) => {
+    [PERF_LOOP_ID, A11Y_LOOP_ID, extraGuest].forEach((id, idx) => {
       stationByParticipant[id] = BOBA_VISITOR_SLOTS[idx];
       basePoseByParticipant[id] = 'chat_listen';
       coffeeCupByParticipant[id] = false;

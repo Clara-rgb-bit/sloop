@@ -41,43 +41,75 @@ export function computeFacingAngle(from: Vec2XZ, target: Vec2XZ): number {
   return Math.atan2(target.x - from.x, target.z - from.z);
 }
 
-export const DEV_LEAD_LOOP_ID = 'bJ12_be9kYk';
-export const ARTIST_LOOP_ID = '5lVbOYZ1IK4';
-export const ROMANCE_CP_IDS = [DEV_LEAD_LOOP_ID, ARTIST_LOOP_ID] as const;
+export const PERF_LOOP_ID = '6q03Q_Kh-H4';
+export const A11Y_LOOP_ID = 'Up1trh_F8Hw';
+export const OPS_CHAR_ID = 'temp-ops-engineer';
+export const SEC_LOOP_ID = 'Z5RnqIOqgY4';
+export const ROMANCE_CP_IDS = [PERF_LOOP_ID, A11Y_LOOP_ID] as const;
+export const CRUSH_PAIR_IDS = [OPS_CHAR_ID, SEC_LOOP_ID] as const;
 
 /**
- * Dedicated secret-romance banter for `dev-lead` (index 0) × `artist` (index 1)
+ * Dedicated secret-romance banter for `perf` (index 0) × `a11y` (index 1)
  * when alone together in a 2-person idle/break cluster (zero handheld props, <= 22 chars).
  */
 export const CP_SECRET_ROMANCE_CONVERSATIONS: SocialConversation[] = [
-  { topic: 'life', initiatorIndex: 0, lines: ['「今晚七点老地方，别加班啦」', '「嗯，顺路去逛那个新插画展」'] },
-  { topic: 'life', initiatorIndex: 0, lines: ['「茶水间刚留了份提拉米苏」', '「嘘，手写便利贴我收好啦」'] },
-  { topic: 'life', initiatorIndex: 1, lines: ['「你工位那颗橘子糖挺甜的」', '「就知道你喜欢，留了一小把」'] },
-  { topic: 'life', initiatorIndex: 0, lines: ['「跨年那天…老地方看烟花？」', '「暗号收到，别被大家发现～」'] },
-  { topic: 'life', initiatorIndex: 1, lines: ['「等下一起下楼吃那家日料？」', '「好，我先装作去拿快递～」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「刚才评审吵太凶，没生气吧？」', '「才没有，焦点环你其实暗留了」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「茶水间给你留了份低糖小甜点」', '「嘘，手写便利贴我悄悄收好啦」'] },
+  { topic: 'life', initiatorIndex: 1, lines: ['「今晚七点老地方，别再抠帧率」', '「遵命，顺路去逛你爱的书店～」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「跨年那天…老地方看烟花？」', '「暗号收到，别被大家发现啦～」'] },
+  { topic: 'life', initiatorIndex: 1, lines: ['「你工位那颗橘子糖挺甜的呀」', '「就知道你喜欢，留了一小把」'] },
   { topic: 'life', initiatorIndex: 0, lines: ['「新年糖盒我挑了你爱的口味」', '「谢谢，一会儿悄悄塞我抽屉」'] },
-  { topic: 'gossip', initiatorIndex: 1, lines: ['「前台刚才好像在偷看我们」', '「淡定，装作聊着色器精度！」'] },
-  { topic: 'life', initiatorIndex: 0, lines: ['「周末美术馆门票我已经订好」', '「太棒啦，记得保密别说漏嘴」'] },
+  { topic: 'gossip', initiatorIndex: 1, lines: ['「有人往茶水间看，快切频道！」', '「淡定，装作聊 Draw Call 预算」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「周末音乐会门票我已经订好啦」', '「太棒了，记得保密别说漏嘴！」'] },
 ];
 
 /**
- * Instant deadpan cover-up banter when `dev-lead` × `artist` are in a 3-person cluster
- * with another colleague (e.g. `qa-lead` or `sec`/前台) nearby.
+ * Instant deadpan cover-up banter when `perf` × `a11y` are in a 3-person cluster
+ * with another colleague nearby — immediately pivoting to performance vs a11y specs.
  */
 export const CP_COVERUP_CONVERSATIONS: SocialConversation[] = [
-  { topic: 'work', initiatorIndex: 0, lines: ['「嗯！这个圆角和光影再调下」', '「对对，刚才在对齐渲染管线」'] },
-  { topic: 'work', initiatorIndex: 1, lines: ['「Shader 精度确实得严抠下」', '「纯工作沟通，绝无摸鱼！」'] },
-  { topic: 'work', initiatorIndex: 0, lines: ['「边框 1px 像素对齐很关键」', '「没错，咱们技术讨论很严肃」'] },
-  { topic: 'work', initiatorIndex: 1, lines: ['「下个版本的材质参数稳了」', '「好，我回去马上按规格改」'] },
-  { topic: 'work', initiatorIndex: 0, lines: ['「PBR 粗糙度再降 0.05 试试」', '「收到，立刻同步设计规范！」'] },
-  { topic: 'work', initiatorIndex: 1, lines: ['「光照衰减曲线我待会发你」', '「行，纯粹为了帧率稳定！」'] },
+  { topic: 'work', initiatorIndex: 0, lines: ['「Draw Call 必须压进 80！」', '「行，但焦点环和 ARIA 绝不能砍」'] },
+  { topic: 'work', initiatorIndex: 1, lines: ['「WCAG 对比度 AA 级寸步不让」', '「帧预算 16ms 内我一定给你保底」'] },
+  { topic: 'work', initiatorIndex: 0, lines: ['「首屏 JS 体积再砍 5KB 试试？」', '「键盘导航和读屏标签得全保留」'] },
+  { topic: 'work', initiatorIndex: 1, lines: ['「aria-live 播报节奏必须对齐！」', '「纯技术争论，零堆分配没问题」'] },
+  { topic: 'work', initiatorIndex: 0, lines: ['「60fps 稳帧比啥都重要，懂？」', '「懂，但无障碍焦点陷阱也得修」'] },
+  { topic: 'work', initiatorIndex: 1, lines: ['「动效减弱模式必须零闪烁过检」', '「收到，渲染管线马上同步规范！」'] },
+];
+
+/**
+ * Subtle one-sided crush conversations for `ops` (index 0) → `sec` (index 1)
+ * when co-located in the same break cluster: polite/awkward tech excuses from `ops`,
+ * warm & completely oblivious replies from `sec` (all <= 22 chars).
+ */
+export const OPS_SEC_CRUSH_CONVERSATIONS: SocialConversation[] = [
+  { topic: 'work', initiatorIndex: 0, lines: ['「前台门禁刷卡今天还顺手吗？」', '「超顺手呀，运维同事真靠谱！」'] },
+  { topic: 'work', initiatorIndex: 0, lines: ['「我顺路测下门口 Wi-Fi 信号…」', '「难怪网速这么稳，辛苦你啦～」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「前台路由器灯闪，我帮你看眼」', '「谢谢！顺手拿颗橘子糖吃呀」'] },
+  { topic: 'work', initiatorIndex: 0, lines: ['「刚查完入口网关日志，零异常」', '「太棒啦，有你在前台超安心」'] },
+  { topic: 'work', initiatorIndex: 0, lines: ['「你工位网线松没？我带了备件」', '「好贴心！暂时都很稳呢～」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「嗯…路过茶水间顺便巡检下」', '「哈哈你今天巡检好勤快呀！」'] },
+];
+
+/**
+ * Calm internal-thought solo quips for `ops` during break strolls.
+ * Strictly paired with calm standing/idle poses (never talking hand gestures).
+ */
+export const OPS_CRUSH_SOLO_THOUGHTS: string[] = [
+  '（顺路巡检下前台门禁日志…）',
+  '（门口 Wi-Fi 信号再测一遍，纯运维）',
+  '（她刚才对我笑了？稳住别慌！）',
+  '（自然点，就说路过接杯温水…）',
+  '（前台路由器温度正常，嗯，很好）',
+  '（刚才她说谢谢了…假装很淡定）',
+  '（顺便看眼入口网关延迟，不突兀）',
+  '（别老往前台瞟，正常走路！）',
 ];
 
 const LOUNGE_COFFEE_CONVERSATIONS: SocialConversation[] = [
   { topic: 'gossip', initiatorIndex: 0, lines: ['「下午茶拼单奶茶，有人上车吗？」', '「来杯少冰三分糖，续命！」'] },
   { topic: 'gossip', initiatorIndex: 0, lines: ['「零食架冻干草莓怎么秒没了？」', '「别看我，刚见测试路过～」'] },
   { topic: 'gossip', initiatorIndex: 1, lines: ['「git blame 一下明天揭晓」', '「昨晚三点谁还在偷偷 commit？」'] },
-  { topic: 'gossip', initiatorIndex: 0, lines: ['「总觉得有人最近老偶遇呀」', '「嘘，看破不说破，吃瓜就好」'] },
+  { topic: 'gossip', initiatorIndex: 0, lines: ['「他俩评审吵帧预算和焦点环」', '「茶水间倒老凑一桌偷偷笑呀」'] },
   { topic: 'gossip', initiatorIndex: 0, lines: ['「周五下午感觉全员心已飞走」', '「摸鱼倒计时，千万别发版」'] },
   { topic: 'ai', initiatorIndex: 1, lines: ['「Tab 键是不是又按冒烟了」', '「AI 写代码两分钟我改半小时」'] },
   { topic: 'ai', initiatorIndex: 0, lines: ['「新大模型又屠榜，你试了吗？」', '「跑分第一，写 CSS 照样翻车」'] },
@@ -132,7 +164,8 @@ const MEETING_ROOM_CONVERSATIONS: SocialConversation[] = [
 
 const PANTRY_CORRIDOR_CONVERSATIONS: SocialConversation[] = [
   { topic: 'gossip', initiatorIndex: 1, lines: ['「我去喊大家过来领快乐水」', '「前台刚堆了六杯拼单奶茶」'] },
-  { topic: 'gossip', initiatorIndex: 0, lines: ['「怎么老有人借口对齐圆角呀」', '「前台说最近收好多双份甜点」'] },
+  { topic: 'gossip', initiatorIndex: 0, lines: ['「性能官和无障碍官又在茶水间辩」', '「表面吵指标，其实悄悄留甜点」'] },
+  { topic: 'gossip', initiatorIndex: 0, lines: ['「运维怎么一天巡检八次前台网」', '「嘘，前台信号全楼最稳不是巧合」'] },
   { topic: 'gossip', initiatorIndex: 1, lines: ['「研发那排人均三把机械键盘」', '「今天快递架又被键帽占满了」'] },
   { topic: 'gossip', initiatorIndex: 0, lines: ['「前台那盒新年糖果超好吃！」', '「快去抓两颗，橘子味最抢手」'] },
   { topic: 'ai', initiatorIndex: 1, lines: ['「网关规则我刚顺手加固了」', '「最近 Prompt 注入套路真多」'] },
@@ -355,6 +388,7 @@ export const BREAK_STROLL_BUBBLES: string[] = [
   '「今天步数全靠茶水间来回刷」',
   '「新年 Flag：早睡早起零告警」',
   '「听说茶水间有人悄悄留甜点」',
+  '「运维今天又去巡检前台 Wi-Fi 啦」',
   '「周五下午千万别手滑合大改」',
   '「跨年倒计时，期待年终奖！」',
   '「云吸了十分钟小猫，电量满格」',
@@ -637,29 +671,74 @@ function buildCandidateFormation(
   const baseSizes: number[] = rng() < 0.7 ? [3, 3, 2, 2] : [3, 2, 2, 2];
   const clusterSizes = shuffleWithRng(baseSizes, rng);
 
-  // Subtle secret-romance CP co-location bias (~42% of initial/fallback formations):
-  // gently pair `dev-lead` × `artist` at `pantry_corridor` or `lounge_coffee` without disturbing balance.
+  // Subtle secret-romance CP co-location bias (~48% of initial/fallback formations):
+  // gently pair `perf` × `a11y` at `pantry_corridor` or `lounge_coffee` without disturbing balance.
   const cpRng = createSeededRng(
     hashSeed(sessionSeed + 71, epochIndex * 53 + attempt * 131, 0x517cc1b7),
   );
-  if (cpRng() < 0.42) {
+  if (cpRng() < 0.52) {
     const preferredZoneId: SocialBreakCluster['id'] =
       cpRng() < 0.55 ? 'pantry_corridor' : 'lounge_coffee';
     const targetZoneIdx = shuffledZones.findIndex((z) => z.id === preferredZoneId);
     if (targetZoneIdx !== -1 && clusterSizes[targetZoneIdx] >= 2) {
       let startOffset = 0;
       for (let i = 0; i < targetZoneIdx; i++) startOffset += clusterSizes[i];
-      const devIdx = shuffledChars.indexOf(DEV_LEAD_LOOP_ID);
-      if (devIdx !== -1 && devIdx !== startOffset) {
+      const perfIdx = shuffledChars.indexOf(PERF_LOOP_ID);
+      if (perfIdx !== -1 && perfIdx !== startOffset) {
         const tmp = shuffledChars[startOffset];
-        shuffledChars[startOffset] = shuffledChars[devIdx];
-        shuffledChars[devIdx] = tmp;
+        shuffledChars[startOffset] = shuffledChars[perfIdx];
+        shuffledChars[perfIdx] = tmp;
       }
-      const artIdx = shuffledChars.indexOf(ARTIST_LOOP_ID);
-      if (artIdx !== -1 && artIdx !== startOffset + 1) {
+      const a11yIdx = shuffledChars.indexOf(A11Y_LOOP_ID);
+      if (a11yIdx !== -1 && a11yIdx !== startOffset + 1) {
         const tmp = shuffledChars[startOffset + 1];
-        shuffledChars[startOffset + 1] = shuffledChars[artIdx];
-        shuffledChars[artIdx] = tmp;
+        shuffledChars[startOffset + 1] = shuffledChars[a11yIdx];
+        shuffledChars[a11yIdx] = tmp;
+      }
+    }
+  }
+
+  // Subtle one-sided crush bias (`ops` → `sec`): never moves `sec` or displaces `perf` × `a11y`.
+  // Gently nudges `ops` into `sec`'s cluster or reception-adjacent `pantry_corridor` (~55%).
+  const crushRng = createSeededRng(
+    hashSeed(sessionSeed + 109, epochIndex * 67 + attempt * 149, 0x9e3779b1),
+  );
+  if (crushRng() < 0.55) {
+    const isProtected = (id: string) =>
+      id === PERF_LOOP_ID || id === A11Y_LOOP_ID || id === SEC_LOOP_ID;
+    const opsIdx = shuffledChars.indexOf(OPS_CHAR_ID);
+    const secIdx = shuffledChars.indexOf(SEC_LOOP_ID);
+    let desiredZoneIdx = -1;
+
+    // Prefer joining `sec`'s current cluster if `sec` is in a cluster
+    let cursor = 0;
+    for (let z = 0; z < clusterSizes.length; z++) {
+      const end = cursor + clusterSizes[z];
+      if (secIdx >= cursor && secIdx < end) {
+        desiredZoneIdx = z;
+        break;
+      }
+      cursor = end;
+    }
+    // Fallback to reception-adjacent `pantry_corridor` if `sec` is strolling
+    if (desiredZoneIdx === -1) {
+      desiredZoneIdx = shuffledZones.findIndex((z) => z.id === 'pantry_corridor');
+    }
+
+    if (desiredZoneIdx !== -1 && opsIdx !== -1) {
+      let zoneStart = 0;
+      for (let i = 0; i < desiredZoneIdx; i++) zoneStart += clusterSizes[i];
+      const zoneEnd = zoneStart + clusterSizes[desiredZoneIdx];
+      const opsAlreadyInZone = opsIdx >= zoneStart && opsIdx < zoneEnd;
+      if (!opsAlreadyInZone) {
+        for (let slotPos = zoneStart; slotPos < zoneEnd; slotPos++) {
+          if (!isProtected(shuffledChars[slotPos])) {
+            const tmp = shuffledChars[slotPos];
+            shuffledChars[slotPos] = shuffledChars[opsIdx];
+            shuffledChars[opsIdx] = tmp;
+            break;
+          }
+        }
       }
     }
   }
@@ -758,7 +837,21 @@ function buildCalmNextFormation(
       !prevStrollerIds.has(fairStrollerHintId)
         ? cluster.members.findIndex((m) => m.id === fairStrollerHintId)
         : -1;
-    const leaveIdx = hintIdx !== -1 ? hintIdx : Math.floor(rng() * cluster.members.length);
+    let leaveIdx = hintIdx !== -1 ? hintIdx : Math.floor(rng() * cluster.members.length);
+    if (hintIdx === -1 && cluster.members.length === 3) {
+      const hasCp =
+        cluster.members.some((m) => m.id === PERF_LOOP_ID) &&
+        cluster.members.some((m) => m.id === A11Y_LOOP_ID);
+      if (
+        hasCp &&
+        hashSeed(sessionSeed + 193, epochIndex * 29 + attempt * 71, 0x27d4eb2d) % 100 < 75
+      ) {
+        const thirdIdx = cluster.members.findIndex(
+          (m) => m.id !== PERF_LOOP_ID && m.id !== A11Y_LOOP_ID,
+        );
+        if (thirdIdx !== -1) leaveIdx = thirdIdx;
+      }
+    }
     const settled: ActiveBreakClusterMember[] = [];
     cluster.members.forEach((m, idx) => {
       if (idx === leaveIdx) {
@@ -778,6 +871,43 @@ function buildCalmNextFormation(
   if (hintedPos > 0) {
     const [hinted] = shuffledLeavers.splice(hintedPos, 1);
     shuffledLeavers.unshift(hinted);
+  }
+  // If a non-hinted leaver has their hidden romance/crush partner settled in another cluster,
+  // gently move them behind other leavers so they tend to join that cluster instead of strolling solo.
+  const hasSettledPartner = (leaverId: string, fromClusterId: SocialBreakCluster['id']): boolean => {
+    const partnerId =
+      leaverId === PERF_LOOP_ID
+        ? A11Y_LOOP_ID
+        : leaverId === A11Y_LOOP_ID
+          ? PERF_LOOP_ID
+          : leaverId === OPS_CHAR_ID
+            ? SEC_LOOP_ID
+            : null;
+    if (!partnerId) return false;
+    for (const [cid, members] of settledByCluster.entries()) {
+      if (cid !== fromClusterId && members.some((m) => m.id === partnerId)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  for (let i = 0; i < targetStrollerCount && i < shuffledLeavers.length; i++) {
+    const candidate = shuffledLeavers[i];
+    if (
+      candidate.id !== fairStrollerHintId &&
+      hasSettledPartner(candidate.id, candidate.fromClusterId)
+    ) {
+      const swapIdx = shuffledLeavers.findIndex(
+        (l, idx) =>
+          idx >= targetStrollerCount &&
+          !hasSettledPartner(l.id, l.fromClusterId),
+      );
+      if (swapIdx !== -1) {
+        const tmp = shuffledLeavers[i];
+        shuffledLeavers[i] = shuffledLeavers[swapIdx];
+        shuffledLeavers[swapIdx] = tmp;
+      }
+    }
   }
   const newStrollerEntries = shuffledLeavers.slice(0, targetStrollerCount);
   const remainingLeavers = shuffledLeavers.slice(targetStrollerCount);
@@ -828,23 +958,31 @@ function buildCalmNextFormation(
   }
 
   // Assign each incoming character to an open cluster slot, preferring a different zone than they just left.
-  // Subtle secret-romance bias: when one half of `dev-lead` × `artist` is settled in pantry or lounge
+  // Subtle secret-romance bias: when one half of `perf` × `a11y` is settled in pantry or lounge
   // and the other is incoming, gently prefer joining that same zone (~65% chance).
+  // One-sided crush bias: when `ops` is incoming, gently prefer `sec`'s cluster (~55%) or
+  // reception-adjacent `pantry_corridor` (~40%); `sec` has zero reverse bias.
   const assignedToCluster = new Map<SocialBreakCluster['id'], string[]>();
   const availableSlots = [...openClusterIds];
   const cpRomanticZones: ReadonlyArray<SocialBreakCluster['id']> = [
     'pantry_corridor',
     'lounge_coffee',
   ];
+  const cpZonePriority: ReadonlyArray<SocialBreakCluster['id']> = [
+    'pantry_corridor',
+    'lounge_coffee',
+    'whiteboard_pair',
+    'meeting_room_discussion',
+  ];
   for (const person of shuffledIncoming) {
     let pickIdx = -1;
     if (
-      (person.id === DEV_LEAD_LOOP_ID || person.id === ARTIST_LOOP_ID) &&
-      rng() < 0.65
+      (person.id === PERF_LOOP_ID || person.id === A11Y_LOOP_ID) &&
+      hashSeed(sessionSeed + 211, epochIndex * 41 + attempt * 79, 0x517cc1b7) % 100 < 85
     ) {
       const partnerId =
-        person.id === DEV_LEAD_LOOP_ID ? ARTIST_LOOP_ID : DEV_LEAD_LOOP_ID;
-      for (const rz of cpRomanticZones) {
+        person.id === PERF_LOOP_ID ? A11Y_LOOP_ID : PERF_LOOP_ID;
+      for (const rz of cpZonePriority) {
         if (rz === person.avoidClusterId) continue;
         const partnerSettledHere =
           (settledByCluster.get(rz)?.some((m) => m.id === partnerId) ?? false) ||
@@ -855,6 +993,45 @@ function buildCalmNextFormation(
             pickIdx = matchIdx;
             break;
           }
+        }
+      }
+      if (
+        pickIdx === -1 &&
+        hashSeed(sessionSeed + 223, epochIndex * 43 + attempt * 83, 0x517cc1b7) % 100 < 55
+      ) {
+        for (const rz of cpRomanticZones) {
+          if (rz === person.avoidClusterId) continue;
+          const matchIdx = availableSlots.indexOf(rz);
+          if (matchIdx !== -1) {
+            pickIdx = matchIdx;
+            break;
+          }
+        }
+      }
+    } else if (person.id === OPS_CHAR_ID) {
+      if (hashSeed(sessionSeed + 241, epochIndex * 37 + attempt * 89, 0x9e3779b1) % 100 < 80) {
+        for (const zone of SOCIAL_BREAK_ZONES) {
+          if (zone.id === person.avoidClusterId) continue;
+          const secHere =
+            (settledByCluster.get(zone.id)?.some((m) => m.id === SEC_LOOP_ID) ?? false) ||
+            (assignedToCluster.get(zone.id)?.includes(SEC_LOOP_ID) ?? false);
+          if (secHere) {
+            const matchIdx = availableSlots.indexOf(zone.id);
+            if (matchIdx !== -1) {
+              pickIdx = matchIdx;
+              break;
+            }
+          }
+        }
+      }
+      if (
+        pickIdx === -1 &&
+        person.avoidClusterId !== 'pantry_corridor' &&
+        hashSeed(sessionSeed + 257, epochIndex * 47 + attempt * 97, 0x9e3779b1) % 100 < 55
+      ) {
+        const pantryIdx = availableSlots.indexOf('pantry_corridor');
+        if (pantryIdx !== -1) {
+          pickIdx = pantryIdx;
         }
       }
     }
@@ -979,6 +1156,7 @@ export function resolveBreakFormation(
 function getSoloBubblePoolForCharacter(charId: string): string[] {
   if (charId === '5lVbOYZ1IK4') return BREAK_ARTIST_CHILL_BUBBLES;
   if (charId === 'Up1trh_F8Hw') return BREAK_DESK_CHILL_BUBBLES;
+  if (charId === OPS_CHAR_ID) return OPS_CRUSH_SOLO_THOUGHTS;
   return BREAK_STROLL_BUBBLES;
 }
 
@@ -1015,14 +1193,19 @@ export function computeBreakCharacterState(
       const slotA = memberCount === 3 ? roundIdx % 3 : 0;
       const slotB = memberCount === 3 ? (roundIdx + 1) % 3 : 1;
 
-      // Secret-romance CP easter egg (`dev-lead` × `artist`) in idle/break mode:
-      // - Alone together (2-person cluster): restrained secret romance & NYE crossover lines
-      // - With a 3rd colleague nearby (3-person cluster): instant deadpan "lighting & border-radius" cover-up!
+      // Secret-romance CP easter egg (`perf` × `a11y`) & one-sided crush (`ops` → `sec`) in idle/break mode:
+      // - `perf` × `a11y` alone (2-person cluster): restrained secret romance banter
+      // - `perf` × `a11y` with a 3rd colleague (3-person cluster): instant deadpan perf-vs-a11y cover-up
+      // - `ops` × `sec` paired speaking turn: awkward tech-excuse small talk & oblivious warm reply
       const idA = cluster.members[slotA]?.id;
       const idB = cluster.members[slotB]?.id;
       const isCpPairSpeaking =
-        (idA === DEV_LEAD_LOOP_ID && idB === ARTIST_LOOP_ID) ||
-        (idA === ARTIST_LOOP_ID && idB === DEV_LEAD_LOOP_ID);
+        (idA === PERF_LOOP_ID && idB === A11Y_LOOP_ID) ||
+        (idA === A11Y_LOOP_ID && idB === PERF_LOOP_ID);
+      const isCrushPairSpeaking =
+        !isCpPairSpeaking &&
+        ((idA === OPS_CHAR_ID && idB === SEC_LOOP_ID) ||
+          (idA === SEC_LOOP_ID && idB === OPS_CHAR_ID));
 
       let conv: SocialConversation;
       let openerIdx: number;
@@ -1039,14 +1222,30 @@ export function computeBreakCharacterState(
           roundIdx,
           `break-cp:${memberCount === 2 ? 'private' : 'coverup'}:${cluster.id}:${sessionSeed}`,
         );
-        const devSlot = idA === DEV_LEAD_LOOP_ID ? slotA : slotB;
-        const artSlot = idA === ARTIST_LOOP_ID ? slotA : slotB;
-        openerIdx = (conv.initiatorIndex ?? 0) === 0 ? devSlot : artSlot;
-        responderIdx = openerIdx === devSlot ? artSlot : devSlot;
+        const perfSlot = idA === PERF_LOOP_ID ? slotA : slotB;
+        const a11ySlot = idA === A11Y_LOOP_ID ? slotA : slotB;
+        openerIdx = (conv.initiatorIndex ?? 0) === 0 ? perfSlot : a11ySlot;
+        responderIdx = openerIdx === perfSlot ? a11ySlot : perfSlot;
         bubble =
-          memberIdx === devSlot
+          memberIdx === perfSlot
             ? conv.lines[0]
-            : memberIdx === artSlot
+            : memberIdx === a11ySlot
+              ? conv.lines[1]
+              : conv.lines[1];
+      } else if (isCrushPairSpeaking) {
+        conv = pickFromShuffleBag(
+          OPS_SEC_CRUSH_CONVERSATIONS,
+          roundIdx,
+          `break-crush:${cluster.id}:${sessionSeed}`,
+        );
+        const opsSlot = idA === OPS_CHAR_ID ? slotA : slotB;
+        const secSlot = idA === SEC_LOOP_ID ? slotA : slotB;
+        openerIdx = (conv.initiatorIndex ?? 0) === 0 ? opsSlot : secSlot;
+        responderIdx = openerIdx === opsSlot ? secSlot : opsSlot;
+        bubble =
+          memberIdx === opsSlot
+            ? conv.lines[0]
+            : memberIdx === secSlot
               ? conv.lines[1]
               : conv.lines[1];
       } else {
@@ -1098,7 +1297,13 @@ export function computeBreakCharacterState(
         ? BREAK_STROLL_WAYPOINTS
         : BREAK_SECONDARY_STROLL_WAYPOINTS;
     const wpIdx = (Math.floor(tickInEpoch / 2) + stroller.waypointOffset) % waypoints.length;
-    const station = waypoints[wpIdx];
+    const rawStation = waypoints[wpIdx];
+    // Solo thoughts (especially `ops` internal crush quips) must strictly stay in calm idle/stretch poses,
+    // never talking hand gestures or handheld props.
+    const station: CharacterStation3D =
+      charId === OPS_CHAR_ID && rawStation.pose !== 'idle' && rawStation.pose !== 'stretch'
+        ? { ...rawStation, pose: 'idle' }
+        : rawStation;
     const pool = getSoloBubblePoolForCharacter(charId);
     const speakTurn = Math.floor(safeTick / 4);
 

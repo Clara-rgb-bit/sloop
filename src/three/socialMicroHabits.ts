@@ -25,10 +25,15 @@ export const MAX_GLANCE_YAW_RAD = 0.52;
 /** Half-angle (radians, ~99°) of a character's forward field of view for passerby wave/glance triggers. */
 export const PASSERBY_FORWARD_FOV_HALF_RAD = Math.PI * 0.55;
 
-/** Subtle secret-romance CP (`dev-lead` × `artist`) passerby constants (active ONLY in break mode). */
+/** Subtle secret-romance CP (`perf` × `a11y`) passerby constants (active ONLY in break mode). */
 export const CP_PASSERBY_PROXIMITY_M = 2.35;
 export const CP_PASSERBY_REACTION_DURATION_SEC = 2.25;
 export const CP_PASSERBY_WAVE_AMP = 0.38;
+
+/** Subtle one-sided crush (`ops` → `sec`) passerby constants (active ONLY in break mode, ops-side glance only). */
+export const CRUSH_PASSERBY_PROXIMITY_M = 2.25;
+export const CRUSH_PASSERBY_REACTION_DURATION_SEC = 2.1;
+export const CRUSH_PASSERBY_WAVE_AMP = 0;
 
 /**
  * Maximum world-space distance (meters) for a stationary/seated colleague to count as a real
@@ -94,13 +99,22 @@ export function hasNearbyConversationPartner(
   return false;
 }
 
-const CP_DEV_LEAD_ID = 'bJ12_be9kYk';
-const CP_ARTIST_ID = '5lVbOYZ1IK4';
+const CP_PERF_ID = '6q03Q_Kh-H4';
+const CP_A11Y_ID = 'Up1trh_F8Hw';
+const CRUSH_OPS_ID = 'temp-ops-engineer';
+const CRUSH_SEC_ID = 'Z5RnqIOqgY4';
 
 function isRomanceCpPair(idA: string, idB: string): boolean {
   return (
-    (idA === CP_DEV_LEAD_ID && idB === CP_ARTIST_ID) ||
-    (idA === CP_ARTIST_ID && idB === CP_DEV_LEAD_ID)
+    (idA === CP_PERF_ID && idB === CP_A11Y_ID) ||
+    (idA === CP_A11Y_ID && idB === CP_PERF_ID)
+  );
+}
+
+function isOneSidedCrushPair(idA: string, idB: string): boolean {
+  return (
+    (idA === CRUSH_OPS_ID && idB === CRUSH_SEC_ID) ||
+    (idA === CRUSH_SEC_ID && idB === CRUSH_OPS_ID)
   );
 }
 
@@ -199,8 +213,11 @@ export class PasserbyReactivityTracker {
   /**
    * Advances active passerby reactions and detects new close-proximity encounters.
    * Performs ZERO heap allocations in steady state.
-   * When `isBreakMode` is true, `dev-lead` × `artist` get a subtler, slightly longer
-   * lingering eye-contact & understated light-wave even when one walks past the other's desk.
+   * When `isBreakMode` is true:
+   * - `perf` × `a11y` get a subtle mutual lingering eye-contact & understated light-wave
+   *   even when one walks past the other while seated.
+   * - `ops` → `sec` gets a subtle one-sided lingering glance from `ops` only (no wave spam),
+   *   strictly in line-of-sight and forward FOV, while `sec` stays on normal passerby rules.
    */
   step(
     agents: readonly PasserbyAgentSnapshot[],
@@ -213,6 +230,7 @@ export class PasserbyReactivityTracker {
 
     const proxSq = PASSERBY_PROXIMITY_M * PASSERBY_PROXIMITY_M;
     const cpProxSq = CP_PASSERBY_PROXIMITY_M * CP_PASSERBY_PROXIMITY_M;
+    const crushProxSq = CRUSH_PASSERBY_PROXIMITY_M * CRUSH_PASSERBY_PROXIMITY_M;
 
     // 0. Map active slots to their current index in `agents` (zero allocations)
     this.slotToAgentIdx.fill(-1);
@@ -253,7 +271,11 @@ export class PasserbyReactivityTracker {
               const dSq = dx * dx + dz * dz;
               const isCpPair =
                 isBreakMode && isRomanceCpPair(selfAgent.id, partnerAgent.id);
-              const limitSq = isCpPair ? cpProxSq : proxSq;
+              const isCrushSelf =
+                isBreakMode &&
+                selfAgent.id === CRUSH_OPS_ID &&
+                partnerAgent.id === CRUSH_SEC_ID;
+              const limitSq = isCpPair ? cpProxSq : isCrushSelf ? crushProxSq : proxSq;
               if (dSq > limitSq * 1.44) {
                 clearImmediately = true;
               } else if (dSq > limitSq) {
@@ -292,11 +314,13 @@ export class PasserbyReactivityTracker {
       for (let j = i + 1; j < agents.length; j++) {
         const b = agents[j];
         const isCpBreakEncounter = isBreakMode && isRomanceCpPair(a.id, b.id);
+        const isCrushBreakEncounter =
+          isBreakMode && !isCpBreakEncounter && isOneSidedCrushPair(a.id, b.id);
 
-        // Normal passerby requires both agents non-seated; CP break encounter also triggers
-        // when one walks past the other's workstation while the other is seated.
-        if (!isCpBreakEncounter && (a.isSeated || b.isSeated)) continue;
-        if (isCpBreakEncounter && a.isSeated && b.isSeated) continue;
+        // Normal passerby requires both agents non-seated; CP & one-sided crush break encounters
+        // also trigger when one walks past while the other is seated (e.g. lounge or reception).
+        if (!isCpBreakEncounter && !isCrushBreakEncounter && (a.isSeated || b.isSeated)) continue;
+        if ((isCpBreakEncounter || isCrushBreakEncounter) && a.isSeated && b.isSeated) continue;
 
         // Require at least one character to be walking so stationary chat clusters don't spam waves
         if (
@@ -309,7 +333,11 @@ export class PasserbyReactivityTracker {
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dSq = dx * dx + dz * dz;
-        const limitSq = isCpBreakEncounter ? cpProxSq : proxSq;
+        const limitSq = isCpBreakEncounter
+          ? cpProxSq
+          : isCrushBreakEncounter
+            ? crushProxSq
+            : proxSq;
         if (dSq > limitSq || dSq < 1e-4) continue;
 
         // Never wave or glance through interior walls or glass partitions
@@ -344,32 +372,49 @@ export class PasserbyReactivityTracker {
           ? CP_PASSERBY_REACTION_DURATION_SEC
           : PASSERBY_REACTION_DURATION_SEC;
 
+        const isCrushOpsA = isCrushBreakEncounter && a.id === CRUSH_OPS_ID;
+        const isCrushOpsB = isCrushBreakEncounter && b.id === CRUSH_OPS_ID;
+        const normalPairEligible = !a.isSeated && !b.isSeated && dSq <= proxSq;
+
         let triggeredAny = false;
 
-        // Trigger reaction on A if B is within A's forward FOV and A is not already reacting
-        if (aCanSeeB && this.reactionRemaining[slotA] <= 0.05) {
-          this.reactionDuration[slotA] = reactionDur;
-          this.reactionRemaining[slotA] = reactionDur;
+        // Trigger reaction on A if B is within A's forward FOV and A is not already reacting.
+        // For one-sided crush (`ops` → `sec`), `sec` only reacts under normal passerby criteria.
+        const allowTriggerA = isCrushBreakEncounter
+          ? isCrushOpsA || normalPairEligible
+          : true;
+        if (allowTriggerA && aCanSeeB && this.reactionRemaining[slotA] <= 0.05) {
+          const durA = isCrushOpsA ? CRUSH_PASSERBY_REACTION_DURATION_SEC : reactionDur;
+          this.reactionDuration[slotA] = durA;
+          this.reactionRemaining[slotA] = durA;
           this.reactionGlanceYaw[slotA] = relYawA;
           this.reactionWaveAmp[slotA] = isCpBreakEncounter
             ? CP_PASSERBY_WAVE_AMP
-            : a.currentSpeed > 0.15
-              ? 0.72
-              : 0.85;
+            : isCrushOpsA
+              ? CRUSH_PASSERBY_WAVE_AMP
+              : a.currentSpeed > 0.15
+                ? 0.72
+                : 0.85;
           this.reactionPartnerSlot[slotA] = slotB;
           triggeredAny = true;
         }
 
-        // Trigger reaction on B if A is within B's forward FOV and B is not already reacting
-        if (bCanSeeA && this.reactionRemaining[slotB] <= 0.05) {
-          this.reactionDuration[slotB] = reactionDur;
-          this.reactionRemaining[slotB] = reactionDur;
+        // Trigger reaction on B if A is within B's forward FOV and B is not already reacting.
+        const allowTriggerB = isCrushBreakEncounter
+          ? isCrushOpsB || normalPairEligible
+          : true;
+        if (allowTriggerB && bCanSeeA && this.reactionRemaining[slotB] <= 0.05) {
+          const durB = isCrushOpsB ? CRUSH_PASSERBY_REACTION_DURATION_SEC : reactionDur;
+          this.reactionDuration[slotB] = durB;
+          this.reactionRemaining[slotB] = durB;
           this.reactionGlanceYaw[slotB] = relYawB;
           this.reactionWaveAmp[slotB] = isCpBreakEncounter
             ? CP_PASSERBY_WAVE_AMP
-            : b.currentSpeed > 0.15
-              ? 0.65
-              : 0.8;
+            : isCrushOpsB
+              ? CRUSH_PASSERBY_WAVE_AMP
+              : b.currentSpeed > 0.15
+                ? 0.65
+                : 0.8;
           this.reactionPartnerSlot[slotB] = slotA;
           triggeredAny = true;
         }
