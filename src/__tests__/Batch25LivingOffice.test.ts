@@ -10,19 +10,25 @@ import {
   DEFAULT_WALL_SCREENS_SNAPSHOT,
 } from '../three/screenTextures';
 import {
-  ARTIST_LOOP_ID,
+  A11Y_LOOP_ID,
   BREAK_STROLL_BUBBLES,
   computeBreakCharacterState,
   CP_COVERUP_CONVERSATIONS,
   CP_SECRET_ROMANCE_CONVERSATIONS,
-  DEV_LEAD_LOOP_ID,
+  CRUSH_PAIR_IDS,
+  OPS_CHAR_ID,
+  OPS_CRUSH_SOLO_THOUGHTS,
+  OPS_SEC_CRUSH_CONVERSATIONS,
+  PERF_LOOP_ID,
   resolveBreakFormation,
   ROMANCE_CP_IDS,
+  SEC_LOOP_ID,
   SOCIAL_BREAK_ZONES,
 } from '../three/socialBreakMode';
 import {
   computeIndividualMicroHabitInto,
   CP_PASSERBY_PROXIMITY_M,
+  CRUSH_PASSERBY_PROXIMITY_M,
   createMicroHabitScratch,
   hasNearbyConversationPartner,
   PasserbyReactivityTracker,
@@ -178,17 +184,17 @@ describe('Batch 2.5 — Clara Workstation Scheme A (Rugless Smoked Oak)', () => 
   });
 });
 
-describe('Batch 2.5 — Underground Office Romance Easter Egg (dev-lead × artist)', () => {
-  it('increases dev-lead × artist co-location in pantry/lounge during break mode while keeping calm formation diversity', () => {
-    expect(ROMANCE_CP_IDS).toEqual([DEV_LEAD_LOOP_ID, ARTIST_LOOP_ID]);
+describe('Batch 2.5 — Underground Office Romance Easter Egg (perf × a11y)', () => {
+  it('increases perf × a11y co-location in pantry/lounge during break mode while leaving dev-lead × artist as normal colleagues', () => {
+    expect(ROMANCE_CP_IDS).toEqual([PERF_LOOP_ID, A11Y_LOOP_ID]);
 
     let sameClusterCount = 0;
     const totalSamples = 60;
     for (let i = 0; i < totalSamples; i++) {
       const f = resolveBreakFormation(i * 12, 100 + i * 7);
-      const devCluster = f.clusters.find((c) => c.members.some((m) => m.id === DEV_LEAD_LOOP_ID));
-      const artistCluster = f.clusters.find((c) => c.members.some((m) => m.id === ARTIST_LOOP_ID));
-      if (devCluster && artistCluster && devCluster === artistCluster) {
+      const perfCluster = f.clusters.find((c) => c.members.some((m) => m.id === PERF_LOOP_ID));
+      const a11yCluster = f.clusters.find((c) => c.members.some((m) => m.id === A11Y_LOOP_ID));
+      if (perfCluster && a11yCluster && perfCluster === a11yCluster) {
         sameClusterCount += 1;
       }
     }
@@ -197,7 +203,7 @@ describe('Batch 2.5 — Underground Office Romance Easter Egg (dev-lead × artis
     expect(sameClusterCount).toBeLessThan(totalSamples);
   });
 
-  it('routes dev-lead × artist clusters to secret-romance (2-person) or cover-up (3-person) lines, all <= 22 chars', () => {
+  it('routes perf × a11y clusters to secret-romance (2-person) or perf-vs-a11y cover-up (3-person) lines, all <= 22 chars', () => {
     const allCpLines = [
       ...CP_SECRET_ROMANCE_CONVERSATIONS,
       ...CP_COVERUP_CONVERSATIONS,
@@ -217,14 +223,14 @@ describe('Batch 2.5 — Underground Office Romance Easter Egg (dev-lead × artis
       const f = resolveBreakFormation(0, seed);
       const cpCluster = f.clusters.find(
         (c) =>
-          c.members.some((m) => m.id === DEV_LEAD_LOOP_ID) &&
-          c.members.some((m) => m.id === ARTIST_LOOP_ID),
+          c.members.some((m) => m.id === PERF_LOOP_ID) &&
+          c.members.some((m) => m.id === A11Y_LOOP_ID),
       );
       if (!cpCluster) continue;
       for (let tick = 0; tick < 6; tick++) {
-        const devState = computeBreakCharacterState(DEV_LEAD_LOOP_ID, tick, seed);
-        const artState = computeBreakCharacterState(ARTIST_LOOP_ID, tick, seed);
-        for (const b of [devState?.bubble, artState?.bubble]) {
+        const perfState = computeBreakCharacterState(PERF_LOOP_ID, tick, seed);
+        const a11yState = computeBreakCharacterState(A11Y_LOOP_ID, tick, seed);
+        for (const b of [perfState?.bubble, a11yState?.bubble]) {
           if (!b) continue;
           if (cpCluster.members.length === 2 && secretSet.has(b)) sawSecret = true;
           if (cpCluster.members.length >= 3 && coverupSet.has(b)) sawCoverup = true;
@@ -233,12 +239,29 @@ describe('Batch 2.5 — Underground Office Romance Easter Egg (dev-lead × artis
     }
     expect(sawSecret).toBe(true);
     expect(sawCoverup).toBe(true);
+
+    // Verify former pair (dev-lead × artist) never triggers secret-romance or cover-up pools
+    const formerPairIds = ['bJ12_be9kYk', '5lVbOYZ1IK4'] as const;
+    for (let seed = 1; seed <= 40; seed++) {
+      for (let tick = 0; tick < 4; tick++) {
+        const dState = computeBreakCharacterState(formerPairIds[0], tick, seed);
+        const aState = computeBreakCharacterState(formerPairIds[1], tick, seed);
+        if (dState?.isSpeaking && dState.bubble) {
+          expect(secretSet.has(dState.bubble)).toBe(false);
+          expect(coverupSet.has(dState.bubble)).toBe(false);
+        }
+        if (aState?.isSpeaking && aState.bubble) {
+          expect(secretSet.has(aState.bubble)).toBe(false);
+          expect(coverupSet.has(aState.bubble)).toBe(false);
+        }
+      }
+    }
   });
 
-  it('triggers subtle CP passerby eye-contact/light-wave in break mode (even when one is seated) and disables it in work mode', () => {
-    const makeActors = (): PasserbyAgentSnapshot[] => [
+  it('triggers subtle perf × a11y passerby eye-contact/light-wave in break mode (even when one is seated), disables in work mode, and does not treat dev-lead × artist as CP', () => {
+    const makeActors = (idA: string, idB: string): PasserbyAgentSnapshot[] => [
       {
-        id: DEV_LEAD_LOOP_ID,
+        id: idA,
         x: 0,
         z: 0,
         facingY: 0,
@@ -246,7 +269,7 @@ describe('Batch 2.5 — Underground Office Romance Easter Egg (dev-lead × artis
         isSeated: true,
       },
       {
-        id: ARTIST_LOOP_ID,
+        id: idB,
         x: CP_PASSERBY_PROXIMITY_M - 0.3,
         z: 0,
         facingY: Math.PI,
@@ -256,25 +279,33 @@ describe('Batch 2.5 — Underground Office Romance Easter Egg (dev-lead × artis
     ];
 
     const breakTracker = new PasserbyReactivityTracker();
-    breakTracker.step(makeActors(), 10, 0.016, false, true);
-    const scratchDev = createMicroHabitScratch();
-    const scratchArt = createMicroHabitScratch();
-    expect(breakTracker.readReactionInto(DEV_LEAD_LOOP_ID, scratchDev)).toBe(true);
-    expect(breakTracker.readReactionInto(ARTIST_LOOP_ID, scratchArt)).toBe(true);
+    breakTracker.step(makeActors(PERF_LOOP_ID, A11Y_LOOP_ID), 10, 0.016, false, true);
+    const scratchPerf = createMicroHabitScratch();
+    const scratchA11y = createMicroHabitScratch();
+    expect(breakTracker.readReactionInto(PERF_LOOP_ID, scratchPerf)).toBe(true);
+    expect(breakTracker.readReactionInto(A11Y_LOOP_ID, scratchA11y)).toBe(true);
 
     // Work mode: instant override — CP passerby reactivity is strictly disabled
     const workTracker = new PasserbyReactivityTracker();
-    workTracker.step(makeActors(), 10, 0.016, false, false);
-    expect(workTracker.readReactionInto(DEV_LEAD_LOOP_ID, createMicroHabitScratch())).toBe(false);
-    expect(workTracker.readReactionInto(ARTIST_LOOP_ID, createMicroHabitScratch())).toBe(false);
+    workTracker.step(makeActors(PERF_LOOP_ID, A11Y_LOOP_ID), 10, 0.016, false, false);
+    expect(workTracker.readReactionInto(PERF_LOOP_ID, createMicroHabitScratch())).toBe(false);
+    expect(workTracker.readReactionInto(A11Y_LOOP_ID, createMicroHabitScratch())).toBe(false);
+
+    // Former pair (dev-lead × artist) no longer gets CP seated/extended passerby treatment
+    const formerTracker = new PasserbyReactivityTracker();
+    formerTracker.step(makeActors('bJ12_be9kYk', '5lVbOYZ1IK4'), 10, 0.016, false, true);
+    expect(formerTracker.readReactionInto('bJ12_be9kYk', createMicroHabitScratch())).toBe(false);
+    expect(formerTracker.readReactionInto('5lVbOYZ1IK4', createMicroHabitScratch())).toBe(false);
   });
 
-  it('includes secret_pantry_note and newyear_candy_share random office events with zero handheld mugs and <= 22 char bubbles', () => {
+  it('includes secret_pantry_note and newyear_candy_share random office events with perf × a11y, zero handheld mugs, and <= 22 char bubbles', () => {
     expect(RANDOM_OFFICE_EVENT_IDS).toContain('secret_pantry_note');
     expect(RANDOM_OFFICE_EVENT_IDS).toContain('newyear_candy_share');
 
     for (const eventId of ['secret_pantry_note', 'newyear_candy_share'] as const) {
       const ev = buildRandomOfficeEvent(eventId, 1, 42, 15_000);
+      expect(ev.participantIds).toContain(PERF_LOOP_ID);
+      expect(ev.participantIds).toContain(A11Y_LOOP_ID);
       expect(ev.participantIds.length).toBeGreaterThanOrEqual(2);
       for (const hasCup of Object.values(ev.coffeeCupByParticipant)) {
         expect(hasCup).toBe(false);
@@ -292,6 +323,135 @@ describe('Batch 2.5 — Underground Office Romance Easter Egg (dev-lead × artis
       expect(line.length).toBeGreaterThan(0);
       expect(line.length).toBeLessThanOrEqual(22);
     }
+  });
+});
+
+describe('Hidden One-Sided Office Crush Easter Egg (ops → sec)', () => {
+  it('biases ops toward sec / pantry_corridor in break mode while keeping formation diversity', () => {
+    expect(CRUSH_PAIR_IDS).toEqual([OPS_CHAR_ID, SEC_LOOP_ID]);
+
+    let sameClusterCount = 0;
+    let opsInPantryCount = 0;
+    const totalSamples = 100;
+    for (let i = 0; i < totalSamples; i++) {
+      const f = resolveBreakFormation(i * 12, 200 + i * 11);
+      const opsCluster = f.clusters.find((c) => c.members.some((m) => m.id === OPS_CHAR_ID));
+      const secCluster = f.clusters.find((c) => c.members.some((m) => m.id === SEC_LOOP_ID));
+      if (opsCluster && secCluster && opsCluster === secCluster) {
+        sameClusterCount += 1;
+      }
+      if (opsCluster?.id === 'pantry_corridor') {
+        opsInPantryCount += 1;
+      }
+    }
+    // One-sided crush elevates co-occurrence (~18-28%) over uniform random (~10%) while staying varied
+    expect(sameClusterCount).toBeGreaterThanOrEqual(16);
+    expect(sameClusterCount).toBeLessThan(totalSamples);
+    expect(opsInPantryCount).toBeGreaterThanOrEqual(14);
+  });
+
+  it('routes ops × sec cluster turns to awkward/oblivious crush banter and includes subtle coworker gossip (all <= 22 chars)', () => {
+    const crushSet = new Set(OPS_SEC_CRUSH_CONVERSATIONS.flatMap((c) => c.lines));
+    expect(OPS_SEC_CRUSH_CONVERSATIONS.length).toBeGreaterThanOrEqual(5);
+    for (const line of crushSet) {
+      expect(line.length).toBeGreaterThan(0);
+      expect(line.length).toBeLessThanOrEqual(22);
+    }
+
+    let sawCrushDialogue = false;
+    for (let seed = 1; seed <= 80 && !sawCrushDialogue; seed++) {
+      const f = resolveBreakFormation(0, seed);
+      const shared = f.clusters.find(
+        (c) =>
+          c.members.some((m) => m.id === OPS_CHAR_ID) &&
+          c.members.some((m) => m.id === SEC_LOOP_ID),
+      );
+      if (!shared) continue;
+      for (let tick = 0; tick < 12; tick++) {
+        const opsState = computeBreakCharacterState(OPS_CHAR_ID, tick, seed);
+        const secState = computeBreakCharacterState(SEC_LOOP_ID, tick, seed);
+        if (opsState?.bubble && crushSet.has(opsState.bubble)) sawCrushDialogue = true;
+        if (secState?.bubble && crushSet.has(secState.bubble)) sawCrushDialogue = true;
+      }
+    }
+    expect(sawCrushDialogue).toBe(true);
+
+    // Subtle coworker gossip about ops patrolling reception Wi-Fi
+    const allBreakLines = [
+      ...SOCIAL_BREAK_ZONES.flatMap((z) => z.conversations.flatMap((c) => c.lines)),
+      ...BREAK_STROLL_BUBBLES,
+    ];
+    expect(allBreakLines.some((line) => line.includes('运维') && line.includes('前台'))).toBe(true);
+  });
+
+  it('triggers one-sided lingering glance ONLY on ops (not sec) at extended/seated range in break mode, and blocks through walls or work mode', () => {
+    const makeActors = (opsX = CRUSH_PASSERBY_PROXIMITY_M - 0.25, opsZ = 0, secX = 0, secZ = 0): PasserbyAgentSnapshot[] => [
+      {
+        id: SEC_LOOP_ID,
+        x: secX,
+        z: secZ,
+        facingY: 0,
+        currentSpeed: 0,
+        isSeated: true,
+      },
+      {
+        id: OPS_CHAR_ID,
+        x: opsX,
+        z: opsZ,
+        facingY: -Math.PI / 2,
+        currentSpeed: 0.85,
+        isSeated: false,
+      },
+    ];
+
+    // Break mode: ops glances & lingers (waveWeight === 0), while seated sec stays oblivious
+    const breakTracker = new PasserbyReactivityTracker();
+    breakTracker.step(makeActors(), 10, 0.016, false, true);
+    const scratchOps = createMicroHabitScratch();
+    const scratchSec = createMicroHabitScratch();
+    expect(breakTracker.readReactionInto(OPS_CHAR_ID, scratchOps)).toBe(true);
+    expect(scratchOps.waveWeight).toBe(0);
+    expect(breakTracker.readReactionInto(SEC_LOOP_ID, scratchSec)).toBe(false);
+
+    // Work mode: disabled immediately
+    const workTracker = new PasserbyReactivityTracker();
+    workTracker.step(makeActors(), 10, 0.016, false, false);
+    expect(workTracker.readReactionInto(OPS_CHAR_ID, createMicroHabitScratch())).toBe(false);
+    expect(workTracker.readReactionInto(SEC_LOOP_ID, createMicroHabitScratch())).toBe(false);
+
+    // Blocked by meeting-room glass partition (z = -0.75 between z = -1.2 and z = -0.2 at x = 1.0)
+    const wallTracker = new PasserbyReactivityTracker();
+    wallTracker.step(makeActors(1.0, -0.2, 1.0, -1.2), 10, 0.016, false, true);
+    expect(wallTracker.readReactionInto(OPS_CHAR_ID, createMicroHabitScratch())).toBe(false);
+  });
+
+  it('keeps ops solo crush thoughts in calm non-talking poses with zero mugs and <= 22 chars', () => {
+    const soloSet = new Set(OPS_CRUSH_SOLO_THOUGHTS);
+    expect(OPS_CRUSH_SOLO_THOUGHTS.length).toBeGreaterThanOrEqual(6);
+    for (const thought of OPS_CRUSH_SOLO_THOUGHTS) {
+      expect(thought.length).toBeGreaterThan(0);
+      expect(thought.length).toBeLessThanOrEqual(22);
+    }
+
+    let sawOpsSolo = false;
+    for (let seed = 1; seed <= 120 && !sawOpsSolo; seed++) {
+      const f = resolveBreakFormation(0, seed);
+      if (!f.strollers.some((s) => s.id === OPS_CHAR_ID)) continue;
+      sawOpsSolo = true;
+      for (let tick = 0; tick < 8; tick++) {
+        const state = computeBreakCharacterState(OPS_CHAR_ID, tick, seed);
+        expect(state).not.toBeNull();
+        expect(state!.hasCoffeeCup).toBe(false);
+        expect(['idle', 'stretch']).toContain(state!.station.pose);
+        expect(state!.station.pose).not.toBe('chat_talk');
+        expect(state!.station.pose).not.toBe('present_discuss');
+        expect(state!.station.pose).not.toBe('celebrate');
+        expect(soloSet.has(state!.bubble ?? '')).toBe(true);
+        // Verify rig clip selection never triggers talking gestures when solo
+        expect(selectOfficeAnimClip(state!.station.pose, 'male', 0, false, false)).toBe('Idle_Loop');
+      }
+    }
+    expect(sawOpsSolo).toBe(true);
   });
 });
 
