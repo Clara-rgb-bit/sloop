@@ -1011,7 +1011,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(prPill).toHaveTextContent('暂无活跃 PR');
   });
 
-  it('binds "-" shortcut to focus the 11th character (temp-ops-engineer) with active/fallback behavior and documents 11 characters in shortcuts popover', async () => {
+  it('binds "-" shortcut to focus the 11th character (temp-ops-engineer) across standby and active stages and documents 11 characters in shortcuts popover', async () => {
     const user = userEvent.setup();
     await renderApp();
 
@@ -1022,17 +1022,21 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(popover).toHaveTextContent('聚焦第 1–11 位角色');
     await user.keyboard('{Escape}');
 
-    // When temp-ops-engineer is inactive (default pr_review stage), pressing '-' falls back to dispatching loop (研发主管)
+    // Even when temp-ops-engineer is on standby (default pr_review stage), pressing '-' focuses 运维工程师 directly (never redirecting to 研发主管)
     await user.keyboard('-');
-    expect(screen.getByTestId('loop-inspector')).toHaveTextContent('研发主管');
+    expect(screen.getByTestId('loop-inspector')).toHaveTextContent('运维工程师');
+    expect(screen.getByTestId('office-character-drawer')).toHaveTextContent('运维工程师');
+    expect(screen.getByTestId('drawer-stage-label')).toHaveTextContent('在岗待命');
     expect(screen.getByTestId('office-a11y-announcer')).toHaveTextContent(
-      '已选中调度负责人',
+      '已选中协作角色',
     );
 
-    // Switch to deploy_release where temp-ops-engineer is active, then press '-' to focus temp-ops-engineer directly
+    // Clear selection, switch to deploy_release where temp-ops-engineer is active, then press '-' to focus temp-ops-engineer in active state
+    await user.keyboard('{Escape}');
     await user.click(screen.getByTestId('lifecycle-phase-release'));
     await user.keyboard('-');
     expect(screen.getByTestId('loop-inspector')).toHaveTextContent('运维工程师');
+    expect(screen.getByTestId('office-character-drawer')).toHaveTextContent('运维工程师');
     expect(screen.getByTestId('office-a11y-announcer')).toHaveTextContent(
       '已选中协作角色',
     );

@@ -542,7 +542,7 @@ export function buildCharacters3D({
       accent: collab.accent,
       station,
       bubble,
-      isSelected: isActiveTemp && selectedCollaboratorId === collab.id,
+      isSelected: selectedCollaboratorId === collab.id,
       isSpeaking,
       isWorkingRole,
       speechBeatRole,
@@ -581,6 +581,11 @@ export interface BuildFocusedCharacterDetailParams {
   loopById: Map<string, LoopAgent>;
   loopTelemetryById?: Map<string, DerivedLoopTelemetry>;
   stage: WorkflowStageId;
+  stageIndex?: number;
+  stageLabel?: string;
+  lifecyclePhase?: ResolvedWorkflowState['lifecyclePhase'];
+  isBreakMode?: boolean;
+  activeRoles?: readonly string[];
   roles: ResolvedWorkflowState['roles'];
   updatedAt: string;
   requirementId: string;
@@ -594,6 +599,11 @@ export function buildFocusedCharacterDetail({
   loopById,
   loopTelemetryById,
   stage,
+  stageIndex,
+  stageLabel: workflowStageLabel,
+  lifecyclePhase,
+  isBreakMode = false,
+  activeRoles,
   roles,
   updatedAt,
   requirementId,
@@ -601,27 +611,85 @@ export function buildFocusedCharacterDetail({
   claraBubble,
 }: BuildFocusedCharacterDetailParams): FocusedCharacterDetail | null {
   if (!focusedCharacterId) return null;
-  const collab = activeTempCollaborators.find((c) => c.id === focusedCharacterId);
+
+  const stageDef =
+    WORKFLOW_STAGES.find((item) => item.id === stage) ?? WORKFLOW_STAGES[0];
+  const resolvedStageIndex =
+    typeof stageIndex === 'number'
+      ? stageIndex
+      : WORKFLOW_STAGES.findIndex((item) => item.id === stage);
+  const normalizedStageIndex = resolvedStageIndex >= 0 ? resolvedStageIndex : 0;
+  const stageProgressFallback = Math.round(
+    ((normalizedStageIndex + 1) / WORKFLOW_STAGES.length) * 100,
+  );
+  const fallbackStageLabel = workflowStageLabel || stageDef.label;
+  const canUseActiveRoleFallback =
+    !isBreakMode &&
+    lifecyclePhase !== 'idle' &&
+    (stage as string) !== 'idle';
+  const fallbackActiveRoleIds = canUseActiveRoleFallback
+    ? activeRoles && activeRoles.length > 0
+      ? activeRoles
+      : stageDef.activeRoles
+    : [];
+  const fallbackActiveRoleSet = new Set(fallbackActiveRoleIds);
+
+  const collab = TEMPORARY_COLLABORATORS.find((c) => c.id === focusedCharacterId);
   if (collab) {
+    const isActiveInStage = activeTempCollaborators.some(
+      (c) => c.id === collab.id,
+    );
     const roleState = resolveRoleStateForCharacter(
       roles,
       collab.id,
       collab.roleKey,
     );
-    const progress = roleState ? roleState.progress : 50;
-    const stageLabel = roleState ? roleState.stageLabel : '执行中';
+    const isWorkingFromRoleState = Boolean(roleState && roleState.stage !== 'idle');
+    const isWorkingFromFallback =
+      !roleState &&
+      canUseActiveRoleFallback &&
+      (isActiveInStage ||
+        fallbackActiveRoleSet.has(collab.id) ||
+        fallbackActiveRoleSet.has(collab.roleKey));
+    const isWorking = isWorkingFromRoleState || isWorkingFromFallback;
+    const isIdle = !isWorking;
+    const progress = isWorking
+      ? isWorkingFromRoleState && roleState
+        ? roleState.progress
+        : stageProgressFallback
+      : 0;
+    const stageLabel = isWorking
+      ? isWorkingFromRoleState && roleState
+        ? roleState.stageLabel
+        : fallbackStageLabel
+      : isBreakMode
+        ? '茶歇待机'
+        : '在岗待命';
     const taskLabel = roleState?.taskTitle
       ? roleState.taskId
         ? `${roleState.taskId} · ${roleState.taskTitle}`
         : roleState.taskTitle
-      : `${collab.taskId} · ${collab.subtaskTitle}`;
+      : roleState?.taskId
+        ? roleState.taskId
+        : isWorking
+          ? requirementTitle
+            ? requirementId
+              ? `${requirementId} · ${requirementTitle}`
+              : requirementTitle
+            : `${collab.taskId} · ${collab.subtaskTitle}`
+          : '暂无进行中任务';
     const statusSummary =
       roleState?.statusText ||
-      collab.stageBubbles[stage] ||
-      collab.statusBubble;
+      (isWorking
+        ? collab.stageBubbles[stage] || collab.statusBubble
+        : isBreakMode
+          ? '茶歇待机中'
+          : `在岗值守 · 待命支援 ${collab.dispatchedByName}`);
     const handoffFromName = roleState?.from
       ? getRoleDisplayName(roleState.from)
-      : collab.dispatchedByName;
+      : isWorking
+        ? collab.dispatchedByName
+        : null;
     const updatedTime = formatRelativeTime(roleState?.updatedAt ?? updatedAt);
 
     return {
@@ -631,23 +699,31 @@ export function buildFocusedCharacterDetail({
       roleTitle: collab.roleTitle,
       stationLabel: collab.stationLabel,
       accent: collab.accent,
-      bubble:
-        roleState && roleState.stage !== 'idle'
-          ? `${stageLabel} · ${progress}%`
-          : (collab.stageBubbles[stage] ?? collab.statusBubble),
-      description: `临时支援子任务：${collab.subtaskTitle}（派发自 ${collab.dispatchedByName}）`,
+      bubble: isWorking
+        ? `${stageLabel} · ${progress}%`
+        : isBreakMode
+          ? '茶歇待机中'
+          : '在岗待命',
+      description: isWorking
+        ? `临时支援子任务：${collab.subtaskTitle}（派发自 ${collab.dispatchedByName}）`
+        : `在岗值守中（归属 ${collab.dispatchedByName} 调度，随时响应派发支援）`,
       progress,
       stageLabel,
-      isIdle: roleState ? roleState.stage === 'idle' : false,
+      isIdle,
       taskLabel,
       handoffFromName,
       statusSummary,
       updatedTime,
       prNumber: roleState?.prNumber ?? null,
-      metrics: [
-        { label: '协作状态', value: stageLabel },
-        { label: '关联任务', value: roleState?.taskId ?? collab.taskId },
-      ],
+      metrics: isWorking
+        ? [
+            { label: '协作状态', value: stageLabel },
+            { label: '关联任务', value: roleState?.taskId ?? (requirementId || collab.taskId) },
+          ]
+        : [
+            { label: '协作状态', value: stageLabel },
+            { label: '归属主管', value: collab.dispatchedByName },
+          ],
     };
   }
 
@@ -660,9 +736,24 @@ export function buildFocusedCharacterDetail({
     loop.id,
     character.roleKey,
   );
-  const isIdle = !roleState || roleState.stage === 'idle';
-  const progress = roleState ? roleState.progress : 0;
-  const stageLabel = roleState ? roleState.stageLabel : '待命';
+  const isWorkingFromRoleState = Boolean(roleState && roleState.stage !== 'idle');
+  const isWorkingFromFallback =
+    !roleState &&
+    canUseActiveRoleFallback &&
+    (fallbackActiveRoleSet.has(loop.id) ||
+      fallbackActiveRoleSet.has(character.roleKey));
+  const isWorking = isWorkingFromRoleState || isWorkingFromFallback;
+  const isIdle = !isWorking;
+  const progress = isWorking
+    ? isWorkingFromRoleState && roleState
+      ? roleState.progress
+      : stageProgressFallback
+    : 0;
+  const stageLabel = isWorking
+    ? isWorkingFromRoleState && roleState
+      ? roleState.stageLabel
+      : fallbackStageLabel
+    : '待命';
   const taskLabel = roleState?.taskTitle
     ? roleState.taskId
       ? `${roleState.taskId} · ${roleState.taskTitle}`
@@ -670,8 +761,12 @@ export function buildFocusedCharacterDetail({
     : roleState?.taskId
       ? roleState.taskId
       : !isIdle && requirementTitle
-        ? `${requirementId} · ${requirementTitle}`
-        : '暂无进行中任务';
+        ? requirementId
+          ? `${requirementId} · ${requirementTitle}`
+          : requirementTitle
+        : !isIdle && requirementId
+          ? requirementId
+          : '暂无进行中任务';
   const statusSummary =
     roleState?.statusText ||
     (isClara ? claraBubble : character.stageBubbles[stage]);
@@ -687,12 +782,11 @@ export function buildFocusedCharacterDetail({
     roleTitle: character.roleTitle,
     stationLabel: character.stationLabel,
     accent: character.accent,
-    bubble:
-      !isIdle && roleState
-        ? `${stageLabel} · ${progress}%`
-        : isClara
-          ? claraBubble
-          : character.stageBubbles[stage],
+    bubble: !isIdle
+      ? `${stageLabel} · ${progress}%`
+      : isClara
+        ? claraBubble
+        : character.stageBubbles[stage],
     description: loop.responsibility,
     progress,
     stageLabel,
