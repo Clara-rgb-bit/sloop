@@ -69,6 +69,12 @@ import {
   type OfficeModeOverride,
 } from '../three/socialBreakMode';
 import {
+  getOfficePropMemo,
+  isNightChatterHour,
+  type ClickableOfficePropId,
+  type OfficePropMemoPayload,
+} from '../three/officeEasterEggs';
+import {
   buildRandomOfficeEvent,
   canTriggerRandomOfficeEvent,
   evaluateRandomOfficeEventBeat,
@@ -750,6 +756,17 @@ export function VirtualOfficeStage({
   const [showShortcutsHelp, setShowShortcutsHelp] = useState(false);
   const [showRosterPopover, setShowRosterPopover] = useState(false);
   const [showSubstepPopover, setShowSubstepPopover] = useState(false);
+  const [isNightMode, setIsNightMode] = useState<boolean>(() =>
+    isNightChatterHour(new Date().getHours()),
+  );
+  const [activePropMemo, setActivePropMemo] = useState<OfficePropMemoPayload | null>(null);
+  const propMemoRollsRef = useRef<Record<ClickableOfficePropId, number>>({
+    whiteboard: 0,
+    pantry_cooler: 0,
+    snack_shelf: 0,
+  });
+  const propMemoPopoverRef = useRef<HTMLDivElement | null>(null);
+  const propMemoCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const substepAnchorRef = useRef<HTMLDivElement | null>(null);
   const substepTriggerRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -1164,6 +1181,29 @@ export function VirtualOfficeStage({
     };
   }, [handoffExchange]);
 
+  useEffect(() => {
+    const syncNightMode = () => {
+      const next = isNightChatterHour(new Date().getHours());
+      setIsNightMode((prev) => (prev === next ? prev : next));
+    };
+    const timer = window.setInterval(syncNightMode, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const handleSelectOfficeProp = useCallback(
+    (propId: ClickableOfficePropId) => {
+      const nextRoll = propMemoRollsRef.current[propId] ?? 0;
+      propMemoRollsRef.current[propId] = nextRoll + 1;
+      const memo = getOfficePropMemo(propId, nextRoll);
+      setShowRosterPopover(false);
+      setShowShortcutsHelp(false);
+      setActivePropMemo(memo);
+      setStageAnnouncement(`${memo.title}：${memo.message}`);
+      playBubblePop(soundEnabled);
+    },
+    [soundEnabled],
+  );
+
   // Build 3D character descriptors for Three.js WebGL scene
   const characters3D = useMemo<Office3DCharacterInput[]>(
     () =>
@@ -1177,6 +1217,7 @@ export function VirtualOfficeStage({
         isIssueAlert,
         isAmbientIdlePatrol,
         isBreakMode,
+        isNightMode,
         isReleaseBeat,
         breakTick,
         breakSessionSeed,
@@ -1200,6 +1241,7 @@ export function VirtualOfficeStage({
       isIssueAlert,
       isAmbientIdlePatrol,
       isBreakMode,
+      isNightMode,
       isReleaseBeat,
       breakTick,
       breakSessionSeed,
@@ -1386,6 +1428,28 @@ export function VirtualOfficeStage({
     initialFocusRef: shortcutsCloseBtnRef,
     mode: 'non-modal',
   });
+
+  useOverlayFocus({
+    isOpen: Boolean(activePropMemo),
+    containerRef: propMemoPopoverRef,
+    initialFocusRef: propMemoCloseBtnRef,
+    mode: 'non-modal',
+  });
+
+  // Close the clickable office prop memo popover on outside pointer click
+  useEffect(() => {
+    if (!activePropMemo) return;
+    const handlePointerDown = (event: MouseEvent | PointerEvent) => {
+      if (
+        propMemoPopoverRef.current &&
+        !propMemoPopoverRef.current.contains(event.target as Node)
+      ) {
+        setActivePropMemo(null);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [activePropMemo]);
 
   // Close the roster popover on outside pointer click
   useEffect(() => {
@@ -1623,6 +1687,11 @@ export function VirtualOfficeStage({
       const key = event.key;
 
       if (key === 'Escape') {
+        if (activePropMemo) {
+          event.preventDefault();
+          setActivePropMemo(null);
+          return;
+        }
         if (showRosterPopover) {
           event.preventDefault();
           setShowRosterPopover(false);
@@ -1729,6 +1798,7 @@ export function VirtualOfficeStage({
     onClearSelection,
     onSelectCollaborator,
     onSelectLoop,
+    activePropMemo,
     showRosterPopover,
     showShortcutsHelp,
     singleKeyShortcutsEnabled,
@@ -2164,6 +2234,7 @@ export function VirtualOfficeStage({
                   reducedMotion={prefersReducedMotion}
                   isPaused={isMotionPaused}
                   onSelectCharacter={handleSelect3DCharacter}
+                  onSelectOfficeProp={handleSelectOfficeProp}
                   onResetFocus={onClearSelection}
                   onFatalError={handleWebGLFatalError}
                 />
@@ -2175,6 +2246,55 @@ export function VirtualOfficeStage({
         ) : (
           /* Graceful Non-WebGL Fallback (lazy-loaded only when !webglReady) */
           <OfficeDioramaFallback stage={workflow.stage} />
+        )}
+
+        {activePropMemo && (
+          <div
+            ref={propMemoPopoverRef}
+            className="office-prop-memo-popover"
+            data-testid="office-prop-memo-popover"
+            data-prop-id={activePropMemo.propId}
+            role="dialog"
+            aria-modal="false"
+            aria-labelledby="office-prop-memo-title"
+            aria-describedby="office-prop-memo-body"
+          >
+            <div className="office-prop-memo-header">
+              <div className="office-prop-memo-heading">
+                <span className="office-prop-memo-badge">{activePropMemo.badge}</span>
+                <strong id="office-prop-memo-title" className="office-prop-memo-title">
+                  {activePropMemo.title}
+                </strong>
+              </div>
+              <button
+                ref={propMemoCloseBtnRef}
+                type="button"
+                className="office-shortcuts-close"
+                data-testid="office-prop-memo-close"
+                onClick={() => setActivePropMemo(null)}
+                aria-label="关闭办公室彩蛋便签 (Esc)"
+                title="关闭 (Esc)"
+              >
+                <X size={13} aria-hidden="true" />
+              </button>
+            </div>
+            <p className="office-prop-memo-subtitle">{activePropMemo.subtitle}</p>
+            <p id="office-prop-memo-body" className="office-prop-memo-body">
+              {activePropMemo.message}
+            </p>
+            <div className="office-prop-memo-actions">
+              <button
+                type="button"
+                className="office-prop-memo-reroll"
+                data-testid="office-prop-memo-reroll"
+                onClick={() => handleSelectOfficeProp(activePropMemo.propId)}
+              >
+                <Sparkles size={11} aria-hidden="true" />
+                <span>再抽一条</span>
+              </button>
+              <span className="office-prop-memo-hint">按 Esc 或点击空白关闭</span>
+            </div>
+          </div>
         )}
 
         {focusedDetail && (

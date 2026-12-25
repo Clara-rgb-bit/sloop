@@ -2,6 +2,10 @@ import {
   pickFromShuffleBag,
   type DialogueTopic,
 } from './dialogueSelector';
+import {
+  NIGHT_MODE_CONVERSATIONS,
+  NIGHT_MODE_SOLO_QUIPS,
+} from './officeEasterEggs';
 import type { CharacterPoseType, CharacterStation3D, Vec2XZ } from './officeLayout';
 import type { ResolvedWorkflowState, WorkflowStageId } from '../types/workflow';
 
@@ -91,10 +95,13 @@ export const OPS_SEC_CRUSH_CONVERSATIONS: SocialConversation[] = [
 ];
 
 /**
- * Calm internal-thought solo quips for `ops` during break strolls.
+ * Calm internal-thought solo quips for `ops` during break strolls:
+ * combines chill, low-key ops persona (quiet nights & green dashboards) with subtle crush cues.
  * Strictly paired with calm standing/idle poses (never talking hand gestures).
  */
 export const OPS_CRUSH_SOLO_THOUGHTS: string[] = [
+  '（监控一片绿，今晚可以安心睡了）',
+  '（日志风平浪静，顺便接杯温水…）',
   '（顺路巡检下前台门禁日志…）',
   '（门口 Wi-Fi 信号再测一遍，纯运维）',
   '（她刚才对我笑了？稳住别慌！）',
@@ -103,6 +110,7 @@ export const OPS_CRUSH_SOLO_THOUGHTS: string[] = [
   '（刚才她说谢谢了…假装很淡定）',
   '（顺便看眼入口网关延迟，不突兀）',
   '（别老往前台瞟，正常走路！）',
+  '（集群零告警，摸会鱼真踏实）',
 ];
 
 const LOUNGE_COFFEE_CONVERSATIONS: SocialConversation[] = [
@@ -180,6 +188,8 @@ const PANTRY_CORRIDOR_CONVERSATIONS: SocialConversation[] = [
   { topic: 'work', initiatorIndex: 0, lines: ['「CSP 响应头已经全配齐啦」', '「邮箱 PII 也全部脱敏了」'] },
   { topic: 'work', initiatorIndex: 0, lines: ['「机房温度正常，摸会鱼」', '「访客和安全策略一切正常～」'] },
   { topic: 'work', initiatorIndex: 0, lines: ['「饮水机就在旁边，接水方便」', '「多喝热水，顺便活动下肩颈」'] },
+  { topic: 'life', initiatorIndex: 0, lines: ['「就剩最后一块小蛋糕，你吃吧」', '「不行你刚加班完，一人一半！」'] },
+  { topic: 'gossip', initiatorIndex: 1, lines: ['「冷柜最后一杯冰美式谁先抢到」', '「别抢啦，猜拳赢的请客加冰！」'] },
 ];
 
 export interface SocialZoneSlot {
@@ -212,6 +222,110 @@ export const ALL_BREAK_CHARACTER_IDS = [
   'temp-dev-engineer',
   'temp-test-engineer',
   'temp-ops-engineer',
+] as const;
+
+export type SocialEnergyType = 'E' | 'I' | 'A';
+
+export interface SocialPersonalityPreference {
+  type: SocialEnergyType;
+  /** Relative weight for joining/initiating active social clusters */
+  clusterWeight: number;
+  /** Relative weight for enjoying solo quiet strolls / desk chill */
+  soloWeight: number;
+  /** Preferred break zones when joining a social cluster */
+  preferredZones: readonly SocialBreakCluster['id'][];
+}
+
+/**
+ * E-type / I-type social clustering weights across all 11 office characters:
+ * - E-types (`pm`, `sec`, `artist`, `qa-eng`): higher weight for `lounge_coffee` / `pantry_corridor` / `whiteboard_pair` clusters.
+ * - I-types (`ops`, `dev-eng`, `perf`, `dev-lead`): higher weight for quiet solo strolls / desk chill, joining clusters selectively.
+ * - Ambiverts (`clara`, `qa-lead`, `a11y`): balanced across social clusters and solo strolls.
+ */
+export const SOCIAL_PERSONALITY_PREFERENCES: Record<string, SocialPersonalityPreference> = {
+  // E-types (extroverted socializers)
+  yEfP99g5IZw: {
+    type: 'E',
+    clusterWeight: 1.55,
+    soloWeight: 0.45,
+    preferredZones: ['whiteboard_pair', 'lounge_coffee', 'pantry_corridor'],
+  },
+  Z5RnqIOqgY4: {
+    type: 'E',
+    clusterWeight: 1.55,
+    soloWeight: 0.45,
+    preferredZones: ['pantry_corridor', 'lounge_coffee', 'whiteboard_pair'],
+  },
+  '5lVbOYZ1IK4': {
+    type: 'E',
+    clusterWeight: 1.5,
+    soloWeight: 0.5,
+    preferredZones: ['lounge_coffee', 'pantry_corridor', 'whiteboard_pair'],
+  },
+  'temp-test-engineer': {
+    type: 'E',
+    clusterWeight: 1.5,
+    soloWeight: 0.5,
+    preferredZones: ['pantry_corridor', 'lounge_coffee', 'whiteboard_pair'],
+  },
+  // I-types (introverted solo chillers)
+  'temp-ops-engineer': {
+    type: 'I',
+    clusterWeight: 0.65,
+    soloWeight: 1.75,
+    preferredZones: ['pantry_corridor', 'meeting_room_discussion'],
+  },
+  'temp-dev-engineer': {
+    type: 'I',
+    clusterWeight: 0.65,
+    soloWeight: 1.75,
+    preferredZones: ['meeting_room_discussion', 'whiteboard_pair'],
+  },
+  '6q03Q_Kh-H4': {
+    type: 'I',
+    clusterWeight: 0.7,
+    soloWeight: 1.65,
+    preferredZones: ['pantry_corridor', 'meeting_room_discussion'],
+  },
+  bJ12_be9kYk: {
+    type: 'I',
+    clusterWeight: 0.7,
+    soloWeight: 1.65,
+    preferredZones: ['meeting_room_discussion', 'whiteboard_pair'],
+  },
+  // Balanced / Ambiverts
+  nOMWV1Hacco: {
+    type: 'A',
+    clusterWeight: 1.0,
+    soloWeight: 1.0,
+    preferredZones: ['lounge_coffee', 'pantry_corridor', 'meeting_room_discussion'],
+  },
+  KLtMgzvhtP8: {
+    type: 'A',
+    clusterWeight: 1.0,
+    soloWeight: 1.0,
+    preferredZones: ['meeting_room_discussion', 'whiteboard_pair'],
+  },
+  Up1trh_F8Hw: {
+    type: 'A',
+    clusterWeight: 1.0,
+    soloWeight: 1.0,
+    preferredZones: ['lounge_coffee', 'pantry_corridor'],
+  },
+};
+
+export const E_TYPE_CHARACTER_IDS = [
+  'yEfP99g5IZw', // pm
+  'Z5RnqIOqgY4', // sec
+  '5lVbOYZ1IK4', // artist
+  'temp-test-engineer', // qa-eng
+] as const;
+
+export const I_TYPE_CHARACTER_IDS = [
+  'temp-ops-engineer', // ops
+  'temp-dev-engineer', // dev-eng
+  '6q03Q_Kh-H4', // perf
+  'bJ12_be9kYk', // dev-lead
 ] as const;
 
 export const SOCIAL_BREAK_ZONES: SocialBreakZone[] = [
@@ -406,6 +520,8 @@ export const BREAK_DESK_CHILL_STATION: CharacterStation3D = {
 };
 
 export const BREAK_DESK_CHILL_BUBBLES: string[] = [
+  '「Tab 顺序顺滑得像丝绸」',
+  '「对比度达标，眼睛舒服多了」',
   '「无障碍全绿，喝口茶摸会鱼」',
   '「总算把那个样式调顺了」',
   '「收尾完毕，准备下班～」',
@@ -434,6 +550,8 @@ export const BREAK_ARTIST_CHILL_STATION: CharacterStation3D = {
 };
 
 export const BREAK_ARTIST_CHILL_BUBBLES: string[] = [
+  '「这束暖光的衰减刚刚好」',
+  '「微调 2° 构图顺眼多了」',
   '「新配色板定了，喝口拿铁歇下」',
   '「数位板手感真丝滑，去吃甜品」',
   '「今天的光影层次很满意 ✨」',
@@ -450,6 +568,107 @@ export const BREAK_ARTIST_CHILL_BUBBLES: string[] = [
   '「好想去海边画一整天水彩～」',
   '「谁顺走了我桌上的樱花便利贴」',
 ];
+
+/**
+ * Distinct per-character persona solo thoughts & idle catchphrases for all 11 office characters.
+ * Every line is strictly <= 22 chars and paired with calm non-talking solo poses.
+ */
+export const CHARACTER_PERSONA_SOLO_POOLS: Record<string, string[]> = {
+  // Clara: composed, efficient, gentle wit
+  nOMWV1Hacco: [
+    '「日程排得明明白白，顺便喝口温水」',
+    '「各部门今天都很乖，先记一笔」',
+    '「排期零延期，奖励自己歇两分钟」',
+    '「巡检一圈回来，全员节奏都很稳」',
+    '「待办清单划完最后一条，真解压」',
+    '「茶水间温度刚好，大家别忘补水」',
+    '「统筹顺滑的一天，深藏功与名～」',
+    '「今天零加急单，心情像晴空一样」',
+  ],
+  // 产品经理 (pm): enthusiastic, user value / priority / alignment
+  yEfP99g5IZw: [
+    '「用户价值拉满，这波体感绝了！」',
+    '「优先级排得清清楚楚，绝不插队」',
+    '「刚才灵感不错，会后再对齐一下」',
+    '「少加一个多余按钮，体验好十倍」',
+    '「用户反馈太暖心，白板先记一笔」',
+    '「这个交互闭环顺滑得让人想鼓掌」',
+    '「下个迭代咱先聚焦最高价值场景」',
+    '「不讲黑话的一天，沟通效率翻倍」',
+  ],
+  // 研发主管 (dev-lead): dry deadpan humor, architecture & tech-debt minded
+  bJ12_be9kYk: [
+    '「能跑的代码先别动，重构排下周」',
+    '「这层抽象挺干净，技术债少了一半」',
+    '「零冲突合并，比喝冰美式还提神」',
+    '「架构边界守住了，心情波澜不惊」',
+    '「别在周五下午重构核心状态机…」',
+    '「少写两百行样板代码，真省心」',
+    '「这版依赖图清爽得像刚整理过」',
+    '「先溜达两步，思路自己会冒出来」',
+  ],
+  // 测试主管 (qa-lead): sharp, skeptical edge-case hunter
+  KLtMgzvhtP8: [
+    '「先别急着合并，边界条件我再测一轮」',
+    '「越说没改几行，我越想测空值分支」',
+    '「全绿过检挺好，但偶现坑我盯着呢」',
+    '「刚把一个隐藏竞态拦在门外 ✓」',
+    '「回归套件跑得飞快，挑不出毛病」',
+    '「弱网和快速连点都稳住了，不错」',
+    '「0 报错放行，今晚终于不用加班」',
+    '「放大镜先收起来，喝口茶歇会儿」',
+  ],
+  // 美工 (artist): aesthetic perfectionist
+  '5lVbOYZ1IK4': BREAK_ARTIST_CHILL_BUBBLES,
+  // 无障碍体验官 (a11y): warm, detail-oriented
+  Up1trh_F8Hw: BREAK_DESK_CHILL_BUBBLES,
+  // 疯狂性能专家 (perf): frame-rate & bundle-budget perfectionist
+  '6q03Q_Kh-H4': [
+    '「Draw Call 又压下来了，真解压」',
+    '「谁多分配了一个临时对象？」',
+    '「首屏 JS 体积稳稳压在预算内！」',
+    '「60fps 帧时间平滑得像条直线」',
+    '「切后台自动停 RAF，省电又环保」',
+    '「热路径零 GC 抖动，强迫症狂喜」',
+    '「LCP 0.8s 稳如老狗，喝口水歇下」',
+    '「合批静态网格省下的每一帧都香」',
+  ],
+  // 前台 (sec): warm, observant, deliveries & office gossip
+  Z5RnqIOqgY4: [
+    '「刚才外卖到了，谁点的少冰乌龙？」',
+    '「前台新年糖盒橘子味又快见底啦」',
+    '「今天快递架一半都是机械键帽呢」',
+    '「门禁安全全绿，顺便帮大家看奶茶」',
+    '「感觉茶水间今天人气特别旺呀～」',
+    '「有访客提前预约啦，日程已同步」',
+    '「大家记得来前台领拼单下午茶哦」',
+    '「今天全员精气神满满，超有活力」',
+  ],
+  // 研发工程师 (dev-eng): practical coder, coffee/keyboard/PR life
+  'temp-dev-engineer': [
+    '「静音轴配冰美式，PR 写得飞起」',
+    '「单测一遍全绿，今天手感绝了！」',
+    '「类型报错全清零，喝口水溜达下」',
+    '「这把客制化键帽敲着真上头～」',
+    '「CI 跑完就去接杯水活动下肩颈」',
+    '「代码审查一次通过，快乐就是这么简单」',
+    '「喝完这杯美式，下午继续丝滑提交」',
+    '「把最后一条 TODO 清掉真爽啊」',
+  ],
+  // 测试工程师 (qa-eng): playful bug-catcher
+  'temp-test-engineer': [
+    '「刚把回归 Bug 拦在上线前，耶！」',
+    '「偶现问题复现成功，成就感拉满」',
+    '「自动化用例全绿，去零食架逛逛」',
+    '「又抓到一个隐藏边界，深藏功与名」',
+    '「冒烟测试 0 报错，伸个大懒腰～」',
+    '「谁写的代码这么稳，差点没抓到坑」',
+    '「今日份 Bug 猎手任务圆满完成！」',
+    '「去走廊刷两百步，回来继续巡检」',
+  ],
+  // 运维工程师 (ops): chill, low-key, quiet nights & green dashboards (+ subtle crush cues)
+  'temp-ops-engineer': OPS_CRUSH_SOLO_THOUGHTS,
+};
 
 export interface BreakModeResolutionInput {
   override: OfficeModeOverride;
@@ -670,6 +889,32 @@ function buildCandidateFormation(
   // Bias toward cozy settled clusters: [3, 3, 2, 2] + 1 stroller (~70%) or [3, 2, 2, 2] + 2 strollers (~30%)
   const baseSizes: number[] = rng() < 0.7 ? [3, 3, 2, 2] : [3, 2, 2, 2];
   const clusterSizes = shuffleWithRng(baseSizes, rng);
+  const totalClusterSlots = clusterSizes.reduce((sum, n) => sum + n, 0);
+
+  // E/I social preference weighting (dedicated eiRng so base rng stays 100% untouched):
+  // Runs before PR #144 CP/crush nudges so hidden pairs can still co-locate cleanly and are never disrupted.
+  const eiRng = createSeededRng(
+    hashSeed(sessionSeed + 151, epochIndex * 73 + attempt * 163, 0x85ebca6b),
+  );
+  for (let sPos = totalClusterSlots; sPos < shuffledChars.length; sPos++) {
+    const strollerId = shuffledChars[sPos];
+    const strollerPref = SOCIAL_PERSONALITY_PREFERENCES[strollerId];
+    if (strollerPref?.type === 'E' && eiRng() < 0.72) {
+      const iCandidates: number[] = [];
+      for (let cPos = 0; cPos < totalClusterSlots; cPos++) {
+        const cid = shuffledChars[cPos];
+        if (SOCIAL_PERSONALITY_PREFERENCES[cid]?.type === 'I') {
+          iCandidates.push(cPos);
+        }
+      }
+      if (iCandidates.length > 0) {
+        const swapPos = iCandidates[Math.floor(eiRng() * iCandidates.length)];
+        const tmp = shuffledChars[sPos];
+        shuffledChars[sPos] = shuffledChars[swapPos];
+        shuffledChars[swapPos] = tmp;
+      }
+    }
+  }
 
   // Subtle secret-romance CP co-location bias (~48% of initial/fallback formations):
   // gently pair `perf` × `a11y` at `pantry_corridor` or `lounge_coffee` without disturbing balance.
@@ -863,9 +1108,29 @@ function buildCalmNextFormation(
     settledByCluster.set(cluster.id, settled);
   }
 
-  // Pick 1 or 2 new strollers strictly from cluster leavers so no stroller repeats back-to-back
+  // Pick 1 or 2 new strollers strictly from cluster leavers so no stroller repeats back-to-back.
+  // Apply E/I soloWeight preference (I-types enjoy quiet strolls more often; E-types prefer social clusters)
+  // while preserving fairness hint and hidden romance/crush partner co-location.
   const targetStrollerCount = rng() < 0.7 ? 1 : 2;
   const shuffledLeavers = shuffleWithRng(leavers, rng);
+  // Sort non-hinted leavers using a dedicated eiRng (keeping base rng untouched) so I-types
+  // bubble gently toward stroller slots while preserving fairness hint and hidden crush/CP pairs.
+  const calmEiRng = createSeededRng(
+    hashSeed(sessionSeed + 173, epochIndex * 79 + attempt * 181, 0xc2b2ae35),
+  );
+  const weightedLeavers = shuffledLeavers.map((entry) => {
+    const baseSoloWeight = SOCIAL_PERSONALITY_PREFERENCES[entry.id]?.soloWeight ?? 1.0;
+    // Do not push ops into extra solo strolls when ops is actively orbiting sec/pantry
+    const soloWeight = entry.id === OPS_CHAR_ID ? 1.0 : baseSoloWeight;
+    return {
+      entry,
+      score: Math.pow(Math.max(0.001, calmEiRng()), 1 / soloWeight),
+    };
+  });
+  weightedLeavers.sort((a, b) => b.score - a.score);
+  for (let i = 0; i < weightedLeavers.length; i++) {
+    shuffledLeavers[i] = weightedLeavers[i].entry;
+  }
   // Put the fairness-hinted leaver first when present so everyone strolls periodically
   const hintedPos = shuffledLeavers.findIndex((l) => l.id === fairStrollerHintId);
   if (hintedPos > 0) {
@@ -1036,6 +1301,20 @@ function buildCalmNextFormation(
       }
     }
     if (pickIdx === -1) {
+      // E-types prefer high-energy social zones (`lounge_coffee` / `pantry_corridor` / `whiteboard_pair`)
+      const pref = SOCIAL_PERSONALITY_PREFERENCES[person.id];
+      if (pref && pref.type === 'E' && calmEiRng() < 0.55) {
+        for (const preferredZone of pref.preferredZones) {
+          if (preferredZone === person.avoidClusterId) continue;
+          const matchIdx = availableSlots.indexOf(preferredZone);
+          if (matchIdx !== -1) {
+            pickIdx = matchIdx;
+            break;
+          }
+        }
+      }
+    }
+    if (pickIdx === -1) {
       pickIdx = availableSlots.findIndex((cid) => cid !== person.avoidClusterId);
     }
     if (pickIdx === -1) pickIdx = 0;
@@ -1154,10 +1433,12 @@ export function resolveBreakFormation(
 }
 
 function getSoloBubblePoolForCharacter(charId: string): string[] {
-  if (charId === '5lVbOYZ1IK4') return BREAK_ARTIST_CHILL_BUBBLES;
-  if (charId === 'Up1trh_F8Hw') return BREAK_DESK_CHILL_BUBBLES;
-  if (charId === OPS_CHAR_ID) return OPS_CRUSH_SOLO_THOUGHTS;
-  return BREAK_STROLL_BUBBLES;
+  return CHARACTER_PERSONA_SOLO_POOLS[charId] ?? BREAK_STROLL_BUBBLES;
+}
+
+export interface BreakCharacterStateOptions {
+  /** When true (Night mood / 21:00–05:59), unlocks late-night "who's still grinding" banter. */
+  isNightMode?: boolean;
 }
 
 /**
@@ -1170,8 +1451,10 @@ export function computeBreakCharacterState(
   rawCharId: string,
   breakTick: number,
   sessionSeed = 0,
+  options?: BreakCharacterStateOptions,
 ): BreakCharacterAssignment | null {
   const charId = normalizeBreakCharacterId(rawCharId);
+  const isNightMode = Boolean(options?.isNightMode);
   const safeTick = Math.max(0, Math.floor(breakTick));
   const { epochIndex, tickInEpoch } = resolveFormationEpoch(safeTick, sessionSeed);
   const formation = getOrBuildFormationEpoch(epochIndex, sessionSeed);
@@ -1249,10 +1532,15 @@ export function computeBreakCharacterState(
               ? conv.lines[1]
               : conv.lines[1];
       } else {
+        const useNightPool =
+          isNightMode &&
+          hashSeed(sessionSeed + 313, roundIdx * 17 + cIdx * 31, 0x9e3779b9) % 100 < 45;
         conv = pickFromShuffleBag(
-          cluster.conversations,
+          useNightPool ? NIGHT_MODE_CONVERSATIONS : cluster.conversations,
           roundIdx,
-          `break-cluster:${cluster.id}:${sessionSeed}`,
+          useNightPool
+            ? `break-night-cluster:${cluster.id}:${sessionSeed}`
+            : `break-cluster:${cluster.id}:${sessionSeed}`,
         );
         openerIdx = (conv.initiatorIndex ?? 0) === 0 ? slotA : slotB;
         responderIdx = openerIdx === slotA ? slotB : slotA;
@@ -1304,15 +1592,20 @@ export function computeBreakCharacterState(
       charId === OPS_CHAR_ID && rawStation.pose !== 'idle' && rawStation.pose !== 'stretch'
         ? { ...rawStation, pose: 'idle' }
         : rawStation;
-    const pool = getSoloBubblePoolForCharacter(charId);
+    const personaPool = getSoloBubblePoolForCharacter(charId);
     const speakTurn = Math.floor(safeTick / 4);
+    const useNightSolo =
+      isNightMode &&
+      hashSeed(sessionSeed + 347, speakTurn * 23 + stroller.loopIndex * 13, 0x85ebca6b) % 100 < 45;
 
     return {
       station,
       bubble: pickFromShuffleBag(
-        pool,
+        useNightSolo ? NIGHT_MODE_SOLO_QUIPS : personaPool,
         speakTurn,
-        `break-solo:${charId}:${sessionSeed}`,
+        useNightSolo
+          ? `break-night-solo:${charId}:${sessionSeed}`
+          : `break-solo:${charId}:${sessionSeed}`,
       ),
       isSpeaking: (safeTick + stroller.loopIndex) % 4 === 2,
       hasCoffeeCup: false,

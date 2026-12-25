@@ -130,7 +130,7 @@ export const STAGE_HANDOFF_SCRIPT_POOLS: Record<WorkflowStageId, StageHandoffPoo
     receiverId: CLARA_ID,
     variants: [
       { senderLine: 'Pages 构建部署已完成', receiverLine: '收到，全员同步上线 ✓' },
-      { senderLine: '流水线秒绿，生产已切换', receiverLine: '收到，辛苦！准备歇会' },
+      { senderLine: '流水线秒绿，感谢测试没拦我！', receiverLine: '收到，今晚全员加鸡腿～' },
       { senderLine: '线上健康检查全绿，稳稳的', receiverLine: '收到，广播交付成功 ✓' },
       { senderLine: '不是周五踩坑发版，丝滑上线！', receiverLine: '收到，今晚安心吃火锅' },
       { senderLine: '静态资源与 CDN 均已刷新', receiverLine: '收到，全员收工喝茶～' },
