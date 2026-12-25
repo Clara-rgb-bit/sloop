@@ -119,6 +119,52 @@ export function App() {
   );
 
   useEffect(() => {
+    if (typeof IntersectionObserver !== 'function') return;
+    const sectionIds: NavSectionId[] = [
+      'showcase-top',
+      'orchestration-hub',
+      'pr-stream',
+      'active-sprint',
+      'gateway-radar',
+    ];
+    const elements = sectionIds
+      .map((id) => document.getElementById(id))
+      .filter((el): el is HTMLElement => el !== null);
+    if (elements.length === 0) return;
+
+    const visibleRatios = new Map<NavSectionId, number>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = entry.target.id as NavSectionId;
+          visibleRatios.set(id, entry.isIntersecting ? entry.intersectionRatio : 0);
+        }
+        let bestId: NavSectionId | null = null;
+        let bestRatio = 0;
+        for (const id of sectionIds) {
+          const ratio = visibleRatios.get(id) ?? 0;
+          if (ratio > bestRatio) {
+            bestRatio = ratio;
+            bestId = id;
+          }
+        }
+        if (bestId) {
+          setActiveSection(bestId);
+        }
+      },
+      {
+        rootMargin: '-64px 0px -45% 0px',
+        threshold: [0, 0.15, 0.35, 0.6],
+      },
+    );
+
+    for (const el of elements) {
+      observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -485,9 +531,9 @@ export function App() {
 
   const handleDeleteDraft = useCallback(
     (taskId: string) => {
-      const targetDraft = userTasks.find((t) => t.id === taskId);
-      if (!targetDraft) return;
-      const previousUserTasks = userTasks;
+      const deletedIndex = userTasks.findIndex((t) => t.id === taskId);
+      if (deletedIndex === -1) return;
+      const targetDraft = userTasks[deletedIndex];
       const previousDrivenTask = drivenTask;
       setUserTasks((prev) => prev.filter((task) => task.id !== taskId));
       setSelectedTaskId((prev) => (prev === taskId ? null : prev));
@@ -498,8 +544,16 @@ export function App() {
         tone: 'warning',
         undoLabel: '撤销删除',
         onUndo: () => {
-          setUserTasks(previousUserTasks);
-          saveUserTasksToStorage(previousUserTasks);
+          setUserTasks((prev) => {
+            if (prev.some((task) => task.id === targetDraft.id)) {
+              return prev;
+            }
+            const next = [...prev];
+            const insertAt = Math.min(deletedIndex, next.length);
+            next.splice(insertAt, 0, targetDraft);
+            saveUserTasksToStorage(next);
+            return next;
+          });
           if (previousDrivenTask?.id === taskId) {
             setDrivenTask(previousDrivenTask);
           }
