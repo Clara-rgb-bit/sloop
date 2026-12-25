@@ -41,6 +41,7 @@ export interface UseWorkflowEngineOptions {
   stepIntervalMs?: number;
   enablePassiveFallback?: boolean;
   pollIntervalMs?: number;
+  deferInitialLoad?: boolean;
 }
 
 export interface UseWorkflowEngineResult {
@@ -104,6 +105,7 @@ export function useWorkflowEngine({
   stepIntervalMs = DEFAULT_STEP_INTERVAL_MS,
   enablePassiveFallback,
   pollIntervalMs = WORKFLOW_POLL_INTERVAL_MS,
+  deferInitialLoad = false,
 }: UseWorkflowEngineOptions): UseWorkflowEngineResult {
   const [fallbackState, setFallbackState] = useState<WorkflowStateSnapshot>(
     DEFAULT_WORKFLOW_STATE,
@@ -121,6 +123,7 @@ export function useWorkflowEngine({
 
   const mountedRef = useRef(true);
   const activeControllerRef = useRef<AbortController | null>(null);
+  const hasInitialLoadFiredRef = useRef(false);
   const lastDrivenTaskIdRef = useRef<string | null>(null);
   const lastSyncSignatureRef = useRef<string | null>(null);
   const lastPollAtRef = useRef<number>(0);
@@ -156,18 +159,31 @@ export function useWorkflowEngine({
     await loadWorkflowSnapshot();
   }, [loadWorkflowSnapshot]);
 
-  // Initial load of Clara's /api/workflow signal (or workflow-state.json) + passive focus/3m fallback
+  // Track mount lifecycle and abort in-flight requests on unmount
   useEffect(() => {
     mountedRef.current = true;
-    void loadWorkflowSnapshot();
+    return () => {
+      mountedRef.current = false;
+      hasInitialLoadFiredRef.current = false;
+      activeControllerRef.current?.abort();
+    };
+  }, []);
 
+  // Initial load of Clara's /api/workflow signal (or workflow-state.json), sequenced after cold /api/github when deferred
+  useEffect(() => {
+    if (deferInitialLoad || hasInitialLoadFiredRef.current) {
+      return;
+    }
+    hasInitialLoadFiredRef.current = true;
+    void loadWorkflowSnapshot();
+  }, [deferInitialLoad, loadWorkflowSnapshot]);
+
+  // Passive focus/visibility/3m fallback sync
+  useEffect(() => {
     const shouldEnablePassiveSync =
       enablePassiveFallback ?? shouldTryEdgeWorkflowApi();
     if (!shouldEnablePassiveSync) {
-      return () => {
-        mountedRef.current = false;
-        activeControllerRef.current?.abort();
-      };
+      return;
     }
 
     const refreshIfStale = () => {
@@ -194,8 +210,6 @@ export function useWorkflowEngine({
     window.addEventListener('focus', refreshIfStale);
 
     return () => {
-      mountedRef.current = false;
-      activeControllerRef.current?.abort();
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', refreshIfStale);
       window.removeEventListener('focus', refreshIfStale);

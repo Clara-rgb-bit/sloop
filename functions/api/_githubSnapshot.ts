@@ -20,9 +20,10 @@ interface CloudflareCacheStorage {
 
 export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
 export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
-export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=100`;
+export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=20`;
 export const GITHUB_ACTIONS_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
 export const GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=1`;
+export const MAX_SNAPSHOT_PULLS = 15;
 
 const USER_AGENT =
   'sloop-cloudflare-pages-proxy/1.0 (+https://github.com/Clara-rgb-bit/sloop)';
@@ -30,6 +31,91 @@ export const FULL_CACHE_CONTROL =
   'public, max-age=60, s-maxage=120, stale-while-revalidate=120';
 export const PARTIAL_CACHE_CONTROL = 'public, max-age=15, s-maxage=30';
 const UPSTREAM_TIMEOUT_MS = 8000;
+const MAX_SNAPSHOT_UPSTREAM_ETAG_ENTRIES = 32;
+
+interface SnapshotUpstreamEtagEntry {
+  etag: string;
+  data: unknown;
+}
+
+const snapshotUpstreamEtagCache = new Map<string, SnapshotUpstreamEtagEntry>();
+
+export function resetGitHubSnapshotCachesForTests(): void {
+  snapshotUpstreamEtagCache.clear();
+}
+
+function getUpstreamEtagKey(
+  url: string,
+  headers: Record<string, string>,
+): string {
+  const authScope = headers.Authorization ? 'auth' : 'anon';
+  return `${authScope}|${url}`;
+}
+
+function setUpstreamEtagEntry(
+  key: string,
+  etag: string,
+  data: unknown,
+): void {
+  if (snapshotUpstreamEtagCache.has(key)) {
+    snapshotUpstreamEtagCache.delete(key);
+  }
+  snapshotUpstreamEtagCache.set(key, { etag, data });
+  while (snapshotUpstreamEtagCache.size > MAX_SNAPSHOT_UPSTREAM_ETAG_ENTRIES) {
+    const oldestKey = snapshotUpstreamEtagCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    snapshotUpstreamEtagCache.delete(oldestKey);
+  }
+}
+
+function computeDeterministicSnapshotEtag(bodyText: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < bodyText.length; i += 1) {
+    const ch = bodyText.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 = Math.imul(h2 ^ ch, 0x85ebca6b);
+  }
+  const hex1 = (h1 >>> 0).toString(16).padStart(8, '0');
+  const hex2 = (h2 >>> 0).toString(16).padStart(8, '0');
+  return `"gh-${hex1}${hex2}-${bodyText.length}"`;
+}
+
+function stripWeakPrefix(etag: string): string {
+  const trimmed = etag.trim();
+  return trimmed.startsWith('W/') || trimmed.startsWith('w/')
+    ? trimmed.slice(2).trim()
+    : trimmed;
+}
+
+export function matchesSnapshotIfNoneMatch(
+  ifNoneMatchHeader: string | null,
+  etag: string | null,
+): boolean {
+  if (!ifNoneMatchHeader || !etag) return false;
+  const trimmedHeader = ifNoneMatchHeader.trim();
+  if (!trimmedHeader) return false;
+  if (trimmedHeader === '*') return true;
+  const target = stripWeakPrefix(etag);
+  return trimmedHeader
+    .split(',')
+    .some((candidate) => stripWeakPrefix(candidate) === target);
+}
+
+export function buildSnapshotNotModifiedResponse(
+  etag: string,
+  cacheControl: string,
+): Response {
+  return new Response(null, {
+    status: 304,
+    headers: {
+      ...API_SECURITY_HEADERS,
+      ETag: etag,
+      'Cache-Control': cacheControl,
+    },
+  });
+}
 
 export interface SharedGitHubSnapshotPayload {
   repo: Record<string, unknown>;
@@ -47,6 +133,7 @@ interface InternalSnapshotOutcome {
   status: number;
   bodyText: string;
   cacheControl: string;
+  etag: string | null;
   payload: SharedGitHubSnapshotPayload | null;
 }
 
@@ -80,8 +167,27 @@ async function fetchGitHubResource<T>(
   headers: Record<string, string>,
 ): Promise<UpstreamFetchOutcome<T>> {
   try {
+    const etagKey = getUpstreamEtagKey(url, headers);
+    const cached = snapshotUpstreamEtagCache.get(etagKey);
+    const requestHeaders = cached
+      ? { ...headers, 'If-None-Match': cached.etag }
+      : headers;
     const signal = createTimeoutSignal(UPSTREAM_TIMEOUT_MS);
-    const response = await fetch(url, signal ? { headers, signal } : { headers });
+    const response = await fetch(
+      url,
+      signal ? { headers: requestHeaders, signal } : { headers: requestHeaders },
+    );
+    if (response.status === 304 && cached) {
+      const responseEtag = response.headers?.get('etag')?.trim();
+      if (responseEtag && responseEtag !== cached.etag) {
+        setUpstreamEtagEntry(etagKey, responseEtag, cached.data);
+      }
+      return {
+        ok: true,
+        status: 304,
+        data: cached.data as T,
+      };
+    }
     if (response.status === 429) {
       return {
         ok: false,
@@ -115,6 +221,10 @@ async function fetchGitHubResource<T>(
       };
     }
     const data = (await response.json()) as T;
+    const responseEtag = response.headers?.get('etag')?.trim();
+    if (responseEtag) {
+      setUpstreamEtagEntry(etagKey, responseEtag, data);
+    }
     return {
       ok: true,
       status: response.status,
@@ -270,6 +380,7 @@ function buildResponseFromOutcome(outcome: InternalSnapshotOutcome): Response {
       ...API_SECURITY_HEADERS,
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': outcome.cacheControl,
+      ...(outcome.etag ? { ETag: outcome.etag } : {}),
     },
   });
 }
@@ -317,6 +428,7 @@ async function fetchSnapshotFromUpstream(
         repo: GITHUB_REPO,
       }),
       cacheControl: 'no-store',
+      etag: null,
       payload: null,
     };
   }
@@ -328,7 +440,7 @@ async function fetchSnapshotFromUpstream(
 
   const trimmedRepo =
     repoOutcome.ok && repoOutcome.data ? trimRepoPayload(repoOutcome.data) : {};
-  const trimmedPulls =
+  const trustedPulls =
     pullsOutcome.ok && Array.isArray(pullsOutcome.data)
       ? pullsOutcome.data
           .map(trimPullPayload)
@@ -337,6 +449,7 @@ async function fetchSnapshotFromUpstream(
               item !== null && isTrustedPullRequest(item),
           )
       : [];
+  const trimmedPulls = trustedPulls.slice(0, MAX_SNAPSHOT_PULLS);
   const trimmedWorkflowRuns =
     actionsOutcome.ok &&
     actionsOutcome.data &&
@@ -345,7 +458,7 @@ async function fetchSnapshotFromUpstream(
           .map(trimWorkflowRunPayload)
           .filter(
             (item): item is Record<string, unknown> =>
-              item !== null && isTrustedWorkflowRun(item, trimmedPulls),
+              item !== null && isTrustedWorkflowRun(item, trustedPulls),
           )
       : [];
   const trimmedCommits =
@@ -372,6 +485,9 @@ async function fetchSnapshotFromUpstream(
     status: 200,
     bodyText: JSON.stringify(payload),
     cacheControl: partial ? PARTIAL_CACHE_CONTROL : FULL_CACHE_CONTROL,
+    etag: computeDeterministicSnapshotEtag(
+      JSON.stringify({ ...payload, fetchedAt: 0 }),
+    ),
     payload,
   };
 }
@@ -381,8 +497,8 @@ async function fetchSnapshotFromUpstream(
  * `repo`, `commits?per_page=1`) across `/api/github` and `/api/workflow`.
  *
  * - Checks `caches.default` under the canonical `/api/github` cache key first.
- * - Coalesces concurrent cold-miss fetches within the same edge isolate via `inFlightSnapshots`.
- * - Stores successful responses in `caches.default` via `context.waitUntil`.
+ * - Revalidates upstream GitHub endpoints with isolate-safe `If-None-Match` / `ETag` conditional caching (plain parsed JSON payloads only, no cross-request Promises or Responses).
+ * - Populates `caches.default` before returning on a cold miss (while registering the write with `context.waitUntil`) so an immediately following `/api/workflow` hits the warm edge cache.
  */
 export async function getSharedGitHubSnapshot(
   context: SnapshotPagesContext<SnapshotEnv>,
@@ -424,11 +540,15 @@ export async function getSharedGitHubSnapshot(
 
   if (outcome.ok && cache) {
     try {
-      context.waitUntil(
-        Promise.resolve(cache.put(cacheKey, response.clone())).catch(() => {
-          // Ignore background edge cache storage errors
-        }),
-      );
+      const putPromise = Promise.resolve(
+        cache.put(cacheKey, response.clone()),
+      ).catch(() => {
+        // Ignore background edge cache storage errors
+      });
+      if (typeof context.waitUntil === 'function') {
+        context.waitUntil(putPromise);
+      }
+      await putPromise;
     } catch {
       // Ignore edge cache storage errors
     }

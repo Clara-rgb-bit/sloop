@@ -485,7 +485,7 @@ describe('Remote MCP Endpoint: functions/api/mcp.ts', () => {
       });
       expect(createdPayload).not.toBeNull();
       expect(cacheDelete).toHaveBeenCalledTimes(1);
-      expect(waitUntilMock).toHaveBeenCalledTimes(1);
+      expect(waitUntilMock).toHaveBeenCalledTimes(2);
     });
 
     it('surfaces validation errors and missing GITHUB_TOKEN as MCP isError: true tool results', async () => {
@@ -914,7 +914,7 @@ describe('Remote MCP Endpoint: functions/api/mcp.ts', () => {
       });
       const writeRes = await onRequestPost(writeCtx);
       expect(writeRes.status).toBe(200);
-      expect(writeCtx.waitUntilCalls).toBe(1);
+      expect(writeCtx.waitUntilCalls).toBe(2);
       expect(cacheDelete).toHaveBeenCalledTimes(1);
     });
 

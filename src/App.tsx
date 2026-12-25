@@ -71,6 +71,7 @@ export function App() {
   const {
     source: githubSource,
     loading: githubLoading,
+    initialLoadComplete: githubInitialLoadComplete,
     data: githubSnapshot,
     fallbackReason: githubFallbackReason,
     errorMessage: githubErrorMessage,
@@ -84,16 +85,15 @@ export function App() {
     workflowRuns: githubSnapshot.workflowRuns,
     latestCommit: githubSnapshot.latestCommit,
     drivenTask,
+    deferInitialLoad: !githubInitialLoadComplete,
   });
 
   const { refreshWorkflow } = workflowEngine;
 
   const handleManualRefreshGitHub = useCallback(async () => {
     setAnnouncement('正在拉取 Clara 最新工作流信号与 GitHub 实时数据...');
-    const [nextSource] = await Promise.all([
-      refreshGitHub(true),
-      refreshWorkflow(),
-    ]);
+    const nextSource = await refreshGitHub(true);
+    await refreshWorkflow();
     setAnnouncement(
       nextSource === 'live'
         ? '已同步 Clara 推送的工作流信号与 GitHub 实时 PR、CI 状态'
@@ -407,7 +407,7 @@ export function App() {
       setSelectedTaskId(null);
       setActivePrTaskId(null);
       setAnnouncement('已清空本地草稿并恢复 Clara & GitHub 实时数据视图');
-      void Promise.all([refreshGitHub(true), refreshWorkflow()]);
+      void refreshGitHub(true).then(() => refreshWorkflow());
       return;
     }
     clearTasksStorage();

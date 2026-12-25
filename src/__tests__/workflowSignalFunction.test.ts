@@ -1030,7 +1030,7 @@ describe('Cloudflare Pages Function: POST /api/workflow & /api/workflow/signal',
     expect(createJson.issueNumber).toBe(801);
     expect((createJson.signal as Record<string, unknown>).ttlMinutes).toBe(120);
     expect(deleteMock).toHaveBeenCalledTimes(1);
-    expect(waitUntilMock).toHaveBeenCalledTimes(1);
+    expect(waitUntilMock).toHaveBeenCalledTimes(2);
 
     // 2. Close existing issue when stage === 'idle'
     const closeFetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
@@ -1950,7 +1950,7 @@ describe('Shared GitHub Snapshot Coalescing, Single Open-Issues Query & Fallback
     const res = await postPromise;
     expect(res.status).toBe(201);
     expect(cacheDeleteSettled).toBe(true);
-    expect(waitUntilMock).toHaveBeenCalledTimes(1);
+    expect(waitUntilMock).toHaveBeenCalledTimes(2);
   });
 
   it('returns HTTP 502/503 on GitHub lookup failures during POST instead of 200 noop or duplicate issue creation', async () => {
@@ -3229,7 +3229,7 @@ describe('Closed workflow-signal gateway fallback & patrol persistence', () => {
     expect(body.gateway?.loops?.security?.value).toBe('0 高危');
   });
 
-  it('skips querying closed issues when the active open workflow-signal already contains a complete gateway', async () => {
+  it('skips closed-issue comment fetches and preserves complete live gateway without merging fallback data', async () => {
     const nowIso = new Date().toISOString();
     vi.stubGlobal('caches', undefined);
 
@@ -3264,6 +3264,23 @@ describe('Closed workflow-signal gateway fallback & patrol persistence', () => {
       if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
         return Promise.resolve(jsonResponse([]));
       }
+      if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              number: 1019,
+              title: '[workflow-signal] Older closed issue with comments',
+              state: 'closed',
+              comments: 2,
+              updated_at: '2026-12-20T00:00:00.000Z',
+              author_association: 'OWNER',
+              user: { login: 'Clara-rgb-bit' },
+              labels: [{ name: 'workflow-signal' }],
+              body: 'no inline gateway',
+            },
+          ]),
+        );
+      }
       return Promise.resolve(jsonResponse({}, 404));
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -3272,8 +3289,12 @@ describe('Closed workflow-signal gateway fallback & patrol persistence', () => {
       createGetContext({ GITHUB_TOKEN: 'ghp_test' }).context,
     );
     expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      gateway?: { wcag?: { complianceRate?: number } };
+    };
+    expect(body.gateway?.wcag?.complianceRate).toBe(99.4);
     const urls = fetchMock.mock.calls.map(([u]) => String(u));
-    expect(urls).not.toContain(WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL);
+    expect(urls.some((u) => u.includes('/issues/1019/comments'))).toBe(false);
   });
 
   it('preserves existing gateway block when POST /api/workflow/signal closes an open issue with stage: "idle"', async () => {
@@ -3949,14 +3970,37 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
     const nowIso = new Date().toISOString();
     vi.stubGlobal('caches', undefined);
 
-    // 1. GET skips closed-issue scan when open signal already has status-only wcag + security
-    let closedScanCount = 0;
+    // 1. GET skips closed-issue comment scan and preserves live status-only wcag + security without merging fallback
+    let closedCommentScanCount = 0;
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
         if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
-          closedScanCount += 1;
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 700,
+                title: '[workflow-signal] Closed fallback issue',
+                state: 'closed',
+                comments: 1,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'idle',
+                  gateway: {
+                    wcag: { status: 'fail', complianceRate: 50, summary: 'Should not merge' },
+                    loops: { perf: { status: 'pass', value: 'Should not merge' } },
+                  },
+                }),
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/700/comments')) {
+          closedCommentScanCount += 1;
           return Promise.resolve(jsonResponse([]));
         }
         if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
@@ -3994,7 +4038,12 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
 
     const statusOnlyGet = await onRequestGet(createGetContext().context);
     expect(statusOnlyGet.status).toBe(200);
-    expect(closedScanCount).toBe(0);
+    expect(closedCommentScanCount).toBe(0);
+    const statusOnlyBody = (await statusOnlyGet.json()) as {
+      gateway?: { wcag?: { summary?: string }; loops?: { perf?: { value?: string } } };
+    };
+    expect(statusOnlyBody.gateway?.wcag?.summary).toBe('WCAG pass');
+    expect(statusOnlyBody.gateway?.loops?.perf).toBeUndefined();
 
     // 2. Closed-issue fallback merges newer wcag-only closed issue with older security+loops closed issue
     vi.stubGlobal(
@@ -4100,6 +4149,631 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
     expect(partialPostBody.signal?.gateway?.loops?.security?.value).toBe('0 告警');
     expect(partialPostBody.signal?.gateway?.loops?.perf?.value).toBe('LCP 0.9s');
     expect(partialPostBody.warnings?.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('fetches WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL concurrently in Wave 1 of GET alongside open-signal lookup', async () => {
+    const nowIso = new Date().toISOString();
+    vi.stubGlobal('caches', undefined);
+
+    let resolveOpenSignal!: (res: Response) => void;
+    let closedDispatchedBeforeOpenResolved = false;
+    let openResolved = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return new Promise<Response>((resolve) => {
+            resolveOpenSignal = (res) => {
+              openResolved = true;
+              resolve(res);
+            };
+          });
+        }
+        if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+          if (!openResolved) {
+            closedDispatchedBeforeOpenResolved = true;
+          }
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1201,
+                title: '[workflow-signal] Closed gateway',
+                state: 'closed',
+                comments: 0,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'idle',
+                  updatedAt: nowIso,
+                  gateway: {
+                    wcag: { status: 'pass', complianceRate: 99.8 },
+                    security: { status: 'pass', blockingAlerts: 0 },
+                  },
+                }),
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+      }),
+    );
+
+    const getPromise = onRequestGet(
+      createGetContext({ GITHUB_TOKEN: 'ghp_wave1' }).context,
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect(closedDispatchedBeforeOpenResolved).toBe(true);
+
+    resolveOpenSignal(jsonResponse([]));
+    const res = await getPromise;
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      gateway?: { wcag?: { complianceRate?: number } };
+    };
+    expect(body.gateway?.wcag?.complianceRate).toBe(99.8);
+  });
+
+  it('scopes ETag invalidation on POST: preserves closed-issues ETag on non-closing writes and evicts it on idle close or duplicate close', async () => {
+    const nowIso = new Date().toISOString();
+    vi.stubGlobal('caches', undefined);
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'secret-scope',
+      GITHUB_TOKEN: 'ghp_scope',
+    };
+    const authHeader = 'Bearer secret-scope';
+    const closedIfNoneMatchHistory: Array<string | null> = [];
+    const openIfNoneMatchHistory: Array<string | null> = [];
+    let includeDuplicate = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        const reqHeaders = new Headers(init?.headers);
+
+        if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+          const inm = reqHeaders.get('If-None-Match');
+          closedIfNoneMatchHistory.push(inm);
+          if (inm === '"closed-etag-v1"') {
+            return Promise.resolve(new Response(null, { status: 304 }));
+          }
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                {
+                  number: 1300,
+                  title: '[workflow-signal] Closed baseline',
+                  state: 'closed',
+                  comments: 0,
+                  updated_at: nowIso,
+                  author_association: 'OWNER',
+                  user: { login: 'Clara-rgb-bit' },
+                  labels: [{ name: 'workflow-signal' }],
+                  body: JSON.stringify({
+                    stage: 'idle',
+                    gateway: {
+                      wcag: { status: 'pass', complianceRate: 99.5 },
+                      security: { status: 'pass', blockingAlerts: 0 },
+                      loops: { perf: { status: 'pass', value: 'LCP 0.9s' } },
+                    },
+                  }),
+                },
+              ]),
+              {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json',
+                  ETag: '"closed-etag-v1"',
+                },
+              },
+            ),
+          );
+        }
+
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          const inm = reqHeaders.get('If-None-Match');
+          openIfNoneMatchHistory.push(inm);
+          const openIssues = [
+            {
+              number: 1301,
+              title: '[workflow-signal] Active open',
+              state: 'open',
+              locked: true,
+              comments: 0,
+              updated_at: nowIso,
+              author_association: 'OWNER',
+              user: { login: 'Clara-rgb-bit' },
+              labels: [{ name: 'workflow-signal' }],
+              body: JSON.stringify({
+                stage: 'pm_analysis',
+                updatedAt: nowIso,
+                ttlMinutes: 60,
+                gateway: {
+                  wcag: { status: 'pass', complianceRate: 99.5 },
+                  security: { status: 'pass', blockingAlerts: 0 },
+                  loops: { perf: { status: 'pass', value: 'LCP 0.9s' } },
+                },
+              }),
+            },
+            ...(includeDuplicate
+              ? [
+                  {
+                    number: 1302,
+                    title: '[workflow-signal] Duplicate open',
+                    state: 'open',
+                    comments: 0,
+                    updated_at: nowIso,
+                    author_association: 'OWNER',
+                    user: { login: 'Clara-rgb-bit' },
+                    labels: [{ name: 'workflow-signal' }],
+                    body: JSON.stringify({ stage: 'pm_analysis' }),
+                  },
+                ]
+              : []),
+          ];
+          return Promise.resolve(
+            new Response(JSON.stringify(openIssues), {
+              status: 200,
+              headers: {
+                'Content-Type': 'application/json',
+                ETag: '"open-etag-v1"',
+              },
+            }),
+          );
+        }
+
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.endsWith('/issues/1301') && method === 'PATCH') {
+          return Promise.resolve(jsonResponse({ number: 1301 }));
+        }
+        if (url.endsWith('/issues/1302') && method === 'PATCH') {
+          return Promise.resolve(jsonResponse({ number: 1302 }));
+        }
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+      }),
+    );
+
+    // 1st GET populates both open and closed ETag entries
+    const get1 = await onRequestGet(createGetContext(env).context);
+    expect(get1.status).toBe(200);
+    expect(closedIfNoneMatchHistory).toEqual([null]);
+
+    // Non-closing POST update (with full gateway metrics so no closed lookup needed)
+    const postUpdate = await onRequestPost(
+      createPostContext(
+        {
+          stage: 'dev_dispatch',
+          task: 'Non-closing update',
+          gateway: {
+            wcag: { status: 'pass', complianceRate: 100 },
+            security: { status: 'pass', blockingAlerts: 0 },
+            loops: { perf: { status: 'pass', value: 'LCP 0.8s' } },
+          },
+        },
+        { env, authHeader },
+      ).context,
+    );
+    expect(postUpdate.status).toBe(200);
+
+    // 2nd GET must STILL send If-None-Match for closed issues, while open issues ETag was evicted
+    const get2 = await onRequestGet(createGetContext(env).context);
+    expect(get2.status).toBe(200);
+    expect(closedIfNoneMatchHistory).toEqual([null, '"closed-etag-v1"']);
+    expect(openIfNoneMatchHistory[openIfNoneMatchHistory.length - 1]).toBeNull();
+
+    // POST update that closes a duplicate issue must evict closed-issues ETag
+    includeDuplicate = true;
+    const postDupClose = await onRequestPost(
+      createPostContext(
+        {
+          stage: 'dev_dispatch',
+          task: 'Update with duplicate close',
+          gateway: {
+            wcag: { status: 'pass', complianceRate: 100 },
+            security: { status: 'pass', blockingAlerts: 0 },
+            loops: { perf: { status: 'pass', value: 'LCP 0.8s' } },
+          },
+        },
+        { env, authHeader },
+      ).context,
+    );
+    expect(postDupClose.status).toBe(200);
+
+    // 3rd GET must NOT send If-None-Match for closed issues (evicted by duplicate close)
+    const get3 = await onRequestGet(createGetContext(env).context);
+    expect(get3.status).toBe(200);
+    expect(closedIfNoneMatchHistory).toEqual([null, '"closed-etag-v1"', null]);
+
+    // stage: 'idle' close must also evict closed-issues ETag
+    includeDuplicate = false;
+    const postIdle = await onRequestPost(
+      createPostContext({ stage: 'idle' }, { env, authHeader }).context,
+    );
+    expect(postIdle.status).toBe(200);
+    const get4 = await onRequestGet(createGetContext(env).context);
+    expect(get4.status).toBe(200);
+    expect(closedIfNoneMatchHistory).toEqual([
+      null,
+      '"closed-etag-v1"',
+      null,
+      null,
+    ]);
+  });
+
+  it('skips lock on locked: true, overlaps Wave 1 closed-gateway fetch on partial writes, and defers lock/duplicate cleanup to context.waitUntil', async () => {
+    const nowIso = new Date().toISOString();
+    vi.stubGlobal('caches', undefined);
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'secret-write-opt',
+      GITHUB_TOKEN: 'ghp_write_opt',
+    };
+    const authHeader = 'Bearer secret-write-opt';
+
+    // Case A: locked: true issue + partial gateway (missing loops.perf) -> overlaps closed-gateway in Wave 1 and skips PUT /lock
+    let resolveOpenIssues!: (res: Response) => void;
+    let closedStartedInWave1 = false;
+    let openIssuesResolved = false;
+    let lockCallCount = 0;
+    let patchedBodyText = '';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return new Promise<Response>((resolve) => {
+            resolveOpenIssues = (res) => {
+              openIssuesResolved = true;
+              resolve(res);
+            };
+          });
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+          if (!openIssuesResolved) {
+            closedStartedInWave1 = true;
+          }
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1400,
+                title: '[workflow-signal] Closed perf baseline',
+                state: 'closed',
+                comments: 0,
+                updated_at: '2026-12-20T00:00:00.000Z',
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'idle',
+                  gateway: {
+                    wcag: { status: 'pass', complianceRate: 98.0 },
+                    security: { status: 'pass', blockingAlerts: 0 },
+                    loops: { perf: { status: 'pass', value: 'LCP 0.7s' } },
+                  },
+                }),
+              },
+            ]),
+          );
+        }
+        if (url.endsWith('/issues/1401') && method === 'PATCH') {
+          patchedBodyText = String(init?.body ?? '');
+          return Promise.resolve(jsonResponse({ number: 1401 }));
+        }
+        if (url.endsWith('/issues/1401/lock') && method === 'PUT') {
+          lockCallCount += 1;
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const postPromise = onRequestPost(
+      createPostContext(
+        {
+          stage: 'dev_dispatch',
+          task: 'Partial gateway update',
+          gateway: {
+            wcag: { status: 'pass', complianceRate: 100 },
+            security: { status: 'pass', blockingAlerts: 0 },
+          },
+        },
+        { env, authHeader },
+      ).context,
+    );
+
+    await new Promise((r) => setTimeout(r, 10));
+    expect(closedStartedInWave1).toBe(true);
+
+    resolveOpenIssues(
+      jsonResponse([
+        {
+          number: 1401,
+          title: '[workflow-signal] Locked open issue',
+          state: 'open',
+          locked: true,
+          comments: 0,
+          updated_at: nowIso,
+          author_association: 'OWNER',
+          user: { login: 'Clara-rgb-bit' },
+          labels: [{ name: 'workflow-signal' }],
+          body: JSON.stringify({
+            stage: 'pm_analysis',
+            updatedAt: nowIso,
+            ttlMinutes: 60,
+            gateway: {
+              wcag: { status: 'pass', complianceRate: 99.1 },
+              security: { status: 'pass', blockingAlerts: 0 },
+            },
+          }),
+        },
+      ]),
+    );
+
+    const resA = await postPromise;
+    expect(resA.status).toBe(200);
+    expect(lockCallCount).toBe(0);
+    // Precedence preserved: payload.gateway (100) > existing (99.1) > closed (98.0), while loops.perf inherited from closed
+    expect(patchedBodyText).toContain('LCP 0.7s');
+    const jsonA = (await resA.json()) as {
+      signal: {
+        gateway?: {
+          wcag?: { complianceRate?: number };
+          loops?: { perf?: { value?: string } };
+        };
+      };
+    };
+    expect(jsonA.signal.gateway?.wcag?.complianceRate).toBe(100);
+    expect(jsonA.signal.gateway?.loops?.perf?.value).toBe('LCP 0.7s');
+
+    // Case B: unlocked issue + duplicate open issue -> schedules lock & duplicate close in context.waitUntil without blocking HTTP 200
+    let resolveLock!: () => void;
+    let resolveDupClose!: () => void;
+    let lockStarted = false;
+    let dupCloseStarted = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1410,
+                title: '[workflow-signal] Unlocked primary',
+                state: 'open',
+                locked: false,
+                comments: 0,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({ stage: 'pm_analysis' }),
+              },
+              {
+                number: 1411,
+                title: '[workflow-signal] Duplicate open',
+                state: 'open',
+                comments: 0,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({ stage: 'pm_analysis' }),
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.endsWith('/issues/1410') && method === 'PATCH') {
+          return Promise.resolve(jsonResponse({ number: 1410 }));
+        }
+        if (url.endsWith('/issues/1410/lock') && method === 'PUT') {
+          lockStarted = true;
+          return new Promise<Response>((resolve) => {
+            resolveLock = () => resolve(new Response(null, { status: 204 }));
+          });
+        }
+        if (url.endsWith('/issues/1411') && method === 'PATCH') {
+          dupCloseStarted = true;
+          return new Promise<Response>((resolve) => {
+            resolveDupClose = () => resolve(jsonResponse({ number: 1411 }));
+          });
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const waitUntilPromises: Promise<unknown>[] = [];
+    const { context: ctxB } = createPostContext(
+      {
+        stage: 'dev_dispatch',
+        task: 'Deferred cleanup test',
+        gateway: {
+          wcag: { status: 'pass', complianceRate: 100 },
+          security: { status: 'pass', blockingAlerts: 0 },
+          loops: { perf: { status: 'pass', value: 'LCP 0.8s' } },
+        },
+      },
+      { env, authHeader },
+    );
+    ctxB.waitUntil = vi.fn((p: Promise<unknown>) => {
+      waitUntilPromises.push(p);
+    });
+
+    // Must return HTTP 200 BEFORE lock and duplicate close resolve
+    const resB = await onRequestPost(ctxB);
+    expect(resB.status).toBe(200);
+    expect(lockStarted).toBe(true);
+    expect(dupCloseStarted).toBe(true);
+    expect(waitUntilPromises).toHaveLength(1);
+
+    resolveLock();
+    resolveDupClose();
+    await expect(Promise.all(waitUntilPromises)).resolves.toBeDefined();
+  });
+
+  it('uses body-first parsing on stage: "idle" close (skipping comments when body has gateway, falling back to comments when absent, and skipping closed-gateway prefetch)', async () => {
+    const nowIso = new Date().toISOString();
+    vi.stubGlobal('caches', undefined);
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'secret-idle-opt',
+      GITHUB_TOKEN: 'ghp_idle_opt',
+    };
+    const authHeader = 'Bearer secret-idle-opt';
+
+    // 1. Issue body already has gateway + comments: 3 -> zero comment fetches & zero closed-gateway prefetch
+    let commentFetchCount = 0;
+    let closedPrefetchCount = 0;
+    let patchedBody1 = '';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1501,
+                title: '[workflow-signal] Body has gateway',
+                state: 'open',
+                comments: 3,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'dev_dispatch',
+                  updatedAt: nowIso,
+                  gateway: {
+                    wcag: { status: 'pass', complianceRate: 99.7 },
+                    security: { status: 'pass', blockingAlerts: 0 },
+                  },
+                }),
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+          closedPrefetchCount += 1;
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.includes('/issues/1501/comments')) {
+          commentFetchCount += 1;
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.endsWith('/issues/1501') && method === 'PATCH') {
+          patchedBody1 = String(init?.body ?? '');
+          return Promise.resolve(jsonResponse({ number: 1501 }));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const idleRes1 = await onRequestPost(
+      createPostContext({ stage: 'idle' }, { env, authHeader }).context,
+    );
+    expect(idleRes1.status).toBe(200);
+    expect(commentFetchCount).toBe(0);
+    expect(closedPrefetchCount).toBe(0);
+    expect(patchedBody1).toContain('99.7');
+
+    // 2. Issue body lacks gateway -> falls back to fetchTrustedSignalComments and preserves comment gateway
+    let commentFetchCount2 = 0;
+    let patchedBody2 = '';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1502,
+                title: '[workflow-signal] Gateway in comments only',
+                state: 'open',
+                comments: 1,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'dev_dispatch',
+                  updatedAt: nowIso,
+                }),
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.includes('/issues/1502/comments')) {
+          commentFetchCount2 += 1;
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 9001,
+                created_at: nowIso,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                body: JSON.stringify({
+                  stage: 'dev_dispatch',
+                  updatedAt: nowIso,
+                  gateway: {
+                    wcag: { status: 'pass', complianceRate: 99.9 },
+                    security: { status: 'pass', blockingAlerts: 0 },
+                  },
+                }),
+              },
+            ]),
+          );
+        }
+        if (url.endsWith('/issues/1502') && method === 'PATCH') {
+          patchedBody2 = String(init?.body ?? '');
+          return Promise.resolve(jsonResponse({ number: 1502 }));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const idleRes2 = await onRequestPost(
+      createPostContext({ stage: 'idle' }, { env, authHeader }).context,
+    );
+    expect(idleRes2.status).toBe(200);
+    expect(commentFetchCount2).toBe(1);
+    expect(patchedBody2).toContain('99.9');
   });
 });
 
