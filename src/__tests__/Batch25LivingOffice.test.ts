@@ -112,6 +112,64 @@ describe('Batch 2.5 — Clara Workstation Scheme A (Rugless Smoked Oak)', () => 
     built.dispose();
     textures.dispose();
   });
+
+  it('eliminates coplanar Z-fighting and volumetric overlaps across Clara L-desk junctions', () => {
+    const textures = createOfficeScreenTextures();
+    const built = buildOfficeScene(textures);
+    built.root.updateMatrixWorld(true);
+
+    const mainTop = built.root.getObjectByName('clara-main-top') as THREE.Mesh | undefined;
+    const wingTop = built.root.getObjectByName('clara-wing-top') as THREE.Mesh | undefined;
+    const cantileverBody = built.root.getObjectByName('clara-cantilever-body') as THREE.Mesh | undefined;
+    const cantileverSupport = built.root.getObjectByName('clara-cantilever-support') as THREE.Mesh | undefined;
+    const modestyBack = built.root.getObjectByName('clara-modesty-back') as THREE.Mesh | undefined;
+    const underDeskGlow = built.root.getObjectByName('clara-underdesk-glow') as THREE.Mesh | undefined;
+
+    expect(mainTop).toBeInstanceOf(THREE.Mesh);
+    expect(wingTop).toBeInstanceOf(THREE.Mesh);
+    expect(cantileverBody).toBeInstanceOf(THREE.Mesh);
+    expect(cantileverSupport).toBeInstanceOf(THREE.Mesh);
+    expect(modestyBack).toBeInstanceOf(THREE.Mesh);
+    expect(underDeskGlow).toBeInstanceOf(THREE.Mesh);
+
+    const eps = 1e-4;
+    const hasVolumetricOverlap = (a: THREE.Box3, b: THREE.Box3): boolean =>
+      Math.min(a.max.x, b.max.x) - Math.max(a.min.x, b.min.x) > eps &&
+      Math.min(a.max.y, b.max.y) - Math.max(a.min.y, b.min.y) > eps &&
+      Math.min(a.max.z, b.max.z) - Math.max(a.min.z, b.min.z) > eps;
+
+    // 1. Main top & wing top meet cleanly at X = 2.860 with zero volumetric overlap
+    const mainTopBox = new THREE.Box3().setFromObject(mainTop!);
+    const wingTopBox = new THREE.Box3().setFromObject(wingTop!);
+    expect(hasVolumetricOverlap(mainTopBox, wingTopBox)).toBe(false);
+    expect(mainTopBox.max.x).toBeCloseTo(2.86, 4);
+    expect(wingTopBox.min.x).toBeCloseTo(2.86, 4);
+
+    // 2. Modesty back sits strictly behind cantileverBody with no coplanar top or Z penetration
+    const modestyBox = new THREE.Box3().setFromObject(modestyBack!);
+    const bodyBox = new THREE.Box3().setFromObject(cantileverBody!);
+    expect(hasVolumetricOverlap(modestyBox, bodyBox)).toBe(false);
+    expect(modestyBox.min.z).toBeGreaterThan(bodyBox.max.z);
+    expect(modestyBox.max.y).toBeLessThan(bodyBox.max.y);
+
+    // 3. Every triangle of merged clara-underdesk-glow clears cantileverSupport cleanly (no overlap or coplanar Y = 0.190)
+    const supportBox = new THREE.Box3().setFromObject(cantileverSupport!);
+    const glowPos = underDeskGlow!.geometry.getAttribute('position');
+    const v = new THREE.Vector3();
+    for (let i = 0; i < glowPos.count; i++) {
+      v.fromBufferAttribute(glowPos, i).applyMatrix4(underDeskGlow!.matrixWorld);
+      const insideX = v.x > supportBox.min.x - eps && v.x < supportBox.max.x + eps;
+      const insideZ = v.z > supportBox.min.z - eps && v.z < supportBox.max.z + eps;
+      const insideOrCoplanarY = v.y >= supportBox.min.y - eps && v.y <= supportBox.max.y + eps;
+      expect(
+        insideX && insideZ && insideOrCoplanarY,
+        `underDeskGlow vertex ${i} (${v.x.toFixed(3)}, ${v.y.toFixed(3)}, ${v.z.toFixed(3)}) overlaps cantileverSupport`,
+      ).toBe(false);
+    }
+
+    built.dispose();
+    textures.dispose();
+  });
 });
 
 describe('Batch 2.5 — Underground Office Romance Easter Egg (dev-lead × artist)', () => {

@@ -340,11 +340,38 @@ export function App() {
     [githubSource],
   );
 
-  const handleStartEditDraft = useCallback((task: KanbanTask) => {
-    if (!task.isLocalDraft) return;
-    setEditingDraft(task);
-    setIsCreateModalOpen(true);
+  const captureActiveTrigger = useCallback((): HTMLElement | null => {
+    const active = document.activeElement;
+    return active instanceof HTMLElement && active !== document.body
+      ? active
+      : null;
   }, []);
+
+  const [createModalTrigger, setCreateModalTrigger] =
+    useState<HTMLElement | null>(null);
+  const [taskDetailTrigger, setTaskDetailTrigger] =
+    useState<HTMLElement | null>(null);
+  const [mountedModalCount, setMountedModalCount] = useState(0);
+
+  const handleModalMountChange = useCallback((mounted: boolean) => {
+    setMountedModalCount((count) => Math.max(0, count + (mounted ? 1 : -1)));
+  }, []);
+
+  const handleStartEditDraft = useCallback(
+    (task: KanbanTask) => {
+      if (!task.isLocalDraft) return;
+      const active = captureActiveTrigger();
+      const invokedFromDrawer = Boolean(
+        active?.closest('[role="dialog"][aria-modal="true"]'),
+      );
+      setCreateModalTrigger(
+        invokedFromDrawer ? taskDetailTrigger : active,
+      );
+      setEditingDraft(task);
+      setIsCreateModalOpen(true);
+    },
+    [captureActiveTrigger, taskDetailTrigger],
+  );
 
   const handleUpdateDraft = useCallback((updatedTask: KanbanTask) => {
     const normalized: KanbanTask = {
@@ -405,14 +432,19 @@ export function App() {
     );
   }, [singleKeyShortcutsEnabled]);
 
-  const handleSelectTaskRow = useCallback((task: KanbanTask) => {
-    setSelectedTaskId(task.id);
-    if (task.pipeline?.prNumber) {
-      setActivePrTaskId(task.id);
-    }
-  }, []);
+  const handleSelectTaskRow = useCallback(
+    (task: KanbanTask) => {
+      setTaskDetailTrigger(captureActiveTrigger());
+      setSelectedTaskId(task.id);
+      if (task.pipeline?.prNumber) {
+        setActivePrTaskId(task.id);
+      }
+    },
+    [captureActiveTrigger],
+  );
 
   const isAnyModalOpen = isCreateModalOpen || Boolean(selectedTask);
+  const isBackgroundInert = isAnyModalOpen && mountedModalCount > 0;
 
   return (
     <div className="showcase-root">
@@ -431,7 +463,7 @@ export function App() {
       <div
         className="showcase-inert-shell"
         data-testid="showcase-background-shell"
-        inert={isAnyModalOpen || undefined}
+        inert={isBackgroundInert || undefined}
       >
         <a href="#main-content" className="skip-link">
           跳转到主展示台
@@ -445,6 +477,7 @@ export function App() {
           onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
           onNavigateSection={handleNavigateSection}
           onOpenCreateModal={() => {
+            setCreateModalTrigger(captureActiveTrigger());
             setEditingDraft(null);
             setIsCreateModalOpen(true);
           }}
@@ -625,7 +658,10 @@ export function App() {
               highlighted={activeSection === 'pr-stream'}
               onSelectPrTask={(taskId) => setActivePrTaskId(taskId)}
               onMergePr={handleMergePr}
-              onInspectTask={(task) => setSelectedTaskId(task.id)}
+              onInspectTask={(task) => {
+                setTaskDetailTrigger(captureActiveTrigger());
+                setSelectedTaskId(task.id);
+              }}
             />
           </ErrorBoundary>
 
@@ -718,6 +754,8 @@ export function App() {
             task: selectedTask,
             loop: loopMap.get(selectedTask.loopId),
             githubSource,
+            returnFocusTo: taskDetailTrigger,
+            onMountChange: handleModalMountChange,
             onClose: () => setSelectedTaskId(null),
             onMoveStage: handleMoveStage,
             onMergePr: handleMergePr,
@@ -740,6 +778,8 @@ export function App() {
             isOpen: isCreateModalOpen,
             loops: SEED_LOOPS,
             editingTask: editingDraft,
+            returnFocusTo: createModalTrigger,
+            onMountChange: handleModalMountChange,
             onClose: () => {
               setIsCreateModalOpen(false);
               setEditingDraft(null);

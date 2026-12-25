@@ -37,6 +37,8 @@ export interface TaskDetailDrawerProps {
   task: KanbanTask | null;
   loop?: LoopAgent;
   githubSource?: GitHubDataSource;
+  returnFocusTo?: HTMLElement | null;
+  onMountChange?: (mounted: boolean) => void;
   onClose: () => void;
   onMoveStage: (taskId: string, nextStage: KanbanStage) => void;
   onMergePr: (taskId: string) => void;
@@ -75,6 +77,8 @@ export function TaskDetailDrawer({
   task,
   loop,
   githubSource = 'demo',
+  returnFocusTo = null,
+  onMountChange,
   onClose,
   onMoveStage,
   onMergePr,
@@ -104,10 +108,21 @@ export function TaskDetailDrawer({
     };
   }, []);
 
+  const isDrawerOpen = Boolean(task);
+
+  useEffect(() => {
+    if (!isDrawerOpen) return;
+    onMountChange?.(true);
+    return () => {
+      onMountChange?.(false);
+    };
+  }, [isDrawerOpen, onMountChange]);
+
   useOverlayFocus({
-    isOpen: Boolean(task),
+    isOpen: isDrawerOpen,
     containerRef: panelRef,
     initialFocusRef: closeButtonRef,
+    returnFocusTo,
     mode: 'modal',
     onClose,
   });

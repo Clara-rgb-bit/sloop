@@ -934,7 +934,7 @@ export const CLARA_PATROL_3D: Record<string, CharacterStation3D> = {
   bJ12_be9kYk: { x: -1.45, z: 0.35, facingY: -1.55, pose: 'patrol' },
   KLtMgzvhtP8: { x: 0.25, z: 2.45, facingY: -1.8, pose: 'patrol' },
   Up1trh_F8Hw: { x: 3.85, z: 4.85, facingY: -1.55, pose: 'patrol' },
-  '5lVbOYZ1IK4': { x: 4.35, z: 3.15, facingY: 1.4, pose: 'patrol' },
+  '5lVbOYZ1IK4': { x: 4.35, z: 3.15, facingY: 0.81, pose: 'patrol' },
   '6q03Q_Kh-H4': { x: 4.25, z: 0.85, facingY: 1.3, pose: 'patrol' },
   Z5RnqIOqgY4: { x: 7.45, z: 2.35, facingY: 1.55, pose: 'patrol' },
 };
