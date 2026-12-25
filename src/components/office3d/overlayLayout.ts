@@ -79,7 +79,7 @@ export function getResponsivePresetCamera(
   return { pos, target };
 }
 
-interface OverlayRect {
+export interface OverlayRect {
   left: number;
   right: number;
   top: number;
@@ -116,6 +116,8 @@ const EXPANDED_DESKTOP_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]>
   [0, 32],
   [0, -56],
   [0, 60],
+  [0, 92],
+  [0, 124],
   [-32, -28],
   [32, -28],
   [-32, 32],
@@ -287,6 +289,7 @@ export function layoutProjectedOverlays(
   height: number,
   hasRightDrawerOpen = false,
   scratch?: LayoutOverlayScratch,
+  keepOutRects?: ReadonlyArray<OverlayRect>,
 ): ProjectedOverlayItem[] {
   const isCompact = width < 560;
   const topSafe = isCompact ? 76 : 56;
@@ -316,6 +319,20 @@ export function layoutProjectedOverlays(
 
   const placed = scratch ? scratch.placed : [];
   let placedCount = 0;
+  const keepOutCount = keepOutRects ? keepOutRects.length : 0;
+  for (let k = 0; k < keepOutCount; k++) {
+    const kr = keepOutRects![k];
+    let slot = placed[placedCount];
+    if (!slot) {
+      slot = { left: 0, right: 0, top: 0, bottom: 0 };
+      placed[placedCount] = slot;
+    }
+    slot.left = kr.left;
+    slot.right = kr.right;
+    slot.top = kr.top;
+    slot.bottom = kr.bottom;
+    placedCount++;
+  }
   const result = scratch ? scratch.out : [];
   result.length = 0;
 
@@ -359,6 +376,44 @@ export function layoutProjectedOverlays(
         chosenY = cy;
         foundClean = true;
         break;
+      }
+    }
+
+    // If still colliding with a fixed HUD keep-out rect, push cleanly below it
+    if (!foundClean && keepOutCount > 0) {
+      let maxKeepOutBottom = -Infinity;
+      for (let k = 0; k < keepOutCount; k++) {
+        const kr = placed[k];
+        if (
+          baseX + halfW > kr.left &&
+          baseX - halfW < kr.right &&
+          baseY > kr.top &&
+          baseY - boxH < kr.bottom
+        ) {
+          if (kr.bottom > maxKeepOutBottom) {
+            maxKeepOutBottom = kr.bottom;
+          }
+        }
+      }
+      if (maxKeepOutBottom > -Infinity) {
+        const belowY = Math.max(minY, Math.min(maxY, maxKeepOutBottom + boxH + 6));
+        if (
+          !hasOverlapWithPlaced(
+            baseX - halfW,
+            baseX + halfW,
+            belowY - boxH,
+            belowY,
+            placed,
+            placedCount,
+          )
+        ) {
+          chosenX = baseX;
+          chosenY = belowY;
+          foundClean = true;
+        } else if (it.isSelected || it.isHovered) {
+          chosenX = baseX;
+          chosenY = belowY;
+        }
       }
     }
 

@@ -16,6 +16,8 @@ export interface CreateTaskModalProps {
   isOpen: boolean;
   loops: LoopAgent[];
   editingTask?: KanbanTask | null;
+  returnFocusTo?: HTMLElement | null;
+  onMountChange?: (mounted: boolean) => void;
   onClose: () => void;
   onCreate: (task: KanbanTask) => void;
   onUpdate?: (task: KanbanTask) => void;
@@ -25,6 +27,8 @@ export function CreateTaskModal({
   isOpen,
   loops,
   editingTask = null,
+  returnFocusTo = null,
+  onMountChange,
   onClose,
   onCreate,
   onUpdate,
@@ -88,10 +92,19 @@ export function CreateTaskModal({
     setError('');
   }, [isOpen, editingTask, defaultLoopId]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    onMountChange?.(true);
+    return () => {
+      onMountChange?.(false);
+    };
+  }, [isOpen, onMountChange]);
+
   useOverlayFocus({
     isOpen,
     containerRef: panelRef,
     initialFocusRef: titleInputRef,
+    returnFocusTo,
     mode: 'modal',
     onClose,
   });

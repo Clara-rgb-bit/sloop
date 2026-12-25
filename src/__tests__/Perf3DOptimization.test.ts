@@ -386,6 +386,13 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       expect(reused2).toBe(scratch.out);
       expect(reused1).toEqual(pure);
       expect(reused2).toEqual(pure);
+
+      // Keep-out rect reuse matches pure output with zero stale placed rects
+      const keepOut = [{ left: 320, right: 480, top: 250, bottom: 310 }];
+      const pureWithKeepOut = layoutProjectedOverlays(makeItems(), 1280, 720, false, undefined, keepOut);
+      const reusedWithKeepOut = layoutProjectedOverlays(makeItems(), 1280, 720, false, scratch, keepOut);
+      expect(reusedWithKeepOut).toBe(scratch.out);
+      expect(reusedWithKeepOut).toEqual(pureWithKeepOut);
     });
 
     it('reuses outResults in stepCharacterNavigation identically to fresh calls', () => {
@@ -670,17 +677,24 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         expect(casters, `${propGroupName} should have 0 sub-10cm shadow casters`).toBe(0);
       }
 
-      // Overall scene draw-call and shadow-caster budgets stay low after batching
+      // Overall scene draw-call and shadow-caster budgets stay low after static geometry batching
       let totalMeshes = 0;
       let totalShadowCasters = 0;
+      let uninstancedShadowCasters = 0;
       built.root.traverse((obj) => {
         if (obj instanceof THREE.Mesh && obj.visible) {
           totalMeshes += 1;
-          if (obj.castShadow) totalShadowCasters += 1;
+          if (obj.castShadow) {
+            totalShadowCasters += 1;
+            if (!(obj instanceof THREE.InstancedMesh)) {
+              uninstancedShadowCasters += 1;
+            }
+          }
         }
       });
-      expect(totalMeshes).toBeLessThanOrEqual(290);
-      expect(totalShadowCasters).toBeLessThanOrEqual(115);
+      expect(totalMeshes).toBeLessThanOrEqual(110);
+      expect(uninstancedShadowCasters).toBeLessThanOrEqual(45);
+      expect(totalShadowCasters).toBeLessThanOrEqual(55);
 
       built.dispose();
       textures.dispose();

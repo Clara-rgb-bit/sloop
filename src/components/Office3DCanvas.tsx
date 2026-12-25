@@ -63,6 +63,7 @@ import {
   layoutProjectedOverlays,
   type LayoutOverlayScratch,
   type Office3DCharacterInput,
+  type OverlayRect,
   type ProjectedOverlayItem,
   type TagDomStyleCache,
 } from './office3d/overlayLayout';
@@ -79,6 +80,7 @@ export {
 export type {
   LayoutOverlayScratch,
   Office3DCharacterInput,
+  OverlayRect,
   ProjectedOverlayItem,
   TagDomStyleCache,
 } from './office3d/overlayLayout';
@@ -93,6 +95,7 @@ export interface Office3DCanvasProps {
   focusedCharacterId?: string | null;
   cameraResetNonce?: number;
   hasRightDrawerOpen?: boolean;
+  hasHandoffPill?: boolean;
   reducedMotion?: boolean;
   isPaused?: boolean;
   onSelectCharacter: (id: string, kind: 'permanent' | 'temp' | 'ambient', dispatchedByLoopId?: string) => void;
@@ -126,6 +129,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   focusedCharacterId = null,
   cameraResetNonce = 0,
   hasRightDrawerOpen = false,
+  hasHandoffPill = false,
   reducedMotion = false,
   isPaused = false,
   onSelectCharacter,
@@ -226,6 +230,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     lifecyclePhase,
     focusedCharacterId,
     hasRightDrawerOpen,
+    hasHandoffPill,
     reducedMotion,
     isPaused,
     onSelectCharacter,
@@ -242,6 +247,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     lifecyclePhase,
     focusedCharacterId,
     hasRightDrawerOpen,
+    hasHandoffPill,
     reducedMotion,
     isPaused,
     onSelectCharacter,
@@ -1009,6 +1015,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const rawProjectedPool: ProjectedOverlayItem[] = [];
     const rawProjectedBuf: ProjectedOverlayItem[] = [];
     const layoutScratch: LayoutOverlayScratch = { sorted: [], placed: [], out: [] };
+    const handoffKeepOutRect: OverlayRect = { left: 0, right: 0, top: 0, bottom: 0 };
+    const keepOutRectsBuf: OverlayRect[] = [];
     const laidOutMapBuf = new Map<string, ProjectedOverlayItem>();
     const poseOptsScratch: RigPoseUpdateOptions = {
       hasCoffeeCup: false,
@@ -1332,12 +1340,26 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             rawProjectedBuf.push(slot);
           }
 
+          keepOutRectsBuf.length = 0;
+          if (curProps.hasHandoffPill && w >= 560) {
+            const pillCenterX = w * 0.5;
+            const pillCenterY = h * 0.12;
+            const pillHalfW = Math.min(116, w * 0.16);
+            const pillHalfH = 24;
+            handoffKeepOutRect.left = pillCenterX - pillHalfW;
+            handoffKeepOutRect.right = pillCenterX + pillHalfW;
+            handoffKeepOutRect.top = pillCenterY - pillHalfH;
+            handoffKeepOutRect.bottom = pillCenterY + pillHalfH;
+            keepOutRectsBuf.push(handoffKeepOutRect);
+          }
+
           const laidOut = layoutProjectedOverlays(
             rawProjectedBuf,
             w,
             h,
             Boolean(curProps.hasRightDrawerOpen),
             layoutScratch,
+            keepOutRectsBuf.length > 0 ? keepOutRectsBuf : undefined,
           );
           laidOutMapBuf.clear();
           for (let i = 0; i < laidOut.length; i++) {

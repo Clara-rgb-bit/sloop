@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { StrictMode, useRef, useState } from 'react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { Office3DSkeleton } from '../components/Office3DSkeleton';
+import { getSyncOverlays, registerSyncOverlays } from '../components/OverlayLoader';
 import { resolveMobile2DSpritePositions } from '../components/virtualOffice/officeStageHelpers';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
 import { clearGitHubCache } from '../services/github';
@@ -282,6 +283,105 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
 
       await user.keyboard('{Escape}');
       expect(document.activeElement).toBe(document.getElementById('main-content'));
+    });
+
+    it('restores trigger focus on close for lazy-loaded Suspense modals without prematurely setting inert', async () => {
+      const user = userEvent.setup();
+      const prevSyncOverlays = getSyncOverlays();
+      registerSyncOverlays(null);
+      try {
+        render(<App />);
+
+        const backgroundShell = screen.getByTestId('showcase-background-shell');
+        const createBtn = screen.getByRole('button', { name: /\+ 新建研发任务/ });
+        createBtn.focus();
+        await user.click(createBtn);
+
+        const dialog = await screen.findByRole('dialog', { name: '新建研发任务' });
+        await waitFor(() => {
+          expect(backgroundShell).toHaveAttribute('inert');
+        });
+        expect(document.activeElement).toBe(
+          within(dialog).getByLabelText('任务标题 *'),
+        );
+
+        await user.keyboard('{Escape}');
+        expect(
+          screen.queryByRole('dialog', { name: '新建研发任务' }),
+        ).not.toBeInTheDocument();
+        expect(backgroundShell).not.toHaveAttribute('inert');
+        expect(document.activeElement).toBe(createBtn);
+      } finally {
+        registerSyncOverlays(prevSyncOverlays);
+      }
+    });
+
+    it('preserves modal trigger focus restoration under React 19 StrictMode double-invocation', async () => {
+      const user = userEvent.setup();
+      render(
+        <StrictMode>
+          <App />
+        </StrictMode>,
+      );
+
+      const createBtn = screen.getByRole('button', { name: /\+ 新建研发任务/ });
+      createBtn.focus();
+      await user.click(createBtn);
+      expect(
+        screen.getByRole('dialog', { name: '新建研发任务' }),
+      ).toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+      expect(document.activeElement).toBe(createBtn);
+
+      const taskRow = screen.getByTestId('sprint-task-SL-413');
+      const taskTrigger = within(taskRow).getByRole('button', { name: /SL-413/ });
+      taskTrigger.focus();
+      await user.click(taskTrigger);
+      expect(
+        screen.getByRole('dialog', {
+          name: '规划暗黑 Bento 展示台核心指标卡片与用户故事拆解',
+        }),
+      ).toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+      expect(document.activeElement).toBe(taskTrigger);
+    });
+
+    it('preserves independent trigger focus across stacked TaskDetailDrawer -> edit-draft CreateTaskModal transitions', async () => {
+      const user = userEvent.setup();
+      render(
+        <StrictMode>
+          <App />
+        </StrictMode>,
+      );
+
+      // Create a local draft first so we can open it in TaskDetailDrawer and edit it
+      const createBtn = screen.getByRole('button', { name: /\+ 新建研发任务/ });
+      createBtn.focus();
+      await user.click(createBtn);
+      const createDialog = screen.getByRole('dialog', { name: '新建研发任务' });
+      await user.type(within(createDialog).getByLabelText('任务标题 *'), '焦点回归测试草稿');
+      await user.click(within(createDialog).getByRole('button', { name: '创建任务' }));
+
+      // Open the draft in TaskDetailDrawer
+      const draftTrigger = screen.getAllByRole('button', {
+        name: /焦点回归测试草稿/,
+      })[0];
+      draftTrigger.focus();
+      await user.click(draftTrigger);
+      const drawer = screen.getByRole('dialog', { name: '焦点回归测试草稿' });
+
+      // Open edit-draft CreateTaskModal from inside TaskDetailDrawer (which closes TaskDetailDrawer)
+      const editBtn = within(drawer).getByTestId('drawer-edit-draft-btn');
+      editBtn.focus();
+      await user.click(editBtn);
+      expect(screen.getByRole('dialog', { name: '编辑本地草稿' })).toBeInTheDocument();
+
+      // Closing CreateTaskModal returns focus cleanly to the original draft row trigger
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog', { name: '编辑本地草稿' })).not.toBeInTheDocument();
+      expect(document.activeElement).toBe(draftTrigger);
     });
   });
 

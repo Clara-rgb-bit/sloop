@@ -55,6 +55,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   let isDisposed = false;
 
   // Track procedural placeholders so GLB upgrades can swap them cleanly with zero overlap/Z-fighting
+  const proceduralFloorPlantsGroup = new THREE.Group();
+  proceduralFloorPlantsGroup.name = 'procedural-floor-plants';
+  root.add(proceduralFloorPlantsGroup);
+  const proceduralDividerPlantsGroup = new THREE.Group();
+  proceduralDividerPlantsGroup.name = 'procedural-divider-plants';
+  proceduralDividerPlantsGroup.position.y = 0.42;
+  root.add(proceduralDividerPlantsGroup);
+  const proceduralMeetingChairsGroup = new THREE.Group();
+  proceduralMeetingChairsGroup.name = 'procedural-meeting-chairs';
+  root.add(proceduralMeetingChairsGroup);
   const proceduralPlants: ProceduralPlantSpot[] = [];
   const proceduralMeetingChairs: ProceduralMeetingChairSpot[] = [];
   const proceduralKeyboards: ProceduralKeyboardSpot[] = [];
@@ -305,8 +315,12 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     maxRadius = 0.28,
     groundY = 0,
   ) {
+    const isDividerPlant = groundY >= 0.42;
+    const targetPlantsGroup = isDividerPlant
+      ? proceduralDividerPlantsGroup
+      : proceduralFloorPlantsGroup;
     const g = new THREE.Group();
-    g.position.set(x, groundY, z);
+    g.position.set(x, isDividerPlant ? groundY - 0.42 : groundY, z);
     const pot = new THREE.Mesh(potGeo, planterMat);
     pot.position.y = 0.19 * scale;
     pot.scale.setScalar(scale);
@@ -335,9 +349,9 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       foliage.castShadow = true;
       g.add(foliage);
     });
-    root.add(g);
+    targetPlantsGroup.add(g);
     proceduralPlants.push({
-      group: g,
+      group: targetPlantsGroup,
       x,
       z,
       scale,
@@ -374,6 +388,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
     const stem = new THREE.Mesh(stemGeo, brushedMetalMat);
     stem.position.y = 0.24;
+    stem.castShadow = true;
     chair.add(stem);
 
     const seat = new THREE.Mesh(seatGeo, chairFabricMat);
@@ -386,10 +401,11 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     const back = new THREE.Mesh(backGeo, chairFabricMat);
     back.position.set(0, 0.72, -0.22);
     back.castShadow = true;
+    back.receiveShadow = true;
     chair.add(back);
 
-    root.add(chair);
-    proceduralMeetingChairs.push({ group: chair, x, z, facingY });
+    proceduralMeetingChairsGroup.add(chair);
+    proceduralMeetingChairs.push({ group: proceduralMeetingChairsGroup, x, z, facingY });
   }
 
   // =========================================================================
@@ -533,15 +549,20 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const sofaBack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.92, 2.32)), sofaTealMat);
   sofaBack.position.set(-10.085, 0.46, 1.0);
   sofaBack.castShadow = true;
+  sofaBack.receiveShadow = true;
   proceduralSofaGroup.add(sofaBack);
 
   const sofaArmGeo = trackGeo(new THREE.BoxGeometry(0.98, 0.56, 0.22));
   const sofaArmTop = new THREE.Mesh(sofaArmGeo, sofaTealMat);
   sofaArmTop.position.set(-9.68, 0.28, -0.28);
+  sofaArmTop.castShadow = true;
+  sofaArmTop.receiveShadow = true;
   proceduralSofaGroup.add(sofaArmTop);
 
   const sofaArmBot = new THREE.Mesh(sofaArmGeo, sofaTealMat);
   sofaArmBot.position.set(-9.68, 0.28, 2.28);
+  sofaArmBot.castShadow = true;
+  sofaArmBot.receiveShadow = true;
   proceduralSofaGroup.add(sofaArmBot);
 
   // Warm accent pillow on sofa
@@ -573,32 +594,58 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   // Lounge accent chair across the coffee table facing -X toward the velvet sofa (auto-upgraded to instanced SheenChair GLB)
   addOfficeChair(-6.75, 1.0, -Math.PI / 2, true);
 
-  // Warm 2700K architectural floor reading lamp tucked behind the lounge sofa (matches reference render)
+  // Warm 2700K architectural floor reading lamp tucked cleanly behind the lounge sofa
+  // Base & pole placed at z = -0.74 so the 0.20 m base clears lounge-sofa (minZ = -0.50)
+  // and procedural-lounge-sofa armrest, with a cantilevered curved arm reaching the shade apex.
+  const loungeLampGroup = new THREE.Group();
+  loungeLampGroup.name = 'lounge-reading-lamp';
+
   const lampBase = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.18, 0.2, 0.04, 14)),
     brushedMetalMat,
   );
-  lampBase.position.set(-10.1, 0.02, -0.45);
-  root.add(lampBase);
+  lampBase.name = 'lounge-lamp-base';
+  lampBase.position.set(-10.1, 0.02, -0.74);
+  loungeLampGroup.add(lampBase);
+
   const lampPole = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.02, 0.024, 1.85, 8)),
     brushedMetalMat,
   );
-  lampPole.position.set(-10.1, 0.94, -0.45);
-  root.add(lampPole);
+  lampPole.name = 'lounge-lamp-pole';
+  lampPole.position.set(-10.1, 0.94, -0.74);
+  loungeLampGroup.add(lampPole);
+
+  const lampArmCurve = new THREE.QuadraticBezierCurve3(
+    new THREE.Vector3(-10.1, 1.84, -0.74),
+    new THREE.Vector3(-9.94, 2.02, -0.47),
+    new THREE.Vector3(-9.722, 1.938, -0.2),
+  );
+  const lampArm = new THREE.Mesh(
+    trackGeo(new THREE.TubeGeometry(lampArmCurve, 12, 0.016, 8, false)),
+    brushedMetalMat,
+  );
+  lampArm.name = 'lounge-lamp-arm';
+  loungeLampGroup.add(lampArm);
+
   const lampShade = new THREE.Mesh(
     trackGeo(new THREE.ConeGeometry(0.22, 0.2, 14, 1, true)),
     brushedMetalMat,
   );
+  lampShade.name = 'lounge-lamp-shade';
   lampShade.position.set(-9.75, 1.86, -0.2);
   lampShade.rotation.z = -0.35;
-  root.add(lampShade);
+  loungeLampGroup.add(lampShade);
+
   const lampBulb = new THREE.Mesh(
     trackGeo(new THREE.SphereGeometry(0.075, 10, 8)),
     amberLedMat,
   );
+  lampBulb.name = 'lounge-lamp-bulb';
   lampBulb.position.set(-9.75, 1.79, -0.2);
-  root.add(lampBulb);
+  loungeLampGroup.add(lampBulb);
+
+  root.add(loungeLampGroup);
 
   // Rectangular planter divider between lounge & desk island
   const planterBox = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.65, 0.42, 1.5)), planterMat);
@@ -1254,16 +1301,18 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     trackGeo(new THREE.BoxGeometry(2.0, 0.052, 0.82)),
     smokedOakMat,
   );
+  claraMainTop.name = 'clara-main-top';
   claraMainTop.position.set(1.86, 0.75, 1.95);
   claraMainTop.castShadow = true;
   claraMainTop.receiveShadow = true;
   claraDeskGroup.add(claraMainTop);
 
   const claraWingTop = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.6, 0.052, 1.4)),
+    trackGeo(new THREE.BoxGeometry(0.59, 0.052, 1.4)),
     smokedOakMat,
   );
-  claraWingTop.position.set(3.15, 0.75, 1.66);
+  claraWingTop.name = 'clara-wing-top';
+  claraWingTop.position.set(3.155, 0.75, 1.66);
   claraWingTop.castShadow = true;
   claraWingTop.receiveShadow = true;
   claraDeskGroup.add(claraWingTop);
@@ -1310,6 +1359,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     trackGeo(new THREE.BoxGeometry(0.54, 0.52, 1.30)),
     smokedOakMat,
   );
+  cantileverBody.name = 'clara-cantilever-body';
   cantileverBody.position.set(3.15, 0.45, 1.66);
   cantileverBody.castShadow = true;
   cantileverBody.receiveShadow = true;
@@ -1320,6 +1370,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     trackGeo(new THREE.BoxGeometry(0.22, 0.19, 0.58)),
     brushedMetalMat,
   );
+  cantileverSupport.name = 'clara-cantilever-support';
   cantileverSupport.position.set(3.16, 0.095, 1.72);
   cantileverSupport.castShadow = true;
   cantileverCabinetGroup.add(cantileverSupport);
@@ -1342,7 +1393,11 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     buildMergedBoxes([
       { w: 2.42, h: 0.014, d: 0.018, x: 2.14, y: 0.022, z: 2.295 }, // Recessed 2.5cm inside south modesty toe-kick
       { w: 0.018, h: 0.014, d: 0.66, x: 0.905, y: 0.022, z: 1.95 }, // Recessed 2.5cm along west pedestal underside
-      { w: 0.46, h: 0.012, d: 1.22, x: 3.15, y: 0.184, z: 1.66 }, // Recessed under floating cantilevered cabinet
+      // Recessed perimeter strips under floating cantilevered cabinet (strictly clear of cantileverSupport & below Y = 0.190)
+      { w: 0.024, h: 0.01, d: 1.22, x: 2.932, y: 0.181, z: 1.66 }, // West cabinet glow strip
+      { w: 0.024, h: 0.01, d: 1.22, x: 3.368, y: 0.181, z: 1.66 }, // East cabinet glow strip
+      { w: 0.412, h: 0.01, d: 0.024, x: 3.15, y: 0.181, z: 1.062 }, // North cabinet glow strip
+      { w: 0.412, h: 0.01, d: 0.024, x: 3.15, y: 0.181, z: 2.258 }, // South cabinet glow strip
     ]),
     underDeskGlowMat,
   );
@@ -1352,10 +1407,11 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   // 3. Fluted Smoked-Oak Slat Modesty Panel on the viewer-facing (+Z) front face
   const claraModestyBack = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(2.44, 0.64, 0.035)),
+    trackGeo(new THREE.BoxGeometry(2.44, 0.638, 0.009)),
     smokedOakRecessMat,
   );
-  claraModestyBack.position.set(2.14, 0.39, 2.31);
+  claraModestyBack.name = 'clara-modesty-back';
+  claraModestyBack.position.set(2.14, 0.389, 2.3195);
   claraModestyBack.castShadow = true;
   claraDeskGroup.add(claraModestyBack);
 
@@ -1686,6 +1742,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   );
   artistModesty.position.set(5.85, 0.49, 3.44);
   artistModesty.castShadow = true;
+  artistModesty.receiveShadow = true;
   artistDeskGroup.add(artistModesty);
 
   const artistRoseLedMat = trackMat(
@@ -1824,22 +1881,33 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   // Ceramic stylus/brush cup + colorful swatch cards on right corner (x = 6.5, z = 4.0)
   const brushCup = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.036, 0.03, 0.09, 12)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.42 })),
+    ceramicCreamMat,
   );
   brushCup.position.set(6.5, 0.82, 4.0);
   artistDeskGroup.add(brushCup);
 
   const swatchCardGeo = trackGeo(new THREE.BoxGeometry(0.08, 0.008, 0.045));
+  const swatchCardMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 }));
   const swatchColors = [0xf472b6, 0xc084fc, 0x38bdf8];
+  const swatchInstanced = new THREE.InstancedMesh(
+    swatchCardGeo,
+    swatchCardMat,
+    swatchColors.length,
+  );
+  const swatchColorTmp = new THREE.Color();
   swatchColors.forEach((col, idx) => {
-    const card = new THREE.Mesh(
-      swatchCardGeo,
-      trackMat(new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 })),
-    );
-    card.position.set(6.46 + idx * 0.025, 0.78 + idx * 0.004, 3.84);
-    card.rotation.y = 0.25 + idx * 0.28;
-    artistDeskGroup.add(card);
+    dummy.position.set(6.46 + idx * 0.025, 0.78 + idx * 0.004, 3.84);
+    dummy.rotation.set(0, 0.25 + idx * 0.28, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    swatchInstanced.setMatrixAt(idx, dummy.matrix);
+    swatchInstanced.setColorAt(idx, swatchColorTmp.setHex(col));
   });
+  swatchInstanced.instanceMatrix.needsUpdate = true;
+  if (swatchInstanced.instanceColor) swatchInstanced.instanceColor.needsUpdate = true;
+  swatchInstanced.computeBoundingSphere();
+  ownedInstancedMeshes.push(swatchInstanced);
+  artistDeskGroup.add(swatchInstanced);
 
   root.add(artistDeskGroup);
   addOfficeChair(5.85, 4.58, Math.PI);
@@ -2220,6 +2288,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   vdFrame.position.set(0, 0.185, 0);
   vdFrame.rotation.x = -0.18;
   vdFrame.castShadow = true;
+  vdFrame.receiveShadow = true;
   visitorDisplayGroup.add(vdFrame);
 
   const vdScreen = new THREE.Mesh(
@@ -2274,15 +2343,24 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   organizerGroup.add(fileTray);
 
   const folderColors = [0x38bdf8, 0x34d399, 0xf59e0b];
-  for (let i = 0; i < 3; i++) {
-    const folder = new THREE.Mesh(
-      trackGeo(new THREE.BoxGeometry(0.032, 0.16 + i * 0.018, 0.18)),
-      trackMat(new THREE.MeshStandardMaterial({ color: folderColors[i], roughness: 0.62 })),
-    );
-    folder.position.set(0.03 + i * 0.048, 0.09 + i * 0.009, -0.02);
-    folder.castShadow = false;
-    organizerGroup.add(folder);
+  const folderGeo = trackGeo(new THREE.BoxGeometry(0.032, 0.16, 0.18));
+  const folderMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.62 }));
+  const foldersInstanced = new THREE.InstancedMesh(folderGeo, folderMat, folderColors.length);
+  foldersInstanced.castShadow = false;
+  const folderColorTmp = new THREE.Color();
+  for (let i = 0; i < folderColors.length; i++) {
+    dummy.position.set(0.03 + i * 0.048, 0.09 + i * 0.009, -0.02);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, (0.16 + i * 0.018) / 0.16, 1);
+    dummy.updateMatrix();
+    foldersInstanced.setMatrixAt(i, dummy.matrix);
+    foldersInstanced.setColorAt(i, folderColorTmp.setHex(folderColors[i]));
   }
+  foldersInstanced.instanceMatrix.needsUpdate = true;
+  if (foldersInstanced.instanceColor) foldersInstanced.instanceColor.needsUpdate = true;
+  foldersInstanced.computeBoundingSphere();
+  ownedInstancedMeshes.push(foldersInstanced);
+  organizerGroup.add(foldersInstanced);
   receptionGroup.add(organizerGroup);
 
   // 7. Receptionist Monitor & Calibrated Keyboard (preserving PR #43 hand-to-keyboard alignment)
@@ -2346,19 +2424,28 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   coolerRecess.position.set(-0.2, 0.68, 0);
   coolerGroup.add(coolerRecess);
 
-  const hotTap = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.05, 0.035, 0.035)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.4 })),
-  );
-  hotTap.position.set(-0.22, 0.76, -0.06);
-  coolerGroup.add(hotTap);
-
-  const coldTap = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.05, 0.035, 0.035)),
-    trackMat(new THREE.MeshStandardMaterial({ color: 0x06b6d4, roughness: 0.4 })),
-  );
-  coldTap.position.set(-0.22, 0.76, 0.06);
-  coolerGroup.add(coldTap);
+  const coolerTapGeo = trackGeo(new THREE.BoxGeometry(0.05, 0.035, 0.035));
+  const coolerTapMat = trackMat(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 }));
+  const coolerTapsInstanced = new THREE.InstancedMesh(coolerTapGeo, coolerTapMat, 2);
+  const coolerTapColorTmp = new THREE.Color();
+  for (const [idx, [tz, hex]] of (
+    [
+      [-0.06, 0xef4444],
+      [0.06, 0x06b6d4],
+    ] as const
+  ).entries()) {
+    dummy.position.set(-0.22, 0.76, tz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    coolerTapsInstanced.setMatrixAt(idx, dummy.matrix);
+    coolerTapsInstanced.setColorAt(idx, coolerTapColorTmp.setHex(hex));
+  }
+  coolerTapsInstanced.instanceMatrix.needsUpdate = true;
+  if (coolerTapsInstanced.instanceColor) coolerTapsInstanced.instanceColor.needsUpdate = true;
+  coolerTapsInstanced.computeBoundingSphere();
+  ownedInstancedMeshes.push(coolerTapsInstanced);
+  coolerGroup.add(coolerTapsInstanced);
 
   const waterJug = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 0.42, 12)),
@@ -2429,6 +2516,8 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const jarEntries: Array<{ x: number; y: number; z: number; hex: number }> = [];
   for (const [tierIdx, sy] of snackTiers.entries()) {
     for (let itemIdx = 0; itemIdx < 3; itemIdx++) {
+      // Reserve top-center slot on top shelf board (y = 1.32) for newyear-pantry-decor candy tin
+      if (tierIdx === 2 && itemIdx === 1) continue;
       const hex = snackColors[(tierIdx * 2 + itemIdx) % snackColors.length];
       const isJar = (tierIdx + itemIdx) % 2 === 1;
       const entry = { x: -0.26 + itemIdx * 0.26, y: sy + 0.11, z: 0.02, hex };
@@ -2624,10 +2713,10 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   // 4A. Hanging Warm-Red & Gold Lanterns along meeting room colonnade beam & entrance header (6 instances, 2 draw calls)
   const lanternPositions: ReadonlyArray<readonly [number, number, number]> = [
-    [-0.95, 2.86, -0.56],
-    [0.65, 2.86, -0.56],
-    [2.35, 2.86, -0.56],
-    [3.85, 2.86, -0.56],
+    [-0.95, 2.86, -0.44],
+    [0.65, 2.86, -0.44],
+    [2.35, 2.86, -0.44],
+    [3.85, 2.86, -0.44],
     [10.76, 2.38, 1.88],
     [10.76, 2.38, 3.12],
   ];
@@ -2647,13 +2736,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   lanternCapPartBot.translate(0, -0.1, 0);
   const lanternTasselPart = new THREE.CylinderGeometry(0.008, 0.014, 0.11, 6);
   lanternTasselPart.translate(0, -0.165, 0);
+  const lanternCordPart = new THREE.CylinderGeometry(0.004, 0.004, 0.07, 6);
+  lanternCordPart.translate(0, 0.145, 0);
   const lanternTrimMerged = mergeGeometries(
-    [lanternCapPartTop, lanternCapPartBot, lanternTasselPart],
+    [lanternCapPartTop, lanternCapPartBot, lanternTasselPart, lanternCordPart],
     false,
   );
   lanternCapPartTop.dispose();
   lanternCapPartBot.dispose();
   lanternTasselPart.dispose();
+  lanternCordPart.dispose();
   const lanternTrimGeo = trackGeo(
     lanternTrimMerged ?? new THREE.CylinderGeometry(0.04, 0.04, 0.04, 8),
   );
@@ -2818,7 +2910,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   // Pantry snack shelf New Year crimson-gold candy tin (top of snack shelf at (-2.55, 1.32, -5.9))
   const pantryFestiveGroup = new THREE.Group();
   pantryFestiveGroup.name = 'newyear-pantry-decor';
-  pantryFestiveGroup.position.set(-2.55, 1.56, -5.9);
+  pantryFestiveGroup.position.set(-2.55, 1.32, -5.9);
 
   const pantryTin = new THREE.Mesh(
     trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.09, 12)),
@@ -2842,6 +2934,187 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   // 5. Zero-Alloc Environmental Life (coffee steam wisps, sunlit dust motes, real-time wall clock)
   const environmentalLife = createEnvironmentalLife();
   root.add(environmentalLife.root);
+
+  // 6. Static Geometry Draw-Call Batching by (material, castShadow, receiveShadow, renderOrder)
+  //    Strictly excludes dynamic objects, InstancedMesh, named meshes, and GLB-swappable placeholders.
+  const normalizeForStaticMerge = (
+    sourceGeo: THREE.BufferGeometry,
+    localMatrix: THREE.Matrix4,
+    includeUv: boolean,
+  ): THREE.BufferGeometry => {
+    const geo = sourceGeo.index ? sourceGeo.toNonIndexed() : sourceGeo.clone();
+    geo.applyMatrix4(localMatrix);
+    if (!geo.getAttribute('normal')) {
+      geo.computeVertexNormals();
+    }
+    const posAttr = geo.getAttribute('position');
+    if (includeUv) {
+      if (!geo.getAttribute('uv') && posAttr) {
+        geo.setAttribute(
+          'uv',
+          new THREE.BufferAttribute(new Float32Array(posAttr.count * 2), 2),
+        );
+      }
+    } else if (geo.getAttribute('uv')) {
+      geo.deleteAttribute('uv');
+    }
+    for (const attrName of Object.keys(geo.attributes)) {
+      if (
+        attrName !== 'position' &&
+        attrName !== 'normal' &&
+        !(includeUv && attrName === 'uv')
+      ) {
+        geo.deleteAttribute(attrName);
+      }
+    }
+    geo.clearGroups();
+    return geo;
+  };
+
+  // Batch all procedural keyboards into a single toggleable fallback mesh so GLB swap still hides them in 1 call
+  let proceduralKeyboardsMesh: THREE.Mesh | null = null;
+  if (proceduralKeyboards.length >= 2) {
+    root.updateMatrixWorld(true);
+    const rootInv = root.matrixWorld.clone().invert();
+    const kbLocalMat = new THREE.Matrix4();
+    const kbGeos: THREE.BufferGeometry[] = [];
+    const firstKb = proceduralKeyboards[0].mesh;
+    const kbMat = Array.isArray(firstKb.material) ? firstKb.material[0] : firstKb.material;
+    const includeUv = proceduralKeyboards.some((k) => Boolean(k.mesh.geometry.getAttribute('uv')));
+    for (const spot of proceduralKeyboards) {
+      kbLocalMat.multiplyMatrices(rootInv, spot.mesh.matrixWorld);
+      kbGeos.push(normalizeForStaticMerge(spot.mesh.geometry, kbLocalMat, includeUv));
+    }
+    const mergedKbGeo = mergeGeometries(kbGeos, false);
+    kbGeos.forEach((g) => g.dispose());
+    if (mergedKbGeo && kbMat) {
+      for (const spot of proceduralKeyboards) {
+        spot.mesh.parent?.remove(spot.mesh);
+      }
+      proceduralKeyboardsMesh = new THREE.Mesh(trackGeo(mergedKbGeo), kbMat);
+      proceduralKeyboardsMesh.name = 'procedural-keyboards-batched';
+      proceduralKeyboardsMesh.castShadow = firstKb.castShadow;
+      proceduralKeyboardsMesh.receiveShadow = firstKb.receiveShadow;
+      root.add(proceduralKeyboardsMesh);
+      for (const spot of proceduralKeyboards) {
+        spot.mesh = proceduralKeyboardsMesh;
+      }
+    }
+  }
+
+  const excludedFromStaticMerge = new Set<THREE.Object3D>([
+    glbUpgradeRoot,
+    proceduralSofaGroup,
+    proceduralFloorPlantsGroup,
+    proceduralDividerPlantsGroup,
+    proceduralMeetingChairsGroup,
+    holoRingMesh,
+    serverLeds,
+    environmentalLife.root,
+    pantryFestiveGroup,
+    snackGroup,
+    loungeLampGroup,
+    ...(proceduralKeyboardsMesh
+      ? [proceduralKeyboardsMesh]
+      : proceduralKeyboards.map((k) => k.mesh)),
+  ]);
+
+  const mergeStaticMeshesByMaterial = (
+    container: THREE.Group,
+    excluded: ReadonlySet<THREE.Object3D> = excludedFromStaticMerge,
+  ): void => {
+    container.updateMatrixWorld(true);
+    const containerInvMatrix = container.matrixWorld.clone().invert();
+    const localMat = new THREE.Matrix4();
+
+    type MergeEntry = { mesh: THREE.Mesh; parent: THREE.Object3D };
+    const bucketsByMat = new Map<THREE.Material, Map<string, MergeEntry[]>>();
+    const visitedUnnamedGroups: THREE.Group[] = [];
+
+    const collectEligible = (node: THREE.Object3D): void => {
+      for (const child of node.children) {
+        if (excluded.has(child)) continue;
+        if (
+          child.userData?.sharedTemplateResource ||
+          child.userData?.isHitProxy ||
+          child.userData?.hitProxy
+        ) {
+          continue;
+        }
+        if (child instanceof THREE.InstancedMesh) continue;
+        if (child instanceof THREE.Mesh) {
+          if (child.name || Array.isArray(child.material) || !child.material) {
+            continue;
+          }
+          const mat = child.material;
+          const stateKey = `${child.castShadow ? 1 : 0}|${child.receiveShadow ? 1 : 0}|${child.renderOrder}`;
+          let byState = bucketsByMat.get(mat);
+          if (!byState) {
+            byState = new Map<string, MergeEntry[]>();
+            bucketsByMat.set(mat, byState);
+          }
+          let list = byState.get(stateKey);
+          if (!list) {
+            list = [];
+            byState.set(stateKey, list);
+          }
+          list.push({ mesh: child, parent: node });
+        } else if (child instanceof THREE.Group) {
+          if (!child.name) {
+            visitedUnnamedGroups.push(child);
+          }
+          collectEligible(child);
+        }
+      }
+    };
+
+    collectEligible(container);
+
+    for (const [mat, byState] of bucketsByMat.entries()) {
+      for (const entries of byState.values()) {
+        if (entries.length < 2) continue;
+        const firstMesh = entries[0].mesh;
+        const includeUv = entries.some(({ mesh }) =>
+          Boolean(mesh.geometry.getAttribute('uv')),
+        );
+        const prepared: THREE.BufferGeometry[] = [];
+        for (const { mesh } of entries) {
+          localMat.multiplyMatrices(containerInvMatrix, mesh.matrixWorld);
+          prepared.push(normalizeForStaticMerge(mesh.geometry, localMat, includeUv));
+        }
+        const merged = mergeGeometries(prepared, false);
+        prepared.forEach((g) => g.dispose());
+        if (!merged) continue;
+
+        for (const { mesh, parent } of entries) {
+          parent.remove(mesh);
+        }
+        const mergedMesh = new THREE.Mesh(trackGeo(merged), mat);
+        mergedMesh.castShadow = firstMesh.castShadow;
+        mergedMesh.receiveShadow = firstMesh.receiveShadow;
+        mergedMesh.renderOrder = firstMesh.renderOrder;
+        container.add(mergedMesh);
+      }
+    }
+
+    // Remove unnamed sub-groups whose static meshes were all merged into the container
+    for (let i = visitedUnnamedGroups.length - 1; i >= 0; i--) {
+      const grp = visitedUnnamedGroups[i];
+      if (grp.children.length === 0 && grp.parent) {
+        grp.parent.remove(grp);
+      }
+    }
+  };
+
+  // Merge procedural fallback groups internally (preserving independent GLB visibility swaps)
+  const emptyExcluded = new Set<THREE.Object3D>();
+  mergeStaticMeshesByMaterial(proceduralFloorPlantsGroup, emptyExcluded);
+  mergeStaticMeshesByMaterial(proceduralDividerPlantsGroup, emptyExcluded);
+  mergeStaticMeshesByMaterial(proceduralMeetingChairsGroup, emptyExcluded);
+  mergeStaticMeshesByMaterial(proceduralSofaGroup, emptyExcluded);
+
+  // Merge all remaining unnamed static meshes across root & static architectural/desk groups
+  mergeStaticMeshesByMaterial(root);
 
   const tempColor = new THREE.Color();
   const LED_UPDATE_INTERVAL_SEC = 1 / 12; // Throttled to ~12 Hz to keep RAF loop lean

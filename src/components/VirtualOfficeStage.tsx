@@ -2149,6 +2149,7 @@ export function VirtualOfficeStage({
                   focusedCharacterId={focusedCharacterId}
                   cameraResetNonce={cameraResetNonce}
                   hasRightDrawerOpen={Boolean(focusedDetail)}
+                  hasHandoffPill={Boolean(handoffArc && arcMid && !isPrArcStage)}
                   reducedMotion={prefersReducedMotion}
                   isPaused={isMotionPaused}
                   onSelectCharacter={handleSelect3DCharacter}

@@ -145,6 +145,34 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     }
   });
 
+  it('faces Artist directly from Clara Artist patrol waypoint and never faces away from any department workstation', () => {
+    const normalizeDelta = (delta: number): number => {
+      let d = delta;
+      while (d > Math.PI) d -= 2 * Math.PI;
+      while (d < -Math.PI) d += 2 * Math.PI;
+      return d;
+    };
+
+    const artistPatrol = CLARA_PATROL_3D['5lVbOYZ1IK4'];
+    const artistStation = PERMANENT_STATIONS_3D['5lVbOYZ1IK4'].dev_dispatch;
+    const expectedArtistBearing = Math.atan2(
+      artistStation.x - artistPatrol.x,
+      artistStation.z - artistPatrol.z,
+    );
+    expect(Math.abs(normalizeDelta(artistPatrol.facingY - expectedArtistBearing))).toBeLessThanOrEqual(0.1);
+
+    for (const [loopId, patrol] of Object.entries(CLARA_PATROL_3D)) {
+      const station = PERMANENT_STATIONS_3D[loopId]?.dev_dispatch;
+      expect(station, `Missing primary station for patrol target ${loopId}`).toBeDefined();
+      const bearing = Math.atan2(station.x - patrol.x, station.z - patrol.z);
+      const absDelta = Math.abs(normalizeDelta(patrol.facingY - bearing));
+      expect(
+        absDelta,
+        `Clara patrol for ${loopId} faces away from workstation (delta=${absDelta.toFixed(3)} rad)`,
+      ).toBeLessThanOrEqual(Math.PI / 2);
+    }
+  });
+
   it('places standing roles outside obstacles and seated roles aligned with chairs', () => {
     const chairIds = new Set([
       'chair-dev-eng',
@@ -2226,5 +2254,184 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
         }
       }
     }
+  });
+
+  it('grounds pantry candy tin on top snack shelf without snack overlap and connects lounge reading lamp clear of sofa', () => {
+    const textures = createOfficeScreenTextures();
+    const built = buildOfficeScene(textures);
+    built.root.updateMatrixWorld(true);
+
+    // 1. Pantry candy tin rests flush at y = 1.32 inside top board bounds and never overlaps snack instances
+    const pantryDecor = built.root.getObjectByName('newyear-pantry-decor');
+    expect(pantryDecor).toBeDefined();
+    const tinBox = new THREE.Box3().setFromObject(pantryDecor!);
+    expect(tinBox.min.y).toBeCloseTo(1.32, 3);
+    expect(tinBox.min.x).toBeGreaterThanOrEqual(-2.55 - 0.46);
+    expect(tinBox.max.x).toBeLessThanOrEqual(-2.55 + 0.46);
+    expect(tinBox.min.z).toBeGreaterThanOrEqual(-5.9 - 0.28);
+    expect(tinBox.max.z).toBeLessThanOrEqual(-5.9 + 0.28);
+
+    const snackShelf = built.root.getObjectByName('office-snack-shelf');
+    expect(snackShelf).toBeDefined();
+    const instMat = new THREE.Matrix4();
+    const worldMat = new THREE.Matrix4();
+    for (const instName of ['snack-shelf-boxes-instanced', 'snack-shelf-jars-instanced']) {
+      const inst = built.root.getObjectByName(instName) as THREE.InstancedMesh | undefined;
+      expect(inst).toBeInstanceOf(THREE.InstancedMesh);
+      inst!.geometry.computeBoundingBox();
+      const localGeoBox = inst!.geometry.boundingBox!;
+      for (let i = 0; i < inst!.count; i++) {
+        inst!.getMatrixAt(i, instMat);
+        worldMat.multiplyMatrices(inst!.matrixWorld, instMat);
+        const itemBox = localGeoBox.clone().applyMatrix4(worldMat);
+        expect(
+          tinBox.intersectsBox(itemBox),
+          `newyear-pantry-decor overlaps ${instName}[${i}]`,
+        ).toBe(false);
+      }
+    }
+
+    // 2. Lounge reading lamp base clears lounge-sofa AABB & procedural-lounge-sofa, and arm connects pole to shade
+    const lampGroup = built.root.getObjectByName('lounge-reading-lamp');
+    expect(lampGroup).toBeDefined();
+    const lampBase = built.root.getObjectByName('lounge-lamp-base');
+    const lampPole = built.root.getObjectByName('lounge-lamp-pole');
+    const lampArm = built.root.getObjectByName('lounge-lamp-arm');
+    const lampShade = built.root.getObjectByName('lounge-lamp-shade');
+    expect(lampBase).toBeDefined();
+    expect(lampPole).toBeDefined();
+    expect(lampArm).toBeDefined();
+    expect(lampShade).toBeDefined();
+
+    const baseBox = new THREE.Box3().setFromObject(lampBase!);
+    const sofaAabb = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa')!;
+    expect(baseBox.max.z).toBeLessThan(sofaAabb.minZ);
+    const procSofa = built.root.getObjectByName('procedural-lounge-sofa')!;
+    const procSofaBox = new THREE.Box3().setFromObject(procSofa);
+    expect(baseBox.intersectsBox(procSofaBox)).toBe(false);
+
+    const poleBox = new THREE.Box3().setFromObject(lampPole!);
+    const armBox = new THREE.Box3().setFromObject(lampArm!);
+    const shadeBox = new THREE.Box3().setFromObject(lampShade!);
+    expect(armBox.intersectsBox(poleBox)).toBe(true);
+    expect(armBox.intersectsBox(shadeBox)).toBe(true);
+
+    built.dispose();
+    textures.dispose();
+  });
+
+  it('keeps colonnade New Year lanterns clear of glassFrontRight and anchors merged suspension cords to headers', () => {
+    const textures = createOfficeScreenTextures();
+    const built = buildOfficeScene(textures);
+    built.root.updateMatrixWorld(true);
+
+    const bodies = built.root.getObjectByName('newyear-lanterns-instanced') as THREE.InstancedMesh;
+    const trims = built.root.getObjectByName('newyear-lantern-trims-instanced') as THREE.InstancedMesh;
+    expect(bodies).toBeInstanceOf(THREE.InstancedMesh);
+    expect(trims).toBeInstanceOf(THREE.InstancedMesh);
+    expect(bodies.count).toBe(6);
+    expect(trims.count).toBe(6);
+
+    bodies.geometry.computeBoundingBox();
+    trims.geometry.computeBoundingBox();
+    const bodyLocalBox = bodies.geometry.boundingBox!;
+    const trimLocalBox = trims.geometry.boundingBox!;
+    const instMat = new THREE.Matrix4();
+    const worldMat = new THREE.Matrix4();
+
+    // First 4 instances are colonnade lanterns (must clear glassFrontRight at z = -0.575 and reach beamFront bottom y = 3.03)
+    for (let i = 0; i < 4; i++) {
+      bodies.getMatrixAt(i, instMat);
+      worldMat.multiplyMatrices(bodies.matrixWorld, instMat);
+      const bodyBox = bodyLocalBox.clone().applyMatrix4(worldMat);
+      expect(bodyBox.min.z, `Colonnade lantern ${i} clips glassFrontRight`).toBeGreaterThan(-0.575);
+
+      trims.getMatrixAt(i, instMat);
+      worldMat.multiplyMatrices(trims.matrixWorld, instMat);
+      const trimBox = trimLocalBox.clone().applyMatrix4(worldMat);
+      expect(trimBox.max.y, `Colonnade lantern ${i} cord does not reach beamFront`).toBeGreaterThanOrEqual(3.03);
+    }
+
+    // Last 2 instances are entrance lanterns (cord must reach doorTopStrip bottom y = 2.515 without protruding above 2.565)
+    for (let i = 4; i < 6; i++) {
+      trims.getMatrixAt(i, instMat);
+      worldMat.multiplyMatrices(trims.matrixWorld, instMat);
+      const trimBox = trimLocalBox.clone().applyMatrix4(worldMat);
+      expect(trimBox.max.y, `Entrance lantern ${i} cord does not reach doorTopStrip`).toBeGreaterThanOrEqual(2.515);
+      expect(trimBox.max.y, `Entrance lantern ${i} cord protrudes above doorTopStrip`).toBeLessThanOrEqual(2.566);
+    }
+
+    built.dispose();
+    textures.dispose();
+  });
+
+  it('keeps desktop projected speech bubbles clear of the top-center handoff pill keep-out rect while preserving mobile layout', () => {
+    const keepOutRect = { left: 604, right: 836, top: 65, bottom: 113 };
+    const desktopItems: ProjectedOverlayItem[] = [
+      {
+        id: 'perf',
+        kind: 'permanent',
+        displayName: '性能专家',
+        accent: 'amber',
+        bubble: '跑分第一，写 CSS 照样翻车',
+        isExpanded: true,
+        showBubble: true,
+        isSelected: false,
+        isHovered: false,
+        isSpeaking: true,
+        screenX: 720,
+        screenY: 116,
+        visible: true,
+      },
+      {
+        id: 'clara',
+        kind: 'permanent',
+        displayName: 'Clara',
+        accent: 'violet',
+        bubble: '收到，安排研发推进',
+        isExpanded: true,
+        showBubble: true,
+        isSelected: true,
+        isHovered: false,
+        isSpeaking: true,
+        screenX: 720,
+        screenY: 112,
+        visible: true,
+      },
+    ];
+
+    const laidOut = layoutProjectedOverlays(desktopItems, 1440, 744, false, undefined, [keepOutRect]);
+    expect(laidOut.length).toBeGreaterThanOrEqual(1);
+    for (const item of laidOut) {
+      // Bottom-anchored bubble height is 60px on desktop
+      const top = item.screenY - 60;
+      const bottom = item.screenY;
+      const overlapsVertically = bottom > keepOutRect.top && top < keepOutRect.bottom;
+      expect(
+        overlapsVertically,
+        `Bubble for ${item.id} (${top}..${bottom}) overlapped handoff pill keep-out (${keepOutRect.top}..${keepOutRect.bottom})`,
+      ).toBe(false);
+    }
+
+    // Compact mobile layout without desktop keep-out rect remains unchanged
+    const mobileItem: ProjectedOverlayItem[] = [
+      {
+        id: 'clara',
+        kind: 'permanent',
+        displayName: 'Clara',
+        accent: 'violet',
+        bubble: '收到',
+        isExpanded: true,
+        showBubble: true,
+        isSelected: true,
+        isHovered: false,
+        isSpeaking: true,
+        screenX: 195,
+        screenY: 140,
+        visible: true,
+      },
+    ];
+    const mobileWithoutKeepOut = layoutProjectedOverlays(mobileItem, 390, 520, false);
+    expect(mobileWithoutKeepOut[0].screenY).toBe(140);
   });
 });
