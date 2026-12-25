@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, RefreshCw, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import {
   PERMANENT_OFFICE_CHARACTERS,
@@ -122,14 +122,31 @@ export function OrchestrationHubCard({
 
   const inspectedCollaborator = useMemo(
     () =>
-      selectedCollaboratorId &&
-      activeStageMeta.activeTempIds.includes(selectedCollaboratorId)
+      selectedCollaboratorId
         ? TEMPORARY_COLLABORATORS.find(
             (c) => c.id === selectedCollaboratorId,
           ) ?? null
         : null,
-    [activeStageMeta.activeTempIds, selectedCollaboratorId],
+    [selectedCollaboratorId],
   );
+
+  const isInspectedCollaboratorActive = Boolean(
+    inspectedCollaborator &&
+      activeStageMeta.activeTempIds.includes(inspectedCollaborator.id),
+  );
+
+  // Keep selectedCollaboratorId and selectedLoopId strictly mutually exclusive when
+  // selectedLoopId changes externally (e.g. clicking a role chip in ActiveSprintCard).
+  const prevSelectedLoopIdRef = useRef(selectedLoopId);
+  useEffect(() => {
+    if (
+      prevSelectedLoopIdRef.current !== selectedLoopId &&
+      selectedLoopId !== 'ALL'
+    ) {
+      setSelectedCollaboratorId(null);
+    }
+    prevSelectedLoopIdRef.current = selectedLoopId;
+  }, [selectedLoopId]);
 
   const activeCount = loops.filter((l) => l.active).length;
 
@@ -255,19 +272,28 @@ export function OrchestrationHubCard({
   ]);
 
   const handleSelectPermanentLoop = (loopId: string) => {
+    const hadCollaborator = selectedCollaboratorId !== null;
     setSelectedCollaboratorId(null);
+    if (hadCollaborator && selectedLoopId === loopId) {
+      // Switching from a collaborator back to the already-active loop keeps it focused
+      return;
+    }
     onSelectLoop(loopId);
   };
 
   const handleSelectCollaborator = (collaboratorId: string) => {
-    setSelectedCollaboratorId((prev) =>
-      prev === collaboratorId ? null : collaboratorId,
-    );
+    const nextId =
+      selectedCollaboratorId === collaboratorId ? null : collaboratorId;
+    setSelectedCollaboratorId(nextId);
+    if (nextId !== null && selectedLoopId !== 'ALL') {
+      onClearLoopFilter();
+    }
   };
 
-  const collaboratorTask = inspectedCollaborator
-    ? tasks.find((t) => t.id === inspectedCollaborator.taskId) ?? null
-    : null;
+  const collaboratorTask =
+    inspectedCollaborator && isInspectedCollaboratorActive
+      ? tasks.find((t) => t.id === inspectedCollaborator.taskId) ?? null
+      : null;
 
   const activeInspectedTask = inspectedCollaborator
     ? collaboratorTask
@@ -468,8 +494,9 @@ export function OrchestrationHubCard({
           </div>
 
           <p className="loop-inspector-desc">
-            当前临时子任务：{inspectedCollaborator.subtaskTitle}（工位：
-            {inspectedCollaborator.stationLabel}，子任务闭环后自动离场）。
+            {isInspectedCollaboratorActive
+              ? `当前临时子任务：${inspectedCollaborator.subtaskTitle}（工位：${inspectedCollaborator.stationLabel}，子任务闭环后自动离场）。`
+              : `在岗值守中（工位：${inspectedCollaborator.stationLabel}，当前阶段待命，随时响应 ${inspectedCollaborator.dispatchedByName} 派发）。`}
           </p>
         </div>
       ) : (
