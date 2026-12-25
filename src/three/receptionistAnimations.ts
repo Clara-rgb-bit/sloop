@@ -458,27 +458,27 @@ function evalSittingTalkingLoop(phase: number): PoseSample {
       mixamorigRightShoulder: { rz: (1.5 - waveEnv * 3.5) * DEG },
       // Left hand rests politely above the desk / gestures gently
       mixamorigLeftArm: {
-        rx: (-20 - gLeft * 12) * DEG,
-        ry: (-8 - gLeft * 6) * DEG,
-        rz: -26 * DEG,
+        rx: (-14 - gLeft * 14) * DEG,
+        ry: (-6 - gLeft * 6) * DEG,
+        rz: -30.5 * DEG,
       },
       mixamorigLeftForeArm: {
-        rx: (-54 - gLeft * 14) * DEG,
-        ry: (-26 - gLeft * 8) * DEG,
-        rz: -10 * DEG,
+        rx: (-32 - gLeft * 28) * DEG,
+        ry: (-24 - gLeft * 8) * DEG,
+        rz: -13 * DEG,
         twistY: (84 - gLeft * 40) * DEG,
       },
       mixamorigLeftHand: { rx: (-3 - gLeft * 5) * DEG },
       // Right arm lifts cleanly above the reception counter for a warm welcoming wave/gesture
       mixamorigRightArm: {
-        rx: (-22 - waveEnv * 24) * DEG,
-        ry: (8 + waveEnv * 10) * DEG,
-        rz: (26 - waveEnv * 8) * DEG,
+        rx: (-15 - waveEnv * 26) * DEG,
+        ry: (6 + waveEnv * 10) * DEG,
+        rz: (30.5 - waveEnv * 8) * DEG,
       },
       mixamorigRightForeArm: {
-        rx: (-52 - waveEnv * 26) * DEG,
+        rx: (-32 - waveEnv * 38) * DEG,
         ry: (24 + waveEnv * 12) * DEG,
-        rz: (10 + waveOsc * 8) * DEG,
+        rz: (13 + waveOsc * 8) * DEG,
         twistY: (-78 + waveEnv * 58) * DEG,
       },
       mixamorigRightHand: {

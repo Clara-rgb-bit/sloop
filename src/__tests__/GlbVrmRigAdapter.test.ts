@@ -393,7 +393,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     expect(selectOfficeAnimClip('sit_type', 'female', 0, true)).toBe('Sitting_Idle_Loop');
     expect(selectOfficeAnimClip('present_discuss', 'male', 0, false)).toBe('Idle_Talking_Loop');
     expect(selectOfficeAnimClip('chat_talk', 'female', 0, true)).toBe('Sitting_Talking_Loop');
-    expect(selectOfficeAnimClip('stretch', 'male', 0, false)).toBe('Interact');
+    expect(selectOfficeAnimClip('stretch', 'male', 0, false)).toBe('Idle_Loop');
     expect(selectOfficeAnimClip('celebrate', 'female', 0, false)).toBe('Dance_Loop');
     expect(selectOfficeAnimClip('celebrate', 'male', 0, true)).toBe('Sitting_Talking_Loop');
   });
@@ -679,7 +679,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     devAdapter.updatePose('chat_talk', 0, 2.5, 0.033, false, false, { isSeated: true });
     expect(devAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
     devAdapter.updatePose('stretch', 0, 3.0, 0.033, false, false, { isSeated: false });
-    expect(devAdapter.getActiveClipName()).toBe('Interact');
+    expect(devAdapter.getActiveClipName()).toBe('Idle_Loop');
     devAdapter.updatePose('celebrate', 0, 3.5, 0.033, false, false, { isSeated: false });
     expect(devAdapter.getActiveClipName()).toBe('Dance_Loop');
     devAdapter.dispose();
@@ -782,7 +782,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     artistAdapter.updatePose('chat_talk', 0, 2.5, 0.033, false, false, { isSeated: true });
     expect(artistAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
     artistAdapter.updatePose('stretch', 0, 3.0, 0.033, false, false, { isSeated: false });
-    expect(artistAdapter.getActiveClipName()).toBe('Interact');
+    expect(artistAdapter.getActiveClipName()).toBe('Idle_Loop');
     artistAdapter.updatePose('celebrate', 0, 3.5, 0.033, false, false, { isSeated: false });
     expect(artistAdapter.getActiveClipName()).toBe('Dance_Loop');
     artistAdapter.dispose();
@@ -850,7 +850,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     secAdapter.updatePose('chat_talk', 0, 2.0, 0.033, false, false, { isSeated: true });
     expect(secAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
     secAdapter.updatePose('stretch', 0, 2.5, 0.033, false, false, { isSeated: false });
-    expect(secAdapter.getActiveClipName()).toBe('Interact');
+    expect(secAdapter.getActiveClipName()).toBe('Idle_Loop');
     secAdapter.dispose();
 
     // Performance Specialist (`perf`, 疯狂性能专家) custom persona-aligned Mixamo clips
@@ -920,7 +920,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     perfAdapter.updatePose('chat_talk', 0, 2.5, 0.033, false, false, { isSeated: true });
     expect(perfAdapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
     perfAdapter.updatePose('stretch', 0, 3.0, 0.033, false, false, { isSeated: false });
-    expect(perfAdapter.getActiveClipName()).toBe('Interact');
+    expect(perfAdapter.getActiveClipName()).toBe('Idle_Loop');
     perfAdapter.dispose();
   });
 
@@ -1499,7 +1499,7 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
   it('routes seated stretch to Sitting_Stretch_Loop and treats it as a seated clip for crossfades', () => {
     expect(selectOfficeAnimClip('stretch', 'female', 0, true)).toBe('Sitting_Stretch_Loop');
     expect(selectOfficeAnimClip('stretch', 'male', 0, true)).toBe('Sitting_Stretch_Loop');
-    expect(selectOfficeAnimClip('stretch', 'female', 0, false)).toBe('Interact');
+    expect(selectOfficeAnimClip('stretch', 'female', 0, false)).toBe('Idle_Loop');
 
     expect(computeClipCrossfadeSec('Sitting_Idle_Loop', 'Sitting_Stretch_Loop')).toBe(
       DEFAULT_CROSSFADE_SEC,

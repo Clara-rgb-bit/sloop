@@ -397,7 +397,7 @@ describe('Phase 2: Living Human Office + Random Office Events + Environmental Li
 
       // GLB rig seated stretch selects Sitting_Stretch_Loop and applies additive head micro-rotation
       expect(selectOfficeAnimClip('stretch', 'female', 0, true)).toBe('Sitting_Stretch_Loop');
-      expect(selectOfficeAnimClip('stretch', 'female', 0, false)).toBe('Interact');
+      expect(selectOfficeAnimClip('stretch', 'female', 0, false)).toBe('Idle_Loop');
 
       const mockModel = new THREE.Group();
       const headBone = new THREE.Bone();

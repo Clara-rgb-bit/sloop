@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import type { HumanRoleKey } from '../HumanCharacter3D';
-import type { CameraPreset, CharacterStation3D } from '../../three/officeLayout';
+import type {
+  CameraPreset,
+  CharacterPoseType,
+  CharacterStation3D,
+} from '../../three/officeLayout';
 import type { SpeechBeatRole } from '../../three/handoffDialogue';
 import type { LifecyclePhaseId } from '../../three/lifecycleChoreography';
 
@@ -99,6 +103,54 @@ export interface TagDomStyleCache {
   lastTransform: string;
   lastVisible: boolean | null;
   lastEl: HTMLButtonElement | null;
+  lastIsSpeaking?: boolean | null;
+  lastShowBubble?: boolean | null;
+}
+
+/**
+ * Resolves whether a character's speaking indicator and speech bubble should be displayed.
+ * When a conversation talking pose (`chat_talk` / `present_discuss`) is downgraded to solo `idle`
+ * because `!hasConversationPartner`, suppresses the conversation speaking bubble & `isSpeaking`
+ * state while preserving genuine non-conversation solo status/thought bubbles.
+ */
+export function resolveEffectiveSpeakingOverlay(
+  rawPose: CharacterPoseType,
+  hasConversationPartner: boolean,
+  inputIsSpeaking: boolean,
+  hasBubble: boolean,
+): { isSpeaking: boolean; showBubble: boolean; suppressedSoloConversation: boolean } {
+  const isDowngradedTalk =
+    !hasConversationPartner && (rawPose === 'chat_talk' || rawPose === 'present_discuss');
+  const suppressedSoloConversation = isDowngradedTalk && inputIsSpeaking;
+  return {
+    isSpeaking: inputIsSpeaking && !isDowngradedTalk,
+    showBubble: hasBubble && !suppressedSoloConversation,
+    suppressedSoloConversation,
+  };
+}
+
+/**
+ * Dirty-checked DOM updater for speaking class and bubble visibility on projected 3D tags.
+ * Keeps solo-downgraded conversation bubbles suppressed even when the tag remains visible
+ * due to hover, selection, or active-role status.
+ */
+export function syncOverlaySpeakingDom(
+  el: HTMLButtonElement,
+  state: TagDomStyleCache,
+  isSpeaking: boolean,
+  showBubble: boolean,
+): void {
+  if (state.lastIsSpeaking !== isSpeaking) {
+    el.classList.toggle('is-speaking', isSpeaking);
+    state.lastIsSpeaking = isSpeaking;
+  }
+  if (state.lastShowBubble !== showBubble) {
+    const bubbleEl = el.querySelector<HTMLElement>('.office-3d-bubble');
+    if (bubbleEl) {
+      bubbleEl.style.display = showBubble ? '' : 'none';
+    }
+    state.lastShowBubble = showBubble;
+  }
 }
 
 const EXPANDED_COMPACT_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
@@ -239,6 +291,8 @@ export function getCachedTagRefCallback(
           cached.lastEl = null;
           cached.lastTransform = '';
           cached.lastVisible = null;
+          cached.lastIsSpeaking = null;
+          cached.lastShowBubble = null;
           if (cached.initialized) {
             applyOverlayTagStyle(el, cached, cached.x, cached.y, true);
           } else {

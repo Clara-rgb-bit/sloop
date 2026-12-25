@@ -1,5 +1,8 @@
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
-import type { CharacterPoseType } from './officeLayout';
+import {
+  isLineOfSightBlockedByPartition,
+  type CharacterPoseType,
+} from './officeLayout';
 
 /**
  * Zero-allocation social reactivity & desynchronized human micro-habits engine.
@@ -19,6 +22,8 @@ export const PASSERBY_PAIR_COOLDOWN_SEC = 12.0;
 export const PASSERBY_REACTION_DURATION_SEC = 1.35;
 export const PASSERBY_MIN_WALK_SPEED_MPS = 0.15;
 export const MAX_GLANCE_YAW_RAD = 0.52;
+/** Half-angle (radians, ~99°) of a character's forward field of view for passerby wave/glance triggers. */
+export const PASSERBY_FORWARD_FOV_HALF_RAD = Math.PI * 0.55;
 
 /** Subtle secret-romance CP (`dev-lead` × `artist`) passerby constants (active ONLY in break mode). */
 export const CP_PASSERBY_PROXIMITY_M = 2.35;
@@ -82,7 +87,7 @@ export function hasNearbyConversationPartner(
         ? walkingLimitSq
         : stationaryLimitSq;
 
-    if (dSq <= limitSq) {
+    if (dSq <= limitSq && !isLineOfSightBlockedByPartition(self.x, self.z, other.x, other.z)) {
       return true;
     }
   }
@@ -177,6 +182,10 @@ export class PasserbyReactivityTracker {
   private readonly reactionGlanceYaw = new Float32Array(MAX_TRACKED_AGENTS);
   /** Per-slot wave amplitude (0 = nod only, 0.55–0.9 = friendly quick wave) */
   private readonly reactionWaveAmp = new Float32Array(MAX_TRACKED_AGENTS);
+  /** Per-slot active passerby partner slot (-1 = none) for range/wall decay checks */
+  private readonly reactionPartnerSlot = new Int8Array(MAX_TRACKED_AGENTS).fill(-1);
+  /** Scratch mapping from slot -> current index in `agents` array (zero per-frame allocations) */
+  private readonly slotToAgentIdx = new Int8Array(MAX_TRACKED_AGENTS).fill(-1);
 
   private getOrAssignSlot(id: string): number {
     const existing = this.idToSlot.get(id);
@@ -202,18 +211,77 @@ export class PasserbyReactivityTracker {
   ): void {
     const clampedDt = dt > 0 ? (dt < 0.1 ? dt : 0.1) : 0;
 
-    // 1. Decay active reaction timers
+    const proxSq = PASSERBY_PROXIMITY_M * PASSERBY_PROXIMITY_M;
+    const cpProxSq = CP_PASSERBY_PROXIMITY_M * CP_PASSERBY_PROXIMITY_M;
+
+    // 0. Map active slots to their current index in `agents` (zero allocations)
+    this.slotToAgentIdx.fill(-1);
+    for (let i = 0; i < agents.length; i++) {
+      const slot = this.idToSlot.get(agents[i].id);
+      if (slot !== undefined && slot >= 0) {
+        this.slotToAgentIdx[slot] = i;
+      }
+    }
+
+    // 1. Decay active reaction timers, clearing promptly if the partner left range or went behind a wall
     for (let s = 0; s < this.nextSlot; s++) {
       if (this.reactionRemaining[s] > 0) {
-        const next = this.reactionRemaining[s] - clampedDt;
-        this.reactionRemaining[s] = next > 0 ? next : 0;
+        const partnerSlot = this.reactionPartnerSlot[s];
+        let clearImmediately = false;
+        let fastDecay = false;
+
+        if (partnerSlot >= 0) {
+          const selfIdx = this.slotToAgentIdx[s];
+          const partnerIdx = this.slotToAgentIdx[partnerSlot];
+          if (selfIdx < 0 || partnerIdx < 0) {
+            clearImmediately = true;
+          } else {
+            const selfAgent = agents[selfIdx];
+            const partnerAgent = agents[partnerIdx];
+            if (
+              isLineOfSightBlockedByPartition(
+                selfAgent.x,
+                selfAgent.z,
+                partnerAgent.x,
+                partnerAgent.z,
+              )
+            ) {
+              clearImmediately = true;
+            } else {
+              const dx = partnerAgent.x - selfAgent.x;
+              const dz = partnerAgent.z - selfAgent.z;
+              const dSq = dx * dx + dz * dz;
+              const isCpPair =
+                isBreakMode && isRomanceCpPair(selfAgent.id, partnerAgent.id);
+              const limitSq = isCpPair ? cpProxSq : proxSq;
+              if (dSq > limitSq * 1.44) {
+                clearImmediately = true;
+              } else if (dSq > limitSq) {
+                fastDecay = true;
+              }
+            }
+          }
+        }
+
+        if (clearImmediately) {
+          this.reactionRemaining[s] = 0;
+          this.reactionWaveAmp[s] = 0;
+          this.reactionPartnerSlot[s] = -1;
+        } else {
+          const decayStep = fastDecay ? clampedDt * 6 : clampedDt;
+          const next = this.reactionRemaining[s] - decayStep;
+          if (next > 0) {
+            this.reactionRemaining[s] = next;
+          } else {
+            this.reactionRemaining[s] = 0;
+            this.reactionWaveAmp[s] = 0;
+            this.reactionPartnerSlot[s] = -1;
+          }
+        }
       }
     }
 
     if (reducedMotion || agents.length < 2) return;
-
-    const proxSq = PASSERBY_PROXIMITY_M * PASSERBY_PROXIMITY_M;
-    const cpProxSq = CP_PASSERBY_PROXIMITY_M * CP_PASSERBY_PROXIMITY_M;
 
     // 2. O(N^2) proximity pass (N <= 11 => at most 55 comparisons, 0 allocations)
     for (let i = 0; i < agents.length; i++) {
@@ -244,6 +312,9 @@ export class PasserbyReactivityTracker {
         const limitSq = isCpBreakEncounter ? cpProxSq : proxSq;
         if (dSq > limitSq || dSq < 1e-4) continue;
 
+        // Never wave or glance through interior walls or glass partitions
+        if (isLineOfSightBlockedByPartition(a.x, a.z, b.x, b.z)) continue;
+
         const slotB = this.getOrAssignSlot(b.id);
         if (slotB < 0) continue;
 
@@ -256,30 +327,27 @@ export class PasserbyReactivityTracker {
           continue;
         }
 
-        // Record per-pair cooldown
-        this.pairCooldownUntil[pairIdx] =
-          elapsedSec + PASSERBY_PAIR_COOLDOWN_SEC;
-
-        // Compute relative yaw for A looking at B and B looking at A
+        // Compute relative yaw for A looking at B and B looking at A, requiring forward FOV
         const angleAtoB = Math.atan2(dx, dz);
         const angleBtoA = Math.atan2(-dx, -dz);
-        const relYawA = clamp(
-          shortestAngleDelta(a.facingY, angleAtoB),
-          -MAX_GLANCE_YAW_RAD,
-          MAX_GLANCE_YAW_RAD,
-        );
-        const relYawB = clamp(
-          shortestAngleDelta(b.facingY, angleBtoA),
-          -MAX_GLANCE_YAW_RAD,
-          MAX_GLANCE_YAW_RAD,
-        );
+        const rawRelYawA = shortestAngleDelta(a.facingY, angleAtoB);
+        const rawRelYawB = shortestAngleDelta(b.facingY, angleBtoA);
+        const aCanSeeB = Math.abs(rawRelYawA) <= PASSERBY_FORWARD_FOV_HALF_RAD;
+        const bCanSeeA = Math.abs(rawRelYawB) <= PASSERBY_FORWARD_FOV_HALF_RAD;
+
+        if (!aCanSeeB && !bCanSeeA) continue;
+
+        const relYawA = clamp(rawRelYawA, -MAX_GLANCE_YAW_RAD, MAX_GLANCE_YAW_RAD);
+        const relYawB = clamp(rawRelYawB, -MAX_GLANCE_YAW_RAD, MAX_GLANCE_YAW_RAD);
 
         const reactionDur = isCpBreakEncounter
           ? CP_PASSERBY_REACTION_DURATION_SEC
           : PASSERBY_REACTION_DURATION_SEC;
 
-        // Trigger reaction on A if not already reacting
-        if (this.reactionRemaining[slotA] <= 0.05) {
+        let triggeredAny = false;
+
+        // Trigger reaction on A if B is within A's forward FOV and A is not already reacting
+        if (aCanSeeB && this.reactionRemaining[slotA] <= 0.05) {
           this.reactionDuration[slotA] = reactionDur;
           this.reactionRemaining[slotA] = reactionDur;
           this.reactionGlanceYaw[slotA] = relYawA;
@@ -288,10 +356,12 @@ export class PasserbyReactivityTracker {
             : a.currentSpeed > 0.15
               ? 0.72
               : 0.85;
+          this.reactionPartnerSlot[slotA] = slotB;
+          triggeredAny = true;
         }
 
-        // Trigger reaction on B if not already reacting
-        if (this.reactionRemaining[slotB] <= 0.05) {
+        // Trigger reaction on B if A is within B's forward FOV and B is not already reacting
+        if (bCanSeeA && this.reactionRemaining[slotB] <= 0.05) {
           this.reactionDuration[slotB] = reactionDur;
           this.reactionRemaining[slotB] = reactionDur;
           this.reactionGlanceYaw[slotB] = relYawB;
@@ -300,6 +370,14 @@ export class PasserbyReactivityTracker {
             : b.currentSpeed > 0.15
               ? 0.65
               : 0.8;
+          this.reactionPartnerSlot[slotB] = slotA;
+          triggeredAny = true;
+        }
+
+        if (triggeredAny) {
+          // Record per-pair cooldown only when a reaction actually fired
+          this.pairCooldownUntil[pairIdx] =
+            elapsedSec + PASSERBY_PAIR_COOLDOWN_SEC;
         }
       }
     }
@@ -329,6 +407,8 @@ export class PasserbyReactivityTracker {
     this.reactionDuration.fill(0);
     this.reactionGlanceYaw.fill(0);
     this.reactionWaveAmp.fill(0);
+    this.reactionPartnerSlot.fill(-1);
+    this.slotToAgentIdx.fill(-1);
   }
 }
 

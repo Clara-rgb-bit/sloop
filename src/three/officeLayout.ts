@@ -484,6 +484,81 @@ export function segmentIntersectsAABB(
 }
 
 /**
+ * Interior wall & glass partition AABBs that block visual/conversational line-of-sight
+ * between characters in adjacent rooms or corridors (meeting room glass walls & perf wall).
+ */
+export const PARTITION_WALL_AABBS: readonly Box2DAABB[] = FURNITURE_AABBS.filter(
+  (b) =>
+    b.id === 'meeting-wall-left' ||
+    b.id === 'meeting-wall-right' ||
+    b.id === 'meeting-wall-front-right' ||
+    b.id === 'perf-wall',
+);
+
+/**
+ * Zero-allocation 2D slab intersection test between segment `(ax, az) -> (bx, bz)` and
+ * any interior wall or glass partition in `PARTITION_WALL_AABBS`.
+ */
+export function isLineOfSightBlockedByPartition(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  margin = 0,
+): boolean {
+  const dx = bx - ax;
+  const dz = bz - az;
+
+  for (let i = 0; i < PARTITION_WALL_AABBS.length; i++) {
+    const box = PARTITION_WALL_AABBS[i];
+    const minX = box.minX - margin;
+    const maxX = box.maxX + margin;
+    const minZ = box.minZ - margin;
+    const maxZ = box.maxZ + margin;
+
+    let tMin = 0;
+    let tMax = 1;
+
+    if (Math.abs(dx) < 1e-9) {
+      if (ax < minX || ax > maxX) continue;
+    } else {
+      const invDx = 1 / dx;
+      let t1 = (minX - ax) * invDx;
+      let t2 = (maxX - ax) * invDx;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tMin) tMin = t1;
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) continue;
+    }
+
+    if (Math.abs(dz) < 1e-9) {
+      if (az < minZ || az > maxZ) continue;
+    } else {
+      const invDz = 1 / dz;
+      let t1 = (minZ - az) * invDz;
+      let t2 = (maxZ - az) * invDz;
+      if (t1 > t2) {
+        const tmp = t1;
+        t1 = t2;
+        t2 = tmp;
+      }
+      if (t1 > tMin) tMin = t1;
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) continue;
+    }
+
+    if (tMax >= 0 && tMin <= 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Checks whether segment `a -> b` intersects any wall, glass partition, perimeter wall,
  * or furniture AABB (expanded by `margin`).
  */

@@ -382,11 +382,247 @@ export function buildSittingStretchLoopClip(
   });
 }
 
+export interface SittingRelaxedArmCalibration {
+  armRxDeg: number;
+  armRyDeg: number;
+  leftArmRzDeg: number;
+  rightArmRzDeg: number;
+  foreArmRxDeg: number;
+  foreArmRyDeg: number;
+  leftForeArmRzDeg: number;
+  rightForeArmRzDeg: number;
+  foreArmTwistDeg: number;
+  handRxDeg: number;
+  handRzDeg: number;
+}
+
+const DEFAULT_SITTING_RELAXED_CALIBRATION: SittingRelaxedArmCalibration = {
+  armRxDeg: -10.5,
+  armRyDeg: -4.0,
+  leftArmRzDeg: -27.5,
+  rightArmRzDeg: 27.5,
+  foreArmRxDeg: -16.0,
+  foreArmRyDeg: -18.0,
+  leftForeArmRzDeg: -11.0,
+  rightForeArmRzDeg: 11.0,
+  foreArmTwistDeg: 96.0,
+  handRxDeg: 4.0,
+  handRzDeg: -2.5,
+};
+
+function clampNumber(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+/**
+ * Measures each Mixamo rig's actual bind-pose A-pose upper-arm angle, forearm outward flare,
+ * and shoulder-to-hip vertical geometry directly from `frames` so `Sitting_Relaxed_Loop`
+ * drops every character's arms cleanly along their torso and rests both hands naturally on
+ * their thighs/lap (zero mid-air floating, zero thigh/torso/sofa clipping).
+ */
+export function computeSittingRelaxedCalibration(
+  frames: Map<string, BoneRestFrame>,
+  seatedLegs: {
+    hipsOffset: { x: number; y: number; z: number };
+    bones: PoseMap;
+  },
+): SittingRelaxedArmCalibration {
+  const lArm = frames.get('mixamorigLeftArm')?.node;
+  const lFore = frames.get('mixamorigLeftForeArm')?.node;
+  const lHand = frames.get('mixamorigLeftHand')?.node;
+  const rArm = frames.get('mixamorigRightArm')?.node;
+  const rFore = frames.get('mixamorigRightForeArm')?.node;
+  const rHand = frames.get('mixamorigRightHand')?.node;
+  const lUpLeg = frames.get('mixamorigLeftUpLeg')?.node;
+
+  if (!lArm || !lFore || !lHand || !rArm || !rFore || !rHand) {
+    return DEFAULT_SITTING_RELAXED_CALIBRATION;
+  }
+
+  const pLA = lArm.getWorldPosition(new THREE.Vector3());
+  const pLF = lFore.getWorldPosition(new THREE.Vector3());
+  const pLH = lHand.getWorldPosition(new THREE.Vector3());
+  const pRA = rArm.getWorldPosition(new THREE.Vector3());
+  const pRF = rFore.getWorldPosition(new THREE.Vector3());
+  const pRH = rHand.getWorldPosition(new THREE.Vector3());
+
+  const armVecL = pLF.clone().sub(pLA);
+  const armVecR = pRF.clone().sub(pRA);
+  const foreVecL = pLH.clone().sub(pLF);
+  const foreVecR = pRH.clone().sub(pRF);
+
+  const armLenL = armVecL.length();
+  const armLenR = armVecR.length();
+  const foreLenL = foreVecL.length();
+  const foreLenR = foreVecR.length();
+
+  if (armLenL < 0.05 || armLenR < 0.05 || foreLenL < 0.05 || foreLenR < 0.05) {
+    return DEFAULT_SITTING_RELAXED_CALIBRATION;
+  }
+
+  // Bind-pose outward angle from straight down (-Y) in character XY plane
+  const bindArmDegL = Math.atan2(armVecL.x, -armVecL.y) / DEG;
+  const bindArmDegR = Math.atan2(-armVecR.x, -armVecR.y) / DEG;
+  const bindForeDegL = Math.atan2(foreVecL.x, -foreVecL.y) / DEG;
+  const bindForeDegR = Math.atan2(-foreVecR.x, -foreVecR.y) / DEG;
+
+  // Drop upper arms close to sides (~4.5 deg outward clearance to avoid ribcage clipping)
+  const targetArmSideClearanceDeg = 4.5;
+  const leftArmRzDeg = -clampNumber(bindArmDegL - targetArmSideClearanceDeg, 18.0, 39.0);
+  const rightArmRzDeg = clampNumber(bindArmDegR - targetArmSideClearanceDeg, 18.0, 39.0);
+
+  // Compensate forearm bind-pose outward flare so forearms angle inward directly over mid-thigh
+  const foreFlareL = bindForeDegL - bindArmDegL;
+  const foreFlareR = bindForeDegR - bindArmDegR;
+  const leftForeArmRzDeg = -clampNumber(foreFlareL + 8.5, 8.0, 24.0);
+  const rightForeArmRzDeg = clampNumber(foreFlareR + 8.5, 8.0, 24.0);
+
+  // Inward yaw brings hands neatly centered over each thigh without crossing centerline
+  const shoulderHalfW = Math.abs(pLA.x - pRA.x) * 0.5;
+  const foreArmRyDeg = -clampNumber(20.0 + (shoulderHalfW - 0.13) * 110.0, 16.0, 32.0);
+  const armRyDeg = -6.0;
+  let armRxDeg = -13.0;
+  let foreArmRxDeg = -14.0;
+
+  // Exact 1-time FK calibration (runs once at clip-build time, restores all bone transforms):
+  // adjusts forearm flexion (and gently eases upper-arm forward pitch if needed) so the wrist
+  // rests flush on the top surface of the seated mid-thigh (~0.082 m above thigh bone centerline).
+  const lLegNode = frames.get('mixamorigLeftLeg')?.node;
+  const hipsFrame = frames.get('mixamorigHips');
+  if (lUpLeg && lLegNode && hipsFrame) {
+    const tempBones = [
+      'mixamorigHips',
+      'mixamorigLeftUpLeg',
+      'mixamorigLeftLeg',
+      'mixamorigSpine',
+      'mixamorigSpine1',
+      'mixamorigSpine2',
+      'mixamorigLeftShoulder',
+      'mixamorigLeftArm',
+      'mixamorigLeftForeArm',
+    ] as const;
+
+    const savedQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+    for (const bName of tempBones) {
+      const f = frames.get(bName);
+      if (f) savedQuats.set(f.node, f.node.quaternion.clone());
+    }
+    const savedHipsPos = hipsFrame.node.position.clone();
+
+    const applyStatic = (bName: string, delta: BonePoseDelta | undefined) => {
+      const f = frames.get(bName);
+      if (f && delta) {
+        f.node.quaternion.copy(computeLocalQuat(f, delta));
+      }
+    };
+
+    const invScale = 1 / hipsFrame.parentWorldScaleY;
+    hipsFrame.node.position.set(
+      hipsFrame.restLocalPos.x + seatedLegs.hipsOffset.x * invScale,
+      hipsFrame.restLocalPos.y + seatedLegs.hipsOffset.y * invScale,
+      hipsFrame.restLocalPos.z + seatedLegs.hipsOffset.z * invScale,
+    );
+    applyStatic('mixamorigHips', seatedLegs.bones.mixamorigHips);
+    applyStatic('mixamorigLeftUpLeg', seatedLegs.bones.mixamorigLeftUpLeg);
+    applyStatic('mixamorigLeftLeg', seatedLegs.bones.mixamorigLeftLeg);
+    applyStatic('mixamorigSpine', { rx: -1.5 * DEG });
+    applyStatic('mixamorigSpine1', { rx: -1.2 * DEG });
+    applyStatic('mixamorigSpine2', { rx: -0.8 * DEG });
+    applyStatic('mixamorigLeftShoulder', { rz: -1.8 * DEG });
+
+    const rootObj = hipsFrame.node.parent ?? hipsFrame.node;
+    const tmpHip = new THREE.Vector3();
+    const tmpKnee = new THREE.Vector3();
+    const tmpHand = new THREE.Vector3();
+    const tmpAb = new THREE.Vector3();
+    const tmpClosest = new THREE.Vector3();
+
+    const evalHandAboveThigh = (testArmRxDeg: number, testForeRxDeg: number): number => {
+      applyStatic('mixamorigLeftArm', {
+        rx: testArmRxDeg * DEG,
+        ry: armRyDeg * DEG,
+        rz: leftArmRzDeg * DEG,
+      });
+      applyStatic('mixamorigLeftForeArm', {
+        rx: testForeRxDeg * DEG,
+        ry: foreArmRyDeg * DEG,
+        rz: leftForeArmRzDeg * DEG,
+        twistY: 96.0 * DEG,
+      });
+      rootObj.updateMatrixWorld(true);
+      lUpLeg.getWorldPosition(tmpHip);
+      lLegNode.getWorldPosition(tmpKnee);
+      lHand.getWorldPosition(tmpHand);
+      tmpAb.subVectors(tmpKnee, tmpHip);
+      const lenSq = tmpAb.lengthSq();
+      const t =
+        lenSq > 1e-6
+          ? clampNumber(tmpHand.clone().sub(tmpHip).dot(tmpAb) / lenSq, 0, 1)
+          : 0.5;
+      tmpClosest.copy(tmpHip).addScaledVector(tmpAb, t);
+      return tmpHand.y - tmpClosest.y;
+    };
+
+    const targetHandAboveThighM = 0.082;
+    // Lowering foreRx (more positive) lowers handY; raising foreRx (more negative) raises handY
+    let lo = -36.0; // higher hand
+    let hi = 14.0; // lower hand
+    for (let iter = 0; iter < 8; iter++) {
+      const mid = (lo + hi) * 0.5;
+      const dY = evalHandAboveThigh(armRxDeg, mid);
+      if (dY > targetHandAboveThighM) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    foreArmRxDeg = (lo + hi) * 0.5;
+
+    // If hand is still slightly high on long-torso rigs (e.g. pm/a11y), relax armRx slightly
+    if (evalHandAboveThigh(armRxDeg, foreArmRxDeg) > targetHandAboveThighM + 0.025) {
+      let aLo = -13.0;
+      let aHi = -4.0;
+      for (let iter = 0; iter < 6; iter++) {
+        const aMid = (aLo + aHi) * 0.5;
+        const dY = evalHandAboveThigh(aMid, foreArmRxDeg);
+        if (dY > targetHandAboveThighM) {
+          aLo = aMid;
+        } else {
+          aHi = aMid;
+        }
+      }
+      armRxDeg = (aLo + aHi) * 0.5;
+    }
+
+    // Restore original bind-pose transforms cleanly
+    hipsFrame.node.position.copy(savedHipsPos);
+    for (const [node, origQ] of savedQuats) {
+      node.quaternion.copy(origQ);
+    }
+    rootObj.updateMatrixWorld(true);
+  }
+
+  return {
+    armRxDeg,
+    armRyDeg,
+    leftArmRzDeg,
+    rightArmRzDeg,
+    foreArmRxDeg,
+    foreArmRyDeg,
+    leftForeArmRzDeg,
+    rightForeArmRzDeg,
+    foreArmTwistDeg: 96.0,
+    handRxDeg: 4.0,
+    handRzDeg: -2.5,
+  };
+}
+
 /**
  * Builds a shared procedural `Sitting_Relaxed_Loop` clip for non-workstation lounge seating
  * (velvet sofa & lounge accent chair). Preserves each character's calibrated seated lower-body
- * leg & hip pose while resting arms and hands naturally in the lap with calm breathing and a
- * slow ambient head glance — zero keyboard-typing oscillation.
+ * leg & hip pose while adapting upper-arm drop, forearm flexion, and inward yaw to each rig's
+ * actual bind-pose A-pose geometry so both hands rest naturally on the thighs/lap with zero
+ * mid-air floating and zero clipping.
  */
 export function buildSittingRelaxedLoopClip(
   frames: Map<string, BoneRestFrame>,
@@ -396,7 +632,13 @@ export function buildSittingRelaxedLoopClip(
   },
   duration = 4.6,
   sampleCount = 24,
+  calibrationOverride?: Partial<SittingRelaxedArmCalibration>,
 ): THREE.AnimationClip {
+  const baseCal = computeSittingRelaxedCalibration(frames, seatedLegs);
+  const cal: SittingRelaxedArmCalibration = calibrationOverride
+    ? { ...baseCal, ...calibrationOverride }
+    : baseCal;
+
   return sampleClip('Sitting_Relaxed_Loop', duration, sampleCount, frames, (phase) => {
     const tau = phase * Math.PI * 2;
     const breath = Math.sin(tau);
@@ -420,33 +662,33 @@ export function buildSittingRelaxedLoopClip(
           ry: gentleLook * 4.2 * DEG,
           rz: gentleLook * 0.9 * DEG,
         },
-        mixamorigLeftShoulder: { rz: (-1.8 + breath * 0.7) * DEG },
-        mixamorigRightShoulder: { rz: (1.8 - breath * 0.7) * DEG },
-        // Arms dropped comfortably along torso with forearms & hands resting calmly on lap/thighs
+        mixamorigLeftShoulder: { rz: (-1.8 + breath * 0.6) * DEG },
+        mixamorigRightShoulder: { rz: (1.8 - breath * 0.6) * DEG },
+        // Per-rig calibrated arms dropped comfortably along torso with hands resting on thighs/lap
         mixamorigLeftArm: {
-          rx: (-9.0 + breath * 0.5) * DEG,
-          ry: -6.0 * DEG,
-          rz: (-24.5 + breath * 0.4) * DEG,
+          rx: (cal.armRxDeg + breath * 0.45) * DEG,
+          ry: cal.armRyDeg * DEG,
+          rz: (cal.leftArmRzDeg + breath * 0.35) * DEG,
         },
         mixamorigRightArm: {
-          rx: (-9.0 + breath * 0.5) * DEG,
-          ry: 6.0 * DEG,
-          rz: (24.5 - breath * 0.4) * DEG,
+          rx: (cal.armRxDeg + breath * 0.45) * DEG,
+          ry: -cal.armRyDeg * DEG,
+          rz: (cal.rightArmRzDeg - breath * 0.35) * DEG,
         },
         mixamorigLeftForeArm: {
-          rx: (-32.0 + breath * 0.6) * DEG,
-          ry: -20.0 * DEG,
-          rz: -6.0 * DEG,
-          twistY: 96 * DEG,
+          rx: (cal.foreArmRxDeg + breath * 0.5) * DEG,
+          ry: cal.foreArmRyDeg * DEG,
+          rz: cal.leftForeArmRzDeg * DEG,
+          twistY: cal.foreArmTwistDeg * DEG,
         },
         mixamorigRightForeArm: {
-          rx: (-32.0 + breath * 0.6) * DEG,
-          ry: 20.0 * DEG,
-          rz: 6.0 * DEG,
-          twistY: -96 * DEG,
+          rx: (cal.foreArmRxDeg + breath * 0.5) * DEG,
+          ry: -cal.foreArmRyDeg * DEG,
+          rz: cal.rightForeArmRzDeg * DEG,
+          twistY: -cal.foreArmTwistDeg * DEG,
         },
-        mixamorigLeftHand: { rx: 3.0 * DEG, rz: -2.0 * DEG },
-        mixamorigRightHand: { rx: 3.0 * DEG, rz: 2.0 * DEG },
+        mixamorigLeftHand: { rx: cal.handRxDeg * DEG, rz: cal.handRzDeg * DEG },
+        mixamorigRightHand: { rx: cal.handRxDeg * DEG, rz: -cal.handRzDeg * DEG },
       },
     };
   });
