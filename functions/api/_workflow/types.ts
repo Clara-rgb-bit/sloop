@@ -64,6 +64,7 @@ export interface RawGitHubPull {
   updated_at?: unknown;
   head?: {
     ref?: unknown;
+    sha?: unknown;
     repo?: { full_name?: unknown } | null;
   };
   user?: { login?: unknown };
@@ -76,6 +77,10 @@ export interface RawGitHubRun {
   status?: unknown;
   conclusion?: unknown;
   head_branch?: unknown;
+  head_sha?: unknown;
+  head_repository?: { full_name?: unknown } | null;
+  event?: unknown;
+  actor?: { login?: unknown } | null;
   updated_at?: unknown;
 }
 
@@ -179,15 +184,16 @@ export interface ValidatedWritePayload {
 }
 
 export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
+const GITHUB_REPO_OWNER = GITHUB_REPO.split('/')[0];
 export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
-export const WORKFLOW_GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=10`;
+export const WORKFLOW_GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=100`;
 export const WORKFLOW_GITHUB_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
 export const WORKFLOW_GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=1`;
 export const WORKFLOW_SIGNAL_LABEL = 'workflow-signal';
 export const WORKFLOW_SIGNAL_TITLE_PREFIX = '[workflow-signal]';
 export const WORKFLOW_GITHUB_SIGNAL_ISSUES_URL = `${GITHUB_API_BASE}/issues?state=open&labels=${WORKFLOW_SIGNAL_LABEL}&sort=updated&direction=desc&per_page=5`;
-export const WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL = `${GITHUB_API_BASE}/issues?state=open&sort=updated&direction=desc&per_page=10`;
-export const WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL = `${GITHUB_API_BASE}/issues?state=closed&labels=${WORKFLOW_SIGNAL_LABEL}&sort=updated&direction=desc&per_page=10`;
+export const WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL = `${GITHUB_API_BASE}/issues?state=open&creator=${GITHUB_REPO_OWNER}&sort=updated&direction=desc&per_page=10`;
+export const WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL = `${GITHUB_API_BASE}/issues?state=closed&labels=${WORKFLOW_SIGNAL_LABEL}&creator=${GITHUB_REPO_OWNER}&sort=updated&direction=desc&per_page=10`;
 
 export const DEFAULT_SIGNAL_TTL_MINUTES = 30;
 export const MAX_SIGNAL_TTL_MINUTES = 120;

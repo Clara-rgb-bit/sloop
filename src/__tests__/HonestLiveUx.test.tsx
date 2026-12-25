@@ -72,7 +72,10 @@ function stubLiveGitHubFetch() {
               draft: false,
               html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/108',
               user: { login: 'dev-agent' },
-              head: { ref: 'feat/honest-live-ux' },
+              head: {
+                ref: 'feat/honest-live-ux',
+                repo: { full_name: 'Clara-rgb-bit/sloop' },
+              },
               base: { ref: 'main' },
               updated_at: '2026-04-06T09:00:00Z',
               merged_at: null,

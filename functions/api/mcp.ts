@@ -175,13 +175,20 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
         handoff: HANDOFF_INPUT_SCHEMA,
         gateway: {
           type: 'object',
-          description: 'Specialized gateway telemetry (wcag, security, loops).',
+          description:
+            'Specialized gateway telemetry (wcag, security, loops). Recommended: populate wcag.complianceRate, security.blockingAlerts, and loops.perf for full dashboard pills (omitted optional metrics return non-breaking warnings).',
           properties: {
             wcag: {
               type: 'object',
               properties: {
                 status: { type: 'string', enum: [...GATEWAY_STATUS_ENUM] },
-                complianceRate: { type: 'number', minimum: 0, maximum: 100 },
+                complianceRate: {
+                  type: 'number',
+                  minimum: 0,
+                  maximum: 100,
+                  description:
+                    'Recommended WCAG AA compliance percentage (0-100). Omitting returns a non-breaking warning and preserves prior numeric rate if available.',
+                },
                 summary: { type: 'string' },
               },
               required: ['status'],
@@ -192,13 +199,20 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
                 status: { type: 'string', enum: [...GATEWAY_STATUS_ENUM] },
                 highVulnCount: { type: 'integer', minimum: 0 },
                 criticalVulnCount: { type: 'integer', minimum: 0 },
-                blockingAlerts: { type: 'integer', minimum: 0 },
+                blockingAlerts: {
+                  type: 'integer',
+                  minimum: 0,
+                  description:
+                    'Recommended count of blocking security alerts. Omitting returns a non-breaking warning and preserves prior count if available.',
+                },
                 summary: { type: 'string' },
               },
               required: ['status'],
             },
             loops: {
               type: 'object',
+              description:
+                'Per-specialized-loop pill values (a11y, perf, security). Missing a11y/security entries are synthesized from wcag/security; omitting perf returns a non-breaking warning.',
               additionalProperties: {
                 type: 'object',
                 properties: {

@@ -134,12 +134,15 @@ export function useWorkflowEngine({
     try {
       const snapshot = await fetchWorkflowState(controller.signal);
       if (mountedRef.current && !controller.signal.aborted) {
-        setFallbackState((prev) =>
-          getWorkflowSnapshotSignature(prev) ===
-          getWorkflowSnapshotSignature(snapshot)
+        setFallbackState((prev) => {
+          if (prev.source === 'live_github' && snapshot.source !== 'live_github') {
+            return prev;
+          }
+          return getWorkflowSnapshotSignature(prev) ===
+            getWorkflowSnapshotSignature(snapshot)
             ? prev
-            : snapshot,
-        );
+            : snapshot;
+        });
       }
     } catch {
       // Falls back cleanly to current or DEFAULT_WORKFLOW_STATE
@@ -468,6 +471,16 @@ export function useWorkflowEngine({
     setIsReplaying(false);
   }, []);
 
+  const handleSetOfficeModeOverride = useCallback(
+    (override: OfficeModeOverride) => {
+      if (override === 'break') {
+        setManualStage(null);
+      }
+      setOfficeModeOverride(override);
+    },
+    [],
+  );
+
   return {
     workflow,
     isReplaying,
@@ -477,7 +490,7 @@ export function useWorkflowEngine({
     hasManualOverride: manualStage !== null || officeModeOverride !== 'auto',
     officeModeOverride,
     officeActivityMode,
-    setOfficeModeOverride,
+    setOfficeModeOverride: handleSetOfficeModeOverride,
     claraSyncPulse,
     claraSyncSeq,
     refreshWorkflow,

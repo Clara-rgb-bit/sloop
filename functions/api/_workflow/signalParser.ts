@@ -1,7 +1,11 @@
 import {
+  isForbiddenPrototypeKey,
+  isTrustedPullRequest,
+  isTrustedWorkflowRun,
+} from '../../../shared/workflowEngine';
+import {
   DEFAULT_SIGNAL_TTL_MINUTES,
   GITHUB_HANDLE_PATTERN,
-  GITHUB_REPO,
   MAX_CLOCK_SKEW_MS,
   MAX_SIGNAL_TTL_MINUTES,
   MAX_SUMMARY_LENGTH,
@@ -26,10 +30,11 @@ import {
   type RawGitHubIssue,
   type RawGitHubIssueComment,
   type RawGitHubIssueLabel,
-  type RawGitHubPull,
   type ValidatedWritePayload,
   type WorkflowSignalWriteStageId,
 } from './types';
+
+export { isTrustedPullRequest, isTrustedWorkflowRun };
 import {
   VALID_GATEWAY_STATUSES,
   applyHandoffTransition,
@@ -143,7 +148,11 @@ export function parseRawRoleEntry(
           ? (normalizeRoleId(obj.from) ?? null)
           : undefined,
     prNumber:
-      obj.prNumber === null ? null : parsePositiveInt(obj.prNumber),
+      obj.prNumber === undefined
+        ? undefined
+        : obj.prNumber === null
+          ? null
+          : parsePositiveInt(obj.prNumber),
     updatedAt: parseIsoTimestamp(obj.updatedAt),
     ttlMinutes:
       typeof obj.ttlMinutes === 'number' &&
@@ -167,7 +176,12 @@ export function parseRawHandoff(raw: unknown): ExtractedRawHandoffInput | undefi
     taskId: sanitizeShortText(obj.taskId, 48),
     taskTitle: sanitizeShortText(obj.taskTitle ?? obj.task, MAX_TASK_LENGTH),
     statusText: sanitizeShortText(obj.statusText ?? obj.summary, MAX_SUMMARY_LENGTH),
-    prNumber: obj.prNumber === null ? null : parsePositiveInt(obj.prNumber),
+    prNumber:
+      obj.prNumber === undefined
+        ? undefined
+        : obj.prNumber === null
+          ? null
+          : parsePositiveInt(obj.prNumber),
     updatedAt: parseIsoTimestamp(obj.updatedAt),
     ttlMinutes:
       typeof obj.ttlMinutes === 'number' &&
@@ -236,15 +250,19 @@ export function parseRawGateway(
 
   let loops: Record<string, EdgeGatewayLoopStatus> | undefined;
   if (obj.loops && typeof obj.loops === 'object' && !Array.isArray(obj.loops)) {
-    const parsedLoops: Record<string, EdgeGatewayLoopStatus> = {};
+    const parsedLoops = Object.create(null) as Record<
+      string,
+      EdgeGatewayLoopStatus
+    >;
     for (const [k, v] of Object.entries(obj.loops as Record<string, unknown>)) {
+      if (isForbiddenPrototypeKey(k)) continue;
       if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
       const item = v as Record<string, unknown>;
       const status = parseGatewayStatus(item.status) ?? 'pending';
       const val = sanitizeShortText(item.value, 48);
       if (!val) continue;
       const canonicalKey = normalizeRoleId(k) ?? sanitizeShortText(k, 32);
-      if (!canonicalKey) continue;
+      if (!canonicalKey || isForbiddenPrototypeKey(canonicalKey)) continue;
       parsedLoops[canonicalKey] = {
         status,
         value: val,
@@ -285,10 +303,14 @@ function tryParseSignalObject(rawJson: string): ExtractedRawSignal | null {
 
     let roles: Record<string, ExtractedRawRoleInput> | undefined;
     if (obj.roles && typeof obj.roles === 'object' && !Array.isArray(obj.roles)) {
-      const parsedRoles: Record<string, ExtractedRawRoleInput> = {};
+      const parsedRoles = Object.create(null) as Record<
+        string,
+        ExtractedRawRoleInput
+      >;
       for (const [key, val] of Object.entries(
         obj.roles as Record<string, unknown>,
       )) {
+        if (isForbiddenPrototypeKey(key)) continue;
         const entry = parseRawRoleEntry(key, val);
         if (entry) {
           parsedRoles[entry.roleId] = entry;
@@ -348,18 +370,39 @@ export function extractSignalFromMarkdown(
   const trimmed = content.trim();
   if (!trimmed) return null;
 
-  // 1. Prefer fenced code blocks (```json ... ```, ```workflow-signal ... ```, or ``` ... ```)
-  const fenceRegex = /```(?:json|workflow-signal)?\s*([\s\S]*?)```/gi;
-  let match: RegExpExecArray | null;
+  // 1. Prefer line-anchored CommonMark fenced code blocks (```json, ```workflow-signal, or ```)
+  const lines = trimmed.split(/\r?\n/);
+  const openFencePattern = /^\s*(`{3,})\s*(?:json|workflow-signal)?\s*$/i;
+  const closeFencePattern = /^\s*(`{3,})\s*$/;
+  let openFenceLen: number | null = null;
+  let blockLines: string[] = [];
   let lastValid: ExtractedRawSignal | null = null;
-  while ((match = fenceRegex.exec(trimmed)) !== null) {
-    const candidate = match[1]?.trim();
-    if (!candidate) continue;
-    const parsed = tryParseSignalObject(candidate);
-    if (parsed) {
-      lastValid = parsed;
+
+  for (const line of lines) {
+    if (openFenceLen === null) {
+      const openMatch = openFencePattern.exec(line);
+      if (openMatch) {
+        openFenceLen = openMatch[1].length;
+        blockLines = [];
+      }
+    } else {
+      const closeMatch = closeFencePattern.exec(line);
+      if (closeMatch && closeMatch[1].length >= openFenceLen) {
+        const candidate = blockLines.join('\n').trim();
+        if (candidate) {
+          const parsed = tryParseSignalObject(candidate);
+          if (parsed) {
+            lastValid = parsed;
+          }
+        }
+        openFenceLen = null;
+        blockLines = [];
+      } else {
+        blockLines.push(line);
+      }
     }
   }
+
   if (lastValid) {
     return lastValid;
   }
@@ -420,20 +463,6 @@ export function isTrustedSignalAuthor(
     }
   }
   return false;
-}
-
-const TRUSTED_REPO_FULL_NAME = GITHUB_REPO.toLowerCase();
-
-export function isTrustedPullRequest(
-  pr: RawGitHubPull | null | undefined,
-): boolean {
-  if (!pr) return false;
-  if (typeof pr.head?.repo?.full_name === 'string') {
-    if (pr.head.repo.full_name.trim().toLowerCase() === TRUSTED_REPO_FULL_NAME) {
-      return true;
-    }
-  }
-  return isTrustedSignalAuthor(pr);
 }
 
 export function cleanIssueTitle(title: unknown): string {
@@ -508,10 +537,15 @@ export function resolveSignalFromIssueAndComments(
     effectiveMs: number;
   } | null = null;
 
-  // Fold roles, handoff, and gateway chronologically (body first, then trusted comments)
-  let mergedRoles: Record<string, EdgeRoleTaskState> = {};
+  // Fold roles, handoff, and gateway chronologically (body first, then timestamp-gated trusted comments)
+  let mergedRoles: Record<string, EdgeRoleTaskState> = Object.create(
+    null,
+  ) as Record<string, EdgeRoleTaskState>;
+  const roleTimestamps = new Map<string, number>();
   let lastHandoff: EdgeWorkflowHandoffEvent | null = null;
+  let lastHandoffMs = Number.NEGATIVE_INFINITY;
   let mergedGateway: EdgeGatewayTelemetry | null = null;
+  let lastGatewayMs = Number.NEGATIVE_INFINITY;
   let latestMetaIso: string | undefined = bodyBoundedTimestamp?.iso;
   let latestMetaMs: number = bodyBoundedTimestamp?.ms ?? Number.NaN;
 
@@ -523,6 +557,7 @@ export function resolveSignalFromIssueAndComments(
     const sigTtl = normalizeSignalTtlMinutes(sig.ttlMinutes);
     if (sig.roles) {
       for (const roleInput of Object.values(sig.roles)) {
+        if (isForbiddenPrototypeKey(roleInput.roleId)) continue;
         const roleBounded = resolveBoundedSignalTimestamp(
           roleInput.updatedAt,
           effectiveIso,
@@ -530,12 +565,17 @@ export function resolveSignalFromIssueAndComments(
         );
         const rIso = roleBounded?.iso ?? effectiveIso;
         const rMs = roleBounded?.ms ?? effectiveMs;
+        const prevRoleMs = roleTimestamps.get(roleInput.roleId);
+        if (prevRoleMs !== undefined && rMs < prevRoleMs) {
+          continue;
+        }
         mergedRoles[roleInput.roleId] = buildRoleTaskState(
           roleInput,
           rIso,
           rMs,
           sigTtl,
         );
+        roleTimestamps.set(roleInput.roleId, rMs);
       }
     }
     if (sig.handoff) {
@@ -545,17 +585,24 @@ export function resolveSignalFromIssueAndComments(
         nowMs,
       );
       const hIso = hBounded?.iso ?? effectiveIso;
-      const result = applyHandoffTransition(
-        mergedRoles,
-        sig.handoff,
-        hIso,
-        sig.handoff.ttlMinutes ?? sigTtl,
-      );
-      mergedRoles = result.roles;
-      lastHandoff = result.handoffEvent;
+      const hMs = hBounded?.ms ?? effectiveMs;
+      if (hMs >= lastHandoffMs) {
+        const result = applyHandoffTransition(
+          mergedRoles,
+          sig.handoff,
+          hIso,
+          sig.handoff.ttlMinutes ?? sigTtl,
+        );
+        mergedRoles = result.roles;
+        lastHandoff = result.handoffEvent;
+        lastHandoffMs = hMs;
+        roleTimestamps.set(sig.handoff.from, hMs);
+        roleTimestamps.set(sig.handoff.to, hMs);
+      }
     }
-    if (sig.gateway) {
+    if (sig.gateway && effectiveMs >= lastGatewayMs) {
       mergedGateway = mergeGatewayTelemetry(mergedGateway, sig.gateway, effectiveIso);
+      lastGatewayMs = effectiveMs;
     }
     if (Number.isNaN(latestMetaMs) || effectiveMs >= latestMetaMs) {
       latestMetaIso = effectiveIso;
@@ -572,7 +619,15 @@ export function resolveSignalFromIssueAndComments(
   }
 
   if (Array.isArray(comments) && comments.length > 0) {
-    for (const comment of comments) {
+    const parsedComments: Array<{
+      extracted: ExtractedRawSignal;
+      timestamp: { iso: string; ms: number };
+      commentId: number;
+      index: number;
+    }> = [];
+
+    for (let index = 0; index < comments.length; index += 1) {
+      const comment = comments[index];
       if (!isTrustedSignalAuthor(comment)) continue;
       const extracted = extractSignalFromMarkdown(comment?.body);
       if (!extracted) continue;
@@ -586,18 +641,52 @@ export function resolveSignalFromIssueAndComments(
         nowMs,
       );
       if (!boundedCommentTimestamp) continue;
+      const commentId =
+        typeof comment.id === 'number' && Number.isFinite(comment.id)
+          ? comment.id
+          : index;
+      parsedComments.push({
+        extracted,
+        timestamp: boundedCommentTimestamp,
+        commentId,
+        index,
+      });
+    }
+
+    parsedComments.sort((a, b) => {
+      if (a.timestamp.ms !== b.timestamp.ms) {
+        return a.timestamp.ms - b.timestamp.ms;
+      }
+      if (a.commentId !== b.commentId) {
+        return a.commentId - b.commentId;
+      }
+      return a.index - b.index;
+    });
+
+    for (const item of parsedComments) {
+      if (
+        bodySignal &&
+        bodyBoundedTimestamp &&
+        item.timestamp.ms < bodyBoundedTimestamp.ms
+      ) {
+        continue;
+      }
 
       applyExtendedFields(
-        extracted,
-        boundedCommentTimestamp.iso,
-        boundedCommentTimestamp.ms,
+        item.extracted,
+        item.timestamp.iso,
+        item.timestamp.ms,
       );
 
-      if (extracted.stage) {
+      if (
+        item.extracted.stage &&
+        (!latestCommentStageSignal ||
+          item.timestamp.ms >= latestCommentStageSignal.effectiveMs)
+      ) {
         latestCommentStageSignal = {
-          signal: extracted,
-          effectiveIso: boundedCommentTimestamp.iso,
-          effectiveMs: boundedCommentTimestamp.ms,
+          signal: item.extracted,
+          effectiveIso: item.timestamp.iso,
+          effectiveMs: item.timestamp.ms,
         };
       }
     }
@@ -789,8 +878,17 @@ export function validateWritePayload(
     if (typeof obj.roles !== 'object' || Array.isArray(obj.roles)) {
       return { ok: false, error: "'roles' must be a JSON object keyed by role ID." };
     }
-    const parsedRoles: Record<string, ExtractedRawRoleInput> = {};
+    const parsedRoles = Object.create(null) as Record<
+      string,
+      ExtractedRawRoleInput
+    >;
     for (const [key, val] of Object.entries(obj.roles as Record<string, unknown>)) {
+      if (isForbiddenPrototypeKey(key)) {
+        return {
+          ok: false,
+          error: `Invalid role entry for '${key}'. Expected valid roleId and stage.`,
+        };
+      }
       const entry = parseRawRoleEntry(key, val);
       if (!entry) {
         return {
@@ -873,11 +971,15 @@ export function validateWritePayload(
 }
 
 export function buildSignalIssueBody(signalJson: Record<string, unknown>): string {
+  const escapedJson = JSON.stringify(signalJson, null, 2).replace(
+    /`/g,
+    '\\u0060',
+  );
   return [
     'Automated pre-PR live workflow signal for `Clara-rgb-bit/sloop`.',
     '',
     '```json',
-    JSON.stringify(signalJson, null, 2),
+    escapedJson,
     '```',
   ].join('\n');
 }

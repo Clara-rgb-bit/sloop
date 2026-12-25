@@ -8,6 +8,7 @@
  */
 import {
   ROSTER_OWNER_LOOKUP,
+  isForbiddenPrototypeKey,
   type RosterWorkflowOwner,
 } from './loopRoster';
 import {
@@ -20,12 +21,200 @@ import {
   type WorkflowStageMetadata,
 } from './workflowContracts';
 
+export { isForbiddenPrototypeKey };
+
+export const TRUSTED_GITHUB_REPO = 'Clara-rgb-bit/sloop';
+const TRUSTED_REPO_FULL_NAME_LOWER = TRUSTED_GITHUB_REPO.toLowerCase();
+
+export const SHARED_TRUSTED_AUTHOR_ASSOCIATIONS: ReadonlySet<string> = new Set([
+  'OWNER',
+  'MEMBER',
+  'COLLABORATOR',
+]);
+
+export const SHARED_TRUSTED_AUTHOR_LOGINS: ReadonlySet<string> = new Set([
+  TRUSTED_GITHUB_REPO.split('/')[0].toLowerCase(),
+]);
+
+export interface TrustCheckAuthorLike {
+  user?: { login?: unknown } | null;
+  author_association?: unknown;
+}
+
+export interface TrustCheckPullLike extends TrustCheckAuthorLike {
+  head?: {
+    ref?: unknown;
+    sha?: unknown;
+    repo?: { full_name?: unknown } | null;
+  } | null;
+}
+
+export interface TrustCheckWorkflowRunLike {
+  head_branch?: unknown;
+  head_sha?: unknown;
+  head_repository?: { full_name?: unknown } | null;
+  event?: unknown;
+  actor?: { login?: unknown } | null;
+}
+
+export function isTrustedGitHubAuthor(
+  item: TrustCheckAuthorLike | null | undefined,
+): boolean {
+  if (!item) return false;
+  if (typeof item.author_association === 'string') {
+    const association = item.author_association.trim().toUpperCase();
+    if (SHARED_TRUSTED_AUTHOR_ASSOCIATIONS.has(association)) {
+      return true;
+    }
+  }
+  if (typeof item.user?.login === 'string') {
+    const login = item.user.login.trim().toLowerCase();
+    if (SHARED_TRUSTED_AUTHOR_LOGINS.has(login)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isTrustedPullRequest(
+  pr: TrustCheckPullLike | null | undefined,
+): boolean {
+  if (!pr) return false;
+  if (typeof pr.head?.repo?.full_name === 'string') {
+    if (
+      pr.head.repo.full_name.trim().toLowerCase() ===
+      TRUSTED_REPO_FULL_NAME_LOWER
+    ) {
+      return true;
+    }
+  }
+  return isTrustedGitHubAuthor(pr);
+}
+
+export function isTrustedWorkflowRun(
+  run: TrustCheckWorkflowRunLike | null | undefined,
+  trustedPulls?: readonly TrustCheckPullLike[],
+): boolean {
+  if (!run) return false;
+
+  const headRepoFullName =
+    typeof run.head_repository?.full_name === 'string'
+      ? run.head_repository.full_name.trim().toLowerCase()
+      : '';
+  const event =
+    typeof run.event === 'string' ? run.event.trim().toLowerCase() : '';
+  const isPullRequestEvent =
+    event === 'pull_request' || event === 'pull_request_target';
+
+  if (headRepoFullName) {
+    if (headRepoFullName === TRUSTED_REPO_FULL_NAME_LOWER) {
+      return true;
+    }
+    // Untrusted fork head_repository: reject fork pull_request runs;
+    // only allow if explicitly matched to a trusted PR (e.g. maintainer fork PR)
+    if (!isPullRequestEvent && Array.isArray(trustedPulls) && trustedPulls.length > 0) {
+      const runBranch =
+        typeof run.head_branch === 'string' ? run.head_branch.trim() : '';
+      const runSha =
+        typeof run.head_sha === 'string' ? run.head_sha.trim() : '';
+      return trustedPulls.some((pr) => {
+        if (!isTrustedPullRequest(pr)) return false;
+        const prSha = typeof pr.head?.sha === 'string' ? pr.head.sha.trim() : '';
+        if (runSha && prSha && runSha === prSha) return true;
+        const prBranch =
+          typeof pr.head?.ref === 'string' ? pr.head.ref.trim() : '';
+        const prRepo =
+          typeof pr.head?.repo?.full_name === 'string'
+            ? pr.head.repo.full_name.trim().toLowerCase()
+            : '';
+        return Boolean(runBranch && prBranch && runBranch === prBranch && prRepo === headRepoFullName);
+      });
+    }
+    return false;
+  }
+
+  if (isPullRequestEvent) {
+    if (isTrustedGitHubAuthor({ user: run.actor ?? undefined })) {
+      return true;
+    }
+    if (Array.isArray(trustedPulls) && trustedPulls.length > 0) {
+      const runBranch =
+        typeof run.head_branch === 'string' ? run.head_branch.trim() : '';
+      if (runBranch) {
+        return trustedPulls.some(
+          (pr) =>
+            isTrustedPullRequest(pr) &&
+            typeof pr.head?.ref === 'string' &&
+            pr.head.ref.trim() === runBranch,
+        );
+      }
+    }
+    return false;
+  }
+
+  return true;
+}
+
+export type SharedNormalizedRunConclusion =
+  | 'success'
+  | 'failure'
+  | 'cancelled'
+  | 'skipped'
+  | 'in_progress'
+  | 'queued'
+  | 'neutral';
+
+export function normalizeWorkflowRunStatus(status: unknown): string {
+  if (typeof status !== 'string') return '';
+  const normalized = status.trim().toLowerCase();
+  if (normalized === 'waiting' || normalized === 'pending') {
+    return 'queued';
+  }
+  return normalized;
+}
+
+export function normalizeWorkflowRunConclusion(
+  status: unknown,
+  conclusion: unknown,
+): SharedNormalizedRunConclusion {
+  const normalizedStatus = normalizeWorkflowRunStatus(status);
+  if (normalizedStatus === 'in_progress') return 'in_progress';
+  if (normalizedStatus === 'queued') return 'queued';
+
+  const normalizedConclusion =
+    typeof conclusion === 'string' ? conclusion.trim().toLowerCase() : '';
+  switch (normalizedConclusion) {
+    case 'success':
+      return 'success';
+    case 'failure':
+    case 'timed_out':
+    case 'action_required':
+      return 'failure';
+    case 'cancelled':
+      return 'cancelled';
+    case 'skipped':
+      return 'skipped';
+    case 'in_progress':
+      return 'in_progress';
+    case 'queued':
+    case 'waiting':
+    case 'pending':
+      return 'queued';
+    default:
+      return 'neutral';
+  }
+}
+
 function resolveWorkflowOwnersFromRoster(
   loopIds: readonly string[],
 ): RosterWorkflowOwner[] {
-  return loopIds
-    .map((id) => ROSTER_OWNER_LOOKUP[id])
-    .filter((owner): owner is RosterWorkflowOwner => Boolean(owner));
+  const owners: RosterWorkflowOwner[] = [];
+  for (const id of loopIds) {
+    if (Object.hasOwn(ROSTER_OWNER_LOOKUP, id)) {
+      owners.push(ROSTER_OWNER_LOOKUP[id]);
+    }
+  }
+  return owners;
 }
 
 export type SharedWorkflowStageId = WorkflowStageId;
@@ -115,11 +304,18 @@ const NON_MEANINGFUL_RUN_CONCLUSIONS = new Set([
 export function isWorkflowRunActive(
   run: Pick<SharedWorkflowRunInput, 'status' | 'conclusion'>,
 ): boolean {
+  const normalizedStatus = normalizeWorkflowRunStatus(run.status);
+  const normalizedConclusion =
+    typeof run.conclusion === 'string'
+      ? run.conclusion.trim().toLowerCase()
+      : '';
   return (
-    run.status === 'in_progress' ||
-    run.status === 'queued' ||
-    run.conclusion === 'in_progress' ||
-    run.conclusion === 'queued'
+    normalizedStatus === 'in_progress' ||
+    normalizedStatus === 'queued' ||
+    normalizedConclusion === 'in_progress' ||
+    normalizedConclusion === 'queued' ||
+    normalizedConclusion === 'waiting' ||
+    normalizedConclusion === 'pending'
   );
 }
 

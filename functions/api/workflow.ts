@@ -1,5 +1,8 @@
 import {
   deriveCoreWorkflowFromGitHub,
+  isTrustedWorkflowRun,
+  normalizeWorkflowRunConclusion,
+  normalizeWorkflowRunStatus,
   type SharedPullRequestInput,
   type SharedWorkflowRunInput,
 } from '../../shared/workflowEngine';
@@ -38,6 +41,7 @@ import {
   applyHandoffTransition,
   buildRoleTaskState,
   mergeGatewayTelemetry,
+  normalizeAndSynthesizeGatewayTelemetry,
   resolveOwners,
 } from './_workflow/roles';
 import {
@@ -100,6 +104,8 @@ export {
   getRoleStageLabel,
   applyHandoffTransition,
   applyGitHubRoleFallback,
+  mergeGatewayTelemetry,
+  normalizeAndSynthesizeGatewayTelemetry,
 } from './_workflow/roles';
 
 export {
@@ -108,6 +114,7 @@ export {
   normalizeSignalTtlMinutes,
   extractSignalFromMarkdown,
   isTrustedPullRequest,
+  isTrustedWorkflowRun,
   isTrustedSignalAuthor,
 } from './_workflow/signalParser';
 
@@ -117,8 +124,12 @@ const LIVE_CACHE_CONTROL =
   'public, max-age=20, s-maxage=45, stale-while-revalidate=60';
 const FALLBACK_CACHE_CONTROL = 'public, max-age=15, s-maxage=30';
 const WORKFLOW_COMMENTS_PER_PAGE = 100;
-const MAX_COMMENT_PAGES_TO_SCAN = 5;
-const MAX_UPSTREAM_ETAG_ENTRIES = 32;
+const MAX_COMMENT_PAGES_TO_SCAN = 1;
+const MAX_UPSTREAM_ETAG_ENTRIES = 64;
+
+interface CommentFetchBudget {
+  remainingCommentPages: number;
+}
 
 interface InternalWorkflowOutcome {
   status: number;
@@ -132,10 +143,7 @@ interface UpstreamEtagEntry {
   data: unknown;
 }
 
-const inFlightWorkflowResponses = new Map<
-  string,
-  Promise<InternalWorkflowOutcome>
->();
+let workflowWriteGeneration = 0;
 const upstreamEtagCache = new Map<string, UpstreamEtagEntry>();
 
 function clearUpstreamEtagCache(): void {
@@ -143,7 +151,7 @@ function clearUpstreamEtagCache(): void {
 }
 
 export function resetWorkflowEdgeCachesForTests(): void {
-  inFlightWorkflowResponses.clear();
+  workflowWriteGeneration = 0;
   upstreamEtagCache.clear();
 }
 
@@ -305,6 +313,7 @@ async function fetchJsonSafe<T>(
 async function fetchTrustedSignalComments(
   issue: RawGitHubIssue,
   headers: Record<string, string>,
+  budget?: CommentFetchBudget,
 ): Promise<RawGitHubIssueComment[] | null> {
   if (typeof issue.number !== 'number') {
     return null;
@@ -312,6 +321,9 @@ async function fetchTrustedSignalComments(
   const commentCount =
     typeof issue.comments === 'number' ? issue.comments : 0;
   if (commentCount <= 0) {
+    return null;
+  }
+  if (budget && budget.remainingCommentPages <= 0) {
     return null;
   }
 
@@ -323,6 +335,9 @@ async function fetchTrustedSignalComments(
   const buildCommentsUrl = (page: number): string =>
     `${GITHUB_API_BASE}/issues/${issue.number}/comments?per_page=${WORKFLOW_COMMENTS_PER_PAGE}&page=${page}`;
 
+  if (budget) {
+    budget.remainingCommentPages -= 1;
+  }
   const lastPageComments = await fetchJsonSafe<RawGitHubIssueComment[]>(
     buildCommentsUrl(lastPage),
     headers,
@@ -339,7 +354,16 @@ async function fetchTrustedSignalComments(
 
   const remainingPages: number[] = [];
   for (let page = lastPage - 1; page >= minPage; page -= 1) {
+    if (budget && budget.remainingCommentPages <= 0) {
+      break;
+    }
+    if (budget) {
+      budget.remainingCommentPages -= 1;
+    }
     remainingPages.push(page);
+  }
+  if (remainingPages.length === 0) {
+    return comments;
   }
 
   const fetchedPages = await Promise.all(
@@ -366,6 +390,7 @@ async function fetchTrustedSignalComments(
 async function fetchLatestPrePrSignal(
   headers: Record<string, string>,
   nowMs: number = Date.now(),
+  budget?: CommentFetchBudget,
 ): Promise<ParsedWorkflowSignal | null> {
   const [labeledIssues, fallbackIssues] = await Promise.all([
     fetchJsonSafe<RawGitHubIssue[]>(WORKFLOW_GITHUB_SIGNAL_ISSUES_URL, headers),
@@ -383,7 +408,7 @@ async function fetchLatestPrePrSignal(
     return null;
   }
 
-  const comments = await fetchTrustedSignalComments(matchedIssue, headers);
+  const comments = await fetchTrustedSignalComments(matchedIssue, headers, budget);
   return resolveSignalFromIssueAndComments(matchedIssue, comments, nowMs);
 }
 
@@ -392,7 +417,42 @@ const MAX_CLOSED_GATEWAY_ISSUES_TO_SCAN = 10;
 function hasCompleteGatewayTelemetry(
   gateway: EdgeGatewayTelemetry | null | undefined,
 ): boolean {
-  return Boolean(gateway?.wcag && gateway?.security && gateway?.loops);
+  return Boolean(gateway?.wcag && gateway?.security);
+}
+
+function hasFullGatewayMetrics(
+  gateway: EdgeGatewayTelemetry | null | undefined,
+): boolean {
+  return Boolean(
+    gateway?.wcag &&
+      gateway?.security &&
+      typeof gateway.wcag.complianceRate === 'number' &&
+      typeof gateway.security.blockingAlerts === 'number' &&
+      gateway.loops?.perf,
+  );
+}
+
+function collectGatewayWarnings(
+  gateway: EdgeGatewayTelemetry | undefined,
+): string[] {
+  if (!gateway) return [];
+  const warnings: string[] = [];
+  if (gateway.wcag && typeof gateway.wcag.complianceRate !== 'number') {
+    warnings.push(
+      'gateway.wcag.complianceRate omitted; preserving prior rate or falling back to status label.',
+    );
+  }
+  if (gateway.security && typeof gateway.security.blockingAlerts !== 'number') {
+    warnings.push(
+      'gateway.security.blockingAlerts omitted; preserving prior count or falling back to status label.',
+    );
+  }
+  if (!gateway.loops?.perf) {
+    warnings.push(
+      'gateway.loops.perf omitted; performance loop pill will preserve prior telemetry or stay 待同步.',
+    );
+  }
+  return warnings;
 }
 
 function resolveEffectiveGateway(
@@ -413,6 +473,8 @@ function resolveEffectiveGateway(
 async function fetchLatestClosedGatewayFallback(
   headers: Record<string, string>,
   nowMs: number = Date.now(),
+  budget?: CommentFetchBudget,
+  isComplete: (gateway: EdgeGatewayTelemetry | null | undefined) => boolean = hasCompleteGatewayTelemetry,
 ): Promise<EdgeGatewayTelemetry | null> {
   const closedIssues = await fetchJsonSafe<RawGitHubIssue[]>(
     WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL,
@@ -423,6 +485,7 @@ async function fetchLatestClosedGatewayFallback(
   }
 
   let scanned = 0;
+  let accumulated: EdgeGatewayTelemetry | null = null;
   for (const issue of closedIssues) {
     if (scanned >= MAX_CLOSED_GATEWAY_ISSUES_TO_SCAN) {
       break;
@@ -437,14 +500,30 @@ async function fetchLatestClosedGatewayFallback(
     }
     scanned += 1;
 
-    const comments = await fetchTrustedSignalComments(issue, headers);
-    const parsed = resolveSignalFromIssueAndComments(issue, comments, nowMs);
+    // Read canonical signal from the closed issue body first before spending comment budget
+    let parsed = resolveSignalFromIssueAndComments(issue, null, nowMs);
+    if (!parsed?.gateway) {
+      const comments = await fetchTrustedSignalComments(issue, headers, budget);
+      if (comments) {
+        parsed = resolveSignalFromIssueAndComments(issue, comments, nowMs);
+      }
+    }
+
     if (parsed?.gateway) {
-      return parsed.gateway;
+      accumulated = accumulated
+        ? mergeGatewayTelemetry(
+            parsed.gateway,
+            accumulated,
+            accumulated.updatedAt,
+          )
+        : parsed.gateway;
+      if (isComplete(accumulated)) {
+        return accumulated;
+      }
     }
   }
 
-  return null;
+  return accumulated;
 }
 
 function buildPrePrSignalPayload(
@@ -590,11 +669,13 @@ function normalizeRunsForEngine(
   const normalized: SharedWorkflowRunInput[] = [];
   for (const run of runs) {
     if (typeof run.id !== 'number') continue;
+    const status = normalizeWorkflowRunStatus(run.status);
+    const conclusion = normalizeWorkflowRunConclusion(run.status, run.conclusion);
     normalized.push({
       id: run.id,
       name: typeof run.name === 'string' ? run.name : 'CI',
-      status: typeof run.status === 'string' ? run.status : '',
-      conclusion: typeof run.conclusion === 'string' ? run.conclusion : '',
+      status,
+      conclusion,
       branch: typeof run.head_branch === 'string' ? run.head_branch : '',
       updatedAt: typeof run.updated_at === 'string' ? run.updated_at : fallbackIso,
     });
@@ -612,10 +693,13 @@ function deriveEdgeWorkflowFromGitHub(
   fallbackGateway: EdgeGatewayTelemetry | null = null,
 ): EdgeWorkflowStatePayload | null {
   const trustedPulls = pulls.filter(isTrustedPullRequest);
+  const trustedRuns = runs.filter((run) =>
+    isTrustedWorkflowRun(run, trustedPulls),
+  );
   const resolvedRoles = applyGitHubRoleFallback(
     prePrSignal?.roles,
     trustedPulls,
-    runs,
+    trustedRuns,
     nowMs,
     syncedAtIso,
   );
@@ -623,7 +707,7 @@ function deriveEdgeWorkflowFromGitHub(
   const freshPrePrSignal = isSignalFresh(prePrSignal, nowMs) ? prePrSignal : null;
   const coreResult = deriveCoreWorkflowFromGitHub({
     pulls: normalizePullsForEngine(trustedPulls, syncedAtIso),
-    runs: normalizeRunsForEngine(runs, syncedAtIso),
+    runs: normalizeRunsForEngine(trustedRuns, syncedAtIso),
     recentCommit,
     syncedAtIso,
     nowMs,
@@ -721,7 +805,8 @@ function enrichFallbackSnapshot(
 ): EdgeWorkflowStatePayload {
   const candidateStage = raw.stage;
   const stage: EdgeWorkflowStageId =
-    typeof candidateStage === 'string' && candidateStage in STAGE_METADATA
+    typeof candidateStage === 'string' &&
+    Object.hasOwn(STAGE_METADATA, candidateStage)
       ? (candidateStage as EdgeWorkflowStageId)
       : DEFAULT_EDGE_WORKFLOW_STATE.stage;
   const meta = STAGE_METADATA[stage];
@@ -786,15 +871,19 @@ async function computeWorkflowGetOutcome(
   const syncedAtIso = new Date(nowMs).toISOString();
   const headers = buildGitHubHeaders(context.env?.GITHUB_TOKEN);
 
+  const commentBudget: CommentFetchBudget = {
+    remainingCommentPages: 1,
+  };
+
   // Attempt lightweight live GitHub sync via shared snapshot helper + concurrent signal query
   const [snapshotResult, prePrSignal] = await Promise.all([
     getSharedGitHubSnapshot(context, { parsePayloadOnCacheHit: true }),
-    fetchLatestPrePrSignal(headers, nowMs),
+    fetchLatestPrePrSignal(headers, nowMs, commentBudget),
   ]);
 
   const fallbackGateway = hasCompleteGatewayTelemetry(prePrSignal?.gateway)
     ? null
-    : await fetchLatestClosedGatewayFallback(headers, nowMs);
+    : await fetchLatestClosedGatewayFallback(headers, nowMs, commentBudget);
 
   const snapshotPayload = snapshotResult.ok ? snapshotResult.payload : null;
   const failedEndpoints = new Set(
@@ -912,25 +1001,17 @@ export async function onRequestGet(
     }
   }
 
-  const token = context.env?.GITHUB_TOKEN?.trim();
-  const coalescingKey = `${cacheKey.url}|${token ? 'auth' : 'anon'}`;
-
-  let inFlight = inFlightWorkflowResponses.get(coalescingKey);
-  const isInitiator = !inFlight;
-
-  if (!inFlight) {
-    inFlight = computeWorkflowGetOutcome(context).finally(() => {
-      inFlightWorkflowResponses.delete(coalescingKey);
-    });
-    inFlightWorkflowResponses.set(coalescingKey, inFlight);
-  }
-
-  const outcome = await inFlight;
+  const startGeneration = workflowWriteGeneration;
+  const outcome = await computeWorkflowGetOutcome(context);
   const fullResponse = buildWorkflowResponseFromOutcome(outcome, null);
 
-  if (isInitiator && cache) {
+  if (cache && workflowWriteGeneration === startGeneration) {
     try {
-      context.waitUntil(cache.put(cacheKey, fullResponse.clone()));
+      context.waitUntil(
+        Promise.resolve(cache.put(cacheKey, fullResponse.clone())).catch(() => {
+          // Ignore background edge cache storage errors
+        }),
+      );
     } catch {
       // Ignore edge cache storage errors
     }
@@ -1188,6 +1269,7 @@ export async function onRequestPost(
   const cache = getDefaultEdgeCache();
   const cacheKey = buildCanonicalCacheKey(context.request.url);
   const invalidateCache = async (): Promise<void> => {
+    workflowWriteGeneration += 1;
     clearUpstreamEtagCache();
     if (!cache || typeof cache.delete !== 'function') return;
     try {
@@ -1196,11 +1278,26 @@ export async function onRequestPost(
       });
       if (typeof context.waitUntil === 'function') {
         context.waitUntil(deletePromise);
-      } else {
-        await deletePromise;
       }
+      await deletePromise;
     } catch {
       // Ignore cache invalidation errors so successful GitHub writes still return 200/201
+    }
+  };
+
+  const lockSignalIssueBestEffort = async (
+    issueNumber: number,
+  ): Promise<void> => {
+    try {
+      const lockSignal = createAbortSignal(4000);
+      await fetch(`${GITHUB_API_BASE}/issues/${issueNumber}/lock`, {
+        method: 'PUT',
+        headers: ghHeaders,
+        body: JSON.stringify({ lock_reason: 'off-topic' }),
+        ...(lockSignal ? { signal: lockSignal } : {}),
+      });
+    } catch {
+      // Best-effort lock; never fail a successful workflow signal write
     }
   };
 
@@ -1335,14 +1432,32 @@ export async function onRequestPost(
     handoffEvent = transitioned.handoffEvent;
   }
 
-  const persistedClosedGateway =
-    !existingIssue && !hasCompleteGatewayTelemetry(payload.gateway)
-      ? await fetchLatestClosedGatewayFallback(ghHeaders, nowMs)
-      : null;
-  const baseGateway = existingParsed?.gateway ?? persistedClosedGateway ?? null;
-  const mergedGateway = payload.gateway
+  const provisionalGateway = payload.gateway
+    ? mergeGatewayTelemetry(existingParsed?.gateway ?? null, payload.gateway, nowIso)
+    : (existingParsed?.gateway ?? null);
+  const persistedClosedGateway = !hasFullGatewayMetrics(provisionalGateway)
+    ? await fetchLatestClosedGatewayFallback(
+        ghHeaders,
+        nowMs,
+        { remainingCommentPages: 1 },
+        hasFullGatewayMetrics,
+      )
+    : null;
+  const baseGateway =
+    existingParsed?.gateway && persistedClosedGateway
+      ? mergeGatewayTelemetry(
+          persistedClosedGateway,
+          existingParsed.gateway,
+          existingParsed.gateway.updatedAt ?? nowIso,
+        )
+      : (existingParsed?.gateway ?? persistedClosedGateway ?? null);
+  const rawMergedGateway = payload.gateway
     ? mergeGatewayTelemetry(baseGateway, payload.gateway, nowIso)
     : (baseGateway ?? undefined);
+  const mergedGateway = rawMergedGateway
+    ? normalizeAndSynthesizeGatewayTelemetry(rawMergedGateway, nowIso)
+    : undefined;
+  const warnings = collectGatewayWarnings(payload.gateway);
 
   const effectiveStage =
     payload.stage === 'idle'
@@ -1408,6 +1523,32 @@ export async function onRequestPost(
           502,
         );
       }
+      await lockSignalIssueBestEffort(existingIssue.number);
+      const duplicateIssues = openSignalIssues.filter(
+        (issue): issue is RawGitHubIssue & { number: number } =>
+          typeof issue.number === 'number' &&
+          issue.number !== existingIssue.number,
+      );
+      if (duplicateIssues.length > 0) {
+        await Promise.all(
+          duplicateIssues.map(async (dup) => {
+            try {
+              const dupSignal = createAbortSignal(4000);
+              await fetch(`${GITHUB_API_BASE}/issues/${dup.number}`, {
+                method: 'PATCH',
+                headers: ghHeaders,
+                body: JSON.stringify({
+                  state: 'closed',
+                  labels: buildPreservedSignalLabels(dup),
+                }),
+                ...(dupSignal ? { signal: dupSignal } : {}),
+              });
+            } catch {
+              // Best-effort duplicate cleanup
+            }
+          }),
+        );
+      }
       await invalidateCache();
       return noStoreJson(
         {
@@ -1415,6 +1556,7 @@ export async function onRequestPost(
           action: 'updated',
           issueNumber: existingIssue.number,
           signal: signalRecord,
+          ...(warnings.length > 0 ? { warnings } : {}),
         },
         200,
       );
@@ -1440,6 +1582,9 @@ export async function onRequestPost(
       );
     }
     const created = (await createRes.json()) as RawGitHubIssue;
+    if (typeof created.number === 'number') {
+      await lockSignalIssueBestEffort(created.number);
+    }
     await invalidateCache();
     return noStoreJson(
       {
@@ -1447,6 +1592,7 @@ export async function onRequestPost(
         action: 'created',
         issueNumber: typeof created.number === 'number' ? created.number : null,
         signal: signalRecord,
+        ...(warnings.length > 0 ? { warnings } : {}),
       },
       201,
     );

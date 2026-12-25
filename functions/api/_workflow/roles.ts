@@ -3,8 +3,13 @@ import {
   ROSTER_ROLE_DISPLAY_NAMES,
   ROSTER_ROLE_ID_ALIASES,
   ROSTER_ROLE_TO_LOOP_ID,
+  isForbiddenPrototypeKey,
 } from '../../../shared/loopRoster';
 import { STAGE_METADATA } from '../../../shared/workflowContracts';
+import {
+  normalizeWorkflowRunConclusion,
+  normalizeWorkflowRunStatus,
+} from '../../../shared/workflowEngine';
 import {
   DEFAULT_SIGNAL_TTL_MINUTES,
   MAX_CLOCK_SKEW_MS,
@@ -63,12 +68,28 @@ export const OWNER_DIRECTORY: Record<string, EdgeWorkflowOwner> = {
   ...ROSTER_OWNER_LOOKUP,
 };
 
+const ROLE_ID_ALIASES_MAP = new Map<string, EdgeCanonicalRoleId>(
+  Object.entries(ROLE_ID_ALIASES),
+);
+
+const ROLE_TO_LOOP_ID_MAP = new Map<EdgeCanonicalRoleId, string>(
+  Object.entries(ROLE_TO_LOOP_ID) as Array<[EdgeCanonicalRoleId, string]>,
+);
+
+const ROLE_DISPLAY_NAMES_MAP = new Map<EdgeCanonicalRoleId, string>(
+  Object.entries(ROLE_DISPLAY_NAMES) as Array<[EdgeCanonicalRoleId, string]>,
+);
+
+const OWNER_DIRECTORY_MAP = new Map<string, EdgeWorkflowOwner>(
+  Object.entries(OWNER_DIRECTORY),
+);
+
 export { STAGE_METADATA };
 
 export function resolveOwners(roleIds: readonly string[]): EdgeWorkflowOwner[] {
   const owners: EdgeWorkflowOwner[] = [];
   for (const id of roleIds) {
-    const found = OWNER_DIRECTORY[id];
+    const found = OWNER_DIRECTORY_MAP.get(id);
     if (found) owners.push(found);
   }
   return owners;
@@ -106,7 +127,7 @@ export function normalizeRoleId(value: unknown): EdgeCanonicalRoleId | undefined
   if (typeof value !== 'string') return undefined;
   const key = value.trim().toLowerCase();
   if (!key) return undefined;
-  return ROLE_ID_ALIASES[key];
+  return ROLE_ID_ALIASES_MAP.get(key);
 }
 
 export function normalizeRoleTaskStage(value: unknown): EdgeRoleTaskStage | undefined {
@@ -207,7 +228,7 @@ export function buildRoleTaskState(
   const ttlMinutes = clampTtlMinutes(input.ttlMinutes ?? defaultTtlMinutes);
   const progress = normalizeRoleProgress(input.progress, input.stage);
   const stageLabel = getRoleStageLabel(input.roleId, input.stage);
-  const loopId = ROLE_TO_LOOP_ID[input.roleId];
+  const loopId = ROLE_TO_LOOP_ID_MAP.get(input.roleId);
   const statusText =
     input.statusText ||
     (input.taskTitle
@@ -247,21 +268,31 @@ export function applyHandoffTransition(
   roles: Record<string, EdgeRoleTaskState>;
   handoffEvent: EdgeWorkflowHandoffEvent;
 } {
-  const next: Record<string, EdgeRoleTaskState> = { ...roles };
+  const next: Record<string, EdgeRoleTaskState> = Object.create(null) as Record<
+    string,
+    EdgeRoleTaskState
+  >;
+  for (const [k, v] of Object.entries(roles)) {
+    if (!isForbiddenPrototypeKey(k)) {
+      next[k] = v;
+    }
+  }
   const effectiveMs = Date.parse(effectiveIso) || Date.now();
   const normalizedTtl = clampTtlMinutes(ttlMinutes);
   const expiresAt = new Date(effectiveMs + normalizedTtl * 60_000).toISOString();
 
-  const prevSender = next[handoff.from];
+  const prevSender = Object.hasOwn(next, handoff.from)
+    ? next[handoff.from]
+    : undefined;
   const carriedTaskId = handoff.taskId ?? prevSender?.taskId;
   const carriedTaskTitle = handoff.taskTitle ?? prevSender?.taskTitle;
   const carriedPrNumber =
     handoff.prNumber !== undefined ? handoff.prNumber : (prevSender?.prNumber ?? null);
 
-  const senderLoopId = ROLE_TO_LOOP_ID[handoff.from];
-  const receiverLoopId = ROLE_TO_LOOP_ID[handoff.to];
-  const senderDisplay = ROLE_DISPLAY_NAMES[handoff.from];
-  const receiverDisplay = ROLE_DISPLAY_NAMES[handoff.to];
+  const senderLoopId = ROLE_TO_LOOP_ID_MAP.get(handoff.from);
+  const receiverLoopId = ROLE_TO_LOOP_ID_MAP.get(handoff.to);
+  const senderDisplay = ROLE_DISPLAY_NAMES_MAP.get(handoff.from) ?? handoff.from;
+  const receiverDisplay = ROLE_DISPLAY_NAMES_MAP.get(handoff.to) ?? handoff.to;
 
   next[handoff.from] = {
     roleId: handoff.from,
@@ -312,25 +343,142 @@ export function applyHandoffTransition(
   };
 }
 
+export function getEdgeGatewayStatusLabel(
+  status: EdgeGatewayCheckStatus,
+): string {
+  switch (status) {
+    case 'pass':
+      return '通过';
+    case 'warn':
+      return '告警';
+    case 'fail':
+      return '阻断';
+    default:
+      return '待同步';
+  }
+}
+
 export function mergeGatewayTelemetry(
   base: EdgeGatewayTelemetry | null,
   incoming: EdgeGatewayTelemetry,
   effectiveIso: string,
 ): EdgeGatewayTelemetry {
-  return {
-    ...(base?.wcag ? { wcag: base.wcag } : {}),
-    ...(incoming.wcag ? { wcag: { ...incoming.wcag, updatedAt: incoming.wcag.updatedAt ?? effectiveIso } } : {}),
-    ...(base?.security ? { security: base.security } : {}),
-    ...(incoming.security ? { security: { ...incoming.security, updatedAt: incoming.security.updatedAt ?? effectiveIso } } : {}),
-    ...(base?.loops || incoming.loops
-      ? {
-          loops: {
-            ...(base?.loops ?? {}),
-            ...(incoming.loops ?? {}),
-          },
+  const mergedWcag = incoming.wcag
+    ? {
+        ...(base?.wcag ?? {}),
+        ...incoming.wcag,
+        ...(incoming.wcag.complianceRate === undefined &&
+        base?.wcag?.complianceRate !== undefined
+          ? { complianceRate: base.wcag.complianceRate }
+          : {}),
+        ...(incoming.wcag.summary === undefined && base?.wcag?.summary !== undefined
+          ? { summary: base.wcag.summary }
+          : {}),
+        updatedAt: incoming.wcag.updatedAt ?? effectiveIso,
+      }
+    : base?.wcag;
+
+  const mergedSecurity = incoming.security
+    ? {
+        ...(base?.security ?? {}),
+        ...incoming.security,
+        ...(incoming.security.blockingAlerts === undefined &&
+        base?.security?.blockingAlerts !== undefined
+          ? { blockingAlerts: base.security.blockingAlerts }
+          : {}),
+        ...(incoming.security.highVulnCount === undefined &&
+        base?.security?.highVulnCount !== undefined
+          ? { highVulnCount: base.security.highVulnCount }
+          : {}),
+        ...(incoming.security.criticalVulnCount === undefined &&
+        base?.security?.criticalVulnCount !== undefined
+          ? { criticalVulnCount: base.security.criticalVulnCount }
+          : {}),
+        ...(incoming.security.summary === undefined &&
+        base?.security?.summary !== undefined
+          ? { summary: base.security.summary }
+          : {}),
+        updatedAt: incoming.security.updatedAt ?? effectiveIso,
+      }
+    : base?.security;
+
+  let mergedLoops: EdgeGatewayTelemetry['loops'];
+  if (base?.loops || incoming.loops) {
+    const safeLoops: NonNullable<EdgeGatewayTelemetry['loops']> = Object.create(
+      null,
+    ) as NonNullable<EdgeGatewayTelemetry['loops']>;
+    if (base?.loops) {
+      for (const [k, v] of Object.entries(base.loops)) {
+        if (!isForbiddenPrototypeKey(k)) {
+          safeLoops[k] = v;
         }
-      : {}),
+      }
+    }
+    if (incoming.loops) {
+      for (const [k, v] of Object.entries(incoming.loops)) {
+        if (!isForbiddenPrototypeKey(k)) {
+          safeLoops[k] = v;
+        }
+      }
+    }
+    if (Object.keys(safeLoops).length > 0) {
+      mergedLoops = safeLoops;
+    }
+  }
+
+  return {
+    ...(mergedWcag ? { wcag: mergedWcag } : {}),
+    ...(mergedSecurity ? { security: mergedSecurity } : {}),
+    ...(mergedLoops ? { loops: mergedLoops } : {}),
     updatedAt: effectiveIso,
+  };
+}
+
+export function normalizeAndSynthesizeGatewayTelemetry(
+  gateway: EdgeGatewayTelemetry,
+  effectiveIso: string,
+): EdgeGatewayTelemetry {
+  const safeLoops: NonNullable<EdgeGatewayTelemetry['loops']> = Object.create(
+    null,
+  ) as NonNullable<EdgeGatewayTelemetry['loops']>;
+  if (gateway.loops) {
+    for (const [k, v] of Object.entries(gateway.loops)) {
+      if (!isForbiddenPrototypeKey(k)) {
+        safeLoops[k] = v;
+      }
+    }
+  }
+
+  if (gateway.wcag && gateway.wcag.status !== 'pending' && !safeLoops.a11y) {
+    safeLoops.a11y = {
+      status: gateway.wcag.status,
+      value:
+        typeof gateway.wcag.complianceRate === 'number'
+          ? `${gateway.wcag.complianceRate}%`
+          : getEdgeGatewayStatusLabel(gateway.wcag.status),
+      updatedAt: gateway.wcag.updatedAt ?? effectiveIso,
+    };
+  }
+
+  if (
+    gateway.security &&
+    gateway.security.status !== 'pending' &&
+    !safeLoops.security
+  ) {
+    safeLoops.security = {
+      status: gateway.security.status,
+      value:
+        typeof gateway.security.blockingAlerts === 'number'
+          ? `${gateway.security.blockingAlerts} 告警`
+          : getEdgeGatewayStatusLabel(gateway.security.status),
+      updatedAt: gateway.security.updatedAt ?? effectiveIso,
+    };
+  }
+
+  return {
+    ...gateway,
+    ...(Object.keys(safeLoops).length > 0 ? { loops: safeLoops } : {}),
+    updatedAt: gateway.updatedAt ?? effectiveIso,
   };
 }
 
@@ -414,9 +562,13 @@ export function applyGitHubRoleFallback(
     if (pr.state === 'open') {
       const prBranch = typeof pr.head?.ref === 'string' ? pr.head.ref : '';
       const branchRun = findBranchRun(prBranch);
-      const ciPassing = branchRun?.conclusion === 'success';
+      const branchStatus = normalizeWorkflowRunStatus(branchRun?.status);
+      const branchConclusion = branchRun
+        ? normalizeWorkflowRunConclusion(branchRun.status, branchRun.conclusion)
+        : undefined;
+      const ciPassing = branchConclusion === 'success';
       const ciRunning =
-        branchRun?.status === 'in_progress' || branchRun?.status === 'queued';
+        branchStatus === 'in_progress' || branchStatus === 'queued';
 
       if (!pr.draft) {
         if (ciPassing) {
@@ -471,9 +623,13 @@ export function applyGitHubRoleFallback(
     const expiresAt = new Date(
       nowMs + DEFAULT_SIGNAL_TTL_MINUTES * 60_000,
     ).toISOString();
-    const ciPassing = branchRun?.conclusion === 'success';
+    const branchStatus = normalizeWorkflowRunStatus(branchRun?.status);
+    const branchConclusion = branchRun
+      ? normalizeWorkflowRunConclusion(branchRun.status, branchRun.conclusion)
+      : undefined;
+    const ciPassing = branchConclusion === 'success';
     const ciRunning =
-      branchRun?.status === 'in_progress' || branchRun?.status === 'queued';
+      branchStatus === 'in_progress' || branchStatus === 'queued';
 
     const existingDev = roles['dev-lead'];
     if (!existingDev || existingDev.stage === 'idle') {

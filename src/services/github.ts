@@ -1,3 +1,8 @@
+import {
+  isTrustedPullRequest,
+  isTrustedWorkflowRun,
+  normalizeWorkflowRunConclusion,
+} from '../../shared/workflowEngine';
 import type {
   GitHubCommitSummary,
   GitHubFallbackReason,
@@ -287,8 +292,13 @@ interface RawGitHubPull {
   draft?: unknown;
   html_url?: unknown;
   updated_at?: unknown;
-  head?: { ref?: unknown };
+  head?: {
+    ref?: unknown;
+    sha?: unknown;
+    repo?: { full_name?: unknown } | null;
+  };
   user?: { login?: unknown };
+  author_association?: unknown;
 }
 
 interface RawGitHubWorkflowRun {
@@ -297,6 +307,10 @@ interface RawGitHubWorkflowRun {
   status?: unknown;
   conclusion?: unknown;
   head_branch?: unknown;
+  head_sha?: unknown;
+  head_repository?: { full_name?: unknown } | null;
+  event?: unknown;
+  actor?: { login?: unknown } | null;
   updated_at?: unknown;
   html_url?: unknown;
 }
@@ -372,24 +386,7 @@ function normalizeConclusion(
   status: string,
   conclusion: unknown,
 ): GitHubRunConclusion {
-  if (status === 'in_progress') return 'in_progress';
-  if (status === 'queued' || status === 'waiting' || status === 'pending') {
-    return 'queued';
-  }
-  switch (conclusion) {
-    case 'success':
-      return 'success';
-    case 'failure':
-    case 'timed_out':
-    case 'action_required':
-      return 'failure';
-    case 'cancelled':
-      return 'cancelled';
-    case 'skipped':
-      return 'skipped';
-    default:
-      return 'neutral';
-  }
+  return normalizeWorkflowRunConclusion(status, conclusion);
 }
 
 function normalizeWorkflowRun(
@@ -552,14 +549,17 @@ function buildLiveSnapshotFromRaw(params: {
 }): GitHubLiveSnapshot {
   const { pullsRaw, actionsRaw, repoRaw, commitsRaw, fetchedAt } = params;
 
-  const pulls = Array.isArray(pullsRaw)
-    ? pullsRaw
-        .map(normalizePullRequest)
-        .filter((item): item is GitHubPullRequest => item !== null)
+  const trustedPullsRaw = Array.isArray(pullsRaw)
+    ? pullsRaw.filter((pr) => isTrustedPullRequest(pr))
     : [];
+
+  const pulls = trustedPullsRaw
+    .map(normalizePullRequest)
+    .filter((item): item is GitHubPullRequest => item !== null);
 
   const workflowRuns = Array.isArray(actionsRaw?.workflow_runs)
     ? actionsRaw.workflow_runs
+        .filter((run) => isTrustedWorkflowRun(run, trustedPullsRaw))
         .map(normalizeWorkflowRun)
         .filter((item): item is GitHubWorkflowRun => item !== null)
     : [];
