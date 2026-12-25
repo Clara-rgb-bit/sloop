@@ -150,7 +150,7 @@ export async function upgradeFurnitureWithGlbs(
     loadedAssets.push('glam-velvet-sofa.glb');
   }
 
-  // 2. Accent / Meeting Chairs (SheenChair) batched via THREE.InstancedMesh (casts & receives shadows)
+  // 2. Accent / Meeting Chairs (SheenChair) batched via THREE.InstancedMesh (castShadow=false, receiveShadow=true)
   //    Target world height 0.86m raises SheenChair's seat cushion top to ~0.45m (matching ergonomic seated hip height)
   //    while keeping width <= 0.70m cleanly inside meeting-chair 0.80m spacing and lounge-chair AABB.
   if (tasks[1].status === 'fulfilled') {
@@ -172,7 +172,7 @@ export async function upgradeFurnitureWithGlbs(
           targetHeight: 0.86,
           padding: 0.01,
         })),
-        { name: 'glb-meeting-chairs-instanced', castShadow: true, receiveShadow: true },
+        { name: 'glb-meeting-chairs-instanced', castShadow: false, receiveShadow: true },
       );
       glbUpgradeRoot.add(chairBatch);
       for (const spot of proceduralMeetingChairs) {
@@ -182,7 +182,7 @@ export async function upgradeFurnitureWithGlbs(
     loadedAssets.push('sheen-chair.glb');
   }
 
-  // 3. Potted Greenery / Plants batched via THREE.InstancedMesh (casts & receives shadows)
+  // 3. Potted Greenery / Plants batched via THREE.InstancedMesh (castShadow=false, receiveShadow=true)
   if (tasks[2].status === 'fulfilled') {
     if (proceduralPlants.length > 0) {
       const plantTemplate = tasks[2].value.scene;
@@ -200,7 +200,7 @@ export async function upgradeFurnitureWithGlbs(
           maxHeight: spot.maxHeight,
           padding: 0.01,
         })),
-        { name: 'glb-potted-plants-instanced', castShadow: true, receiveShadow: true },
+        { name: 'glb-potted-plants-instanced', castShadow: false, receiveShadow: true },
       );
       glbUpgradeRoot.add(plantBatch);
       for (const spot of proceduralPlants) {

@@ -516,7 +516,7 @@ export const OFFICE_RENDER_STABILITY = {
   cameraFar: 120,
   toneMappingExposure: 1.04,
   environmentIntensity: 0.3,
-  shadowMapSize: 2048,
+  shadowMapSize: 1024,
   shadowNear: 9.5,
   shadowFar: 32.5,
   shadowExtentX: 12.2,
