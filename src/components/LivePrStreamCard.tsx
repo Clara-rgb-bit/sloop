@@ -216,7 +216,10 @@ export function LivePrStreamCard({
                 <span className="mono-value">
                   #{task.pipeline?.prNumber ?? task.id}
                 </span>
-                <span className="pr-tab-id">{task.id}</span>
+                {(!task.pipeline?.prNumber ||
+                  task.id !== `PR-${task.pipeline.prNumber}`) && (
+                  <span className="pr-tab-id">{task.id}</span>
+                )}
                 {tabRoles[0] && (
                   <span className="pr-tab-role-dot" aria-hidden="true" />
                 )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Github,
   Keyboard,
@@ -61,6 +61,7 @@ export function TopNavbar({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
+        event.stopPropagation();
         setMobileNavOpen(false);
         mobileNavToggleRef.current?.focus();
       }
@@ -85,6 +86,31 @@ export function TopNavbar({
       document.removeEventListener('mousedown', handlePointerDown);
     };
   }, [mobileNavOpen]);
+
+  const handleMobileNavKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    const panel = mobileNavPanelRef.current;
+    if (!panel) return;
+    const buttons = Array.from(
+      panel.querySelectorAll<HTMLButtonElement>('.mobile-nav-item-btn'),
+    );
+    if (buttons.length === 0) return;
+    const currentIndex = buttons.indexOf(
+      document.activeElement as HTMLButtonElement,
+    );
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      buttons[(currentIndex + 1 + buttons.length) % buttons.length]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      buttons[(currentIndex - 1 + buttons.length) % buttons.length]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      buttons[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      buttons[buttons.length - 1]?.focus();
+    }
+  };
 
   const ciPassRate = metrics?.ciPassRate ?? 0;
   const openPrCount = metrics?.openPrCount ?? 0;
@@ -231,6 +257,7 @@ export function TopNavbar({
           className="mobile-nav-disclosure"
           data-testid="mobile-nav-panel"
           aria-label="移动端模块导航"
+          onKeyDown={handleMobileNavKeyDown}
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeSection === item.id;

@@ -872,6 +872,7 @@ export function VirtualOfficeStage({
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
+        event.stopPropagation();
         setShowSubstepPopover(false);
         substepTriggerRef.current?.focus();
       }
@@ -1403,6 +1404,7 @@ export function VirtualOfficeStage({
   // roster first and then moves focus cleanly into the newly opened detail drawer.
   const drawerRef = useRef<HTMLElement | null>(null);
   const drawerCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const shortcutsAnchorRef = useRef<HTMLDivElement | null>(null);
   const shortcutsPopoverRef = useRef<HTMLDivElement | null>(null);
   const shortcutsCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const rosterAnchorRef = useRef<HTMLDivElement | null>(null);
@@ -1451,6 +1453,21 @@ export function VirtualOfficeStage({
     document.addEventListener('pointerdown', handlePointerDown);
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [activePropMemo]);
+
+  // Close the shortcuts help popover on outside pointer click
+  useEffect(() => {
+    if (!showShortcutsHelp) return;
+    const handlePointerDown = (event: MouseEvent | PointerEvent) => {
+      if (
+        shortcutsAnchorRef.current &&
+        !shortcutsAnchorRef.current.contains(event.target as Node)
+      ) {
+        setShowShortcutsHelp(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [showShortcutsHelp]);
 
   // Close the roster popover on outside pointer click
   useEffect(() => {
@@ -1688,6 +1705,12 @@ export function VirtualOfficeStage({
       const key = event.key;
 
       if (key === 'Escape') {
+        if (showSubstepPopover) {
+          event.preventDefault();
+          setShowSubstepPopover(false);
+          substepTriggerRef.current?.focus();
+          return;
+        }
         if (activePropMemo) {
           event.preventDefault();
           setActivePropMemo(null);
@@ -1800,6 +1823,7 @@ export function VirtualOfficeStage({
     onSelectCollaborator,
     onSelectLoop,
     activePropMemo,
+    showSubstepPopover,
     showRosterPopover,
     showShortcutsHelp,
     singleKeyShortcutsEnabled,
@@ -2051,7 +2075,7 @@ export function VirtualOfficeStage({
             )}
           </div>
 
-          <div className="office-shortcuts-anchor">
+          <div className="office-shortcuts-anchor" ref={shortcutsAnchorRef}>
             <button
               type="button"
               data-testid="office-shortcuts-toggle"
