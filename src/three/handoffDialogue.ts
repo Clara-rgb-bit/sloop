@@ -179,7 +179,7 @@ export const DEPARTMENT_SUMMON_SCRIPT_POOLS: Record<
   ],
   '6q03Q_Kh-H4': [
     { senderLine: '看下性能指标与帧率表现', receiverLine: '收到，LCP 稳在 0.8s' },
-    { senderLine: '首屏 JS gzip 预算还充裕吗？', receiverLine: '收到，远低于 200 KiB' },
+    { senderLine: '首屏 JS gzip 预算还充裕吗？', receiverLine: '收到，远低于 100 KiB' },
     { senderLine: '3D 场景动画 60fps 稳得住吗？', receiverLine: '收到，丝滑零掉帧 ✓' },
     { senderLine: '后台切标签页省电策略生效没', receiverLine: '收到，已自动暂停 RAF' },
     { senderLine: '这波新对话库没拖慢渲染吧？', receiverLine: '收到，纯轻量零性能损耗' },

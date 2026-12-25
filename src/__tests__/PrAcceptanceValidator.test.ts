@@ -97,6 +97,10 @@ Implement Step 5 UX cleanup.
 `;
 
 const VALID_ALL_NA_BODY = `
+## Summary
+Documentation and workflow updates only.
+
+## PM Acceptance Gates
 - [x] **Gate 1 — 5-Stage Transitions**: N/A — docs-only change
 - [x] **Gate 2 — Flicker-Free 3D Orbit**: N/A (workflow YAML only)
 - [x] **Gate 3 — Deadlock-Free Navigation**: N/A: no navigation edits
@@ -128,6 +132,7 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
   it('warns on partial completion (unchecked or missing gates)', async () => {
     const { validatePrAcceptanceBody, formatJobSummary } = await loadValidator();
     const body = `
+## PM Acceptance Gates
 - [x] **Gate 1 — 5-Stage Transitions**: Verified.
 - [ ] **Gate 2 — Flicker-Free 3D Orbit**: Pending.
 - [x] **Gate 4 — Zero Console Errors**: Verified.
@@ -161,6 +166,7 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
   it('fails unchecked lines containing N/A as unchecked (checkbox checked before N/A)', async () => {
     const { validatePrAcceptanceBody } = await loadValidator();
     const body = `
+## PM Acceptance Gates
 - [ ] **Gate 1 — 5-Stage Transitions**: N/A — docs-only change
 - [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified.
 - [x] **Gate 3 — Deadlock-Free Navigation**: Verified.
@@ -189,6 +195,7 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
     expect(validResult.gates.every((g) => g.status === 'na')).toBe(true);
 
     const bareNaBody = `
+## PM Acceptance Gates
 - [x] **Gate 1 — 5-Stage Transitions**: N/A
 - [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified.
 - [x] **Gate 3 — Deadlock-Free Navigation**: Verified.
@@ -204,7 +211,7 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
     expect(bareResult.warnings).toHaveLength(1);
   });
 
-  it('rejects N/A gates when any protected UI/3D/model/shared path is modified', async () => {
+  it('rejects N/A gates when any protected UI/3D/model/data/routing/build/shared path is modified', async () => {
     const { validatePrAcceptanceBody, formatJobSummary, PROTECTED_PATH_PREFIXES } =
       await loadValidator();
 
@@ -218,6 +225,15 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
       'public/models/',
       'shared/',
       'functions/',
+      'index.html',
+      'src/main.tsx',
+      'src/data/',
+      'src/utils/',
+      'public/_headers',
+      'public/_routes.json',
+      'public/workflow-state.json',
+      'vite.config.ts',
+      'package.json',
     ]);
 
     const protectedSamples = [
@@ -230,6 +246,15 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
       'public/models/characters/clara.glb',
       'shared/loopRoster.ts',
       'functions/api/workflow.ts',
+      'index.html',
+      'src/main.tsx',
+      'src/data/seedData.ts',
+      'src/utils/storage.ts',
+      'public/_headers',
+      'public/_routes.json',
+      'public/workflow-state.json',
+      'vite.config.ts',
+      'package.json',
     ];
 
     for (const samplePath of protectedSamples) {
@@ -248,6 +273,160 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
       expect(summary).toContain('❌ N/A disallowed (protected paths)');
       expect(summary).toContain(samplePath);
     }
+  });
+
+  it('ignores ## Verification WebGL checkboxes when Gate 2 is missing from ## PM Acceptance Gates', async () => {
+    const { validatePrAcceptanceBody } = await loadValidator();
+    const body = `
+## Summary
+Update 3D camera damping.
+
+## PM Acceptance Gates
+- [x] **Gate 1 — 5-Stage Transitions**: Verified 5-stage transitions.
+- [x] **Gate 3 — Deadlock-Free Navigation**: Verified corridor pathfinding.
+- [x] **Gate 4 — Zero Console Errors**: Verified 0 console errors.
+
+## Verification
+- [x] \`npm run test:webgl\` (SwiftShader headless WebGL & 4-gate smoke)
+`;
+    const result = validatePrAcceptanceBody(body, {
+      changedFiles: ['src/three/officeScene.ts'],
+    });
+    expect(result.overallStatus).toBe('incomplete');
+    expect(
+      result.gates.find((g) => g.id === 'flicker_free_3d_orbit')?.status,
+    ).toBe('missing');
+    expect(
+      result.gates.find((g) => g.id === 'five_stage_transitions')?.status,
+    ).toBe('passed');
+    expect(
+      result.gates.find((g) => g.id === 'deadlock_free_navigation')?.status,
+    ).toBe('passed');
+    expect(
+      result.gates.find((g) => g.id === 'zero_console_errors')?.status,
+    ).toBe('passed');
+  });
+
+  it('ignores checkboxes and headings inside backtick and tilde fenced code blocks', async () => {
+    const { validatePrAcceptanceBody } = await loadValidator();
+    const backtickBody = [
+      '## Summary',
+      'Example checklist:',
+      '```markdown',
+      '## PM Acceptance Gates',
+      '- [x] **Gate 1 — 5-Stage Transitions**: Verified.',
+      '- [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified.',
+      '- [x] **Gate 3 — Deadlock-Free Navigation**: Verified.',
+      '- [x] **Gate 4 — Zero Console Errors**: Verified.',
+      '```',
+    ].join('\n');
+
+    const backtickResult = validatePrAcceptanceBody(backtickBody);
+    expect(backtickResult.overallStatus).toBe('incomplete');
+    expect(backtickResult.gates.every((g) => g.status === 'missing')).toBe(true);
+    expect(backtickResult.warnings.length).toBeGreaterThan(0);
+
+    const tildeBody = [
+      '## PM Acceptance Gates',
+      '~~~md',
+      '- [x] **Gate 1 — 5-Stage Transitions**: Verified.',
+      '- [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified.',
+      '- [x] **Gate 3 — Deadlock-Free Navigation**: Verified.',
+      '- [x] **Gate 4 — Zero Console Errors**: Verified.',
+      '~~~',
+    ].join('\n');
+
+    const tildeResult = validatePrAcceptanceBody(tildeBody);
+    expect(tildeResult.overallStatus).toBe('incomplete');
+    expect(tildeResult.gates.every((g) => g.status === 'missing')).toBe(true);
+    expect(tildeResult.warnings.length).toBeGreaterThan(0);
+  });
+
+  it('ignores checkboxes and headings inside single-line and multiline HTML comments', async () => {
+    const { validatePrAcceptanceBody } = await loadValidator();
+    const commentedSectionBody = `
+## Summary
+<!--
+## PM Acceptance Gates
+- [x] **Gate 1 — 5-Stage Transitions**: Verified.
+- [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified.
+- [x] **Gate 3 — Deadlock-Free Navigation**: Verified.
+- [x] **Gate 4 — Zero Console Errors**: Verified.
+-->
+`;
+    const commentedSectionResult = validatePrAcceptanceBody(commentedSectionBody);
+    expect(commentedSectionResult.overallStatus).toBe('incomplete');
+    expect(
+      commentedSectionResult.gates.every((g) => g.status === 'missing'),
+    ).toBe(true);
+    expect(commentedSectionResult.warnings.length).toBeGreaterThan(0);
+
+    const inlineCommentedGatesBody = `
+## PM Acceptance Gates
+<!-- - [x] **Gate 1 — 5-Stage Transitions**: Verified. -->
+<!-- - [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified. -->
+<!-- - [x] **Gate 3 — Deadlock-Free Navigation**: Verified. -->
+<!-- - [x] **Gate 4 — Zero Console Errors**: Verified. -->
+`;
+    const inlineResult = validatePrAcceptanceBody(inlineCommentedGatesBody);
+    expect(inlineResult.overallStatus).toBe('incomplete');
+    expect(inlineResult.gates.every((g) => g.status === 'missing')).toBe(true);
+  });
+
+  it('does not let unchecked checkboxes in ## Summary shadow checked gates in ## PM Acceptance Gates', async () => {
+    const { validatePrAcceptanceBody } = await loadValidator();
+    const body = `
+## Summary
+- [ ] Follow up on navigation keyboard focus polish in a future PR
+
+## PM Acceptance Gates
+- [x] **Gate 1 — 5-Stage Transitions**: Verified 5-stage transitions.
+- [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified 3D orbit smoke test.
+- [x] **Gate 3 — Deadlock-Free Navigation**: Verified corridor pathfinding.
+- [x] **Gate 4 — Zero Console Errors**: Verified 0 console errors.
+
+## Verification
+- [ ] \`npm run test:webgl\`
+`;
+    const result = validatePrAcceptanceBody(body, {
+      changedFiles: ['src/components/Office3DCanvas.tsx'],
+    });
+    expect(result.overallStatus).toBe('complete');
+    expect(result.warnings).toHaveLength(0);
+    expect(result.gates.every((g) => g.status === 'passed')).toBe(true);
+  });
+
+  it('marks all 4 gates missing with an actionable warning when ## PM Acceptance Gates is absent or empty', async () => {
+    const { validatePrAcceptanceBody } = await loadValidator();
+    const absentSectionResult = validatePrAcceptanceBody(`
+## Summary
+- [x] **Gate 1 — 5-Stage Transitions**: Verified.
+- [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified.
+- [x] **Gate 3 — Deadlock-Free Navigation**: Verified.
+- [x] **Gate 4 — Zero Console Errors**: Verified.
+`);
+    expect(absentSectionResult.isEmpty).toBe(false);
+    expect(absentSectionResult.overallStatus).toBe('incomplete');
+    expect(absentSectionResult.gates.every((g) => g.status === 'missing')).toBe(
+      true,
+    );
+    expect(absentSectionResult.warnings[0]).toContain('## PM Acceptance Gates');
+
+    const emptySectionResult = validatePrAcceptanceBody(`
+## Summary
+Update docs.
+
+## PM Acceptance Gates
+
+## Verification
+- [x] \`npm test\`
+`);
+    expect(emptySectionResult.isEmpty).toBe(false);
+    expect(emptySectionResult.overallStatus).toBe('incomplete');
+    expect(emptySectionResult.gates.every((g) => g.status === 'missing')).toBe(
+      true,
+    );
+    expect(emptySectionResult.warnings[0]).toContain('## PM Acceptance Gates');
   });
 
   it('handles empty or null PR bodies gracefully without throwing', async () => {
@@ -291,6 +470,23 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
     });
     expect(passDocsRun.status).toBe(0);
     expect(passDocsRun.stdout).not.toContain('::error::');
+
+    // Strict mode fails (exit 1) when newly protected build/data/routing paths have N/A gates
+    const failNewProtectedRun = childProcess.spawnSync(
+      execPath,
+      [scriptPath, '--strict'],
+      {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          PR_BODY: VALID_ALL_NA_BODY,
+          PR_CHANGED_FILES: 'vite.config.ts\npublic/_headers',
+        },
+      },
+    );
+    expect(failNewProtectedRun.status).toBe(1);
+    expect(failNewProtectedRun.stdout).toContain('::error::');
+    expect(failNewProtectedRun.stdout).toContain('vite.config.ts');
 
     // Strict mode passes (exit 0) on protected-path PR with all 4 gates checked
     const passProtectedRun = childProcess.spawnSync(execPath, [scriptPath], {

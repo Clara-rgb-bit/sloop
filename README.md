@@ -1,10 +1,10 @@
-# AI Office · 暗黑交互式 Bento 展示台 (`Clara-rgb-bit/sloop`)
+# Stitch Loop · AI Office 暗黑交互式 Bento 展示台 (`Clara-rgb-bit/sloop`)
 
-一个商业级 **暗黑交互式 Bento 展示台（Dark Interactive Bento Showcase）** Web 应用，内置 **Three.js 实时 3D 虚拟办公室（WebGL + 2.5D 优雅降级）**，用于呈现 **8 个真实自治智能体（Loop）** 的多智能体研发编排拓扑、实时 PR 代码流审查与合并、活跃冲刺任务流、效能雷达与安全/无障碍门禁状态。
+一个商业级 **Stitch Loop 暗黑交互式 Bento 展示台（Dark Interactive Bento Showcase）** Web 应用，内置 **Three.js 实时 3D 虚拟办公室（WebGL + 2.5D 优雅降级）**，用于呈现 **8 个真实自治智能体（Loop）** 的多智能体研发编排拓扑、实时 PR 代码流审查与合并、活跃冲刺任务流、效能雷达与安全/无障碍门禁状态。
 
 ## 8 个真实 Loop 角色模型
 
-工作区团队由 **8 个常驻 Loop** 协同驱动（统一定义于 `shared/loopRoster.ts`，跨前端与 Cloudflare Pages Functions 共享，状态持久化 `sloop_dashboard_tasks_v3`）：
+工作区团队由 **8 个常驻 Loop** 协同驱动（统一定义于 `shared/loopRoster.ts`，跨前端与 Cloudflare Pages Functions 共享；离线任务状态持久化于 `sloop_dashboard_tasks_v3`，用户本地草稿持久化于 `sloop_user_tasks_v1`，可选派发令牌存储于 `sloop_dispatch_token_v1`）：
 
 | 职级分组 | Loop 名称 | Loop ID | 职责摘要 |
 | --- | --- | --- | --- |
@@ -62,7 +62,7 @@ npm run test:webgl           # SwiftShader 无头 WebGL 与 4 项 PM 验收门�
 
 ## GitHub Actions 阻断式门禁、串行自动合并与 Cloudflare Pages 自动部署
 
-- **阻断式 CI 与 PM 验收门禁（`.github/workflows/ci.yml`）**：每次 PR（`opened` / `edited` / `synchronize` / `reopened`）均运行 `pr-acceptance`、`verify`（含 `npm run validate:characters` 与 `< 200 KiB` gzip 检查）与 `webgl-smoke`（`npm run test:webgl`）。当 PR 修改受保护路径（`src/components/`、`src/three/`、`src/styles/`、`src/App.tsx`、`public/models/`、`shared/`）时，阻断式 `pr-acceptance` 任务要求 4 项 PM 验收门禁全部勾选且禁止标记 `N/A`（详见 [`docs/product-acceptance-gates.md`](docs/product-acceptance-gates.md)）。
+- **阻断式 CI 与 PM 验收门禁（`.github/workflows/ci.yml`）**：每次 PR（`opened` / `edited` / `synchronize` / `reopened`）均运行 `pr-acceptance`、`verify`（含 `npm run validate:characters` 与 `< 100 KiB` gzip 检查）与 `webgl-smoke`（`npm run test:webgl`）。当 PR 修改受保护路径（`src/components/`、`src/three/`、`src/styles/`、`src/App.tsx`、`src/services/`、`src/hooks/`、`public/models/`、`shared/`、`functions/`、`index.html`、`src/main.tsx`、`src/data/`、`src/utils/`、`public/_headers`、`public/_routes.json`、`public/workflow-state.json`、`vite.config.ts`、`package.json`）时，阻断式 `pr-acceptance` 任务要求 4 项 PM 验收门禁全部勾选且禁止标记 `N/A`（详见 [`docs/product-acceptance-gates.md`](docs/product-acceptance-gates.md)）。
 - **串行自动合并与合并后 CI（`.github/workflows/auto-merge.yml`）**：监听 `CI` 工作流在 `pull_request` 事件上的 `completed` 结果，使用仓库级并发锁 `auto-merge-main`（`cancel-in-progress: false`）串行化合并，在不检出 PR 代码的前提下通过 GitHub API 严格校验以下条件后执行 Squash 合并并删除源分支：
   - PR 状态为 `OPEN` 且非草稿（`draft: false`）；
   - 目标分支为 `main`，且为同仓库 PR（拒绝 Fork）；

@@ -125,7 +125,7 @@ export const SEED_TASKS: KanbanTask[] = [
     id: 'SL-408',
     title: '异步调度引擎重构与优先级队列背压控制',
     description:
-      '将旧版串行队列替换为支持优先级抢占与指数退避重试的 SchedulerPool，降低 7 Loop 并发编排延迟并提升吞吐量。',
+      '将旧版串行队列替换为支持优先级抢占与指数退避重试的 SchedulerPool，降低 8 Loop 并发编排延迟并提升吞吐量。',
     stage: 'review_qa',
     priority: 'P0',
     altitude: 'HIGH',
@@ -206,7 +206,7 @@ export const SEED_TASKS: KanbanTask[] = [
   },
   {
     id: 'SL-409',
-    title: '补齐 Bento 展示台、命令面板与星图交互集成测试套件',
+    title: '补齐 Bento 展示台、3D 虚拟办公室与 PR 审查交互集成测试套件',
     description:
       '由测试主管统一编写并执行 8 Loop 拓扑切换、角色联动与筛选、PR 审查合并与 localStorage v3 持久化自动化测试。',
     stage: 'review_qa',
@@ -214,7 +214,7 @@ export const SEED_TASKS: KanbanTask[] = [
     altitude: 'MEDIUM',
     loopId: 'KLtMgzvhtP8',
     insightSummary:
-      '架构从 10 Loop 精简至 7 Loop 后，需要同步回归测试断言以确保零脏数据残留与零回归缺陷。',
+      '架构演进至 8 Loop 协同模型后，需要同步回归测试断言以确保零脏数据残留与零回归缺陷。',
     solutionProposal:
       '采用 Vitest + Testing Library 覆盖核心交互闭环，并在 CI 中强制作为合并门禁。',
     progress: 90,
@@ -222,9 +222,9 @@ export const SEED_TASKS: KanbanTask[] = [
     pipeline: {
       codingTaskId: 'CT-5109',
       codingStatus: 'completed',
-      branch: 'stitch/vitest-bento-7loop-suite-409',
+      branch: 'stitch/vitest-bento-8loop-suite-409',
       prNumber: 1286,
-      prTitle: 'test(bento): verify 7-loop constellation, command palette & PR merge',
+      prTitle: 'test(bento): verify 8-loop virtual office, role filters & PR merge',
       prUrl: 'https://github.com/Clara-rgb-bit/sloop/pull/1286',
       prStatus: 'open',
       checks: [
@@ -251,7 +251,7 @@ export const SEED_TASKS: KanbanTask[] = [
           {
             type: 'add',
             lineNumber: 19,
-            content: "  expect(screen.getByTestId('active-loops-ratio')).toHaveTextContent('7/7');",
+            content: "  expect(screen.getByTestId('active-loops-ratio')).toHaveTextContent('8/8');",
           },
           {
             type: 'add',
@@ -276,7 +276,7 @@ export const SEED_TASKS: KanbanTask[] = [
     id: 'SL-410',
     title: '修复暗黑 Bento 抽屉焦点陷阱与 WCAG 2.2 AA 对比度校验',
     description:
-      '确保所有暗黑玻璃态弹窗、命令面板与侧滑抽屉满足 >= 4.5:1 对比度、焦点自动回落及 Escape 键退出。',
+      '确保所有暗黑玻璃态弹窗、任务创建弹层与侧滑抽屉满足 >= 4.5:1 对比度、焦点自动回落及 Escape 键退出。',
     stage: 'review_qa',
     priority: 'P0',
     altitude: 'MEDIUM',
@@ -284,7 +284,7 @@ export const SEED_TASKS: KanbanTask[] = [
     insightSummary:
       'Web Accessibility 专项巡检确认碳黑画布 #09090B 上主文字 #FAFAFA 与次文字 #A1A1AA 均满足 AA 标准。',
     solutionProposal:
-      '为命令面板与星图节点补充语义化 ARIA 属性、键盘焦点轮廓与 prefers-reduced-motion 降级策略。',
+      '为侧滑抽屉与虚拟办公室角色节点补充语义化 ARIA 属性、键盘焦点轮廓与 prefers-reduced-motion 降级策略。',
     progress: 92,
     updatedAt: '22 分钟前',
     pipeline: {
@@ -337,7 +337,7 @@ export const SEED_TASKS: KanbanTask[] = [
   },
   {
     id: 'SL-411',
-    title: '优化星图径向聚光灯与高频筛选记忆化缓存',
+    title: '优化 Bento 径向聚光灯与高频筛选记忆化缓存',
     description:
       '对 Bento 卡片的鼠标聚光灯追踪与任务流多维筛选做细粒度 useMemo 与 CSS 变量更新，保持 INP < 32ms。',
     stage: 'coding',
@@ -413,7 +413,7 @@ export const SEED_TASKS: KanbanTask[] = [
     altitude: 'HIGH',
     loopId: 'nOMWV1Hacco',
     insightSummary:
-      '7 Loop 协作链路需要由 Clara 主动巡检各工位状态并同步至实时办公室，避免 PR/CI/门禁信息割裂。',
+      '8 Loop 协作链路需要由 Clara 主动巡检各工位状态并同步至实时办公室，避免 PR/CI/门禁信息割裂。',
     solutionProposal:
       '由 Clara 持续轮询 GitHub 与工作流状态，触发阶段交接动画与实时播报，并在抽屉中沉淀巡检与杂活统筹清单。',
     progress: 48,

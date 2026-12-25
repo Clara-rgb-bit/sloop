@@ -1,12 +1,12 @@
 name: 5-Stage Feature Specification
-description: Propose a new feature or UX improvement structured around Sloop's 5 workflow stages and 4 PM acceptance gates.
+description: Propose a new feature or UX improvement structured around Stitch Loop's 5 workflow stages and 4 PM acceptance gates.
 title: "[Feature]: "
 labels: ["feature-spec"]
 body:
   - type: markdown
     attributes:
       value: |
-        Use this form to define a clear 5-stage specification for Sloop.
+        Use this form to define a clear 5-stage specification for Stitch Loop.
         For automated pre-PR workflow signals, continue using the `workflow-signal` issue convention documented in `docs/workflow-signal.md`.
 
   - type: textarea
@@ -36,7 +36,7 @@ body:
     id: scene-orbit-smoothness
     attributes:
       label: 3D Scene Smoothness & Orbit Stability
-      description: Specify expected Three.js / WebGL rendering, flagship GLB assets (`public/models/`), camera orbit drag, zoom, and reset behavior (verified via `npm run validate:characters` and `npm run test:webgl`; N/A is disallowed by blocking CI when modifying `src/components/`, `src/three/`, `src/styles/`, `src/App.tsx`, `public/models/`, or `shared/`).
+      description: Specify expected Three.js / WebGL rendering, flagship GLB assets (`public/models/`), camera orbit drag, zoom, and reset behavior (verified via `npm run validate:characters` and `npm run test:webgl`; N/A is disallowed by blocking CI when modifying `src/components/`, `src/three/`, `src/styles/`, `src/App.tsx`, `src/services/`, `src/hooks/`, `public/models/`, `shared/`, `functions/`, `index.html`, `src/main.tsx`, `src/data/`, `src/utils/`, `public/_headers`, `public/_routes.json`, `public/workflow-state.json`, `vite.config.ts`, or `package.json`).
       placeholder: e.g., Flicker-free orbit drag, no black frames, clean camera reset, graceful 2.5D fallback when WebGL is unavailable.
     validations:
       required: true
@@ -45,7 +45,7 @@ body:
     id: navigation-behavior
     attributes:
       label: Corridor Navigation & Deadlock-Free Behavior
-      description: Specify character pathing, obstacle avoidance, or UI keyboard navigation guarantees (`Tab`, `Ctrl+K`, `Escape`), including any `shared/` state contracts (or state N/A with rationale if no protected paths change).
+      description: Specify character pathing, obstacle avoidance, or UI keyboard navigation guarantees (`Tab`, `Escape`), including any `shared/` state contracts (or state N/A with rationale if no protected paths change).
       placeholder: e.g., Characters transition cleanly between workstations, meeting room, and break lounge without getting stuck or clipping.
     validations:
       required: true
@@ -54,7 +54,7 @@ body:
     id: console-error-expectations
     attributes:
       label: Zero Console / Page Error & Quality Expectations
-      description: Confirm zero console.error / uncaught pageerror / failed `/models/` requests, WCAG 2.2 AA accessibility requirements, bundle budget (< 200 KiB gzip), and passing blocking CI (`npm run validate:characters` & `npm run test:webgl`).
+      description: Confirm zero console.error / uncaught pageerror / failed `/models/` requests, WCAG 2.2 AA accessibility requirements, bundle budget (< 100 KiB gzip), and passing blocking CI (`npm run validate:characters` & `npm run test:webgl`).
       placeholder: e.g., 0 console.error, 0 pageerror, 0 webglcontextlost, 0 horizontal overflow on 390x844 mobile.
     validations:
       required: true
