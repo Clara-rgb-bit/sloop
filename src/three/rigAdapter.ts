@@ -995,6 +995,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.root.userData = { characterId, kind, role: config.role, rigType: 'glb-mixamo' };
 
     // Normalize avatar height to targetHeightM and ground feet cleanly at y = 0
+    // using a single Box3.setFromObject traversal + analytic scaled minY offset.
     modelScene.position.set(0, 0, 0);
     modelScene.scale.setScalar(1);
     modelScene.updateMatrixWorld(true);
@@ -1002,9 +1003,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     const rawHeight = rawBox.max.y - rawBox.min.y;
     const heightScale = rawHeight > 0.2 ? config.targetHeightM / rawHeight : 1;
     modelScene.scale.setScalar(heightScale);
-    modelScene.updateMatrixWorld(true);
-    const scaledBox = new THREE.Box3().setFromObject(modelScene);
-    this.baseModelY = -scaledBox.min.y;
+    this.baseModelY = Number.isFinite(rawBox.min.y) ? -rawBox.min.y * heightScale : 0;
     modelScene.position.y = this.baseModelY;
     modelScene.updateMatrixWorld(true);
 
@@ -1363,10 +1362,11 @@ export async function loadFlagshipCharacterRigAdapter(
   kind: 'permanent' | 'temp' | 'ambient',
   role: HumanRoleKey,
   signal?: AbortSignal,
+  priority?: number,
 ): Promise<GlbSkinnedRigAdapter | null> {
   const config = FLAGSHIP_CHARACTER_CONFIGS[role];
   if (!config) return null;
 
-  const modelScene = await loadCharacterGlb(config.modelPath, signal);
+  const modelScene = await loadCharacterGlb(config.modelPath, signal, { priority });
   return new GlbSkinnedRigAdapter(characterId, kind, config, modelScene);
 }

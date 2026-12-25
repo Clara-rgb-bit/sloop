@@ -3,6 +3,7 @@ import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import {
   DRACO_GLTF_DECODER_URLS,
   getSharedGltfLoader,
+  resolvePublicAssetUrl,
 } from '../three/glbAssetLoader';
 
 interface MinimalFs {
@@ -203,5 +204,46 @@ describe('Build & static asset slimming regression checks', () => {
     expect(officeContent).not.toContain('THREE.DRACOLoader');
     expect(officeContent).not.toContain('buildArticulatedHuman');
     expect(officeContent).not.toContain('updateArticulatedHumanPose');
+  });
+
+  it('resolves logical model paths via manifest in production and emits 16 content-hashed GLBs under dist/models/', async () => {
+    // Dev/test mode keeps unhashed paths
+    expect(resolvePublicAssetUrl('models/characters/clara.glb')).toMatch(
+      /\/models\/characters\/clara\.glb$/,
+    );
+    // Production manifest maps logical paths to content-hashed URLs
+    expect(
+      resolvePublicAssetUrl('models/characters/clara.glb', {
+        'models/characters/clara.glb': 'models/characters/clara-deadbeef.glb',
+      }),
+    ).toMatch(/\/models\/characters\/clara-deadbeef\.glb$/);
+
+    const { fs, path, cwd, isCi } = await loadNodeFsAndPath();
+    const distModelsDir = path.resolve(cwd, 'dist/models');
+    if (!fs.existsSync(distModelsDir)) {
+      if (isCi) {
+        throw new Error(
+          `Expected production build output at ${distModelsDir} in CI. Run \`npm run build\` before executing tests.`,
+        );
+      }
+      return;
+    }
+
+    const charFiles = fs
+      .readdirSync(path.resolve(distModelsDir, 'characters'))
+      .filter((name) => name.endsWith('.glb'));
+    const furnFiles = fs
+      .readdirSync(path.resolve(distModelsDir, 'furniture'))
+      .filter((name) => name.endsWith('.glb'));
+    const allGlbs = [...charFiles, ...furnFiles];
+
+    expect(charFiles).toHaveLength(11);
+    expect(furnFiles).toHaveLength(5);
+    expect(allGlbs).toHaveLength(16);
+    for (const file of allGlbs) {
+      expect(file, `Expected content-hashed filename for ${file}`).toMatch(
+        /-[0-9a-f]{8}\.glb$/,
+      );
+    }
   });
 });

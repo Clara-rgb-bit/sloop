@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OFFICE_BOUNDS } from './officeLayout';
 import type { OfficeScreenTextures } from './screenTextures';
-import { disposeObject3DResources } from './glbAssetLoader';
+import { disposeObject3DResources, freezeStaticMatrices } from './glbAssetLoader';
 import {
   createClaraNameplateTexture,
   createCurvedCounterUShape,
@@ -241,13 +241,12 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     }),
   );
   const glassMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0x7dd8f5,
       transparent: true,
       opacity: 0.22,
       roughness: 0.16,
       metalness: 0.08,
-      reflectivity: 0.35,
       depthWrite: false,
     }),
   );
@@ -2405,7 +2404,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     }),
   );
   const waterBottleMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       transparent: true,
       opacity: 0.56,
@@ -3032,7 +3031,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     environmentalLife.root,
     pantryFestiveGroup,
     snackGroup,
-    loungeLampGroup,
+    ...interactivePropMeshes,
     ...(proceduralKeyboardsMesh
       ? [proceduralKeyboardsMesh]
       : proceduralKeyboards.map((k) => k.mesh)),
@@ -3056,13 +3055,14 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
         if (
           child.userData?.sharedTemplateResource ||
           child.userData?.isHitProxy ||
-          child.userData?.hitProxy
+          child.userData?.hitProxy ||
+          child.userData?.isBoundsProxy
         ) {
           continue;
         }
         if (child instanceof THREE.InstancedMesh) continue;
         if (child instanceof THREE.Mesh) {
-          if (child.name || Array.isArray(child.material) || !child.material) {
+          if (Array.isArray(child.material) || !child.material) {
             continue;
           }
           const mat = child.material;
@@ -3106,7 +3106,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
         if (!merged) continue;
 
         for (const { mesh, parent } of entries) {
-          parent.remove(mesh);
+          if (mesh.name) {
+            // Preserve non-rendering bounding proxy so named layout & geometry checks remain intact
+            // while WebGLRenderer skips visible=false meshes completely (0 draw calls, 0 shadow passes).
+            mesh.visible = false;
+            mesh.castShadow = false;
+            mesh.receiveShadow = false;
+            mesh.userData.isBoundsProxy = true;
+          } else {
+            parent.remove(mesh);
+          }
         }
         const mergedMesh = new THREE.Mesh(trackGeo(merged), mat);
         mergedMesh.castShadow = firstMesh.castShadow;
@@ -3132,8 +3141,16 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   mergeStaticMeshesByMaterial(proceduralMeetingChairsGroup, emptyExcluded);
   mergeStaticMeshesByMaterial(proceduralSofaGroup, emptyExcluded);
 
-  // Merge all remaining unnamed static meshes across root & static architectural/desk groups
+  // Merge all remaining static meshes (including named architectural/desk meshes) across root
   mergeStaticMeshesByMaterial(root);
+
+  // Freeze static world transforms so Three.js skips per-frame matrix recomputation on static nodes,
+  // while keeping matrixAutoUpdate = true on actively animated subtrees.
+  freezeStaticMatrices(root, new Set<THREE.Object3D>([
+    holoRingMesh,
+    serverLeds,
+    environmentalLife.root,
+  ]));
 
   const tempColor = new THREE.Color();
   const LED_UPDATE_INTERVAL_SEC = 1 / 12; // Throttled to ~12 Hz to keep RAF loop lean
