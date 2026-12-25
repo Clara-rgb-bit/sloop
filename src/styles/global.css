@@ -578,6 +578,64 @@ textarea:focus-visible {
   grid-column: span 6;
 }
 
+@media (min-width: 1121px) {
+  .bento-cell-pr,
+  .bento-cell-sprint {
+    max-height: clamp(680px, 78vh, 760px);
+  }
+
+  .bento-cell-pr .bento-card-content,
+  .bento-cell-sprint .bento-card-content {
+    min-height: 0;
+  }
+
+  .bento-cell-sprint .bento-card-content > :not(.sprint-task-list) {
+    flex-shrink: 0;
+  }
+
+  .bento-cell-sprint .sprint-task-list {
+    max-height: none;
+  }
+
+  .bento-cell-pr .bento-header,
+  .bento-cell-pr .pr-switcher-row,
+  .bento-cell-pr .pr-meta-strip,
+  .bento-cell-pr .pr-active-roles-banner,
+  .bento-cell-pr .pr-checks-strip,
+  .bento-cell-pr .pr-action-footer,
+  .bento-cell-pr .github-pr-stream-header {
+    flex-shrink: 0;
+  }
+
+  .bento-cell-pr .pr-tabpanel-body {
+    flex: 1 0 auto;
+    min-height: 0;
+  }
+
+  .bento-cell-pr .terminal-diff-box {
+    min-height: 96px;
+  }
+
+  .bento-cell-pr .terminal-diff-body {
+    flex: 1;
+    min-height: 0;
+    max-height: 140px;
+    overflow-y: auto;
+  }
+
+  .bento-cell-pr .github-pr-stream-section {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .bento-cell-pr .github-pr-list {
+    flex: 1 1 auto;
+    min-height: 76px;
+    max-height: 156px;
+  }
+}
+
 .bento-cell-radar {
   grid-column: span 6;
 }
@@ -1555,6 +1613,7 @@ textarea:focus-visible {
 .sprint-task-list {
   flex: 1;
   min-height: 0;
+  max-height: clamp(320px, 44vh, 420px);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -3040,7 +3099,7 @@ textarea:focus-visible {
   }
 
   .sprint-task-list {
-    max-height: 440px;
+    max-height: 320px;
   }
 
   .glow-cta-btn {
