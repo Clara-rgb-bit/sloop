@@ -61,6 +61,7 @@ import {
   getResponsiveFov,
   getResponsivePresetCamera,
   layoutProjectedOverlays,
+  syncOverlaySpeakingDom,
   type LayoutOverlayScratch,
   type Office3DCharacterInput,
   type OverlayRect,
@@ -76,6 +77,8 @@ export {
   getResponsiveFov,
   getResponsivePresetCamera,
   layoutProjectedOverlays,
+  resolveEffectiveSpeakingOverlay,
+  syncOverlaySpeakingDom,
 } from './office3d/overlayLayout';
 export type {
   LayoutOverlayScratch,
@@ -112,6 +115,10 @@ interface CharacterSimState {
   reactionDelayRemaining: number;
   /** Brief stand-up beat before a seated character walks out into the corridor */
   standupDelayRemaining: number;
+  /** Effective speaking flag after suppressing solo-downgraded conversation poses */
+  effectiveIsSpeaking: boolean;
+  /** Effective bubble visibility after suppressing solo-downgraded conversation bubbles */
+  effectiveShowBubble: boolean;
   input: Office3DCharacterInput;
 }
 
@@ -723,6 +730,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             pendingStation: null,
             reactionDelayRemaining: 0,
             standupDelayRemaining: 0,
+            effectiveIsSpeaking: Boolean(item.isSpeaking),
+            effectiveShowBubble: Boolean(item.bubble),
             input: item,
           });
           proxiesDirty = true;
@@ -1158,10 +1167,24 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             partnerSnapshotsBuf.push(snap);
           }
 
+          // Precompute partner presence & effective speaking state so listener tracking
+          // and overlay projection consistently suppress solo-downgraded conversation bubbles
+          for (let i = 0; i < allSimsBuf.length; i++) {
+            const sim = allSimsBuf[i];
+            const rawPose = partnerSnapshotsBuf[i].pose;
+            const hasPartner = hasNearbyConversationPartner(partnerSnapshotsBuf, i);
+            const isDowngradedTalk =
+              !hasPartner && (rawPose === 'chat_talk' || rawPose === 'present_discuss');
+            const inputSpeaking = Boolean(sim.input.isSpeaking);
+            sim.effectiveIsSpeaking = inputSpeaking && !isDowngradedTalk;
+            sim.effectiveShowBubble =
+              Boolean(sim.input.bubble) && !(isDowngradedTalk && inputSpeaking);
+          }
+
           for (let i = 0; i < allSimsBuf.length; i++) {
             const sim = allSimsBuf[i];
             const stepOut = navResults.get(sim.nav.id);
-            const rawPose = stepOut?.pose ?? sim.nav.targetStation.pose;
+            const rawPose = partnerSnapshotsBuf[i].pose;
             const hasPartner = hasNearbyConversationPartner(partnerSnapshotsBuf, i);
             const pose = resolveNonSoloPose(rawPose, hasPartner);
             const desiredHeading = stepOut?.desiredHeading ?? sim.nav.targetStation.facingY;
@@ -1180,7 +1203,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             let speakerLookYaw = 0;
             if (
               !isReduced &&
-              !sim.input.isSpeaking &&
+              !sim.effectiveIsSpeaking &&
               (pose === 'chat_listen' || pose === 'idle')
             ) {
               let bestDistSq = 3.6 * 3.6;
@@ -1190,7 +1213,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
               for (let j = 0; j < allSimsBuf.length; j++) {
                 if (j === i) continue;
                 const other = allSimsBuf[j];
-                if (!other.input.isSpeaking) continue;
+                if (!other.effectiveIsSpeaking) continue;
                 const dx = other.nav.x - sim.nav.x;
                 const dz = other.nav.z - sim.nav.z;
                 const dSq = dx * dx + dz * dz;
@@ -1212,7 +1235,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
               sim.input.roleKey,
               animTime,
               pose,
-              Boolean(sim.input.isSpeaking),
+              sim.effectiveIsSpeaking,
               speakerLookYaw,
               isReduced,
               microHabitScratch,
@@ -1277,7 +1300,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           for (let i = 0; i < allSimsBuf.length; i++) {
             const sim = allSimsBuf[i];
             const isHovered = curProps.hoveredCharId === sim.input.id;
-            const isSpeaking = Boolean(sim.input.isSpeaking);
+            const isSpeaking = sim.effectiveIsSpeaking;
+            const showBubble = sim.effectiveShowBubble;
             const isWorkingRole = Boolean(sim.input.isWorkingRole);
             const isExpanded = Boolean(
               sim.input.isSelected || isHovered || isSpeaking || isWorkingRole,
@@ -1306,7 +1330,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
                 accent: sim.input.accent,
                 bubble: sim.input.bubble,
                 isExpanded: true,
-                showBubble: Boolean(sim.input.bubble),
+                showBubble,
                 isSelected: sim.input.isSelected,
                 isHovered,
                 isSpeaking,
@@ -1326,7 +1350,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
               slot.accent = sim.input.accent;
               slot.bubble = sim.input.bubble;
               slot.isExpanded = true;
-              slot.showBubble = Boolean(sim.input.bubble);
+              slot.showBubble = showBubble;
               slot.isSelected = sim.input.isSelected;
               slot.isHovered = isHovered;
               slot.isSpeaking = isSpeaking;
@@ -1397,6 +1421,12 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             }
 
             applyOverlayTagStyle(el, posState, posState.x, posState.y, true);
+            syncOverlaySpeakingDom(
+              el,
+              posState,
+              Boolean(placed.isSpeaking),
+              Boolean(placed.showBubble),
+            );
           }
         }
       } catch (error) {

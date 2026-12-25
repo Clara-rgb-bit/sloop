@@ -49,6 +49,23 @@ import {
   resolveSeatSurfaceY,
 } from '../three/officeLayout';
 import { CLARA_LOOP_ID, PERMANENT_OFFICE_CHARACTERS } from '../data/officeCharacters';
+import {
+  resolveEffectiveSpeakingOverlay,
+  syncOverlaySpeakingDom,
+  type TagDomStyleCache,
+} from '../components/office3d/overlayLayout';
+import { buildBoneLookup } from '../three/mixamoAnimationFactory';
+import { buildClaraCustomClips } from '../three/claraAnimations';
+import { buildDevLeadCustomClips } from '../three/devLeadAnimations';
+import { buildDevEngCustomClips } from '../three/devEngAnimations';
+import { buildPmCustomClips } from '../three/pmAnimations';
+import { buildQaLeadCustomClips } from '../three/qaLeadAnimations';
+import { buildQaEngCustomClips } from '../three/qaEngAnimations';
+import { buildOpsCustomClips } from '../three/opsAnimations';
+import { buildA11yCustomClips } from '../three/a11yAnimations';
+import { buildArtistCustomClips } from '../three/artistAnimations';
+import { buildPerfCustomClips } from '../three/perfAnimations';
+import { buildReceptionistCustomClips } from '../three/receptionistAnimations';
 
 describe('Batch 2.5 — Clara Workstation Scheme A (Rugless Smoked Oak)', () => {
   it('upgrades Clara desk with rugless architectural trim, cantilevered cabinet, curved dual monitors, ring lamp, and recessed glow without adding lights', () => {
@@ -643,6 +660,352 @@ describe('Batch 3 — Lounge Sofa / Accent-Chair Relaxed Seated Pose (No Air-Typ
       expect(adapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
 
       adapter.dispose();
+    }
+  });
+});
+
+describe('Batch 4 — Solo-Gesturing Hardening, Wall-Aware Line of Sight & 11-GLB Seated Hand Calibration', () => {
+  it('never maps standing stretch to Interact and guards standing celebrate when solo', () => {
+    for (const gender of ['female', 'male'] as const) {
+      // Standing stretch must never resolve to Interact (waving/presenting gesture)
+      expect(selectOfficeAnimClip('stretch', gender, 0, false, false)).toBe('Idle_Loop');
+      expect(selectOfficeAnimClip('stretch', gender, 0, false, true)).toBe('Idle_Loop');
+      expect(selectOfficeAnimClip('stretch', gender, 0, false, false)).not.toBe('Interact');
+      expect(selectOfficeAnimClip('stretch', gender, 0, false, true)).not.toBe('Interact');
+      // Seated stretch remains Sitting_Stretch_Loop
+      expect(selectOfficeAnimClip('stretch', gender, 0, true, false)).toBe('Sitting_Stretch_Loop');
+
+      // Standing celebrate must downgrade to Idle_Loop when solo, and allow Dance_Loop with a partner
+      expect(selectOfficeAnimClip('celebrate', gender, 0, false, false)).toBe('Idle_Loop');
+      expect(selectOfficeAnimClip('celebrate', gender, 0, false, true)).toBe('Dance_Loop');
+    }
+
+    expect(resolveNonSoloPose('celebrate', false)).toBe('idle');
+    expect(resolveNonSoloPose('celebrate', true)).toBe('celebrate');
+  });
+
+  it('blocks wall-separated characters across glass partitions & perf-wall while preserving same-room clusters', () => {
+    // 1. Inside vs outside glass meeting room (across meeting-wall-left at x ∈ [-1.65, -1.45], z ∈ [-5.8, -0.6])
+    const acrossLeftGlass: ConversationPartnerSnapshot[] = [
+      { id: 'inside-mtg', x: -0.9, z: -2.6, currentSpeed: 0, pose: 'chat_talk' },
+      { id: 'outside-west', x: -2.2, z: -2.6, currentSpeed: 0, pose: 'idle' },
+    ];
+    expect(hasNearbyConversationPartner(acrossLeftGlass, 0)).toBe(false);
+    expect(hasNearbyConversationPartner(acrossLeftGlass, 1)).toBe(false);
+
+    // 2. Inside vs outside glass meeting room (across meeting-wall-front-right at x ∈ [0.2, 4.25], z ∈ [-0.7, -0.5])
+    const acrossFrontGlass: ConversationPartnerSnapshot[] = [
+      { id: 'inside-mtg', x: 1.8, z: -1.4, currentSpeed: 0, pose: 'chat_talk' },
+      { id: 'outside-south', x: 1.8, z: 0.35, currentSpeed: 0, pose: 'idle' },
+    ];
+    expect(hasNearbyConversationPartner(acrossFrontGlass, 0)).toBe(false);
+    expect(hasNearbyConversationPartner(acrossFrontGlass, 1)).toBe(false);
+
+    // 3. Inside vs outside glass meeting room (across meeting-wall-right at x ∈ [4.25, 4.45], z ∈ [-5.8, -0.6])
+    const acrossRightGlass: ConversationPartnerSnapshot[] = [
+      { id: 'inside-mtg', x: 3.4, z: -2.6, currentSpeed: 0, pose: 'present_discuss' },
+      { id: 'outside-east', x: 5.1, z: -2.6, currentSpeed: 0, pose: 'idle' },
+    ];
+    expect(hasNearbyConversationPartner(acrossRightGlass, 0)).toBe(false);
+
+    // 4. Across perf-wall (x ∈ [4.9, 7.3], z ∈ [-2.15, -1.75])
+    const acrossPerfWall: ConversationPartnerSnapshot[] = [
+      { id: 'north-of-perf', x: 6.1, z: -2.7, currentSpeed: 0, pose: 'chat_talk' },
+      { id: 'south-of-perf', x: 6.1, z: -0.6, currentSpeed: 0, pose: 'idle' },
+    ];
+    expect(hasNearbyConversationPartner(acrossPerfWall, 0)).toBe(false);
+
+    // 5. Same-room clusters still return true:
+    // Lounge sofa-to-chair
+    const loungeSameRoom: ConversationPartnerSnapshot[] = [
+      { id: 'sofa', x: -9.58, z: 0.36, currentSpeed: 0, pose: 'chat_talk' },
+      { id: 'chair', x: -6.75, z: 1.0, currentSpeed: 0, pose: 'chat_listen' },
+    ];
+    expect(hasNearbyConversationPartner(loungeSameRoom, 0)).toBe(true);
+
+    // Inside meeting room pair
+    const insideMeetingPair: ConversationPartnerSnapshot[] = [
+      { id: 'mtg-a', x: 0.7, z: -4.05, currentSpeed: 0, pose: 'chat_talk' },
+      { id: 'mtg-b', x: 2.3, z: -1.95, currentSpeed: 0, pose: 'chat_listen' },
+    ];
+    expect(hasNearbyConversationPartner(insideMeetingPair, 0)).toBe(true);
+
+    // Whiteboard & pantry clusters
+    const whiteboardPair: ConversationPartnerSnapshot[] = [
+      { id: 'wb-a', x: -7.1, z: -3.6, currentSpeed: 0, pose: 'present_discuss' },
+      { id: 'wb-b', x: -5.6, z: -3.4, currentSpeed: 0, pose: 'chat_listen' },
+    ];
+    expect(hasNearbyConversationPartner(whiteboardPair, 0)).toBe(true);
+
+    const pantryPair: ConversationPartnerSnapshot[] = [
+      { id: 'pantry-a', x: 9.4, z: -0.6, currentSpeed: 0, pose: 'chat_talk' },
+      { id: 'pantry-b', x: 8.1, z: -0.4, currentSpeed: 0, pose: 'chat_listen' },
+    ];
+    expect(hasNearbyConversationPartner(pantryPair, 0)).toBe(true);
+  });
+
+  it('blocks PasserbyReactivityTracker waves through glass walls, behind a character back, and clears promptly when leaving range or crossing a wall', () => {
+    const scratch = createMicroHabitScratch();
+
+    // 1. Glass wall separates stationary character inside meeting room from walker outside
+    const wallTracker = new PasserbyReactivityTracker();
+    const acrossGlassAgents: PasserbyAgentSnapshot[] = [
+      { id: 'inside', x: 1.5, z: -1.1, facingY: 0, currentSpeed: 0, isSeated: false },
+      { id: 'outside', x: 1.5, z: -0.1, facingY: Math.PI, currentSpeed: 1.1, isSeated: false },
+    ];
+    wallTracker.step(acrossGlassAgents, 1.0, 0.016, false, true);
+    wallTracker.step(acrossGlassAgents, 1.4, 0.1, false, true);
+    scratch.waveWeight = 0;
+    expect(wallTracker.readReactionInto('inside', scratch)).toBe(false);
+    expect(scratch.waveWeight).toBe(0);
+
+    // 2. Passerby walking behind stationary character's back (facing +Z, passerby at -Z)
+    const fovTracker = new PasserbyReactivityTracker();
+    const behindBackAgents: PasserbyAgentSnapshot[] = [
+      { id: 'stationary', x: 1.0, z: 2.0, facingY: 0, currentSpeed: 0, isSeated: false },
+      { id: 'behind-walker', x: 1.0, z: 0.9, facingY: Math.PI, currentSpeed: 1.1, isSeated: false },
+    ];
+    fovTracker.step(behindBackAgents, 2.0, 0.016, false, true);
+    fovTracker.step(behindBackAgents, 2.4, 0.1, false, true);
+    scratch.waveWeight = 0;
+    expect(fovTracker.readReactionInto('stationary', scratch)).toBe(false);
+    expect(scratch.waveWeight).toBe(0);
+
+    // 3. Valid face-to-face passby triggers wave, then immediately clears once passerby goes behind glass wall
+    const decayTracker = new PasserbyReactivityTracker();
+    const openCorridorPair: PasserbyAgentSnapshot[] = [
+      { id: 'a', x: 1.5, z: 0.3, facingY: Math.PI, currentSpeed: 0, isSeated: false },
+      { id: 'b', x: 1.5, z: -0.35, facingY: 0, currentSpeed: 1.1, isSeated: false },
+    ];
+    decayTracker.step(openCorridorPair, 3.0, 0.016, false, true);
+    for (let k = 1; k <= 5; k++) {
+      decayTracker.step(openCorridorPair, 3.0 + k * 0.1, 0.1, false, true);
+    }
+    scratch.waveWeight = 0;
+    expect(decayTracker.readReactionInto('a', scratch)).toBe(true);
+    expect(scratch.waveWeight).toBeGreaterThan(0.3);
+
+    // Move B behind meeting-wall-front-right (z = -1.1) -> reaction clears promptly
+    const behindWallPair: PasserbyAgentSnapshot[] = [
+      { id: 'a', x: 1.5, z: 0.3, facingY: Math.PI, currentSpeed: 0, isSeated: false },
+      { id: 'b', x: 1.5, z: -1.1, facingY: 0, currentSpeed: 1.1, isSeated: false },
+    ];
+    decayTracker.step(behindWallPair, 3.55, 0.05, false, true);
+    scratch.waveWeight = 0;
+    expect(decayTracker.readReactionInto('a', scratch)).toBe(false);
+    expect(scratch.waveWeight).toBe(0);
+
+    // 4. Valid passby that leaves range (> 1.44 * proxSq) clears waveWeight promptly
+    const rangeTracker = new PasserbyReactivityTracker();
+    const closePair: PasserbyAgentSnapshot[] = [
+      { id: 'a2', x: 0.0, z: 2.0, facingY: Math.PI / 2, currentSpeed: 0, isSeated: false },
+      { id: 'b2', x: 1.0, z: 2.0, facingY: -Math.PI / 2, currentSpeed: 1.1, isSeated: false },
+    ];
+    rangeTracker.step(closePair, 5.0, 0.016, false, true);
+    for (let k = 1; k <= 5; k++) {
+      rangeTracker.step(closePair, 5.0 + k * 0.1, 0.1, false, true);
+    }
+    scratch.waveWeight = 0;
+    expect(rangeTracker.readReactionInto('a2', scratch)).toBe(true);
+    expect(scratch.waveWeight).toBeGreaterThan(0.3);
+
+    const farPair: PasserbyAgentSnapshot[] = [
+      { id: 'a2', x: 0.0, z: 2.0, facingY: Math.PI / 2, currentSpeed: 0, isSeated: false },
+      { id: 'b2', x: 3.0, z: 2.0, facingY: -Math.PI / 2, currentSpeed: 1.1, isSeated: false },
+    ];
+    rangeTracker.step(farPair, 5.55, 0.05, false, true);
+    scratch.waveWeight = 0;
+    expect(rangeTracker.readReactionInto('a2', scratch)).toBe(false);
+    expect(scratch.waveWeight).toBe(0);
+  });
+
+  it('suppresses solo conversation speaking bubbles when talking poses downgrade to idle while preserving genuine non-conversation solo bubbles', () => {
+    // Solo downgraded chat_talk & present_discuss suppress conversation speaking + bubble
+    expect(resolveEffectiveSpeakingOverlay('chat_talk', false, true, true)).toEqual({
+      isSpeaking: false,
+      showBubble: false,
+      suppressedSoloConversation: true,
+    });
+    expect(resolveEffectiveSpeakingOverlay('present_discuss', false, true, true)).toEqual({
+      isSpeaking: false,
+      showBubble: false,
+      suppressedSoloConversation: true,
+    });
+
+    // With a real partner, conversation speaking + bubble remain active
+    expect(resolveEffectiveSpeakingOverlay('chat_talk', true, true, true)).toEqual({
+      isSpeaking: true,
+      showBubble: true,
+      suppressedSoloConversation: false,
+    });
+
+    // Genuine non-conversation solo status/thought bubbles (idle, sit_type, sip_coffee) are preserved
+    expect(resolveEffectiveSpeakingOverlay('idle', false, true, true)).toEqual({
+      isSpeaking: true,
+      showBubble: true,
+      suppressedSoloConversation: false,
+    });
+    expect(resolveEffectiveSpeakingOverlay('sit_type', false, false, true)).toEqual({
+      isSpeaking: false,
+      showBubble: true,
+      suppressedSoloConversation: false,
+    });
+
+    // Verify dirty-checked DOM synchronization hides suppressed bubble & removes .is-speaking class
+    const btn = document.createElement('button');
+    btn.className = 'office-3d-tag is-speaking';
+    const bubble = document.createElement('span');
+    bubble.className = 'office-3d-bubble';
+    bubble.textContent = 'Solo chat line';
+    btn.appendChild(bubble);
+
+    const cache: TagDomStyleCache = {
+      x: 0,
+      y: 0,
+      initialized: true,
+      lastTransform: '',
+      lastVisible: true,
+      lastEl: btn,
+    };
+
+    syncOverlaySpeakingDom(btn, cache, false, false);
+    expect(btn.classList.contains('is-speaking')).toBe(false);
+    expect(bubble.style.display).toBe('none');
+
+    // Restoring when partner arrives re-enables class and bubble cleanly
+    syncOverlaySpeakingDom(btn, cache, true, true);
+    expect(btn.classList.contains('is-speaking')).toBe(true);
+    expect(bubble.style.display).toBe('');
+  });
+
+  it('calibrates Sitting_Relaxed_Loop world-space hand-to-thigh proximity across all 11 real Mixamo GLB rigs (no floating, no clipping)', async () => {
+    interface MinimalFs {
+      readFileSync(p: string): Uint8Array;
+    }
+    interface MinimalPath {
+      resolve(...paths: string[]): string;
+    }
+    const fsSpecifier = 'node:fs';
+    const pathSpecifier = 'node:path';
+    const [fs, path] = (await Promise.all([
+      import(/* @vite-ignore */ fsSpecifier),
+      import(/* @vite-ignore */ pathSpecifier),
+    ])) as [MinimalFs, MinimalPath];
+    const cwd = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.() ?? '.';
+
+    interface GltfNodeJson {
+      name?: string;
+      children?: number[];
+      translation?: [number, number, number];
+      rotation?: [number, number, number, number];
+      scale?: [number, number, number];
+    }
+    interface GltfJson {
+      scene?: number;
+      scenes?: Array<{ nodes?: number[] }>;
+      nodes?: GltfNodeJson[];
+    }
+
+    const loadRealGlbRig = (fileName: string): THREE.Group => {
+      const raw = fs.readFileSync(path.resolve(cwd, 'public/models/characters', fileName));
+      const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
+      const jsonLen = view.getUint32(12, true);
+      const gltf = JSON.parse(
+        new TextDecoder('utf-8').decode(raw.subarray(20, 20 + jsonLen)),
+      ) as GltfJson;
+      const nodes = (gltf.nodes ?? []).map((n, idx) => {
+        const obj = new THREE.Bone();
+        obj.name = n.name ?? `node_${idx}`;
+        if (n.translation) obj.position.fromArray(n.translation);
+        if (n.rotation) obj.quaternion.fromArray(n.rotation);
+        if (n.scale) obj.scale.fromArray(n.scale);
+        return obj;
+      });
+      (gltf.nodes ?? []).forEach((n, idx) => {
+        if (n.children) {
+          for (const childIdx of n.children) {
+            nodes[idx].add(nodes[childIdx]);
+          }
+        }
+      });
+      const root = new THREE.Group();
+      const rootIndices = gltf.scenes?.[gltf.scene ?? 0]?.nodes ?? [];
+      for (const r of rootIndices) root.add(nodes[r]);
+      root.updateMatrixWorld(true);
+      return root;
+    };
+
+    const closestOnSegment = (p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3) => {
+      const ab = b.clone().sub(a);
+      const t = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / Math.max(1e-6, ab.lengthSq())));
+      return { pt: a.clone().addScaledVector(ab, t), t };
+    };
+
+    const suites = [
+      { role: 'clara', file: 'clara.glb', build: buildClaraCustomClips },
+      { role: 'dev-lead', file: 'dev-lead.glb', build: buildDevLeadCustomClips },
+      { role: 'dev-eng', file: 'dev-eng.glb', build: buildDevEngCustomClips },
+      { role: 'pm', file: 'pm.glb', build: buildPmCustomClips },
+      { role: 'qa-lead', file: 'qa-lead.glb', build: buildQaLeadCustomClips },
+      { role: 'qa-eng', file: 'qa-eng.glb', build: buildQaEngCustomClips },
+      { role: 'ops', file: 'ops.glb', build: buildOpsCustomClips },
+      { role: 'a11y', file: 'a11y.glb', build: buildA11yCustomClips },
+      { role: 'artist', file: 'artist.glb', build: buildArtistCustomClips },
+      { role: 'perf', file: 'perf.glb', build: buildPerfCustomClips },
+      { role: 'sec', file: 'receptionist.glb', build: buildReceptionistCustomClips },
+    ] as const;
+
+    expect(suites).toHaveLength(11);
+
+    for (const { role, file, build } of suites) {
+      const root = loadRealGlbRig(file);
+      const clips = build(root);
+      const relaxedClip = clips.get('Sitting_Relaxed_Loop')!;
+      expect(relaxedClip, `${role} missing Sitting_Relaxed_Loop`).toBeDefined();
+
+      const mixer = new THREE.AnimationMixer(root);
+      const action = mixer.clipAction(relaxedClip);
+      action.play();
+      const lookup = buildBoneLookup(root);
+
+      for (const sampleTime of [0, relaxedClip.duration * 0.25, relaxedClip.duration * 0.5]) {
+        mixer.setTime(sampleTime);
+        root.updateMatrixWorld(true);
+
+        const lHip = lookup.get('mixamorigLeftUpLeg')!.getWorldPosition(new THREE.Vector3());
+        const lKnee = lookup.get('mixamorigLeftLeg')!.getWorldPosition(new THREE.Vector3());
+        const rHip = lookup.get('mixamorigRightUpLeg')!.getWorldPosition(new THREE.Vector3());
+        const rKnee = lookup.get('mixamorigRightLeg')!.getWorldPosition(new THREE.Vector3());
+        const lHand = lookup.get('mixamorigLeftHand')!.getWorldPosition(new THREE.Vector3());
+        const rHand = lookup.get('mixamorigRightHand')!.getWorldPosition(new THREE.Vector3());
+
+        const lClosest = closestOnSegment(lHand, lHip, lKnee);
+        const rClosest = closestOnSegment(rHand, rHip, rKnee);
+
+        const lDist = lHand.distanceTo(lClosest.pt);
+        const rDist = rHand.distanceTo(rClosest.pt);
+        const lDy = lHand.y - lClosest.pt.y;
+        const rDy = rHand.y - rClosest.pt.y;
+
+        // Hands rest cleanly on top of thighs: neither floating in mid-air nor clipping into thighs/torso
+        expect(lDist, `${role} t=${sampleTime} L hand-to-thigh dist`).toBeLessThanOrEqual(0.14);
+        expect(rDist, `${role} t=${sampleTime} R hand-to-thigh dist`).toBeLessThanOrEqual(0.14);
+        expect(lDy, `${role} t=${sampleTime} L hand above thigh`).toBeGreaterThanOrEqual(0.05);
+        expect(lDy, `${role} t=${sampleTime} L hand above thigh`).toBeLessThanOrEqual(0.125);
+        expect(rDy, `${role} t=${sampleTime} R hand above thigh`).toBeGreaterThanOrEqual(0.05);
+        expect(rDy, `${role} t=${sampleTime} R hand above thigh`).toBeLessThanOrEqual(0.125);
+        // Hands stay laterally separated from centerline (no left/right hand overlap) and aligned over thighs
+        expect(lHand.x, `${role} t=${sampleTime} L hand X`).toBeGreaterThanOrEqual(0.045);
+        expect(rHand.x, `${role} t=${sampleTime} R hand X`).toBeLessThanOrEqual(-0.045);
+        expect(Math.abs(lHand.x - lClosest.pt.x), `${role} L hand lateral offset`).toBeLessThanOrEqual(0.09);
+        expect(Math.abs(rHand.x - rClosest.pt.x), `${role} R hand lateral offset`).toBeLessThanOrEqual(0.09);
+        // Hands sit along the thigh in front of the torso
+        expect(lClosest.t, `${role} L hand thigh progression`).toBeGreaterThanOrEqual(0.1);
+        expect(lClosest.t, `${role} L hand thigh progression`).toBeLessThanOrEqual(0.85);
+        expect(rClosest.t, `${role} R hand thigh progression`).toBeGreaterThanOrEqual(0.1);
+        expect(rClosest.t, `${role} R hand thigh progression`).toBeLessThanOrEqual(0.85);
+      }
+      mixer.stopAllAction();
     }
   });
 });

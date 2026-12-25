@@ -229,14 +229,18 @@ export type OfficeAnimClipName =
   | 'Dance_Loop';
 
 /**
- * Downgrades talking/gesturing poses (`chat_talk`, `present_discuss`) to calm solo `'idle'`
- * whenever no real conversation partner is present nearby so characters never talk to thin air.
+ * Downgrades talking/gesturing/celebrating poses (`chat_talk`, `present_discuss`, `celebrate`)
+ * to calm solo `'idle'` whenever no real conversation partner is present nearby so characters
+ * never talk, gesture, or dance to thin air.
  */
 export function resolveNonSoloPose(
   pose: CharacterPoseType,
   hasConversationPartner = true,
 ): CharacterPoseType {
-  if (!hasConversationPartner && (pose === 'chat_talk' || pose === 'present_discuss')) {
+  if (
+    !hasConversationPartner &&
+    (pose === 'chat_talk' || pose === 'present_discuss' || pose === 'celebrate')
+  ) {
     return 'idle';
   }
   return pose;
@@ -245,8 +249,9 @@ export function resolveNonSoloPose(
 /**
  * Maps a `CharacterPoseType` + gender + movement state to the appropriate Quaternius UAL clip.
  * Female characters use `Walk_Formal_Loop` (graceful stride), while male characters use `Walk_Loop`.
- * When `hasConversationPartner` is explicitly `false`, talking/gesturing clips are strictly
- * downgraded to calm solo idle (`Idle_Loop` or `Sitting_Idle_Loop`, never `*_Talking_Loop`).
+ * When `hasConversationPartner` is explicitly `false`, talking/gesturing/celebrating clips are
+ * strictly downgraded to calm solo idle (`Idle_Loop` or `Sitting_Idle_Loop` / `Sitting_Relaxed_Loop`).
+ * Standing `'stretch'` always uses calm `'Idle_Loop'` (never `'Interact'`, which plays waving/presenting gestures).
  */
 export function selectOfficeAnimClip(
   pose: CharacterPoseType,
@@ -270,13 +275,15 @@ export function selectOfficeAnimClip(
     case 'chat_talk':
       return isSeated ? 'Sitting_Talking_Loop' : 'Idle_Talking_Loop';
     case 'stretch':
-      return isSeated ? 'Sitting_Stretch_Loop' : 'Interact';
+      return isSeated ? 'Sitting_Stretch_Loop' : 'Idle_Loop';
     case 'celebrate':
       return isSeated
         ? hasConversationPartner
           ? 'Sitting_Talking_Loop'
           : seatedIdleClip
-        : 'Dance_Loop';
+        : hasConversationPartner
+          ? 'Dance_Loop'
+          : 'Idle_Loop';
     case 'patrol':
       return speedMps > 0.05
         ? gender === 'female'

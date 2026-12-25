@@ -111,7 +111,10 @@ export function updateArticulatedHumanPose(
   const isLoungeSeat = Boolean(options?.isLoungeSeat);
   const hasPartner = options?.hasConversationPartner !== false;
   const effectivePose: CharacterPoseType =
-    !hasPartner && (pose === 'chat_talk' || pose === 'present_discuss') ? 'idle' : pose;
+    !hasPartner &&
+    (pose === 'chat_talk' || pose === 'present_discuss' || pose === 'celebrate')
+      ? 'idle'
+      : pose;
   const seatSurfaceY = options?.seatSurfaceY ?? OFFICE_CHAIR_SEAT_Y;
   // Pelvis center sits +0.055 m above seat cushion top so pelvis bottom & thighs rest flush on the cushion
   // while shoes remain grounded near y = 0 without sinking underground.
@@ -341,12 +344,23 @@ export function updateArticulatedHumanPose(
     spineRoll = Math.sin(t * 0.55 + phase) * 0.03;
     spinePitch = 0.015;
 
-    lShoulder = -0.12;
-    rShoulder = -0.14;
-    lElbow = -0.42;
-    rElbow = -0.46;
-    lShoulderY = 0.1;
-    rShoulderY = -0.1;
+    if (keepSeated) {
+      lShoulder = -0.34;
+      rShoulder = -0.34;
+      lElbow = -0.78;
+      rElbow = -0.78;
+      lShoulderZ = 0.05;
+      rShoulderZ = -0.05;
+      lShoulderY = 0.12;
+      rShoulderY = -0.12;
+    } else {
+      lShoulder = -0.12;
+      rShoulder = -0.14;
+      lElbow = -0.42;
+      rElbow = -0.46;
+      lShoulderY = 0.1;
+      rShoulderY = -0.1;
+    }
 
     // Periodic natural listening nods
     const nodCycle = (t + rig.microSeed * 7) % 4.5;
@@ -408,7 +422,7 @@ export function updateArticulatedHumanPose(
     headPitch = 0.28 * tabletGlance - 0.03 * engageGesture + Math.sin(t * 2.1) * 0.03 * engageGesture;
     headYaw = (1 - tabletGlance) * Math.sin(t * 1.15) * 0.22;
     headRoll = Math.sin(t * 0.85) * 0.045 * engageGesture;
-  } else if (pose === 'celebrate') {
+  } else if (effectivePose === 'celebrate') {
     // Subtle, lifelike Release / Live wrap-up beat: fist-pump, relieved nod, or satisfied stretch
     const breathe = Math.sin(t * 2.1 + phase) * 0.008;
     if (keepSeated) {
@@ -472,14 +486,22 @@ export function updateArticulatedHumanPose(
       rHip = -1.52;
       lKnee = 1.5;
       rKnee = 1.5;
+      lShoulder = -0.34 + Math.sin(t * 0.8 + phase) * 0.015;
+      rShoulder = -0.34 - Math.sin(t * 0.8 + phase) * 0.015;
+      lElbow = -0.78;
+      rElbow = -0.78;
+      lShoulderZ = 0.05;
+      rShoulderZ = -0.05;
+      lShoulderY = 0.12;
+      rShoulderY = -0.12;
     } else {
       pelvisY = rig.standingPelvisY + breathe;
+      lShoulder = 0.03 + Math.sin(t * 0.9 + phase) * 0.025;
+      rShoulder = -0.03 - Math.sin(t * 0.9 + phase) * 0.025;
+      lElbow = -0.18;
+      rElbow = -0.18;
     }
     spineRoll = Math.sin(t * 0.5 + phase) * 0.026;
-    lShoulder = 0.03 + Math.sin(t * 0.9 + phase) * 0.025;
-    rShoulder = -0.03 - Math.sin(t * 0.9 + phase) * 0.025;
-    lElbow = -0.18;
-    rElbow = -0.18;
     headYaw = Math.sin(t * 0.65 + phase) * 0.14;
     headRoll = Math.sin(t * 0.45 + phase) * 0.04;
   }
