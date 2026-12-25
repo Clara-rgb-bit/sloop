@@ -22,23 +22,35 @@
 .drawer-panel {
   width: min(520px, 100%);
   height: 100%;
-  background: rgba(17, 17, 20, 0.96);
+  background: linear-gradient(
+    180deg,
+    rgba(20, 21, 27, 0.97) 0%,
+    rgba(13, 14, 18, 0.99) 100%
+  );
   border-left: 1px solid rgba(255, 255, 255, 0.12);
   display: flex;
   flex-direction: column;
-  box-shadow: -20px 0 60px rgba(0, 0, 0, 0.6);
+  box-shadow:
+    -20px 0 60px rgba(0, 0, 0, 0.64),
+    inset 1px 0 0 rgba(255, 255, 255, 0.06);
 }
 
 .modal-panel {
   width: min(560px, 100%);
   max-height: 90vh;
-  background: rgba(17, 17, 20, 0.97);
+  background: linear-gradient(
+    180deg,
+    rgba(20, 21, 27, 0.98) 0%,
+    rgba(13, 14, 18, 0.99) 100%
+  );
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.72);
+  box-shadow:
+    0 24px 72px rgba(0, 0, 0, 0.76),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .panel-header {
@@ -99,6 +111,8 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.24) transparent;
 }
 
 .panel-footer {
@@ -320,6 +334,14 @@
   border: 1px solid var(--border-control);
   color: var(--text-primary);
   font-size: 0.85rem;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+.dark-input:focus,
+.dark-select:focus,
+.dark-textarea:focus {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.18);
 }
 
 .dark-input::placeholder,

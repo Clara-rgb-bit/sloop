@@ -168,10 +168,11 @@ textarea:focus-visible {
   top: 0;
   z-index: 40;
   width: 100%;
-  background: rgba(9, 9, 11, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(9, 10, 14, 0.84);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.36);
 }
 
 .showcase-inert-shell {
@@ -512,11 +513,18 @@ textarea:focus-visible {
 
 .bento-card {
   position: relative;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: linear-gradient(
+    180deg,
+    rgba(21, 22, 28, 0.94) 0%,
+    rgba(14, 15, 19, 0.98) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: var(--radius-lg);
   padding: 22px;
   overflow: hidden;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 10px 30px rgba(0, 0, 0, 0.34);
   transition: border-color 0.22s ease, box-shadow 0.22s ease;
   scroll-margin-top: 84px;
 }
@@ -539,7 +547,10 @@ textarea:focus-visible {
 }
 
 .bento-card:hover {
-  border-color: var(--border-hover);
+  border-color: rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 14px 38px rgba(0, 0, 0, 0.44);
 }
 
 .bento-card:hover::before {
@@ -908,8 +919,18 @@ textarea:focus-visible {
 .telemetry-tile {
   padding: 11px 12px;
   border-radius: 10px;
-  background: var(--bg-surface-lowest);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: linear-gradient(
+    180deg,
+    rgba(16, 18, 24, 0.92) 0%,
+    rgba(11, 12, 16, 0.96) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.telemetry-tile:hover {
+  border-color: rgba(56, 189, 248, 0.24);
 }
 
 .telemetry-label {
@@ -1118,6 +1139,8 @@ textarea:focus-visible {
   font-size: 0.75rem;
   line-height: 1.65;
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.26) transparent;
 }
 
 .terminal-diff-body:focus-visible {
@@ -1370,8 +1393,10 @@ textarea:focus-visible {
 .sprint-toolbar-right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
   flex-wrap: wrap;
+  flex: 1 1 auto;
 }
 
 .priority-mini-group {
@@ -2606,6 +2631,17 @@ textarea:focus-visible {
     max-height: 320px;
   }
 
+  .sprint-toolbar-right {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  .sprint-search-box {
+    flex: 1 1 100%;
+    min-width: 0;
+    max-width: none;
+  }
+
   .glow-cta-btn {
     padding: 5px 8px;
     font-size: 0.7rem;
@@ -3669,9 +3705,9 @@ a.merge-action-btn {
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-width: 170px;
-  max-width: 240px;
-  flex: 1 1 180px;
+  min-width: 215px;
+  max-width: 280px;
+  flex: 1 1 215px;
 }
 
 .sprint-search-icon {

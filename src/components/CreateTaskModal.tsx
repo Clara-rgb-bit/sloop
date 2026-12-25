@@ -28,6 +28,8 @@ import { buildTaskDispatchTemplate, isSafeHttpUrl } from '../utils/storage';
 
 export const DISPATCH_TOKEN_STORAGE_KEY = 'sloop_dispatch_token_v1';
 
+let draftIdSequence = 0;
+
 export interface CreateTaskModalProps {
   isOpen: boolean;
   loops: LoopAgent[];
@@ -107,6 +109,8 @@ export function CreateTaskModal({
   );
   const [error, setError] = useState('');
   const copyResetTimerRef = useRef<number | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
+  const dispatchAbortRef = useRef<AbortController | null>(null);
 
   // Authenticated real-dispatch state (new task mode only)
   const [dispatchToken, setDispatchToken] = useState<string>(() =>
@@ -132,15 +136,33 @@ export function CreateTaskModal({
     }
   };
 
+  const clearFocusTimer = () => {
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
+  };
+
+  const abortInFlightDispatch = () => {
+    if (dispatchAbortRef.current) {
+      dispatchAbortRef.current.abort();
+      dispatchAbortRef.current = null;
+    }
+  };
+
   useEffect(() => {
     return () => {
       clearCopyResetTimer();
+      clearFocusTimer();
+      abortInFlightDispatch();
     };
   }, []);
 
   useEffect(() => {
     clearCopyResetTimer();
+    clearFocusTimer();
     if (!isOpen) {
+      abortInFlightDispatch();
       setCopyStatus('idle');
       setIsUnlockFormOpen(false);
       setTokenDraft('');
@@ -199,8 +221,11 @@ export function CreateTaskModal({
 
   const selectedLoop = loops.find((l) => l.id === loopId);
 
-  const createDraftId = () =>
-    `DRAFT-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+  const createDraftId = () => {
+    draftIdSequence = (draftIdSequence + 1) % 1296;
+    const seq = draftIdSequence.toString(36).padStart(2, '0').toUpperCase();
+    return `DRAFT-${Date.now().toString(36).slice(-4).toUpperCase()}${seq}`;
+  };
 
   const saveAsLocalDraftAndClose = () => {
     const trimmedTitle = title.trim();
@@ -250,7 +275,9 @@ export function CreateTaskModal({
     setIsUnlockFormOpen(true);
     setUnlockError('');
     setDispatchError(null);
-    window.setTimeout(() => {
+    clearFocusTimer();
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
       tokenInputRef.current?.focus();
     }, 0);
   };
@@ -290,7 +317,9 @@ export function CreateTaskModal({
     setAltitude('MEDIUM');
     setStage('discovery');
     setError('');
-    window.setTimeout(() => {
+    clearFocusTimer();
+    focusTimerRef.current = window.setTimeout(() => {
+      focusTimerRef.current = null;
       titleInputRef.current?.focus();
     }, 0);
   };
@@ -378,10 +407,14 @@ export function CreateTaskModal({
     setIsDispatching(true);
     setDispatchError(null);
     setError('');
+    abortInFlightDispatch();
+    const controller = new AbortController();
+    dispatchAbortRef.current = controller;
 
     try {
       const response = await fetch('/api/workflow/dispatch', {
         method: 'POST',
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${dispatchToken}`,
@@ -395,6 +428,10 @@ export function CreateTaskModal({
           ...(selectedLoop?.name ? { targetRole: selectedLoop.name } : {}),
         }),
       });
+
+      if (controller.signal.aborted || dispatchAbortRef.current !== controller) {
+        return;
+      }
 
       let body: Record<string, unknown> | null = null;
       try {
@@ -471,14 +508,23 @@ export function CreateTaskModal({
         code: 'network',
         message: `派发至 GitHub Issue 失败（HTTP ${response.status}）。您的表单内容已保留，请稍后重试或保存为本地草稿。`,
       });
-    } catch {
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        return;
+      }
       setDispatchError({
         code: 'network',
         message:
           '网络异常，无法连接到 /api/workflow/dispatch。您的表单内容已完整保留，可稍后重试或一键保存为本地草稿。',
       });
     } finally {
-      setIsDispatching(false);
+      if (dispatchAbortRef.current === controller) {
+        dispatchAbortRef.current = null;
+        setIsDispatching(false);
+      }
     }
   };
 

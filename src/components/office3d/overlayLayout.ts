@@ -76,7 +76,7 @@ export function getResponsivePresetCamera(
 
   // Pull overview camera back gracefully on portrait / mobile viewports so the full 22m studio fits cleanly
   if (preset.id === 'overview' && aspect < 1.1) {
-    const scale = aspect < 0.85 ? 1.38 : 1.18;
+    const scale = aspect < 0.85 ? 1.28 : 1.16;
     const offset = pos.clone().sub(target).multiplyScalar(scale);
     pos.copy(target).add(offset);
   }

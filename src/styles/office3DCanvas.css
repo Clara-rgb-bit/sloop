@@ -158,8 +158,8 @@
   padding: 4px 7px;
   border-radius: 999px;
   background: rgba(8, 12, 20, 0.94);
-  border: 1px solid rgba(148, 163, 184, 0.2);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.54), inset 0 1px 0 rgba(255, 255, 255, 0.09);
 }
 
 .office-camera-label {
@@ -194,6 +194,10 @@
 .office-camera-btn:hover {
   background: rgba(56, 189, 248, 0.16);
   color: #f8fafc;
+}
+
+.office-camera-btn:active {
+  transform: scale(0.96);
 }
 
 .office-camera-btn.is-active {
