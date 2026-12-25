@@ -219,10 +219,18 @@
     left: 8px;
     right: 8px;
     bottom: 10px;
-    justify-content: center;
-    flex-wrap: wrap;
+    max-width: calc(100% - 16px);
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
     gap: 4px;
     padding: 4px 6px;
+  }
+
+  .office-camera-presets::-webkit-scrollbar {
+    display: none;
   }
 
   .office-camera-label {
@@ -230,6 +238,7 @@
   }
 
   .office-camera-btn {
+    flex-shrink: 0;
     min-width: var(--a11y-target-min);
     min-height: var(--a11y-target-min);
     padding: 3px 7px;

@@ -460,6 +460,11 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
     ).toBeInTheDocument();
 
     // Apply a filter before deleting to ensure single-draft deletion preserves active filters and other drafts
+    // Deletion requires inline two-step confirmation
+    await user.click(within(drawer).getByTestId('drawer-delete-draft-btn'));
+    expect(within(drawer).getByTestId('drawer-delete-draft-btn')).toHaveTextContent(
+      '确认删除草稿',
+    );
     await user.click(within(drawer).getByTestId('drawer-delete-draft-btn'));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByText('草稿甲（已更新）')).not.toBeInTheDocument();

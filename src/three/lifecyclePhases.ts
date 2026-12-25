@@ -21,14 +21,21 @@ export interface BreakModeResolutionInput {
    * Defaults to true for backwards compatibility.
    */
   releaseWrapupComplete?: boolean;
+  /**
+   * Explicit Phase 5 idle step flag during 5-phase lifecycle replay.
+   * When true alongside isReplaying (and no active issue alert), enters 'break' mode.
+   */
+  isReplayIdle?: boolean;
 }
 
 /**
  * Resolves whether the virtual office should currently run in 'work' or 'break' mode.
  * - Manual override ('work' | 'break') takes immediate effect.
+ * - During replay, enters 'break' mode only on the explicit Phase 5 idle step (isReplayIdle)
+ *   when there is no active issue alert; phases 1-4 remain in 'work' mode.
  * - In 'auto' mode, enters Break/Social Mode once workflow reaches completed state
  *   ('deploy_release') AND the release wrap-up celebration beat finishes (including after
- *   task-driven runs complete), with no active alert or mid-stage replay.
+ *   task-driven runs complete), with no active alert.
  */
 export function resolveOfficeBreakMode(
   input: BreakModeResolutionInput,
@@ -36,11 +43,13 @@ export function resolveOfficeBreakMode(
   if (input.override === 'work' || input.override === 'break') {
     return input.override;
   }
+  if (input.isReplaying) {
+    return input.isReplayIdle && !input.isIssueAlert ? 'break' : 'work';
+  }
   const wrapupDone = input.releaseWrapupComplete ?? true;
   if (
     input.stage === 'deploy_release' &&
     wrapupDone &&
-    !input.isReplaying &&
     !input.isIssueAlert
   ) {
     return 'break';

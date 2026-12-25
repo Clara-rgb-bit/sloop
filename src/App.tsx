@@ -1,9 +1,18 @@
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ExternalLink,
   GitCommitHorizontal,
   Loader2,
   RefreshCw,
+  Undo2,
+  X,
 } from 'lucide-react';
 import { ActiveSprintCard } from './components/ActiveSprintCard';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -49,6 +58,14 @@ const INITIAL_FILTERS: TaskFilters = {
   search: '',
 };
 
+interface ActionToastState {
+  id: number;
+  message: string;
+  tone: 'info' | 'success' | 'warning';
+  undoLabel?: string;
+  onUndo?: () => void;
+}
+
 export function App() {
   const [initialTaskStore] = useState(() => loadInitialTasksAndDrafts());
   const [offlineTasks, setOfflineTasks] = useState<KanbanTask[]>(
@@ -68,6 +85,51 @@ export function App() {
   const [singleKeyShortcutsEnabled, setSingleKeyShortcutsEnabled] =
     useState<boolean>(() => loadSingleKeyShortcutsPreference());
   const [announcement, setAnnouncement] = useState('');
+  const [actionToast, setActionToast] = useState<ActionToastState | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const draftScrollTimerRef = useRef<number | null>(null);
+  const toastIdRef = useRef(0);
+
+  const dismissActionToast = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setActionToast(null);
+  }, []);
+
+  const showActionToast = useCallback(
+    (
+      next: Omit<ActionToastState, 'id'>,
+      durationMs = 6000,
+    ) => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      toastIdRef.current += 1;
+      const id = toastIdRef.current;
+      setActionToast({ ...next, id });
+      toastTimerRef.current = window.setTimeout(() => {
+        toastTimerRef.current = null;
+        setActionToast((prev) => (prev?.id === id ? null : prev));
+      }, durationMs);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+      if (draftScrollTimerRef.current !== null) {
+        window.clearTimeout(draftScrollTimerRef.current);
+        draftScrollTimerRef.current = null;
+      }
+    };
+  }, []);
   const {
     source: githubSource,
     loading: githubLoading,
@@ -334,9 +396,29 @@ export function App() {
       setUserTasks((prev) => [normalizedDraft, ...prev]);
 
       if (githubSource === 'live') {
-        setAnnouncement(
-          `已保存本地草稿「${normalizedDraft.title}」（未同步 GitHub），可一键复制派发模板提交至 GitHub 或 Clara`,
+        const message = `已保存本地草稿「${normalizedDraft.title}」（未同步 GitHub），可一键复制派发模板提交至 GitHub 或 Clara`;
+        setAnnouncement(message);
+        showActionToast(
+          {
+            message: `已保存本地草稿「${normalizedDraft.title}」（仅保存在本地 localStorage）`,
+            tone: 'success',
+          },
+          4500,
         );
+        if (draftScrollTimerRef.current !== null) {
+          window.clearTimeout(draftScrollTimerRef.current);
+        }
+        draftScrollTimerRef.current = window.setTimeout(() => {
+          draftScrollTimerRef.current = null;
+          const targetEl =
+            document.querySelector(
+              `[data-testid="sprint-task-${normalizedDraft.id}"]`,
+            ) ??
+            document.querySelector('[data-testid="sprint-local-drafts-section"]');
+          if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
+        }, 0);
         return;
       }
 
@@ -345,7 +427,7 @@ export function App() {
         `已创建本地草稿「${normalizedDraft.title}」，虚拟办公室已启动 5 阶段全流程推进`,
       );
     },
-    [githubSource],
+    [githubSource, showActionToast],
   );
 
   const handleTaskDispatched = useCallback(() => {
@@ -405,15 +487,36 @@ export function App() {
     (taskId: string) => {
       const targetDraft = userTasks.find((t) => t.id === taskId);
       if (!targetDraft) return;
+      const previousUserTasks = userTasks;
+      const previousDrivenTask = drivenTask;
       setUserTasks((prev) => prev.filter((task) => task.id !== taskId));
       setSelectedTaskId((prev) => (prev === taskId ? null : prev));
       setDrivenTask((prev) => (prev?.id === taskId ? null : prev));
       setAnnouncement(`已删除本地草稿「${targetDraft.title}」`);
+      showActionToast({
+        message: `已删除本地草稿「${targetDraft.title}」`,
+        tone: 'warning',
+        undoLabel: '撤销删除',
+        onUndo: () => {
+          setUserTasks(previousUserTasks);
+          saveUserTasksToStorage(previousUserTasks);
+          if (previousDrivenTask?.id === taskId) {
+            setDrivenTask(previousDrivenTask);
+          }
+          dismissActionToast();
+          setAnnouncement(`已撤销删除本地草稿「${targetDraft.title}」`);
+        },
+      });
     },
-    [userTasks],
+    [userTasks, drivenTask, showActionToast, dismissActionToast],
   );
 
   const handleResetDemoData = useCallback(() => {
+    const previousUserTasks = userTasks;
+    const previousOfflineTasks = offlineTasks;
+    const previousFilters = filters;
+    const previousDrivenTask = drivenTask;
+
     if (githubSource === 'live') {
       clearUserTasksStorage();
       setUserTasks([]);
@@ -422,6 +525,19 @@ export function App() {
       setSelectedTaskId(null);
       setActivePrTaskId(null);
       setAnnouncement('已清空本地草稿并恢复 Clara & GitHub 实时数据视图');
+      showActionToast({
+        message: '已清空本地草稿并重置筛选条件',
+        tone: 'warning',
+        undoLabel: '撤销重置',
+        onUndo: () => {
+          setUserTasks(previousUserTasks);
+          saveUserTasksToStorage(previousUserTasks);
+          setFilters(previousFilters);
+          setDrivenTask(previousDrivenTask);
+          dismissActionToast();
+          setAnnouncement('已撤销本地重置并恢复草稿与筛选状态');
+        },
+      });
       void refreshGitHub(true).then(() => refreshWorkflow());
       return;
     }
@@ -434,7 +550,32 @@ export function App() {
     setSelectedTaskId(null);
     setActivePrTaskId(null);
     setAnnouncement(`已重置为初始 ${SEED_LOOPS.length}-Loop 演示数据`);
-  }, [githubSource, refreshGitHub, refreshWorkflow]);
+    showActionToast({
+      message: `已重置为初始 ${SEED_LOOPS.length}-Loop 演示数据`,
+      tone: 'warning',
+      undoLabel: '撤销重置',
+      onUndo: () => {
+        setOfflineTasks(previousOfflineTasks);
+        saveTasksToStorage(previousOfflineTasks);
+        setUserTasks(previousUserTasks);
+        saveUserTasksToStorage(previousUserTasks);
+        setFilters(previousFilters);
+        setDrivenTask(previousDrivenTask);
+        dismissActionToast();
+        setAnnouncement('已撤销重置并恢复本地任务与草稿');
+      },
+    });
+  }, [
+    githubSource,
+    userTasks,
+    offlineTasks,
+    filters,
+    drivenTask,
+    refreshGitHub,
+    refreshWorkflow,
+    showActionToast,
+    dismissActionToast,
+  ]);
 
   const handleToggleSingleKeyShortcuts = useCallback(() => {
     const next = !singleKeyShortcutsEnabled;
@@ -497,6 +638,38 @@ export function App() {
       >
         {announcement}
       </div>
+
+      {actionToast && (
+        <div
+          className={`app-action-toast is-${actionToast.tone}`}
+          role="status"
+          aria-live="polite"
+          data-testid="app-action-toast"
+        >
+          <span className="app-action-toast-msg">{actionToast.message}</span>
+          <div className="app-action-toast-actions">
+            {actionToast.onUndo && (
+              <button
+                type="button"
+                className="app-action-toast-undo"
+                data-testid="app-toast-undo-btn"
+                onClick={actionToast.onUndo}
+              >
+                <Undo2 size={13} aria-hidden="true" />
+                <span>{actionToast.undoLabel ?? '撤销'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="app-action-toast-close"
+              aria-label="关闭提示"
+              onClick={dismissActionToast}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div
         className="showcase-inert-shell"

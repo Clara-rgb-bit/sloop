@@ -127,8 +127,9 @@ describe('AI Office · Dark Interactive Bento Showcase (8 Loops)', () => {
     await renderApp();
     expect(screen.getByTestId('pr-merge-btn')).toHaveTextContent('已合入 main');
 
-    // Reset demo data restores open PR state
+    // Reset demo data requires two-step inline confirmation and restores open PR state
     await user.click(screen.getByRole('button', { name: /重置数据/ }));
+    await user.click(screen.getByRole('button', { name: /确认重置数据/ }));
     expect(screen.getByTestId('pr-merge-btn')).toHaveTextContent('审查并合并');
     expect(screen.getByTestId('pr-merge-btn')).not.toBeDisabled();
   });

@@ -249,15 +249,19 @@ export function useWorkflowEngine({
     return () => window.clearTimeout(timer);
   }, [taskStageIndex, isReplaying, manualStage, stepIntervalMs]);
 
-  // Subtle Replay loop when user enables "流程回放"
+  // Subtle 5-phase Replay loop when user enables "流程回放"
+  // Steps 0..6 cover the 7 work stages across phases 1-4; step 7 enters Phase 5 idle break mode.
+  const replayCycleLength = WORKFLOW_STAGE_ORDER.length + 1;
   useEffect(() => {
     if (!isReplaying) return;
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      setReplayIndex((prev) => (prev + 1) % WORKFLOW_STAGE_ORDER.length);
+      setReplayIndex((prev) => (prev + 1) % replayCycleLength);
     }, stepIntervalMs);
     return () => window.clearInterval(timer);
-  }, [isReplaying, stepIntervalMs]);
+  }, [isReplaying, stepIntervalMs, replayCycleLength]);
+
+  const isReplayIdleStep = isReplaying && replayIndex >= WORKFLOW_STAGE_ORDER.length;
 
   const liveDerived = useMemo(
     () =>
@@ -273,13 +277,39 @@ export function useWorkflowEngine({
 
   const baseWorkflow = useMemo<ResolvedWorkflowState>(() => {
     if (isReplaying) {
+      const reqId = drivenTask?.id ?? liveDerived.requirementId;
+      const reqTitle = drivenTask?.title ?? liveDerived.requirementTitle;
+      if (isReplayIdleStep) {
+        return {
+          requirementId: reqId,
+          requirementTitle: reqTitle,
+          stage: 'deploy_release',
+          stageIndex: WORKFLOW_STAGE_ORDER.length - 1,
+          lifecyclePhase: 'idle',
+          stageLabel: '待机休整',
+          activeDepartment: '全员茶歇待机',
+          activeRoles: [],
+          activeOwners: [],
+          activeTaskSummary: `${reqId} · ${reqTitle}`,
+          broadcast:
+            '流程回放 · 待机休整：发布任务已收尾，全员进入茶歇与自由交流待机模式',
+          updatedAt: liveDerived.updatedAt,
+          lastSyncedAt: liveDerived.lastSyncedAt,
+          prNumber: drivenTask?.pipeline?.prNumber ?? liveDerived.prNumber,
+          runId: liveDerived.runId,
+          ciStatus: liveDerived.ciStatus,
+          recentCommit: liveDerived.recentCommit,
+          roles: undefined,
+          lastHandoff: undefined,
+          gateway: liveDerived.gateway,
+          mode: 'replay',
+        };
+      }
       const stageId = WORKFLOW_STAGE_ORDER[replayIndex] ?? 'intake_translate';
       const stageMeta =
         WORKFLOW_STAGES.find((item) => item.id === stageId) ??
         WORKFLOW_STAGES[0];
       const lookup = getStageMetadata(stageId);
-      const reqId = drivenTask?.id ?? liveDerived.requirementId;
-      const reqTitle = drivenTask?.title ?? liveDerived.requirementTitle;
       return {
         requirementId: reqId,
         requirementTitle: reqTitle,
@@ -298,8 +328,8 @@ export function useWorkflowEngine({
         runId: liveDerived.runId,
         ciStatus: liveDerived.ciStatus,
         recentCommit: liveDerived.recentCommit,
-        roles: liveDerived.roles,
-        lastHandoff: liveDerived.lastHandoff,
+        roles: undefined,
+        lastHandoff: undefined,
         gateway: liveDerived.gateway,
         mode: 'replay',
       };
@@ -330,8 +360,8 @@ export function useWorkflowEngine({
         runId: liveDerived.runId,
         ciStatus: liveDerived.ciStatus,
         recentCommit: liveDerived.recentCommit,
-        roles: liveDerived.roles,
-        lastHandoff: liveDerived.lastHandoff,
+        roles: undefined,
+        lastHandoff: undefined,
         gateway: liveDerived.gateway,
         mode: drivenTask ? 'task_driven' : liveDerived.mode,
       };
@@ -370,7 +400,15 @@ export function useWorkflowEngine({
     }
 
     return liveDerived;
-  }, [isReplaying, replayIndex, manualStage, drivenTask, taskStageIndex, liveDerived]);
+  }, [
+    isReplaying,
+    isReplayIdleStep,
+    replayIndex,
+    manualStage,
+    drivenTask,
+    taskStageIndex,
+    liveDerived,
+  ]);
 
   const featuredRuns = useMemo(
     () => selectFeaturedWorkflowRuns(workflowRuns),
@@ -387,6 +425,16 @@ export function useWorkflowEngine({
     return baseWorkflow.ciStatus === 'failing';
   }, [isIssueAlertOverride, githubSource, featuredRuns, baseWorkflow.ciStatus]);
 
+  // When shared/workflowEngine already settled the run into 'idle' (>15m since last main deploy),
+  // enter idle break mode immediately without flashing a 4.2s release wrap-up beat on load.
+  // Fresh deploy_release transitions or manual deploy_release preview still play the wrap-up beat.
+  const isSettledIdle =
+    baseWorkflow.stage === 'deploy_release' &&
+    baseWorkflow.lifecyclePhase === 'idle' &&
+    manualStage !== 'deploy_release' &&
+    !isReplaying &&
+    !isIssueAlert;
+
   // Play a smooth "上线 (Release / Live)" wrap-up celebration beat on deploy_release
   // before smoothly transitioning into "待机 (Idle / Social Break Mode)".
   useEffect(() => {
@@ -394,7 +442,7 @@ export function useWorkflowEngine({
       setReleaseWrapupComplete(false);
       return;
     }
-    if (officeModeOverride === 'break') {
+    if (officeModeOverride === 'break' || isSettledIdle) {
       setReleaseWrapupComplete(true);
       return;
     }
@@ -403,7 +451,13 @@ export function useWorkflowEngine({
       setReleaseWrapupComplete(true);
     }, RELEASE_WRAPUP_DURATION_MS);
     return () => window.clearTimeout(timer);
-  }, [baseWorkflow.stage, isIssueAlert, officeModeOverride, releaseBeatNonce]);
+  }, [
+    baseWorkflow.stage,
+    isIssueAlert,
+    officeModeOverride,
+    isSettledIdle,
+    releaseBeatNonce,
+  ]);
 
   const officeActivityMode = useMemo<OfficeActivityMode>(
     () =>
@@ -412,15 +466,18 @@ export function useWorkflowEngine({
         stage: baseWorkflow.stage,
         workflowMode: baseWorkflow.mode,
         isReplaying,
+        isReplayIdle: isReplayIdleStep,
         isIssueAlert,
-        releaseWrapupComplete,
+        releaseWrapupComplete: isSettledIdle || releaseWrapupComplete,
       }),
     [
       officeModeOverride,
       baseWorkflow.stage,
       baseWorkflow.mode,
       isReplaying,
+      isReplayIdleStep,
       isIssueAlert,
+      isSettledIdle,
       releaseWrapupComplete,
     ],
   );
@@ -430,6 +487,24 @@ export function useWorkflowEngine({
       baseWorkflow.stage,
       officeActivityMode,
     );
+    if (officeActivityMode === 'break') {
+      const breakBroadcast = isReplaying
+        ? '流程回放 · 待机休整：发布任务已收尾，全员进入茶歇与自由交流待机模式'
+        : officeModeOverride === 'break'
+          ? '待机休整 · 预览模式：全员处于茶歇与自由交流待机状态，等待下一轮任务派发'
+          : '待机休整 · 全员茶歇：最近发布已稳定上线，全员茶歇交流并待命接收下一轮需求';
+      if (
+        baseWorkflow.lifecyclePhase === lifecyclePhase &&
+        baseWorkflow.broadcast === breakBroadcast
+      ) {
+        return baseWorkflow;
+      }
+      return {
+        ...baseWorkflow,
+        lifecyclePhase,
+        broadcast: breakBroadcast,
+      };
+    }
     if (baseWorkflow.lifecyclePhase === lifecyclePhase) {
       return baseWorkflow;
     }
@@ -437,7 +512,7 @@ export function useWorkflowEngine({
       ...baseWorkflow,
       lifecyclePhase,
     };
-  }, [baseWorkflow, officeActivityMode]);
+  }, [baseWorkflow, officeActivityMode, isReplaying, officeModeOverride]);
 
   // Trigger a brief Clara heartbeat/sync pulse whenever real workflow state updates or transitions stages
   const syncSignature = `${workflow.stage}|${workflow.mode}|${workflow.requirementId}|${workflow.updatedAt}|${workflow.prNumber ?? ''}|${workflow.runId ?? ''}`;
@@ -476,7 +551,7 @@ export function useWorkflowEngine({
       setReleaseWrapupComplete(false);
       setReleaseBeatNonce((prev) => prev + 1);
     }
-    setManualStage((prev) => (prev === stage ? null : stage));
+    setManualStage(stage);
   }, []);
 
   const clearManualOverride = useCallback(() => {

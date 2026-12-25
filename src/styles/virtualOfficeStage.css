@@ -1893,16 +1893,30 @@
   .virtual-office-stage.is-webgl-3d .room-ci-hud {
     right: 10px;
     top: 42px;
+    max-width: calc(100% - 20px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     padding: 2px 7px;
     font-size: 0.58rem;
   }
 
   .virtual-office-stage.is-webgl-3d .room-handoff-artifact {
     left: 10px !important;
-    top: 42px !important;
+    top: 72px !important;
     transform: none !important;
+    max-width: calc(100% - 20px);
+    overflow: hidden;
+    text-overflow: ellipsis;
     padding: 2px 8px;
     font-size: 0.6rem;
+  }
+
+  .virtual-office-stage.is-webgl-3d .room-handoff-artifact .artifact-label {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
 
@@ -1910,7 +1924,7 @@
     top: auto;
     left: 10px;
     right: 10px;
-    bottom: 50px;
+    bottom: 54px;
     width: auto;
     max-height: min(52vh, 240px);
     padding: 9px 11px;
