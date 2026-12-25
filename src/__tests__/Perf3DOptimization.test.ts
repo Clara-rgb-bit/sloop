@@ -12,8 +12,13 @@ import {
   getCharacterGlbBufferCacheSize,
   getGlbTemplateMetadata,
   getSharedGltfLoader,
+  GLB_LOAD_PRIORITY_CHARACTER,
+  GLB_LOAD_PRIORITY_FURNITURE,
+  GLB_LOAD_PRIORITY_PRIMARY_CHARACTER,
   loadCachedGlb,
   loadCharacterGlb,
+  MAX_CONCURRENT_GLB_LOADS,
+  normalizeGlbMaterials,
   stripEmbeddedLightsAndCameras,
 } from '../three/glbAssetLoader';
 import {
@@ -782,7 +787,7 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
   });
 
   describe('8. Frontend Perf Batch 3 — GLB buffer cache, loop micro-optimizations & reduced-motion LED guard', () => {
-    it('caches character GLB ArrayBuffers across remounts, clones buffers for parseAsync, evicts errors, and isolates AbortSignal per caller', async () => {
+    it('caches parsed character GLB templates across remounts without buf.slice(0), evicts errors, and isolates AbortSignal per caller', async () => {
       await disposeGlbTemplateCache();
       expect(getCharacterGlbBufferCacheSize()).toBe(0);
 
@@ -809,6 +814,7 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
             userData: {},
           } as unknown as GLTF;
         });
+      const sliceSpy = vi.spyOn(ArrayBuffer.prototype, 'slice');
 
       const payload = new Uint8Array([1, 2, 3, 4]).buffer;
       let fetchCalls = 0;
@@ -822,18 +828,17 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       });
 
       try {
-        // Two loads of the same character GLB should fetch only once and pass distinct cloned buffers
+        // Two loads of the same character GLB fetch & parse only once with zero ArrayBuffer.prototype.slice copies
         const groupA = await loadCharacterGlb('models/characters/clara-test-cache.glb');
         const groupB = await loadCharacterGlb('models/characters/clara-test-cache.glb');
         expect(fetchCalls).toBe(1);
         expect(getCharacterGlbBufferCacheSize()).toBe(1);
         expect(groupA).not.toBe(groupB);
-        expect(observedBuffers).toHaveLength(2);
-        expect(observedBuffers[0]).not.toBe(payload);
-        expect(observedBuffers[1]).not.toBe(payload);
-        expect(observedBuffers[0]).not.toBe(observedBuffers[1]);
+        expect(observedBuffers).toHaveLength(1);
+        expect(observedBuffers[0]).toBe(payload);
+        expect(sliceSpy).not.toHaveBeenCalled();
 
-        // Disposing template cache clears character buffer cache too
+        // Disposing template cache clears character template cache too
         await disposeGlbTemplateCache();
         expect(getCharacterGlbBufferCacheSize()).toBe(0);
 
@@ -889,6 +894,7 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         expect(loaderReadyDuringFetch).toBe(true);
         parseProtoSpy.mockRestore();
       } finally {
+        sliceSpy.mockRestore();
         preloadSpy.mockRestore();
         parseSpy.mockRestore();
         fetchSpy.mockRestore();
@@ -1215,6 +1221,474 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         const jsonChunkLength = view.getUint32(12, true);
         const jsonText = new TextDecoder('utf-8').decode(buf.subarray(20, 20 + jsonChunkLength));
         expect(jsonText).not.toContain('KHR_materials_variants');
+      }
+    });
+  });
+
+  describe('10. Performance Batch 4 — PBR Unification, Static Matrix Freezing, Bounded GLB Queue & Zero-Copy Character Clones', () => {
+    it('eliminates MeshPhysicalMaterial from static office scene and freezes static matrices while keeping animated subtrees dynamic', () => {
+      const textures = createOfficeScreenTextures(DEFAULT_WALL_SCREENS_SNAPSHOT);
+      const built = buildOfficeScene(textures);
+      try {
+        // 1. Zero MeshPhysicalMaterial instances remain on static office scene meshes
+        let physicalCount = 0;
+        built.root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const mat of mats) {
+              if (mat instanceof THREE.MeshPhysicalMaterial) {
+                physicalCount += 1;
+              }
+            }
+          }
+        });
+        expect(physicalCount).toBe(0);
+
+        // 2. All static objects under virtual-office-3d-root have matrixAutoUpdate = false,
+        //    while holoRingMesh, serverLeds, and environmentalLife.root keep matrixAutoUpdate = true.
+        const dynamicRoots = new Set<THREE.Object3D>([
+          built.holoRingMesh,
+          built.serverLeds,
+          built.environmentalLife.root,
+        ]);
+        const isInsideDynamicSubtree = (obj: THREE.Object3D): boolean => {
+          let cur: THREE.Object3D | null = obj;
+          while (cur) {
+            if (dynamicRoots.has(cur)) return true;
+            cur = cur.parent;
+          }
+          return false;
+        };
+
+        let staticFrozenCount = 0;
+        let staticUnfrozenCount = 0;
+        built.root.traverse((obj) => {
+          if (isInsideDynamicSubtree(obj)) {
+            if (dynamicRoots.has(obj)) {
+              expect(obj.matrixAutoUpdate).toBe(true);
+            }
+          } else if (obj.matrixAutoUpdate) {
+            staticUnfrozenCount += 1;
+          } else {
+            staticFrozenCount += 1;
+          }
+        });
+
+        expect(staticUnfrozenCount).toBe(0);
+        expect(staticFrozenCount).toBeGreaterThan(20);
+      } finally {
+        built.dispose();
+        textures.dispose();
+      }
+    });
+
+    it('converts sheen/specular MeshPhysicalMaterial to shared MeshStandardMaterial, merges same-material submeshes in buildInstancedGlbBatch, and freezes glbUpgradeRoot', async () => {
+      const sharedSheenMat = new THREE.MeshPhysicalMaterial({
+        color: 0x3b82f6,
+        sheen: 0.8,
+        sheenRoughness: 0.4,
+        roughness: 0.65,
+        metalness: 0.05,
+        emissive: 0x222222,
+        emissiveIntensity: 2.0,
+      });
+      const specularMat = new THREE.MeshPhysicalMaterial({
+        color: 0x94a3b8,
+        specularIntensity: 0.5,
+        roughness: 0.3,
+        metalness: 0.2,
+      });
+
+      const template = new THREE.Group();
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.2, 0.5), sharedSheenMat);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.1), sharedSheenMat);
+      back.position.set(0, 0.35, -0.2);
+      const legs = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.3, 0.45), specularMat);
+      legs.position.set(0, -0.25, 0);
+      template.add(seat, back, legs);
+
+      // Direct normalizeGlbMaterials converts sheen/specular physical materials into MeshStandardMaterial
+      normalizeGlbMaterials(template);
+      expect(seat.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+      expect(seat.material).not.toBeInstanceOf(THREE.MeshPhysicalMaterial);
+      expect(back.material).toBe(seat.material);
+      expect((seat.material as THREE.MeshStandardMaterial).emissiveIntensity).toBeLessThanOrEqual(
+        0.85,
+      );
+      expect(legs.material).toBeInstanceOf(THREE.MeshStandardMaterial);
+      expect(legs.material).not.toBeInstanceOf(THREE.MeshPhysicalMaterial);
+
+      // Same-material submeshes (seat + back) merge into 1 InstancedMesh -> 2 total instead of 3
+      const batch = buildInstancedGlbBatch(
+        template,
+        [
+          { targetAABB: { minX: 0, maxX: 0.8, minZ: 0, maxZ: 0.8 }, groundY: 0 },
+          { targetAABB: { minX: 1, maxX: 1.8, minZ: 0, maxZ: 0.8 }, groundY: 0 },
+        ],
+        { name: 'merged-sheen-chair-batch', castShadow: false, receiveShadow: true },
+      );
+      expect(batch.children).toHaveLength(2);
+      for (const child of batch.children) {
+        expect(child).toBeInstanceOf(THREE.InstancedMesh);
+        expect(child.userData.sharedTemplateResource).toBe(true);
+      }
+
+      // upgradeFurnitureWithGlbs freezes glbUpgradeRoot and keeps zero MeshPhysicalMaterial
+      const loadCachedSpy = vi
+        .spyOn(glbAssetLoaderModule, 'loadCachedGlb')
+        .mockImplementation(async () => {
+          const g = new THREE.Group();
+          const m = new THREE.Mesh(
+            new THREE.BoxGeometry(0.5, 0.5, 0.5),
+            new THREE.MeshPhysicalMaterial({ color: 0x1e293b, sheen: 0.6 }),
+          );
+          g.add(m);
+          return { scene: g } as unknown as GLTF;
+        });
+
+      const glbUpgradeRoot = new THREE.Group();
+      const proceduralSofaGroup = new THREE.Group();
+      const chairGroup = new THREE.Group();
+      const plantGroup = new THREE.Group();
+      const kbMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 0.04, 0.16),
+        new THREE.MeshStandardMaterial(),
+      );
+      try {
+        await upgradeFurnitureWithGlbs({
+          glbUpgradeRoot,
+          proceduralSofaGroup,
+          proceduralMeetingChairs: [{ group: chairGroup, x: 1.0, z: -2.0, facingY: 0 }],
+          proceduralPlants: [
+            { group: plantGroup, x: -5.0, z: -2.0, scale: 1, maxRadius: 0.4, maxHeight: 1.1 },
+          ],
+          proceduralKeyboards: [{ mesh: kbMesh, x: -3.0, y: 0.776, z: 3.0, facingY: 0 }],
+          isDisposed: () => false,
+        });
+
+        glbUpgradeRoot.traverse((obj) => {
+          expect(obj.matrixAutoUpdate).toBe(false);
+          if (obj instanceof THREE.Mesh) {
+            expect(obj.material).not.toBeInstanceOf(THREE.MeshPhysicalMaterial);
+            expect(obj.userData.sharedTemplateResource).toBe(true);
+          }
+        });
+      } finally {
+        loadCachedSpy.mockRestore();
+        disposeObject3DResources(batch);
+        disposeObject3DResources(glbUpgradeRoot);
+        disposeObject3DResources(template, true);
+        kbMesh.geometry.dispose();
+        (kbMesh.material as THREE.Material).dispose();
+        await disposeGlbTemplateCache();
+      }
+    });
+
+    it('bounds concurrent parseAsync calls across 16 same-tick requests and prioritizes furniture & primary characters', async () => {
+      await disposeGlbTemplateCache();
+      const preloadSpy = vi
+        .spyOn(DRACOLoader.prototype, 'preload')
+        .mockImplementation(function (this: DRACOLoader) {
+          return this;
+        });
+      const loader = getSharedGltfLoader();
+
+      let activeParses = 0;
+      let peakConcurrentParses = 0;
+      const parseStartOrder: string[] = [];
+      const pendingResolvers: Array<() => void> = [];
+
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        const tag = url.split('/').pop() ?? url;
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => new TextEncoder().encode(tag).buffer,
+        } as unknown as Response;
+      });
+
+      const parseSpy = vi
+        .spyOn(loader, 'parseAsync')
+        .mockImplementation(async (data: ArrayBuffer | string) => {
+          const tag =
+            data instanceof ArrayBuffer
+              ? new TextDecoder().decode(new Uint8Array(data))
+              : String(data);
+          activeParses += 1;
+          peakConcurrentParses = Math.max(peakConcurrentParses, activeParses);
+          parseStartOrder.push(tag);
+          await new Promise<void>((resolve) => {
+            pendingResolvers.push(() => {
+              activeParses -= 1;
+              resolve();
+            });
+          });
+          return {
+            scene: new THREE.Group(),
+            scenes: [],
+            animations: [],
+            cameras: [],
+            asset: {},
+            parser: {} as GLTF['parser'],
+            userData: {},
+          } as unknown as GLTF;
+        });
+
+      try {
+        const promises: Promise<unknown>[] = [];
+        // Enqueue 11 character loads (2 primary + 9 normal) and 5 furniture loads on the same tick
+        for (let i = 0; i < 9; i += 1) {
+          promises.push(
+            loadCharacterGlb(`models/characters/bg-char-${i}.glb`, undefined, {
+              priority: GLB_LOAD_PRIORITY_CHARACTER,
+            }),
+          );
+        }
+        for (let i = 0; i < 2; i += 1) {
+          promises.push(
+            loadCharacterGlb(`models/characters/primary-char-${i}.glb`, undefined, {
+              priority: GLB_LOAD_PRIORITY_PRIMARY_CHARACTER,
+            }),
+          );
+        }
+        for (let i = 0; i < 5; i += 1) {
+          promises.push(
+            loadCachedGlb(`models/furniture/furn-${i}.glb`, {
+              priority: GLB_LOAD_PRIORITY_FURNITURE,
+            }),
+          );
+        }
+
+        // Pump pending parse resolvers until all 16 complete
+        let guard = 0;
+        while (guard < 200) {
+          await new Promise((r) => setTimeout(r, 0));
+          const next = pendingResolvers.shift();
+          if (next) {
+            next();
+          } else if (parseStartOrder.length >= 16) {
+            break;
+          }
+          guard += 1;
+        }
+        await Promise.all(promises);
+
+        expect(parseStartOrder).toHaveLength(16);
+        expect(peakConcurrentParses).toBeLessThanOrEqual(MAX_CONCURRENT_GLB_LOADS);
+        expect(peakConcurrentParses).toBeGreaterThanOrEqual(1);
+
+        // After the initial active slots that started immediately, queued furniture & primary
+        // characters must execute ahead of remaining background characters.
+        const queuedOrder = parseStartOrder.slice(MAX_CONCURRENT_GLB_LOADS);
+        const lastFurnitureIdx = Math.max(
+          ...queuedOrder
+            .map((name, idx) => (name.startsWith('furn-') ? idx : -1))
+            .filter((idx) => idx >= 0),
+        );
+        const firstBgAfterQueueIdx = queuedOrder.findIndex((name) =>
+          name.startsWith('bg-char-'),
+        );
+        expect(lastFurnitureIdx).toBeLessThan(firstBgAfterQueueIdx);
+      } finally {
+        preloadSpy.mockRestore();
+        parseSpy.mockRestore();
+        fetchSpy.mockRestore();
+        await disposeGlbTemplateCache();
+      }
+    });
+
+    it('cancels queued loadCharacterGlb via AbortSignal without invoking fetch or parseAsync', async () => {
+      await disposeGlbTemplateCache();
+      const preloadSpy = vi
+        .spyOn(DRACOLoader.prototype, 'preload')
+        .mockImplementation(function (this: DRACOLoader) {
+          return this;
+        });
+      const loader = getSharedGltfLoader();
+
+      const blockers: Array<() => void> = [];
+      const fetchedUrls: string[] = [];
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        fetchedUrls.push(String(input));
+        return {
+          ok: true,
+          status: 200,
+          arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+        } as unknown as Response;
+      });
+      const parseSpy = vi.spyOn(loader, 'parseAsync').mockImplementation(async () => {
+        await new Promise<void>((resolve) => {
+          blockers.push(resolve);
+        });
+        return {
+          scene: new THREE.Group(),
+          scenes: [],
+          animations: [],
+          cameras: [],
+          asset: {},
+          parser: {} as GLTF['parser'],
+          userData: {},
+        } as unknown as GLTF;
+      });
+
+      try {
+        // Fill all active queue slots
+        const activeLoads: Promise<THREE.Group>[] = [];
+        for (let i = 0; i < MAX_CONCURRENT_GLB_LOADS; i += 1) {
+          activeLoads.push(loadCharacterGlb(`models/characters/blocker-${i}.glb`));
+        }
+
+        // Enqueue an additional character load and abort it while still queued
+        const controller = new AbortController();
+        const queuedAbortPromise = loadCharacterGlb(
+          'models/characters/aborted-while-queued.glb',
+          controller.signal,
+        );
+        controller.abort();
+        await expect(queuedAbortPromise).rejects.toThrow(/abort/i);
+
+        // Release blockers
+        await new Promise((r) => setTimeout(r, 0));
+        while (blockers.length > 0) {
+          blockers.shift()?.();
+        }
+        await Promise.all(activeLoads);
+
+        // Aborted queued asset never invoked fetch or parseAsync and left no stale cache entry
+        expect(
+          fetchedUrls.some((u) => u.includes('aborted-while-queued.glb')),
+        ).toBe(false);
+        expect(parseSpy).toHaveBeenCalledTimes(MAX_CONCURRENT_GLB_LOADS);
+        expect(getCharacterGlbBufferCacheSize()).toBe(MAX_CONCURRENT_GLB_LOADS);
+      } finally {
+        preloadSpy.mockRestore();
+        parseSpy.mockRestore();
+        fetchSpy.mockRestore();
+        await disposeGlbTemplateCache();
+      }
+    });
+
+    it('returns independent cloned SkinnedMesh skeletons on repeated loadCharacterGlb calls and protects shared template geometry/material/textures on dispose', async () => {
+      await disposeGlbTemplateCache();
+      const preloadSpy = vi
+        .spyOn(DRACOLoader.prototype, 'preload')
+        .mockImplementation(function (this: DRACOLoader) {
+          return this;
+        });
+      const loader = getSharedGltfLoader();
+
+      const sharedGeo = new THREE.BoxGeometry(0.4, 1.6, 0.3);
+      const posCount = sharedGeo.getAttribute('position').count;
+      sharedGeo.setAttribute(
+        'skinIndex',
+        new THREE.Uint16BufferAttribute(new Uint16Array(posCount * 4), 4),
+      );
+      const weights = new Float32Array(posCount * 4);
+      for (let i = 0; i < posCount; i += 1) weights[i * 4] = 1;
+      sharedGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(weights, 4));
+      const sharedTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+      const sharedMat = new THREE.MeshStandardMaterial({ map: sharedTex });
+
+      const templateScene = new THREE.Group();
+      const rootBone = new THREE.Bone();
+      rootBone.name = 'mixamorigHips';
+      const skinnedMesh = new THREE.SkinnedMesh(sharedGeo, sharedMat);
+      skinnedMesh.add(rootBone);
+      skinnedMesh.bind(new THREE.Skeleton([rootBone]));
+      templateScene.add(skinnedMesh);
+
+      let geoDisposed = false;
+      let matDisposed = false;
+      let texDisposed = false;
+      sharedGeo.addEventListener('dispose', () => {
+        geoDisposed = true;
+      });
+      sharedMat.addEventListener('dispose', () => {
+        matDisposed = true;
+      });
+      sharedTex.addEventListener('dispose', () => {
+        texDisposed = true;
+      });
+
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as Response);
+      const parseSpy = vi.spyOn(loader, 'parseAsync').mockResolvedValue({
+        scene: templateScene,
+        scenes: [templateScene],
+        animations: [],
+        cameras: [],
+        asset: {},
+        parser: {} as GLTF['parser'],
+        userData: {},
+      } as unknown as GLTF);
+
+      try {
+        const cloneA = await loadCharacterGlb('models/characters/skinned-clone-test.glb');
+        const cloneB = await loadCharacterGlb('models/characters/skinned-clone-test.glb');
+
+        const meshA = cloneA.children.find((c): c is THREE.SkinnedMesh => c instanceof THREE.SkinnedMesh);
+        const meshB = cloneB.children.find((c): c is THREE.SkinnedMesh => c instanceof THREE.SkinnedMesh);
+        expect(meshA).toBeDefined();
+        expect(meshB).toBeDefined();
+        expect(meshA!.skeleton).not.toBe(meshB!.skeleton);
+        expect(meshA!.skeleton.bones[0]).not.toBe(meshB!.skeleton.bones[0]);
+        expect(meshA!.userData.sharedTemplateResource).toBe(true);
+        expect(meshB!.userData.sharedTemplateResource).toBe(true);
+
+        // Disposing cloneA disposes its independent skeleton without disposing shared template GPU resources
+        const skeletonADisposeSpy = vi.spyOn(meshA!.skeleton, 'dispose');
+        disposeObject3DResources(cloneA);
+        expect(skeletonADisposeSpy).toHaveBeenCalledTimes(1);
+        expect(geoDisposed).toBe(false);
+        expect(matDisposed).toBe(false);
+        expect(texDisposed).toBe(false);
+
+        disposeObject3DResources(cloneB);
+        await disposeGlbTemplateCache();
+        expect(geoDisposed).toBe(true);
+        expect(matDisposed).toBe(true);
+        expect(texDisposed).toBe(true);
+      } finally {
+        preloadSpy.mockRestore();
+        parseSpy.mockRestore();
+        fetchSpy.mockRestore();
+        await disposeGlbTemplateCache();
+      }
+    });
+
+    it('runs Box3.setFromObject only once in GlbSkinnedRigAdapter and computes identical analytic baseModelY grounding', () => {
+      const model = new THREE.Group();
+      // Deliberately offset minY to -0.35 and height to 2.0 to verify analytic -rawBox.min.y * heightScale
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 2.0, 0.3),
+        new THREE.MeshStandardMaterial(),
+      );
+      body.position.y = 0.65; // minY = -0.35, maxY = 1.65, rawHeight = 2.0
+      model.add(body);
+
+      const boxSpy = vi.spyOn(THREE.Box3.prototype, 'setFromObject');
+      const claraConfig = FLAGSHIP_CHARACTER_CONFIGS.clara!;
+      const rig = new GlbSkinnedRigAdapter('single-box-test', 'permanent', claraConfig, model);
+      try {
+        expect(boxSpy).toHaveBeenCalledTimes(1);
+        const expectedScale = claraConfig.targetHeightM / 2.0;
+        const expectedBaseModelY = 0.35 * expectedScale;
+        expect(model.scale.y).toBeCloseTo(expectedScale, 5);
+        expect(model.position.y).toBeCloseTo(expectedBaseModelY, 5);
+
+        // Verify resulting grounded world minY is 0
+        boxSpy.mockRestore();
+        rig.root.updateMatrixWorld(true);
+        const groundedBox = new THREE.Box3().setFromObject(model);
+        expect(groundedBox.min.y).toBeCloseTo(0, 4);
+        expect(groundedBox.max.y).toBeCloseTo(claraConfig.targetHeightM, 4);
+      } finally {
+        boxSpy.mockRestore();
+        rig.dispose();
       }
     });
   });

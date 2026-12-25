@@ -1,9 +1,18 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import dracoWasmWrapperUrl from 'three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js?url';
 import dracoDecoderWasmUrl from 'three/examples/jsm/libs/draco/gltf/draco_decoder.wasm?url';
 import type { Box2DAABB } from './officeLayout';
+
+/**
+ * Build-time content-hashed manifest mapping logical public model paths
+ * (e.g. `models/characters/clara.glb`) to hashed production paths
+ * (e.g. `models/characters/clara-a1b2c3d4.glb`). Empty in dev/test mode.
+ */
+declare const __PUBLIC_MODEL_MANIFEST__: Record<string, string> | undefined;
 
 /**
  * Resolved Vite `?url` endpoints for the glTF Draco WASM decoder.
@@ -16,12 +25,45 @@ export const DRACO_GLTF_DECODER_URLS = {
 } as const;
 
 /**
- * Resolves a public asset path cleanly under Vite's configured base URL (`/` or subpath).
+ * Resolves a public asset path cleanly under Vite's configured base URL (`/` or subpath),
+ * mapping logical `models/*.glb` paths to their content-hashed production filenames when built.
  */
-export function resolvePublicAssetUrl(relativePath: string): string {
+export function resolvePublicAssetUrl(
+  relativePath: string,
+  manifestOverride?: Readonly<Record<string, string>>,
+): string {
   const base = (import.meta.env?.BASE_URL ?? '/').replace(/\/+$/, '');
   const clean = relativePath.replace(/^\/+/, '');
-  return `${base}/${clean}`;
+  const manifest =
+    manifestOverride ??
+    (typeof __PUBLIC_MODEL_MANIFEST__ !== 'undefined'
+      ? __PUBLIC_MODEL_MANIFEST__
+      : undefined);
+  const mapped = manifest?.[clean] ?? clean;
+  return `${base}/${mapped}`;
+}
+
+/**
+ * Freezes static world transforms by computing final world matrices once and disabling
+ * per-frame `matrixAutoUpdate` on all static objects under `root`, while preserving
+ * `matrixAutoUpdate = true` on actively animated subtrees (and their descendants).
+ */
+export function freezeStaticMatrices(
+  root: THREE.Object3D,
+  dynamicSubtrees?: ReadonlySet<THREE.Object3D>,
+): void {
+  root.updateMatrixWorld(true);
+  const freezeNode = (node: THREE.Object3D): void => {
+    if (dynamicSubtrees?.has(node)) {
+      node.matrixAutoUpdate = true;
+      return;
+    }
+    node.matrixAutoUpdate = false;
+    for (let i = 0; i < node.children.length; i += 1) {
+      freezeNode(node.children[i]);
+    }
+  };
+  freezeNode(root);
 }
 
 export interface FitGlbToAABBOptions {
@@ -74,10 +116,81 @@ export interface InstancedGlbPlacement {
   padding?: number;
 }
 
+function hasPhysicalSheenOrSpecularExtension(mat: THREE.MeshPhysicalMaterial): boolean {
+  return (
+    (typeof mat.sheen === 'number' && mat.sheen > 0) ||
+    mat.sheenColorMap !== null ||
+    mat.sheenRoughnessMap !== null ||
+    mat.specularIntensityMap !== null ||
+    mat.specularColorMap !== null ||
+    (typeof mat.specularIntensity === 'number' && mat.specularIntensity !== 1)
+  );
+}
+
+/**
+ * Converts a `MeshPhysicalMaterial` (e.g. `KHR_materials_sheen` / `KHR_materials_specular`)
+ * into an equivalent `MeshStandardMaterial` so furniture GLBs share standard PBR shader programs
+ * without compiling expensive physical shader variants.
+ */
+function convertPhysicalMaterialToStandard(
+  mat: THREE.MeshPhysicalMaterial,
+  maxEmissive: number,
+): THREE.MeshStandardMaterial {
+  const opacity = mat.transmission > 0 ? Math.max(mat.opacity, 0.88) : mat.opacity;
+  const emissiveIntensity = Math.min(mat.emissiveIntensity, maxEmissive);
+  const standard = new THREE.MeshStandardMaterial({
+    name: mat.name,
+    color: mat.color.clone(),
+    map: mat.map,
+    normalMap: mat.normalMap,
+    normalScale: mat.normalScale.clone(),
+    roughness: mat.roughness,
+    roughnessMap: mat.roughnessMap,
+    metalness: mat.metalness,
+    metalnessMap: mat.metalnessMap,
+    aoMap: mat.aoMap,
+    aoMapIntensity: mat.aoMapIntensity,
+    emissive: mat.emissive.clone(),
+    emissiveMap: mat.emissiveMap,
+    emissiveIntensity,
+    alphaMap: mat.alphaMap,
+    alphaTest: mat.alphaTest,
+    transparent: mat.transparent,
+    opacity,
+    side: mat.side,
+    depthWrite: mat.depthWrite,
+    depthTest: mat.depthTest,
+    vertexColors: mat.vertexColors,
+    envMapIntensity: mat.envMapIntensity,
+    flatShading: mat.flatShading,
+    polygonOffset: mat.polygonOffset,
+    polygonOffsetFactor: mat.polygonOffsetFactor,
+    polygonOffsetUnits: mat.polygonOffsetUnits,
+    bumpMap: mat.bumpMap,
+    bumpScale: mat.bumpScale,
+    displacementMap: mat.displacementMap,
+    displacementScale: mat.displacementScale,
+    displacementBias: mat.displacementBias,
+    lightMap: mat.lightMap,
+    lightMapIntensity: mat.lightMapIntensity,
+    wireframe: mat.wireframe,
+    fog: mat.fog,
+    toneMapped: mat.toneMapped,
+    dithering: mat.dithering,
+    blending: mat.blending,
+    premultipliedAlpha: mat.premultipliedAlpha,
+  });
+  standard.userData = { ...mat.userData };
+  mat.dispose();
+  return standard;
+}
+
 /**
  * Normalizes materials on an imported GLB to match the cyber-obsidian PBR studio lighting:
  * - Enables shadow casting/receiving (with independent overrides)
  * - Strips or tames unstable `transmission` (which can cause depth/flicker artifacts with OrbitControls)
+ * - Converts `MeshPhysicalMaterial` using `KHR_materials_sheen` / `KHR_materials_specular` (or all
+ *   physical materials when `convertPhysicalToStandard` is true) into `MeshStandardMaterial`
  * - Clamps excessive `emissiveIntensity` to avoid bloom/specular blowouts
  */
 export function normalizeGlbMaterials(
@@ -85,12 +198,40 @@ export function normalizeGlbMaterials(
   options: Pick<
     FitGlbToAABBOptions,
     'shadows' | 'castShadow' | 'receiveShadow' | 'maxEmissiveIntensity'
-  > = {},
+  > & { convertPhysicalToStandard?: boolean } = {},
 ): void {
   const defaultShadow = options.shadows ?? true;
   const castShadow = options.castShadow ?? defaultShadow;
   const receiveShadow = options.receiveShadow ?? defaultShadow;
   const maxEmissive = options.maxEmissiveIntensity ?? 0.85;
+  const convertedPhysical = new Map<THREE.MeshPhysicalMaterial, THREE.MeshStandardMaterial>();
+
+  const normalizeSingleMaterial = (mat: THREE.Material): THREE.Material => {
+    if (mat instanceof THREE.MeshPhysicalMaterial) {
+      const existing = convertedPhysical.get(mat);
+      if (existing) return existing;
+      if (options.convertPhysicalToStandard || hasPhysicalSheenOrSpecularExtension(mat)) {
+        const standard = convertPhysicalMaterialToStandard(mat, maxEmissive);
+        convertedPhysical.set(mat, standard);
+        return standard;
+      }
+      // Strip unstable real-time transmission passes that can flicker or break depth sorting
+      if (mat.transmission > 0) {
+        mat.transmission = 0;
+        mat.opacity = Math.max(mat.opacity, 0.88);
+      }
+      if (typeof mat.sheen === 'number' && mat.sheen > 0.75) {
+        mat.sheen = 0.75;
+      }
+    }
+    if (
+      (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) &&
+      mat.emissiveIntensity > maxEmissive
+    ) {
+      mat.emissiveIntensity = maxEmissive;
+    }
+    return mat;
+  };
 
   object.traverse((child) => {
     if (!(child instanceof THREE.Mesh)) return;
@@ -101,35 +242,63 @@ export function normalizeGlbMaterials(
       child.receiveShadow = receiveShadow;
     }
 
-    const mats = Array.isArray(child.material) ? child.material : [child.material];
-    for (const mat of mats) {
-      if (!mat) continue;
-      if (mat instanceof THREE.MeshPhysicalMaterial) {
-        // Strip unstable real-time transmission passes that can flicker or break depth sorting
-        if (mat.transmission > 0) {
-          mat.transmission = 0;
-          mat.opacity = Math.max(mat.opacity, 0.88);
-        }
-        // Keep sheen subtle and grounded in dark studio lighting
-        if (typeof mat.sheen === 'number' && mat.sheen > 0.75) {
-          mat.sheen = 0.75;
-        }
-      }
-      if (
-        (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) &&
-        mat.emissiveIntensity > maxEmissive
-      ) {
-        mat.emissiveIntensity = maxEmissive;
-      }
+    if (Array.isArray(child.material)) {
+      child.material = child.material.map((mat) => (mat ? normalizeSingleMaterial(mat) : mat));
+    } else if (child.material) {
+      child.material = normalizeSingleMaterial(child.material);
     }
   });
 }
 
 const glbTemplateMetadataCache = new WeakMap<THREE.Object3D, GlbTemplateMetadata>();
+const ownedMergedTemplateGeometries = new Set<THREE.BufferGeometry>();
+
+function prepareTemplateGeometryForMerge(
+  source: THREE.BufferGeometry,
+  localMatrix: THREE.Matrix4,
+  includeUv: boolean,
+  includeColor: boolean,
+): THREE.BufferGeometry {
+  const base = source.index ? source.toNonIndexed() : source.clone();
+  base.applyMatrix4(localMatrix);
+  const posAttr = base.getAttribute('position');
+  if (!base.getAttribute('normal')) {
+    base.computeVertexNormals();
+  }
+  if (includeUv) {
+    if (!base.getAttribute('uv') && posAttr) {
+      base.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(posAttr.count * 2), 2));
+    }
+  } else if (base.getAttribute('uv')) {
+    base.deleteAttribute('uv');
+  }
+  if (includeColor) {
+    if (!base.getAttribute('color') && posAttr) {
+      const ones = new Float32Array(posAttr.count * 3);
+      ones.fill(1);
+      base.setAttribute('color', new THREE.BufferAttribute(ones, 3));
+    }
+  } else if (base.getAttribute('color')) {
+    base.deleteAttribute('color');
+  }
+  for (const attrName of Object.keys(base.attributes)) {
+    if (
+      attrName !== 'position' &&
+      attrName !== 'normal' &&
+      !(includeUv && attrName === 'uv') &&
+      !(includeColor && attrName === 'color')
+    ) {
+      base.deleteAttribute(attrName);
+    }
+  }
+  base.clearGroups();
+  return base;
+}
 
 /**
- * Computes and caches a GLB template's local bounding box, normalized materials, and flattened
- * submesh list once per template so repeated placements avoid redundant `Box3.setFromObject` traversals.
+ * Computes and caches a GLB template's local bounding box, normalized `MeshStandardMaterial`s,
+ * and flattened submesh list (with same-material submeshes merged per template) once per template
+ * so repeated placements avoid redundant `Box3.setFromObject` traversals and extra draw calls.
  */
 export function getGlbTemplateMetadata(
   template: THREE.Object3D,
@@ -141,6 +310,7 @@ export function getGlbTemplateMetadata(
   normalizeGlbMaterials(template, {
     shadows: true,
     maxEmissiveIntensity: options.maxEmissiveIntensity,
+    convertPhysicalToStandard: true,
   });
 
   const prevPos = template.position.clone();
@@ -153,16 +323,56 @@ export function getGlbTemplateMetadata(
   template.updateMatrixWorld(true);
 
   const localBox = new THREE.Box3().setFromObject(template);
-  const submeshes: GlbTemplateSubmesh[] = [];
+  const rawSubmeshes: GlbTemplateSubmesh[] = [];
   template.traverse((child) => {
     if (child instanceof THREE.Mesh && child.geometry) {
-      submeshes.push({
+      rawSubmeshes.push({
         geometry: child.geometry,
         material: child.material,
         localMatrix: child.matrixWorld.clone(),
       });
     }
   });
+
+  // Consolidate same-material submeshes before InstancedMesh batching
+  const groupedByMaterial = new Map<THREE.Material, GlbTemplateSubmesh[]>();
+  const submeshes: GlbTemplateSubmesh[] = [];
+  for (const sub of rawSubmeshes) {
+    if (Array.isArray(sub.material) || !sub.material) {
+      submeshes.push(sub);
+      continue;
+    }
+    let group = groupedByMaterial.get(sub.material);
+    if (!group) {
+      group = [];
+      groupedByMaterial.set(sub.material, group);
+    }
+    group.push(sub);
+  }
+
+  for (const [material, entries] of groupedByMaterial.entries()) {
+    if (entries.length === 1) {
+      submeshes.push(entries[0]);
+      continue;
+    }
+    const includeUv = entries.some((e) => Boolean(e.geometry.getAttribute('uv')));
+    const includeColor = entries.some((e) => Boolean(e.geometry.getAttribute('color')));
+    const prepared = entries.map((e) =>
+      prepareTemplateGeometryForMerge(e.geometry, e.localMatrix, includeUv, includeColor),
+    );
+    const merged = mergeGeometries(prepared, false);
+    prepared.forEach((g) => g.dispose());
+    if (merged) {
+      ownedMergedTemplateGeometries.add(merged);
+      submeshes.push({
+        geometry: merged,
+        material,
+        localMatrix: new THREE.Matrix4(),
+      });
+    } else {
+      submeshes.push(...entries);
+    }
+  }
 
   template.position.copy(prevPos);
   template.rotation.copy(prevRot);
@@ -378,14 +588,117 @@ export function fitGlbToAABB(
 }
 
 // ============================================================================
-// Singleton Cached GLTFLoader + DRACOLoader
+// Singleton Cached GLTFLoader + DRACOLoader & Bounded Priority Parse Queue
 // ============================================================================
+
+export const MAX_CONCURRENT_GLB_LOADS = 2;
+export const GLB_LOAD_PRIORITY_FURNITURE = 100;
+export const GLB_LOAD_PRIORITY_PRIMARY_CHARACTER = 50;
+export const GLB_LOAD_PRIORITY_CHARACTER = 10;
+
+export interface GlbLoadOptions {
+  priority?: number;
+  signal?: AbortSignal;
+}
+
+interface CharacterTemplateCacheEntry {
+  promise: Promise<THREE.Group>;
+  activeCallers: number;
+  started: boolean;
+  cancelQueued: (() => void) | null;
+}
+
+interface QueuedGlbTask {
+  priority: number;
+  seq: number;
+  cancelled: boolean;
+  start: () => void;
+}
 
 let sharedDracoLoader: DRACOLoader | null = null;
 let sharedGltfLoader: GLTFLoader | null = null;
 
 const glbTemplateCache = new Map<string, Promise<GLTF>>();
-const characterGlbBufferCache = new Map<string, Promise<ArrayBuffer>>();
+const characterGlbTemplateCache = new Map<string, CharacterTemplateCacheEntry>();
+
+let activeGlbLoads = 0;
+let glbQueueSeq = 0;
+const glbLoadQueue: QueuedGlbTask[] = [];
+
+function pumpGlbLoadQueue(): void {
+  while (activeGlbLoads < MAX_CONCURRENT_GLB_LOADS && glbLoadQueue.length > 0) {
+    let bestIdx = -1;
+    for (let i = 0; i < glbLoadQueue.length; i += 1) {
+      const task = glbLoadQueue[i];
+      if (task.cancelled) continue;
+      if (
+        bestIdx === -1 ||
+        task.priority > glbLoadQueue[bestIdx].priority ||
+        (task.priority === glbLoadQueue[bestIdx].priority &&
+          task.seq < glbLoadQueue[bestIdx].seq)
+      ) {
+        bestIdx = i;
+      }
+    }
+    if (bestIdx === -1) {
+      glbLoadQueue.length = 0;
+      return;
+    }
+    const [next] = glbLoadQueue.splice(bestIdx, 1);
+    activeGlbLoads += 1;
+    next.start();
+  }
+}
+
+function enqueueBoundedGlbTask<T>(
+  priority: number,
+  run: () => Promise<T>,
+  onStart?: () => void,
+): { promise: Promise<T>; cancelQueued: () => boolean } {
+  let resolveOuter!: (value: T) => void;
+  let rejectOuter!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolve, reject) => {
+    resolveOuter = resolve;
+    rejectOuter = reject;
+  });
+
+  const task: QueuedGlbTask = {
+    priority,
+    seq: glbQueueSeq++,
+    cancelled: false,
+    start: () => {
+      onStart?.();
+      Promise.resolve()
+        .then(run)
+        .then(
+          (val) => {
+            activeGlbLoads = Math.max(0, activeGlbLoads - 1);
+            pumpGlbLoadQueue();
+            resolveOuter(val);
+          },
+          (err) => {
+            activeGlbLoads = Math.max(0, activeGlbLoads - 1);
+            pumpGlbLoadQueue();
+            rejectOuter(err);
+          },
+        );
+    },
+  };
+
+  glbLoadQueue.push(task);
+  pumpGlbLoadQueue();
+
+  const cancelQueued = (): boolean => {
+    const idx = glbLoadQueue.indexOf(task);
+    if (idx === -1) return false;
+    task.cancelled = true;
+    glbLoadQueue.splice(idx, 1);
+    rejectOuter(createAbortError());
+    return true;
+  };
+
+  return { promise, cancelQueued };
+}
 
 function createAbortError(): DOMException {
   return new DOMException('The operation was aborted.', 'AbortError');
@@ -466,33 +779,65 @@ export function stripEmbeddedLightsAndCameras(root: THREE.Object3D): void {
 }
 
 /**
- * Loads and caches a static `.glb` asset (furniture, props, or shared animations).
- * Callers should `.clone(true)` the returned `gltf.scene` when instancing across multiple placements.
+ * Loads and caches a static `.glb` asset (furniture, props, or shared animations)
+ * through the shared bounded priority queue, normalizing physical materials into
+ * `MeshStandardMaterial` once per cached template.
  */
-export function loadCachedGlb(relativePath: string): Promise<GLTF> {
+export function loadCachedGlb(
+  relativePath: string,
+  options: GlbLoadOptions = {},
+): Promise<GLTF> {
+  if (options.signal?.aborted) {
+    return Promise.reject(options.signal.reason ?? createAbortError());
+  }
+
   const url = resolvePublicAssetUrl(relativePath);
   const cached = glbTemplateCache.get(url);
-  if (cached) return cached;
+  if (cached) {
+    return raceWithAbortSignal(cached, options.signal);
+  }
 
   const resourceBase = url.slice(0, url.lastIndexOf('/') + 1);
   // Kick off Draco JS/WASM preload before fetch so decoder download overlaps GLB transfer
   const loader = getSharedGltfLoader();
-  const promise = fetch(url)
-    .then((res) => {
-      if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
-      return res.arrayBuffer();
-    })
-    .then((buf) => loader.parseAsync(buf, resourceBase))
-    .then((gltf) => {
-      stripEmbeddedLightsAndCameras(gltf.scene);
-      return gltf;
-    })
-    .catch((err) => {
-      glbTemplateCache.delete(url);
-      throw err;
+  const priority = options.priority ?? GLB_LOAD_PRIORITY_FURNITURE;
+
+  const { promise: queuedPromise, cancelQueued } = enqueueBoundedGlbTask(priority, async () => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
+    const buf = await res.arrayBuffer();
+    const gltf = await loader.parseAsync(buf, resourceBase);
+    stripEmbeddedLightsAndCameras(gltf.scene);
+    normalizeGlbMaterials(gltf.scene, {
+      shadows: true,
+      convertPhysicalToStandard: true,
     });
-  glbTemplateCache.set(url, promise);
-  return promise;
+    return gltf;
+  });
+
+  const trackedPromise = queuedPromise.catch((err) => {
+    if (glbTemplateCache.get(url) === trackedPromise) {
+      glbTemplateCache.delete(url);
+    }
+    throw err;
+  });
+  glbTemplateCache.set(url, trackedPromise);
+
+  if (options.signal) {
+    const signal = options.signal;
+    const onAbort = () => {
+      if (cancelQueued()) {
+        if (glbTemplateCache.get(url) === trackedPromise) {
+          glbTemplateCache.delete(url);
+        }
+      }
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    trackedPromise.finally(() => signal.removeEventListener('abort', onAbort)).catch(() => {});
+    return raceWithAbortSignal(trackedPromise, signal);
+  }
+
+  return trackedPromise;
 }
 
 export interface SharedAnimationLibrary {
@@ -606,15 +951,16 @@ export function applyPaddedSkinnedFrustumCulling(
 }
 
 /**
- * Loads a fresh skinned `.glb` character instance via `GLTFLoader` + `DRACOLoader`
- * (each character instance gets its own independent skeleton and scene graph so multiple
- * animations never collide). Raw `ArrayBuffer` payloads are cached per URL so remounts
- * avoid refetching multi-megabyte assets, while passing a cloned buffer (`buf.slice(0)`)
- * to `parseAsync` so Draco worker transfers never detach the cached buffer.
+ * Loads a fresh skinned `.glb` character instance through the shared bounded priority queue.
+ * Fetches and parses each URL at most once (passing fetched ArrayBuffers directly to `parseAsync`
+ * with zero `buf.slice(0)` copies), caches the normalized parsed template, and returns an
+ * independent cloned rig via `SkeletonUtils.clone` with its own `THREE.Skeleton` while sharing
+ * cached template geometries, materials, and textures (`userData.sharedTemplateResource = true`).
  */
 export async function loadCharacterGlb(
   relativePath: string,
   signal?: AbortSignal,
+  options: Pick<GlbLoadOptions, 'priority'> = {},
 ): Promise<THREE.Group> {
   if (signal?.aborted) {
     throw signal.reason ?? createAbortError();
@@ -624,62 +970,110 @@ export async function loadCharacterGlb(
   const resourceBase = url.slice(0, url.lastIndexOf('/') + 1);
   // Kick off Draco JS/WASM preload before fetch so decoder download overlaps GLB transfer
   const loader = getSharedGltfLoader();
+  const priority = options.priority ?? GLB_LOAD_PRIORITY_CHARACTER;
 
-  let bufferPromise = characterGlbBufferCache.get(url);
-  if (!bufferPromise) {
-    bufferPromise = fetch(url)
-      .then((res) => {
+  let entry = characterGlbTemplateCache.get(url);
+  if (!entry) {
+    const newEntry: CharacterTemplateCacheEntry = {
+      promise: null as unknown as Promise<THREE.Group>,
+      activeCallers: 0,
+      started: false,
+      cancelQueued: null,
+    };
+
+    const { promise: queuedPromise, cancelQueued } = enqueueBoundedGlbTask(
+      priority,
+      async () => {
+        const res = await fetch(url);
         if (!res.ok) {
           throw new Error(`HTTP ${res.status} fetching ${url}`);
         }
-        return res.arrayBuffer();
-      })
-      .catch((err) => {
-        characterGlbBufferCache.delete(url);
-        throw err;
-      });
-    characterGlbBufferCache.set(url, bufferPromise);
+        const buf = await res.arrayBuffer();
+        const gltf = await loader.parseAsync(buf, resourceBase);
+        stripEmbeddedLightsAndCameras(gltf.scene);
+        gltf.scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            obj.castShadow = false;
+            obj.receiveShadow = true;
+          }
+        });
+        applyPaddedSkinnedFrustumCulling(gltf.scene);
+        normalizeCharacterPbrMaterials(gltf.scene, { anisotropy: 4 });
+        return gltf.scene;
+      },
+      () => {
+        newEntry.started = true;
+        newEntry.cancelQueued = null;
+      },
+    );
+
+    newEntry.cancelQueued = () => {
+      cancelQueued();
+    };
+    newEntry.promise = queuedPromise.catch((err) => {
+      if (characterGlbTemplateCache.get(url) === newEntry) {
+        characterGlbTemplateCache.delete(url);
+      }
+      throw err;
+    });
+    // Prevent unhandled rejection when all callers abort a queued task
+    newEntry.promise.catch(() => {});
+
+    characterGlbTemplateCache.set(url, newEntry);
+    entry = newEntry;
   }
 
-  const buf = await raceWithAbortSignal(bufferPromise, signal);
-  if (signal?.aborted) {
-    throw signal.reason ?? createAbortError();
-  }
-
-  const parsePromise = loader.parseAsync(buf.slice(0), resourceBase).then((parsed) => {
-    if (signal?.aborted) {
-      disposeObject3DResources(parsed.scene);
+  entry.activeCallers += 1;
+  let callerDone = false;
+  const releaseCaller = (aborted: boolean) => {
+    if (callerDone) return;
+    callerDone = true;
+    entry!.activeCallers = Math.max(0, entry!.activeCallers - 1);
+    if (aborted && entry!.activeCallers === 0 && !entry!.started && entry!.cancelQueued) {
+      if (characterGlbTemplateCache.get(url) === entry) {
+        characterGlbTemplateCache.delete(url);
+      }
+      entry!.cancelQueued();
     }
-    return parsed;
-  });
-  // Prevent unhandled rejection if parseAsync fails after raceWithAbortSignal already rejected
-  parsePromise.catch(() => {});
+  };
 
-  const gltf = await raceWithAbortSignal(parsePromise, signal);
+  const onAbort = () => releaseCaller(true);
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  let template: THREE.Group;
+  try {
+    template = await raceWithAbortSignal(entry.promise, signal);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    releaseCaller(Boolean(signal?.aborted));
+  }
+
   if (signal?.aborted) {
-    disposeObject3DResources(gltf.scene);
     throw signal.reason ?? createAbortError();
   }
 
-  stripEmbeddedLightsAndCameras(gltf.scene);
-  gltf.scene.traverse((obj) => {
+  const cloned = SkeletonUtils.clone(template) as THREE.Group;
+  cloned.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = false;
-      obj.receiveShadow = true;
+      obj.userData.sharedTemplateResource = true;
+      if (obj instanceof THREE.SkinnedMesh) {
+        obj.userData.ownedClonedSkeleton = true;
+      }
     }
   });
-  applyPaddedSkinnedFrustumCulling(gltf.scene);
-  normalizeCharacterPbrMaterials(gltf.scene, { anisotropy: 4 });
-  return gltf.scene;
+  return cloned;
 }
 
 /**
  * Deeply disposes GPU geometries, materials, and textures on a cloned or owned Object3D.
  * Respects `userData.sharedTemplateResource === true` so cached GLB template geometries,
  * materials, and textures remain intact across scene remounts while still releasing
- * instance-owned `THREE.InstancedMesh` buffers.
+ * instance-owned `THREE.InstancedMesh` buffers and per-clone `THREE.Skeleton` bone textures.
  */
-export function disposeObject3DResources(root: THREE.Object3D): void {
+export function disposeObject3DResources(
+  root: THREE.Object3D,
+  forceDisposeShared = false,
+): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
   const textures = new Set<THREE.Texture>();
@@ -691,7 +1085,14 @@ export function disposeObject3DResources(root: THREE.Object3D): void {
       instancedMeshes.push(obj);
     }
     if (obj instanceof THREE.Mesh) {
-      if (obj.userData?.sharedTemplateResource) {
+      if (!forceDisposeShared && obj.userData?.sharedTemplateResource) {
+        if (
+          obj instanceof THREE.SkinnedMesh &&
+          obj.skeleton &&
+          obj.userData?.ownedClonedSkeleton
+        ) {
+          skeletons.add(obj.skeleton);
+        }
         return;
       }
       if (obj instanceof THREE.SkinnedMesh && obj.skeleton) {
@@ -729,16 +1130,31 @@ export function disposeObject3DResources(root: THREE.Object3D): void {
 
 /**
  * Explicitly disposes all cached GLB template GPU resources (geometries, materials, textures)
- * owned by `glbTemplateCache` and clears the cache. Intended for full teardown or test cleanup.
+ * owned by `glbTemplateCache` and `characterGlbTemplateCache` and clears both caches.
+ * Intended for full teardown or test cleanup.
  */
 export async function disposeGlbTemplateCache(): Promise<void> {
   const entries = Array.from(glbTemplateCache.values());
+  const characterEntries = Array.from(characterGlbTemplateCache.values()).map((e) => e.promise);
   glbTemplateCache.clear();
-  characterGlbBufferCache.clear();
-  const settled = await Promise.allSettled(entries);
-  for (const result of settled) {
+  characterGlbTemplateCache.clear();
+  for (const mergedGeo of ownedMergedTemplateGeometries) {
+    mergedGeo.dispose();
+  }
+  ownedMergedTemplateGeometries.clear();
+
+  const [settledStatic, settledCharacters] = await Promise.all([
+    Promise.allSettled(entries),
+    Promise.allSettled(characterEntries),
+  ]);
+  for (const result of settledStatic) {
     if (result.status === 'fulfilled' && result.value?.scene) {
-      disposeObject3DResources(result.value.scene);
+      disposeObject3DResources(result.value.scene, true);
+    }
+  }
+  for (const result of settledCharacters) {
+    if (result.status === 'fulfilled' && result.value) {
+      disposeObject3DResources(result.value, true);
     }
   }
 }
@@ -751,8 +1167,8 @@ export function getGlbTemplateCacheSize(): number {
 }
 
 /**
- * Returns the current number of cached character GLB ArrayBuffer entries (useful for diagnostics and tests).
+ * Returns the current number of cached parsed character GLB template entries (useful for diagnostics and tests).
  */
 export function getCharacterGlbBufferCacheSize(): number {
-  return characterGlbBufferCache.size;
+  return characterGlbTemplateCache.size;
 }

@@ -15,6 +15,10 @@ import {
   type RigPoseUpdateOptions,
 } from '../three/rigAdapter';
 import {
+  GLB_LOAD_PRIORITY_CHARACTER,
+  GLB_LOAD_PRIORITY_PRIMARY_CHARACTER,
+} from '../three/glbAssetLoader';
+import {
   CAMERA_PRESETS,
   computeCharacterFocusCamera,
   computeCorridorPath,
@@ -159,6 +163,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     'procedural',
   );
   const glbFurnitureFailedRef = useRef<string>('');
+  const loadedGlbRigsRef = useRef<string[]>([]);
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasSizeRef = useRef<{ width: number; height: number }>({
     width: 960,
@@ -176,7 +181,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     id: string;
     roll: number;
   } | null>(null);
-  const [loadedGlbRigs, setLoadedGlbRigs] = useState<string[]>([]);
 
   // Direct DOM refs for 2D projected HUD tags so 60fps position updates bypass React re-renders completely
   const tagDomRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -674,6 +678,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       });
 
     // 6. Articulated 3D Character Registry (lightweight frame-0 PlaceholderRigAdapter + async GLB hot-swap + lazy ProceduralRigAdapter fallback)
+    loadedGlbRigsRef.current = [];
+    shellRef.current?.setAttribute('data-glb-rigs', '');
     const simMap = simMapRef.current;
     simMap.clear();
     const vrmUpgradeRequested = new Set<string>();
@@ -681,6 +687,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const glbUpgradeAttempts = new Map<string, number>();
     const MAX_GLB_UPGRADE_ATTEMPTS = 3;
     const rigLoadControllers = new Map<string, AbortController>();
+    let pendingRigSwapChain: Promise<void> = Promise.resolve();
+    let hasSwappedRigInBurst = false;
     const hitProxies: THREE.Mesh[] = [];
     const rebuildHitProxies = () => {
       hitProxies.length = 0;
@@ -813,11 +821,22 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       const roleKey = item.roleKey;
       const charController = new AbortController();
       rigLoadControllers.set(charId, charController);
+      const isPrimaryForeground =
+        item.isSelected ||
+        item.id === propsRef.current.focusedCharacterId ||
+        roleKey === 'clara' ||
+        roleKey === 'dev-lead' ||
+        roleKey === 'pm' ||
+        roleKey === 'qa-lead';
+      const loadPriority = isPrimaryForeground
+        ? GLB_LOAD_PRIORITY_PRIMARY_CHARACTER
+        : GLB_LOAD_PRIORITY_CHARACTER;
       void loadFlagshipCharacterRigAdapter(
         charId,
         charKind,
         roleKey,
         charController.signal,
+        loadPriority,
       )
         .then((glbRig) => {
           if (rigLoadControllers.get(charId) === charController) {
@@ -828,25 +847,42 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             requestProceduralFallback(charId, charKind, roleKey);
             return;
           }
-          const liveSim = simMap.get(charId);
-          if (isEffectDisposed || charController.signal.aborted || !liveSim) {
-            glbRig.dispose();
-            return;
-          }
-          const oldRig = liveSim.rig;
-          glbRig.root.position.copy(oldRig.root.position);
-          glbRig.root.quaternion.copy(oldRig.root.quaternion);
-          glbRig.hitProxy.userData.kind = liveSim.input.kind;
-          scene.remove(oldRig.root);
-          scene.add(glbRig.root);
-          liveSim.rig = glbRig;
-          applyImmediateRigSwapPose(liveSim, glbRig);
-          oldRig.dispose();
-          rebuildHitProxies();
-          setLoadedGlbRigs((prev) =>
-            prev.includes(roleKey) ? prev : [...prev, roleKey],
-          );
-          schedulePausedRenderRef.current?.();
+          const applySwap = () => {
+            const liveSim = simMap.get(charId);
+            if (isEffectDisposed || charController.signal.aborted || !liveSim) {
+              glbRig.dispose();
+              return;
+            }
+            const oldRig = liveSim.rig;
+            glbRig.root.position.copy(oldRig.root.position);
+            glbRig.root.quaternion.copy(oldRig.root.quaternion);
+            glbRig.hitProxy.userData.kind = liveSim.input.kind;
+            scene.remove(oldRig.root);
+            scene.add(glbRig.root);
+            liveSim.rig = glbRig;
+            applyImmediateRigSwapPose(liveSim, glbRig);
+            oldRig.dispose();
+            rebuildHitProxies();
+            if (!loadedGlbRigsRef.current.includes(roleKey)) {
+              loadedGlbRigsRef.current.push(roleKey);
+              shellRef.current?.setAttribute(
+                'data-glb-rigs',
+                loadedGlbRigsRef.current.join(','),
+              );
+            }
+            schedulePausedRenderRef.current?.();
+          };
+
+          // Yield between consecutive rig swaps so pointer input & frames stay responsive
+          pendingRigSwapChain = pendingRigSwapChain.then(async () => {
+            if (hasSwappedRigInBurst) {
+              await new Promise<void>((resolve) => {
+                window.setTimeout(resolve, 0);
+              });
+            }
+            hasSwappedRigInBurst = true;
+            applySwap();
+          });
         })
         .catch(() => {
           if (rigLoadControllers.get(charId) === charController) {
@@ -1873,7 +1909,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       ref={shellRef}
       className="office-3d-canvas-shell"
       data-testid="office-3d-canvas"
-      data-glb-rigs={loadedGlbRigs.join(',')}
+      data-glb-rigs={loadedGlbRigsRef.current.join(',')}
       data-glb-furniture={glbFurnitureStatusRef.current}
       data-glb-furniture-failed={glbFurnitureFailedRef.current}
     >

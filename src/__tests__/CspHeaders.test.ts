@@ -104,11 +104,11 @@ describe('Cloudflare Pages public/_headers CSP & caching regression checks', () 
     expect(rootHeaders?.has('cache-control')).toBe(false);
   });
 
-  it('sets safe revalidating Cache-Control on unhashed /models/* and /workflow-state.json', () => {
+  it('sets immutable 1-year Cache-Control on content-hashed /models/* and revalidating headers on /workflow-state.json', () => {
     const modelsHeaders = blocks.get('/models/*');
     expect(modelsHeaders).toBeDefined();
     expect(modelsHeaders?.get('cache-control')).toBe(
-      'public, max-age=3600, stale-while-revalidate=86400',
+      'public, max-age=31536000, immutable',
     );
 
     const workflowHeaders = blocks.get('/workflow-state.json');

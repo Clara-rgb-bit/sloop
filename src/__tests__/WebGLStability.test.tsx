@@ -1,3 +1,4 @@
+import { Profiler } from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render as renderComponent, cleanup, waitFor, act } from '@testing-library/react';
 import * as THREE from 'three';
@@ -1319,5 +1320,85 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
 
     unmount();
     expect(procDisposeSpy).toHaveBeenCalled();
+  });
+
+  it('updates data-glb-rigs via ref without triggering React re-renders as flagship GLB rigs load', async () => {
+    installObserverMocks();
+    installRafMocks();
+    const loadedRoles: string[] = [];
+    vi.spyOn(rigAdapterModule, 'loadFlagshipCharacterRigAdapter').mockImplementation(
+      async (characterId, kind, role) => {
+        loadedRoles.push(role);
+        const mockModel = new THREE.Group();
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.4, 1.68, 0.3),
+          new THREE.MeshStandardMaterial(),
+        );
+        mesh.position.y = 0.84;
+        mockModel.add(mesh);
+        return new rigAdapterModule.GlbSkinnedRigAdapter(
+          characterId,
+          kind,
+          rigAdapterModule.FLAGSHIP_CHARACTER_CONFIGS[role]!,
+          mockModel,
+        );
+      },
+    );
+
+    const multiChars: Office3DCharacterInput[] = [
+      ...makeTestCharacters(),
+      {
+        ...makeTestCharacters()[0],
+        id: 'dev-lead-1',
+        roleKey: 'dev-lead',
+        displayName: 'Dev Lead',
+        isSelected: false,
+      },
+      {
+        ...makeTestCharacters()[0],
+        id: 'pm-1',
+        roleKey: 'pm',
+        displayName: 'PM',
+        isSelected: false,
+      },
+    ];
+
+    let renderCommits = 0;
+    const { getByTestId, unmount } = renderComponent(
+      <Profiler
+        id="office-3d-canvas"
+        onRender={() => {
+          renderCommits += 1;
+        }}
+      >
+        <Office3DCanvas
+          characters={multiChars}
+          isEntranceActive={false}
+          isHoloActive={false}
+          isBreakMode={false}
+          lifecyclePhase="working"
+          focusedCharacterId={null}
+          onSelectCharacter={vi.fn()}
+          onFatalError={vi.fn()}
+        />
+      </Profiler>,
+    );
+
+    const commitsAfterMount = renderCommits;
+    const shell = getByTestId('office-3d-canvas');
+
+    await waitFor(() => {
+      const rigsAttr = shell.getAttribute('data-glb-rigs') ?? '';
+      const rigList = rigsAttr.split(',').filter(Boolean);
+      expect(rigList).toContain('clara');
+      expect(rigList).toContain('dev-lead');
+      expect(rigList).toContain('pm');
+    });
+
+    expect(loadedRoles).toHaveLength(3);
+    // Zero extra React re-renders triggered by flagship GLB rig completions
+    expect(renderCommits).toBe(commitsAfterMount);
+
+    unmount();
   });
 });

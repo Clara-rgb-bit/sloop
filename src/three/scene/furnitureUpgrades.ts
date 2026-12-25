@@ -2,10 +2,9 @@ import * as THREE from 'three';
 import { FURNITURE_AABBS, type Box2DAABB } from '../officeLayout';
 import {
   buildInstancedGlbBatch,
-  computeAnalyticGlbPlacement,
-  getGlbTemplateMetadata,
+  freezeStaticMatrices,
+  GLB_LOAD_PRIORITY_FURNITURE,
   loadCachedGlb,
-  stripEmbeddedLightsAndCameras,
 } from '../glbAssetLoader';
 
 export interface ProceduralPlantSpot {
@@ -87,7 +86,9 @@ export async function upgradeFurnitureWithGlbs(
   const totalCount = FURNITURE_GLB_ASSETS.length;
   const sofaAABB: Box2DAABB | undefined = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa');
   const tasks = await Promise.allSettled(
-    FURNITURE_GLB_ASSETS.map((asset) => loadCachedGlb(asset.path)),
+    FURNITURE_GLB_ASSETS.map((asset) =>
+      loadCachedGlb(asset.path, { priority: GLB_LOAD_PRIORITY_FURNITURE }),
+    ),
   );
 
   if (isDisposed()) {
@@ -115,36 +116,26 @@ export async function upgradeFurnitureWithGlbs(
     }
   }
 
-  // 1. Lounge Velvet Sofa (GlamVelvetSofa) fitted strictly into lounge-sofa AABB
-  //    Uses cached template bounds + analytic placement (1 Box3 traversal total) and marks
-  //    cloned meshes as sharedTemplateResource so scene disposal never corrupts glbTemplateCache.
+  // 1. Lounge Velvet Sofa (GlamVelvetSofa) fitted strictly into lounge-sofa AABB via InstancedMesh
+  //    batching so same-material submeshes merge once per template, physical sheen converts to
+  //    MeshStandardMaterial, and sharedTemplateResource protects glbTemplateCache on dispose.
   if (tasks[0].status === 'fulfilled') {
     if (sofaAABB) {
       const sofaTemplate = tasks[0].value.scene;
-      const sofaMeta = getGlbTemplateMetadata(sofaTemplate);
-      const { matrix } = computeAnalyticGlbPlacement(sofaMeta.localBox, sofaAABB, {
-        groundY: 0,
-        rotationY: Math.PI / 2,
-        maxHeight: 0.86,
-        padding: 0.04,
-      });
-      const sofaClone = sofaTemplate.clone(true);
-      stripEmbeddedLightsAndCameras(sofaClone);
-      sofaClone.position.set(0, 0, 0);
-      sofaClone.rotation.set(0, 0, 0);
-      sofaClone.scale.set(1, 1, 1);
-      sofaClone.applyMatrix4(matrix);
-      sofaClone.traverse((child) => {
-        if (child instanceof THREE.Mesh) {
-          child.castShadow = true;
-          child.receiveShadow = true;
-          child.userData.sharedTemplateResource = true;
-        }
-      });
-      const wrapper = new THREE.Group();
-      wrapper.name = 'glb-lounge-sofa';
-      wrapper.add(sofaClone);
-      glbUpgradeRoot.add(wrapper);
+      const sofaBatch = buildInstancedGlbBatch(
+        sofaTemplate,
+        [
+          {
+            targetAABB: sofaAABB,
+            groundY: 0,
+            rotationY: Math.PI / 2,
+            maxHeight: 0.86,
+            padding: 0.04,
+          },
+        ],
+        { name: 'glb-lounge-sofa', castShadow: true, receiveShadow: true },
+      );
+      glbUpgradeRoot.add(sofaBatch);
       proceduralSofaGroup.visible = false;
     }
     loadedAssets.push('glam-velvet-sofa.glb');
@@ -265,6 +256,10 @@ export async function upgradeFurnitureWithGlbs(
       }
     }
     loadedAssets.push('mech-keyboard.glb');
+  }
+
+  if (glbUpgradeRoot.children.length > 0) {
+    freezeStaticMatrices(glbUpgradeRoot);
   }
 
   const loadedCount = loadedAssets.length;
