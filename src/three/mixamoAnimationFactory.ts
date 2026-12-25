@@ -1,8 +1,147 @@
 import * as THREE from 'three';
 import type { OfficeAnimClipName } from './rigAdapter';
+import { ROLE_ANIMATION_PROFILES } from './roleAnimationProfiles';
 
 export const DEG = Math.PI / 180;
 export const LOCAL_Y = new THREE.Vector3(0, 1, 0);
+const { sin, cos, max, pow, abs, PI } = Math;
+const PI2 = PI * 2;
+
+export type FlagshipAnimRole =
+  | 'clara'
+  | 'dev-lead'
+  | 'dev-eng'
+  | 'pm'
+  | 'qa-lead'
+  | 'qa-eng'
+  | 'ops'
+  | 'a11y'
+  | 'artist'
+  | 'perf'
+  | 'sec';
+
+export interface RoleClipDurations {
+  idle: number;
+  idleTalking: number;
+  walk: number;
+  sittingIdle: number;
+  sittingTalking: number;
+  interact: number;
+  dance: number;
+  idleSamples?: number;
+  interactSamples?: number;
+}
+
+export interface RoleRelaxedArmsConfig {
+  shoulderRz: number;
+  armRx: number;
+  armRy: number;
+  armRz: number;
+  foreArmRx: number;
+  foreArmRz: number;
+  foreArmTwistY: number;
+  handRx: number;
+  handRz: number;
+}
+
+export interface RoleStandingLegsConfig {
+  hipsOffsetX: number;
+  hipsRy: number;
+  hipsRz: number;
+  /** Which leg bears primary weight in standing idle/talking/interact */
+  weightLeg: 'left' | 'right';
+  primaryUpLegRz: number;
+  primaryFootRz: number;
+  softUpLegRz: number;
+  softLegRx: number;
+  softFootRz: number;
+}
+
+export interface RoleSeatedLegsConfig {
+  hipsOffsetY: number;
+  hipsOffsetZ: number;
+  hipsRx: number;
+  upLegRx: number;
+  upLegRy: number;
+  upLegRz: number;
+  legRx: number;
+  legRz: number;
+  footRx: number;
+}
+
+export interface RoleWalkConfig {
+  hipRxBase: number;
+  hipRxAmp: number;
+  kneeRxBase: number;
+  kneeRxAmp: number;
+  hipBobBase: number;
+  hipBobAmp: number;
+  armSwingAmp: number;
+  foreArmRxBase: number;
+  upLegRz?: number;
+  footRz?: number;
+}
+
+export interface RoleSittingIdleConfig {
+  mode: 'typing' | 'relaxed' | 'sketch';
+  typingFreq?: number;
+  typeRPhase?: number;
+  lookUpMode?: 'wall' | 'visitor';
+  armRx: number;
+  armRy: number;
+  armRz: number;
+  foreArmRx: number;
+  foreArmRy: number;
+  foreArmRz: number;
+  foreArmTwistY: number;
+  handRx: number;
+}
+
+export interface RoleExpressiveConfig {
+  /** Gesture amplitude multiplier for standing/seated talking & interact */
+  gestureScale: number;
+  /** Dance bounce & arm energy multiplier */
+  danceEnergy: number;
+  /** Artist's lively multi-harmonic idle breathing, gaze & dynamic weight shift */
+  expressiveIdle?: boolean;
+  /** Receptionist welcoming wave oscillation in talking & interact clips */
+  waveOsc?: boolean;
+  /** Optional standing talking overrides */
+  talkRightArmAmp?: number;
+  talkForeArmRz?: number;
+  /** Optional seated talking overrides */
+  sitTalkArmRx?: number;
+  sitTalkArmRz?: number;
+  sitTalkRightArmAmp?: number;
+  sitTalkRightArmRzLift?: number;
+  sitTalkForeArmRx?: number;
+  sitTalkForeArmRy?: number;
+  sitTalkForeArmRz?: number;
+  /** Optional interact overrides (e.g. Perf wall-dashboard look-up, Sec visitor wave) */
+  interactNeckRx?: number;
+  interactHeadRx?: number;
+  interactArmRxAmp?: number;
+  interactArmRzLift?: number;
+  interactForeArmRxAmp?: number;
+  /** Optional dance overrides */
+  danceForeArmRx?: number;
+  danceForeArmRy?: number;
+  danceForeArmRz?: number;
+}
+
+export interface RoleAnimationProfile {
+  role: FlagshipAnimRole;
+  archetype: 'female' | 'male';
+  refWalkSpeed: number;
+  primaryWalkClip: 'Walk_Formal_Loop' | 'Walk_Loop';
+  durations: RoleClipDurations;
+  arms: RoleRelaxedArmsConfig;
+  standingLegs: RoleStandingLegsConfig;
+  seatedLegs: RoleSeatedLegsConfig;
+  walk: RoleWalkConfig;
+  sittingIdle: RoleSittingIdleConfig;
+  expressive: RoleExpressiveConfig;
+}
 
 export interface BoneRestFrame {
   node: THREE.Object3D;
@@ -163,7 +302,7 @@ export function computeLocalQuat(
     .multiply(_charDeltaQuat)
     .multiply(frame.restWorldQuat);
 
-  if (Math.abs(twistY) > 1e-6) {
+  if (abs(twistY) > 1e-6) {
     _twistQuat.setFromAxisAngle(LOCAL_Y, twistY);
     _outQuat.multiply(_twistQuat);
   }
@@ -217,7 +356,7 @@ export function sampleClip(
   const tracks: THREE.KeyframeTrack[] = [];
 
   // 1. Root hips position track (scaled by hips parent world scale)
-  const hipsFrame = frames.get('mixamorigHips');
+  const hipsFrame = frames.get(B_HIPS);
   if (hipsFrame && hasHipsOffset) {
     const posValues = new Float32Array((sampleCount + 1) * 3);
     const invScale = 1 / hipsFrame.parentWorldScaleY;
@@ -289,6 +428,36 @@ export function setClipWithAlias(
   clips.set(aliasName, aliasClip);
 }
 
+const [
+  B_HIPS,
+  B_SPINE,
+  B_SPINE1,
+  B_SPINE2,
+  B_NECK,
+  B_HEAD,
+  B_L_SH,
+  B_L_ARM,
+  B_L_FORE,
+  B_L_HAND,
+  B_R_SH,
+  B_R_ARM,
+  B_R_FORE,
+  B_R_HAND,
+  B_L_UPLEG,
+  B_L_LEG,
+  B_L_FOOT,
+  B_L_TOE,
+  B_R_UPLEG,
+  B_R_LEG,
+  B_R_FOOT,
+  B_R_TOE,
+] = MIXAMO_CORE_ANIMATED_BONES;
+
+/** Compact degree-to-radian BonePoseDelta constructor (rx, ry, rz, twistY in degrees). */
+function d(rx = 0, ry = 0, rz = 0, twistY = 0): BonePoseDelta {
+  return { rx: rx * DEG, ry: ry * DEG, rz: rz * DEG, twistY: twistY * DEG };
+}
+
 /**
  * Builds a shared procedural `Sitting_Stretch_Loop` clip that preserves each character's
  * calibrated seated lower-body leg & hip pose while smoothly animating an ergonomic
@@ -304,12 +473,12 @@ export function buildSittingStretchLoopClip(
   sampleCount = 28,
 ): THREE.AnimationClip {
   return sampleClip('Sitting_Stretch_Loop', duration, sampleCount, frames, (phase) => {
-    const theta = phase * Math.PI * 2;
-    const rawEnv = 0.5 - 0.5 * Math.cos(theta); // 0 -> 1 -> 0 periodic smooth envelope
+    const theta = phase * PI2;
+    const rawEnv = 0.5 - 0.5 * cos(theta); // 0 -> 1 -> 0 periodic smooth envelope
     // Smooth cubic ease for an unhurried peak hold without snapping
     const stretchW = rawEnv * rawEnv * (3 - 2 * rawEnv);
-    const breath = Math.sin(theta);
-    const gentleRoll = Math.sin(theta * 2) * stretchW;
+    const breath = sin(theta);
+    const gentleRoll = sin(theta * 2) * stretchW;
 
     return {
       hipsOffset: {
@@ -319,64 +488,20 @@ export function buildSittingStretchLoopClip(
       },
       bones: {
         ...seatedLegs.bones,
-        mixamorigSpine: {
-          rx: (2.0 - 5.0 * stretchW) * DEG,
-          rz: gentleRoll * 1.4 * DEG,
-        },
-        mixamorigSpine1: {
-          rx: (1.5 - 5.5 * stretchW) * DEG,
-          rz: gentleRoll * 1.6 * DEG,
-        },
-        mixamorigSpine2: {
-          rx: (1.0 - 4.5 * stretchW) * DEG,
-          ry: Math.sin(theta) * 2.5 * DEG * stretchW,
-        },
-        mixamorigNeck: {
-          rx: (2.0 - 6.0 * stretchW) * DEG,
-          rz: gentleRoll * 2.5 * DEG,
-        },
-        mixamorigHead: {
-          rx: (2.0 - 8.0 * stretchW) * DEG,
-          ry: Math.sin(theta) * 4.5 * DEG * stretchW,
-          rz: gentleRoll * 4.0 * DEG,
-        },
-        mixamorigLeftShoulder: {
-          rx: (-3.0 * stretchW) * DEG,
-          rz: (-1.5 + 8.5 * stretchW + breath * 0.8) * DEG,
-        },
-        mixamorigRightShoulder: {
-          rx: (-3.0 * stretchW) * DEG,
-          rz: (1.5 - 8.5 * stretchW - breath * 0.8) * DEG,
-        },
+        [B_SPINE]: d(2 - 5 * stretchW, 0, gentleRoll * 1.4),
+        [B_SPINE1]: d(1.5 - 5.5 * stretchW, 0, gentleRoll * 1.6),
+        [B_SPINE2]: d(1 - 4.5 * stretchW, breath * 2.5 * stretchW),
+        [B_NECK]: d(2 - 6 * stretchW, 0, gentleRoll * 2.5),
+        [B_HEAD]: d(2 - 8 * stretchW, breath * 4.5 * stretchW, gentleRoll * 4),
+        [B_L_SH]: d(-3 * stretchW, 0, -1.5 + 8.5 * stretchW + breath * 0.8),
+        [B_R_SH]: d(-3 * stretchW, 0, 1.5 - 8.5 * stretchW - breath * 0.8),
         // Arms sweep cleanly forward and upward from relaxed seated sides (no torso or backrest clipping)
-        mixamorigLeftArm: {
-          rx: (-14.0 - 56.0 * stretchW) * DEG,
-          ry: (-6.0 - 8.0 * stretchW) * DEG,
-          rz: (-22.0 + 36.0 * stretchW) * DEG,
-        },
-        mixamorigRightArm: {
-          rx: (-14.0 - 56.0 * stretchW) * DEG,
-          ry: (6.0 + 8.0 * stretchW) * DEG,
-          rz: (22.0 - 36.0 * stretchW) * DEG,
-        },
-        mixamorigLeftForeArm: {
-          rx: (-38.0 - 24.0 * stretchW) * DEG,
-          rz: (-8.0 + 12.0 * stretchW) * DEG,
-          twistY: (56.0 - 24.0 * stretchW) * DEG,
-        },
-        mixamorigRightForeArm: {
-          rx: (-38.0 - 24.0 * stretchW) * DEG,
-          rz: (8.0 - 12.0 * stretchW) * DEG,
-          twistY: (-56.0 + 24.0 * stretchW) * DEG,
-        },
-        mixamorigLeftHand: {
-          rx: (4.0 - 10.0 * stretchW) * DEG,
-          rz: (-3.0 + 5.0 * stretchW) * DEG,
-        },
-        mixamorigRightHand: {
-          rx: (4.0 - 10.0 * stretchW) * DEG,
-          rz: (3.0 - 5.0 * stretchW) * DEG,
-        },
+        [B_L_ARM]: d(-14 - 56 * stretchW, -6 - 8 * stretchW, -22 + 36 * stretchW),
+        [B_R_ARM]: d(-14 - 56 * stretchW, 6 + 8 * stretchW, 22 - 36 * stretchW),
+        [B_L_FORE]: d(-38 - 24 * stretchW, 0, -8 + 12 * stretchW, 56 - 24 * stretchW),
+        [B_R_FORE]: d(-38 - 24 * stretchW, 0, 8 - 12 * stretchW, -56 + 24 * stretchW),
+        [B_L_HAND]: d(4 - 10 * stretchW, 0, -3 + 5 * stretchW),
+        [B_R_HAND]: d(4 - 10 * stretchW, 0, 3 - 5 * stretchW),
       },
     };
   });
@@ -427,13 +552,13 @@ export function computeSittingRelaxedCalibration(
     bones: PoseMap;
   },
 ): SittingRelaxedArmCalibration {
-  const lArm = frames.get('mixamorigLeftArm')?.node;
-  const lFore = frames.get('mixamorigLeftForeArm')?.node;
-  const lHand = frames.get('mixamorigLeftHand')?.node;
-  const rArm = frames.get('mixamorigRightArm')?.node;
-  const rFore = frames.get('mixamorigRightForeArm')?.node;
-  const rHand = frames.get('mixamorigRightHand')?.node;
-  const lUpLeg = frames.get('mixamorigLeftUpLeg')?.node;
+  const lArm = frames.get(B_L_ARM)?.node;
+  const lFore = frames.get(B_L_FORE)?.node;
+  const lHand = frames.get(B_L_HAND)?.node;
+  const rArm = frames.get(B_R_ARM)?.node;
+  const rFore = frames.get(B_R_FORE)?.node;
+  const rHand = frames.get(B_R_HAND)?.node;
+  const lUpLeg = frames.get(B_L_UPLEG)?.node;
 
   if (!lArm || !lFore || !lHand || !rArm || !rFore || !rHand) {
     return DEFAULT_SITTING_RELAXED_CALIBRATION;
@@ -478,7 +603,7 @@ export function computeSittingRelaxedCalibration(
   const rightForeArmRzDeg = clampNumber(foreFlareR + 8.5, 8.0, 24.0);
 
   // Inward yaw brings hands neatly centered over each thigh without crossing centerline
-  const shoulderHalfW = Math.abs(pLA.x - pRA.x) * 0.5;
+  const shoulderHalfW = abs(pLA.x - pRA.x) * 0.5;
   const foreArmRyDeg = -clampNumber(20.0 + (shoulderHalfW - 0.13) * 110.0, 16.0, 32.0);
   const armRyDeg = -6.0;
   let armRxDeg = -13.0;
@@ -487,19 +612,19 @@ export function computeSittingRelaxedCalibration(
   // Exact 1-time FK calibration (runs once at clip-build time, restores all bone transforms):
   // adjusts forearm flexion (and gently eases upper-arm forward pitch if needed) so the wrist
   // rests flush on the top surface of the seated mid-thigh (~0.082 m above thigh bone centerline).
-  const lLegNode = frames.get('mixamorigLeftLeg')?.node;
-  const hipsFrame = frames.get('mixamorigHips');
+  const lLegNode = frames.get(B_L_LEG)?.node;
+  const hipsFrame = frames.get(B_HIPS);
   if (lUpLeg && lLegNode && hipsFrame) {
     const tempBones = [
-      'mixamorigHips',
-      'mixamorigLeftUpLeg',
-      'mixamorigLeftLeg',
-      'mixamorigSpine',
-      'mixamorigSpine1',
-      'mixamorigSpine2',
-      'mixamorigLeftShoulder',
-      'mixamorigLeftArm',
-      'mixamorigLeftForeArm',
+      B_HIPS,
+      B_L_UPLEG,
+      B_L_LEG,
+      B_SPINE,
+      B_SPINE1,
+      B_SPINE2,
+      B_L_SH,
+      B_L_ARM,
+      B_L_FORE,
     ] as const;
 
     const savedQuats = new Map<THREE.Object3D, THREE.Quaternion>();
@@ -522,13 +647,13 @@ export function computeSittingRelaxedCalibration(
       hipsFrame.restLocalPos.y + seatedLegs.hipsOffset.y * invScale,
       hipsFrame.restLocalPos.z + seatedLegs.hipsOffset.z * invScale,
     );
-    applyStatic('mixamorigHips', seatedLegs.bones.mixamorigHips);
-    applyStatic('mixamorigLeftUpLeg', seatedLegs.bones.mixamorigLeftUpLeg);
-    applyStatic('mixamorigLeftLeg', seatedLegs.bones.mixamorigLeftLeg);
-    applyStatic('mixamorigSpine', { rx: -1.5 * DEG });
-    applyStatic('mixamorigSpine1', { rx: -1.2 * DEG });
-    applyStatic('mixamorigSpine2', { rx: -0.8 * DEG });
-    applyStatic('mixamorigLeftShoulder', { rz: -1.8 * DEG });
+    applyStatic(B_HIPS, seatedLegs.bones[B_HIPS]);
+    applyStatic(B_L_UPLEG, seatedLegs.bones[B_L_UPLEG]);
+    applyStatic(B_L_LEG, seatedLegs.bones[B_L_LEG]);
+    applyStatic(B_SPINE, d(-1.5));
+    applyStatic(B_SPINE1, d(-1.2));
+    applyStatic(B_SPINE2, d(-0.8));
+    applyStatic(B_L_SH, d(0, 0, -1.8));
 
     const rootObj = hipsFrame.node.parent ?? hipsFrame.node;
     const tmpHip = new THREE.Vector3();
@@ -538,17 +663,8 @@ export function computeSittingRelaxedCalibration(
     const tmpClosest = new THREE.Vector3();
 
     const evalHandAboveThigh = (testArmRxDeg: number, testForeRxDeg: number): number => {
-      applyStatic('mixamorigLeftArm', {
-        rx: testArmRxDeg * DEG,
-        ry: armRyDeg * DEG,
-        rz: leftArmRzDeg * DEG,
-      });
-      applyStatic('mixamorigLeftForeArm', {
-        rx: testForeRxDeg * DEG,
-        ry: foreArmRyDeg * DEG,
-        rz: leftForeArmRzDeg * DEG,
-        twistY: 96.0 * DEG,
-      });
+      applyStatic(B_L_ARM, d(testArmRxDeg, armRyDeg, leftArmRzDeg));
+      applyStatic(B_L_FORE, d(testForeRxDeg, foreArmRyDeg, leftForeArmRzDeg, 96));
       rootObj.updateMatrixWorld(true);
       lUpLeg.getWorldPosition(tmpHip);
       lLegNode.getWorldPosition(tmpKnee);
@@ -640,56 +756,581 @@ export function buildSittingRelaxedLoopClip(
     : baseCal;
 
   return sampleClip('Sitting_Relaxed_Loop', duration, sampleCount, frames, (phase) => {
-    const tau = phase * Math.PI * 2;
-    const breath = Math.sin(tau);
-    const gentleLook = Math.sin(tau);
+    const tau = phase * PI2;
+    const breath = sin(tau);
+    const gentleLook = sin(tau);
 
     return {
       hipsOffset: seatedLegs.hipsOffset,
       bones: {
         ...seatedLegs.bones,
         // Relaxed slightly reclined lounge torso with calm breathing
-        mixamorigSpine: { rx: (-1.5 - breath * 0.45) * DEG },
-        mixamorigSpine1: { rx: (-1.2 - breath * 0.55) * DEG },
-        mixamorigSpine2: { rx: (-0.8 - breath * 0.6) * DEG },
-        mixamorigNeck: {
-          rx: (1.2 + breath * 0.35) * DEG,
-          ry: gentleLook * 3.0 * DEG,
-          rz: gentleLook * 0.6 * DEG,
-        },
-        mixamorigHead: {
-          rx: (1.5 - breath * 0.4) * DEG,
-          ry: gentleLook * 4.2 * DEG,
-          rz: gentleLook * 0.9 * DEG,
-        },
-        mixamorigLeftShoulder: { rz: (-1.8 + breath * 0.6) * DEG },
-        mixamorigRightShoulder: { rz: (1.8 - breath * 0.6) * DEG },
+        [B_SPINE]: d(-1.5 - breath * 0.45),
+        [B_SPINE1]: d(-1.2 - breath * 0.55),
+        [B_SPINE2]: d(-0.8 - breath * 0.6),
+        [B_NECK]: d(1.2 + breath * 0.35, gentleLook * 3, gentleLook * 0.6),
+        [B_HEAD]: d(1.5 - breath * 0.4, gentleLook * 4.2, gentleLook * 0.9),
+        [B_L_SH]: d(0, 0, -1.8 + breath * 0.6),
+        [B_R_SH]: d(0, 0, 1.8 - breath * 0.6),
         // Per-rig calibrated arms dropped comfortably along torso with hands resting on thighs/lap
-        mixamorigLeftArm: {
-          rx: (cal.armRxDeg + breath * 0.45) * DEG,
-          ry: cal.armRyDeg * DEG,
-          rz: (cal.leftArmRzDeg + breath * 0.35) * DEG,
-        },
-        mixamorigRightArm: {
-          rx: (cal.armRxDeg + breath * 0.45) * DEG,
-          ry: -cal.armRyDeg * DEG,
-          rz: (cal.rightArmRzDeg - breath * 0.35) * DEG,
-        },
-        mixamorigLeftForeArm: {
-          rx: (cal.foreArmRxDeg + breath * 0.5) * DEG,
-          ry: cal.foreArmRyDeg * DEG,
-          rz: cal.leftForeArmRzDeg * DEG,
-          twistY: cal.foreArmTwistDeg * DEG,
-        },
-        mixamorigRightForeArm: {
-          rx: (cal.foreArmRxDeg + breath * 0.5) * DEG,
-          ry: -cal.foreArmRyDeg * DEG,
-          rz: cal.rightForeArmRzDeg * DEG,
-          twistY: -cal.foreArmTwistDeg * DEG,
-        },
-        mixamorigLeftHand: { rx: cal.handRxDeg * DEG, rz: cal.handRzDeg * DEG },
-        mixamorigRightHand: { rx: cal.handRxDeg * DEG, rz: -cal.handRzDeg * DEG },
+        [B_L_ARM]: d(cal.armRxDeg + breath * 0.45, cal.armRyDeg, cal.leftArmRzDeg + breath * 0.35),
+        [B_R_ARM]: d(cal.armRxDeg + breath * 0.45, -cal.armRyDeg, cal.rightArmRzDeg - breath * 0.35),
+        [B_L_FORE]: d(cal.foreArmRxDeg + breath * 0.5, cal.foreArmRyDeg, cal.leftForeArmRzDeg, cal.foreArmTwistDeg),
+        [B_R_FORE]: d(cal.foreArmRxDeg + breath * 0.5, -cal.foreArmRyDeg, cal.rightForeArmRzDeg, -cal.foreArmTwistDeg),
+        [B_L_HAND]: d(cal.handRxDeg, 0, cal.handRzDeg),
+        [B_R_HAND]: d(cal.handRxDeg, 0, -cal.handRzDeg),
       },
     };
   });
+}
+
+// ============================================================================
+// Parametric Shared Pose & Clip Builders (driven by RoleAnimationProfile)
+// ============================================================================
+
+function evalRelaxedArms(
+  profile: RoleAnimationProfile,
+  breath: number,
+  rightThink = 0,
+  leftDrift = 0,
+): PoseMap {
+  const a = profile.arms;
+  const fem = profile.archetype === 'female';
+  const shB = profile.expressive.expressiveIdle ? 1.6 : fem ? 1.1 : 0.65;
+  const rxB = profile.expressive.expressiveIdle ? 1.2 : fem ? 0.6 : 0.5;
+  const rzB = profile.expressive.expressiveIdle ? 1.1 : fem ? 0.7 : 0.55;
+  const fB = profile.expressive.expressiveIdle ? 1.8 : fem ? 1.0 : 0.8;
+
+  if (profile.expressive.expressiveIdle) {
+    return {
+      [B_L_SH]: d(0, 0, a.shoulderRz + breath * shB + leftDrift),
+      [B_R_SH]: d(0, 0, -a.shoulderRz - breath * shB - rightThink * 1.8),
+      [B_L_ARM]: d(a.armRx + breath * rxB - leftDrift * 4.5, a.armRy - leftDrift * 4, a.armRz + breath * rzB + leftDrift * 1.5),
+      [B_R_ARM]: d(a.armRx + breath * rxB - rightThink * 11, -a.armRy + rightThink * 7.5, -a.armRz - breath * rzB - rightThink * 2),
+      [B_L_FORE]: d(a.foreArmRx - breath * fB - leftDrift * 9, -4 - leftDrift * 6, a.foreArmRz, a.foreArmTwistY - leftDrift * 14),
+      [B_R_FORE]: d(a.foreArmRx - 1 - breath * fB - rightThink * 21, 5 + rightThink * 12, -a.foreArmRz, -a.foreArmTwistY + rightThink * 26),
+      [B_L_HAND]: d(a.handRx - leftDrift * 5, 0, a.handRz - leftDrift * 3),
+      [B_R_HAND]: d(a.handRx - rightThink * 8, rightThink * 6, -a.handRz + rightThink * 4),
+    };
+  }
+
+  return {
+    [B_L_SH]: d(0, 0, a.shoulderRz + breath * shB),
+    [B_R_SH]: d(0, 0, -a.shoulderRz - breath * shB),
+    [B_L_ARM]: d(a.armRx + breath * rxB, a.armRy, a.armRz + breath * rzB),
+    [B_R_ARM]: d(a.armRx + breath * rxB, -a.armRy, -a.armRz - breath * rzB),
+    [B_L_FORE]: d(a.foreArmRx - breath * fB, 0, a.foreArmRz, a.foreArmTwistY),
+    [B_R_FORE]: d(a.foreArmRx - breath * fB, 0, -a.foreArmRz, -a.foreArmTwistY),
+    [B_L_HAND]: d(a.handRx, 0, a.handRz),
+    [B_R_HAND]: d(a.handRx, 0, -a.handRz),
+  };
+}
+
+function evalStandingLegs(
+  profile: RoleAnimationProfile,
+  sway: number,
+  breath = 0,
+): {
+  hipsOffset: { x: number; y: number; z: number };
+  bones: PoseMap;
+} {
+  const s = profile.standingLegs;
+  const fem = profile.archetype === 'female';
+  if (profile.expressive.expressiveIdle) {
+    const rightBias = 0.5 + 0.5 * sway;
+    const leftKneeDeg = 1.5 + rightBias * 4.2;
+    const rightKneeDeg = 6.2 - rightBias * 4.2;
+    return {
+      hipsOffset: { x: s.hipsOffsetX + sway * 0.016, y: -0.004 + breath * 0.004, z: 0 },
+      bones: {
+        [B_HIPS]: d(0, s.hipsRy + sway * 3.6, s.hipsRz + sway * 2.1),
+        [B_L_UPLEG]: d(0.5 - rightBias * 2.8, 3, s.primaryUpLegRz - sway * 1.1),
+        [B_L_LEG]: d(leftKneeDeg),
+        [B_L_FOOT]: d(-leftKneeDeg * 0.5 - 0.8, 0, s.primaryFootRz),
+        [B_L_TOE]: d(),
+        [B_R_UPLEG]: d(-4 + rightBias * 2.8, -4, s.softUpLegRz - sway * 1.1),
+        [B_R_LEG]: d(rightKneeDeg),
+        [B_R_FOOT]: d(-rightKneeDeg * 0.45 - 0.5, 0, s.softFootRz),
+        [B_R_TOE]: d(),
+      },
+    };
+  }
+
+  const isRight = s.weightLeg === 'right';
+  const [pUp, pLeg, pFoot, pToe, sUp, sLeg, sFoot, sToe] = isRight
+    ? [B_R_UPLEG, B_R_LEG, B_R_FOOT, B_R_TOE, B_L_UPLEG, B_L_LEG, B_L_FOOT, B_L_TOE]
+    : [B_L_UPLEG, B_L_LEG, B_L_FOOT, B_L_TOE, B_R_UPLEG, B_R_LEG, B_R_FOOT, B_R_TOE];
+  const legSway = fem ? 0.5 : 0.35;
+
+  return {
+    hipsOffset: { x: s.hipsOffsetX + sway * (fem ? 0.005 : 0.004), y: fem ? -0.003 : -0.002, z: 0 },
+    bones: {
+      [B_HIPS]: d(0, s.hipsRy + sway * (fem ? 1.2 : 0.75), s.hipsRz + sway * (fem ? 0.7 : 0.45)),
+      [pUp]: d(fem ? 0.5 : 0.4, fem ? -3.5 : 1.4, s.primaryUpLegRz - sway * legSway),
+      [pLeg]: d(fem ? 1.5 : 1.4),
+      [pFoot]: d(fem ? -2 : -1.8, 0, s.primaryFootRz),
+      [pToe]: d(),
+      [sUp]: d(fem ? -4.5 : -2.4, fem ? 4.5 : -1.8, s.softUpLegRz - sway * legSway),
+      [sLeg]: d(s.softLegRx),
+      [sFoot]: d(fem ? -3 : -1.8, 0, s.softFootRz),
+      [sToe]: d(),
+    },
+  };
+}
+
+export function buildProfileSeatedLegs(profile: RoleAnimationProfile): {
+  hipsOffset: { x: number; y: number; z: number };
+  bones: PoseMap;
+} {
+  const sl = profile.seatedLegs;
+  return {
+    hipsOffset: { x: 0, y: sl.hipsOffsetY, z: sl.hipsOffsetZ },
+    bones: {
+      [B_HIPS]: d(sl.hipsRx),
+      [B_L_UPLEG]: d(sl.upLegRx, sl.upLegRy, sl.upLegRz),
+      [B_R_UPLEG]: d(sl.upLegRx, -sl.upLegRy, -sl.upLegRz),
+      [B_L_LEG]: d(sl.legRx, 0, sl.legRz),
+      [B_R_LEG]: d(sl.legRx, 0, -sl.legRz),
+      [B_L_FOOT]: d(sl.footRx),
+      [B_R_FOOT]: d(sl.footRx),
+      [B_L_TOE]: d(),
+      [B_R_TOE]: d(),
+    },
+  };
+}
+
+export function buildIdleLoopClip(
+  frames: Map<string, BoneRestFrame>,
+  profile: RoleAnimationProfile,
+): THREE.AnimationClip {
+  const fem = profile.archetype === 'female';
+  const st = profile.standingLegs;
+  return sampleClip(
+    'Idle_Loop',
+    profile.durations.idle,
+    profile.durations.idleSamples ?? 24,
+    frames,
+    (phase) => {
+      const tau = phase * PI2;
+      if (profile.expressive.expressiveIdle) {
+        const breath = sin(tau * 2);
+        const weightShift = sin(tau);
+        const headYaw = sin(tau) * 0.68 + sin(tau * 2 + 0.65) * 0.32;
+        const headNod = sin(tau * 2 - 0.45);
+        const headTilt = sin(tau + 0.35);
+        const rightThink = pow(max(0, sin(tau - 0.35)), 1.6);
+        const leftDrift = pow(max(0, sin(tau - PI * 0.95)), 1.5);
+        const legs = evalStandingLegs(profile, weightShift, breath);
+        const arms = evalRelaxedArms(profile, breath, rightThink, leftDrift);
+        return {
+          hipsOffset: legs.hipsOffset,
+          bones: {
+            ...legs.bones,
+            [B_SPINE]: d(-0.8 - breath * 1.1, -weightShift * 1.5 + rightThink * 1.6, -st.hipsRz - weightShift * 1.5),
+            [B_SPINE1]: d(-0.6 - breath * 1.3, -1.1 - weightShift * 1.2 + rightThink * 1.4),
+            [B_SPINE2]: d(-0.4 - breath * 1.5, -0.9 - weightShift + rightThink * 1.2),
+            [B_NECK]: d(1.2 + headNod * 2.2 + breath * 0.6, headYaw * 5.2, headTilt * 1.8),
+            [B_HEAD]: d(0.8 + headNod * 3 - breath * 0.5, headYaw * 7.8, headTilt * 2.4),
+            ...arms,
+          },
+        };
+      }
+
+      const breath = sin(tau);
+      const slowSway = sin(tau);
+      const legs = evalStandingLegs(profile, slowSway);
+      const arms = evalRelaxedArms(profile, breath);
+      const halfRySway = fem ? 0.6 : 0.375;
+
+      return {
+        hipsOffset: legs.hipsOffset,
+        bones: {
+          ...legs.bones,
+          [B_SPINE]: d((fem ? -1.1 : -0.5) - breath * (fem ? 0.6 : 0.5), 0, -st.hipsRz - slowSway * (fem ? 0.7 : 0.45)),
+          [B_SPINE1]: d((fem ? -0.8 : -0.5) - breath * (fem ? 0.9 : 0.68), (fem ? 1.1 : -0.6) - slowSway * halfRySway),
+          [B_SPINE2]: d((fem ? -0.6 : -0.4) - breath * (fem ? 1.1 : 0.78), (fem ? 0.9 : -0.6) - slowSway * halfRySway),
+          [B_NECK]: d((fem ? 1.5 : 1) + breath * 0.4, slowSway * (fem ? 2.4 : 2.1), slowSway * (fem ? 0.45 : 0.35)),
+          [B_HEAD]: d((fem ? 1 : 0.8) - breath * 0.5, slowSway * (fem ? 3 : 2.6), slowSway * (fem ? 0.55 : 0.45)),
+          ...arms,
+        },
+      };
+    },
+  );
+}
+
+export function buildIdleTalkingLoopClip(
+  frames: Map<string, BoneRestFrame>,
+  profile: RoleAnimationProfile,
+): THREE.AnimationClip {
+  const fem = profile.archetype === 'female';
+  const a = profile.arms;
+  const ex = profile.expressive;
+  const armRz = a.armRz + 1;
+  const gScale = ex.gestureScale;
+  const foreRz = ex.talkForeArmRz ?? a.foreArmRz - 1;
+  const armRxRightAmp = ex.talkRightArmAmp ?? (fem ? 18 : 19) * gScale;
+  const armRxLeftAmp = (fem ? 16 : 17) * gScale;
+  const foreLeftAmp = (fem ? 28 : 29) * gScale;
+  const foreRightAmp = (fem ? 32 : 32) * gScale;
+  return sampleClip('Idle_Talking_Loop', profile.durations.idleTalking, 24, frames, (phase) => {
+    const tau = phase * PI2;
+    const breath = sin(tau * (ex.expressiveIdle ? 2 : 1));
+    const sway = sin(tau - 0.35);
+    const gRight = max(0, sin(tau));
+    const gLeft = max(0, sin(tau - PI * (ex.expressiveIdle ? 0.78 : fem ? 0.85 : 0.88)));
+    const nod = sin(tau * 2 + 0.2);
+    const sinTau = sin(tau);
+    const spineRx = fem ? 1.5 : 1.1;
+
+    const legs = evalStandingLegs(profile, sway * (fem ? 0.8 : 0.72), ex.expressiveIdle ? breath * 0.6 : 0);
+
+    return {
+      hipsOffset: legs.hipsOffset,
+      bones: {
+        ...legs.bones,
+        [B_SPINE]: d(spineRx - breath * 0.45 * gScale, (gRight * 2.4 - gLeft * 2) * gScale, fem ? -1 : 0.38),
+        [B_SPINE1]: d(spineRx * 0.85 - breath * 0.65 * gScale, (gRight * 2.2 - gLeft * 1.9) * gScale),
+        [B_SPINE2]: d(spineRx * 0.62 - breath * 0.75 * gScale, (gRight * 1.8 - gLeft * 1.5) * gScale),
+        [B_NECK]: d(1.5 + nod * 2.3 * gScale, sinTau * 3.6 * gScale, sinTau * 1.15 * gScale),
+        [B_HEAD]: d(0.9 + nod * 3 * gScale, sinTau * 4.2 * gScale, sinTau * 1.4 * gScale),
+        [B_L_SH]: d(0, 0, a.shoulderRz * 0.85 + gLeft * 3 * gScale),
+        [B_R_SH]: d(0, 0, -a.shoulderRz * 0.85 - gRight * 3 * gScale),
+        [B_L_ARM]: d(-4 - gLeft * armRxLeftAmp, (fem ? -6 : -3.2) - gLeft * (fem ? 10 : 7.5), armRz + gLeft * (fem ? 2 : 2.8)),
+        [B_R_ARM]: d(-5 - gRight * armRxRightAmp, (fem ? 6 : 3.2) + gRight * (fem ? 12 : 9.5), -armRz - gRight * (fem ? 2 : 2.8)),
+        [B_L_FORE]: d(-22 - gLeft * foreLeftAmp, (fem ? -14 : -9.5) - gLeft * (fem ? 16 : 11), foreRz, (fem ? 58 : 53) - gLeft * (fem ? 36 : 32)),
+        [B_R_FORE]: d(-24 - gRight * foreRightAmp, (fem ? 14 : 9.5) + gRight * (fem ? 18 : 13), -foreRz, (fem ? -58 : -53) + gRight * (fem ? 40 : 36)),
+        [B_L_HAND]: d(a.handRx - gLeft * 8 * gScale, 0, a.handRz),
+        [B_R_HAND]: d(a.handRx - gRight * 9.5 * gScale, 0, -a.handRz),
+      },
+    };
+  });
+}
+
+export function buildWalkLoopClip(
+  frames: Map<string, BoneRestFrame>,
+  profile: RoleAnimationProfile,
+): THREE.AnimationClip {
+  const w = profile.walk;
+  const a = profile.arms;
+  const sl = profile.standingLegs;
+  const fem = profile.archetype === 'female';
+  const armRz = a.armRz + 1;
+  const upLegRz = w.upLegRz ?? (sl.weightLeg === 'left' ? sl.primaryUpLegRz : sl.softUpLegRz);
+  const footRz = w.footRz ?? (sl.weightLeg === 'left' ? sl.primaryFootRz : sl.softFootRz);
+  const hipYaw = fem ? 4.2 : 3.8;
+  const hipRoll = fem ? -2.4 : -1.2;
+  const spineRx = fem ? 1.5 : 1.3;
+  return sampleClip(profile.primaryWalkClip, profile.durations.walk, 24, frames, (phase) => {
+    const tau = phase * PI2;
+    const s = sin(tau);
+    const c = cos(tau);
+    const doubleFreq = cos(tau * 2);
+
+    const posS = max(0, s);
+    const negS = max(0, -s);
+    const spineYaw = hipYaw * 0.5;
+    const spineRoll = -hipRoll * 0.5;
+
+    return {
+      hipsOffset: { x: (fem ? -0.011 : -0.006) * s, y: w.hipBobBase + w.hipBobAmp * doubleFreq, z: 0 },
+      bones: {
+        [B_HIPS]: d(fem ? 2 : 1.8, hipYaw * s, hipRoll * s),
+        [B_SPINE]: d(spineRx, -spineYaw * s, spineRoll * s),
+        [B_SPINE1]: d(spineRx * 0.62, -spineYaw * 1.1 * s, spineRoll * 0.75 * s),
+        [B_SPINE2]: d(spineRx * 0.34, -spineYaw * s, spineRoll * 0.5 * s),
+        [B_NECK]: d(-spineRx * 0.88, spineYaw * 0.55 * s),
+        [B_HEAD]: d(-spineRx * 0.62 + 0.7 * doubleFreq, spineYaw * 0.38 * s),
+        [B_L_SH]: d(0, 0, a.shoulderRz + 0.7 * c),
+        [B_R_SH]: d(0, 0, -a.shoulderRz - 0.7 * c),
+        [B_L_ARM]: d((fem ? 2 : 1.5) + w.armSwingAmp * s, a.armRy, armRz),
+        [B_R_ARM]: d((fem ? 2 : 1.5) - w.armSwingAmp * s, -a.armRy, -armRz),
+        [B_L_FORE]: d(w.foreArmRxBase - (fem ? 7 : 8.5) * negS, 0, a.foreArmRz, a.foreArmTwistY),
+        [B_R_FORE]: d(w.foreArmRxBase - (fem ? 7 : 8.5) * posS, 0, -a.foreArmRz, -a.foreArmTwistY),
+        [B_L_HAND]: d(a.handRx, 0, a.handRz),
+        [B_R_HAND]: d(a.handRx, 0, -a.handRz),
+        [B_L_UPLEG]: d(w.hipRxBase - w.hipRxAmp * s, 0, upLegRz),
+        [B_R_UPLEG]: d(w.hipRxBase + w.hipRxAmp * s, 0, -upLegRz),
+        [B_L_LEG]: d(w.kneeRxBase + w.kneeRxAmp * pow(max(0, c), 1.35)),
+        [B_R_LEG]: d(w.kneeRxBase + w.kneeRxAmp * pow(max(0, -c), 1.35)),
+        [B_L_FOOT]: d((fem ? -3.2 : -2.8) + (fem ? 9 : 9.5) * posS - (fem ? 8 : 8.5) * negS, 0, footRz),
+        [B_R_FOOT]: d((fem ? -3.2 : -2.8) + (fem ? 9 : 9.5) * negS - (fem ? 8 : 8.5) * posS, 0, -footRz),
+        [B_L_TOE]: d((fem ? 11.5 : 12.5) * negS),
+        [B_R_TOE]: d((fem ? 11.5 : 12.5) * posS),
+      },
+    };
+  });
+}
+
+export function buildSittingIdleLoopClip(
+  frames: Map<string, BoneRestFrame>,
+  profile: RoleAnimationProfile,
+  seatedLegs: { hipsOffset: { x: number; y: number; z: number }; bones: PoseMap },
+): THREE.AnimationClip {
+  const si = profile.sittingIdle;
+  const a = profile.arms;
+  const fem = profile.archetype === 'female';
+  return sampleClip('Sitting_Idle_Loop', profile.durations.sittingIdle, 24, frames, (phase) => {
+    const tau = phase * PI2;
+
+    if (si.mode === 'sketch') {
+      const breath = sin(tau * 2);
+      const sketchX = sin(tau * 3);
+      const sketchZ = cos(tau * 2 + 0.4);
+      const dialTap = sin(tau * 2 - 0.6);
+      const headScan = sin(tau) * 0.72 + sin(tau * 2 + 0.5) * 0.28;
+      const headLookDown = sin(tau * 2) * 0.5 + 0.5;
+
+      return {
+        hipsOffset: seatedLegs.hipsOffset,
+        bones: {
+          ...seatedLegs.bones,
+          [B_SPINE]: d(3.5 - breath * 0.8 + headLookDown * 0.9, sketchX * 1.4),
+          [B_SPINE1]: d(3 - breath + headLookDown * 0.8, sketchX * 1.2),
+          [B_SPINE2]: d(2.2 - breath * 1.1, headScan * 1.4),
+          [B_NECK]: d(3.8 + headLookDown * 3.8 + breath * 0.5, headScan * 5.2, headScan * 1.4),
+          [B_HEAD]: d(4.2 + headLookDown * 4.6 - breath * 0.5, headScan * 7.4, headScan * 1.8),
+          [B_L_SH]: d(0, 0, -1.5 + breath * 1.2 + dialTap * 0.8),
+          [B_R_SH]: d(0, 0, 1.5 - breath * 1.2 - sketchX * 1.1),
+          [B_L_ARM]: d(si.armRx + dialTap * 2.2, si.armRy + dialTap * 1.6, si.armRz),
+          [B_R_ARM]: d(si.armRx - 2 + sketchZ * 3.8, -si.armRy + 2 + sketchX * 4.5, -si.armRz),
+          [B_L_FORE]: d(si.foreArmRx + dialTap * 4.2, si.foreArmRy + dialTap * 2.2, si.foreArmRz, si.foreArmTwistY),
+          [B_R_FORE]: d(si.foreArmRx + 2 + sketchZ * 6.5, -si.foreArmRy + 2 + sketchX * 7.2, -si.foreArmRz, -si.foreArmTwistY + 6 + sketchX * 8),
+          [B_L_HAND]: d(si.handRx + dialTap * 4.5),
+          [B_R_HAND]: d(si.handRx + 2 + sketchZ * 7.5, sketchX * 8.5),
+        },
+      };
+    }
+
+    const breath = sin(tau);
+    const headScan = sin(tau);
+
+    if (si.mode === 'relaxed') {
+      return {
+        hipsOffset: seatedLegs.hipsOffset,
+        bones: {
+          ...seatedLegs.bones,
+          [B_SPINE]: d(3.6 - breath * 0.4),
+          [B_SPINE1]: d(2.8 - breath * 0.6),
+          [B_SPINE2]: d(2 - breath * 0.6),
+          [B_NECK]: d(2.9 + breath * 0.4, headScan * 2.6, headScan * 0.3),
+          [B_HEAD]: d(3.4 - breath * 0.5, headScan * 3.4, headScan * 0.4),
+          [B_L_SH]: d(0, 0, a.shoulderRz * 0.8 + breath * 0.7),
+          [B_R_SH]: d(0, 0, -a.shoulderRz * 0.8 - breath * 0.7),
+          [B_L_ARM]: d(si.armRx + breath * 0.6, si.armRy, si.armRz),
+          [B_R_ARM]: d(si.armRx + breath * 0.6, -si.armRy, -si.armRz),
+          [B_L_FORE]: d(si.foreArmRx - breath, si.foreArmRy, si.foreArmRz, si.foreArmTwistY),
+          [B_R_FORE]: d(si.foreArmRx - breath, -si.foreArmRy, -si.foreArmRz, -si.foreArmTwistY),
+          [B_L_HAND]: d(si.handRx + breath * 0.8),
+          [B_R_HAND]: d(si.handRx + breath * 0.8),
+        },
+      };
+    }
+
+    const freq = si.typingFreq ?? 6;
+    const typeL = sin(tau * freq);
+    const typeR = sin(tau * freq + (si.typeRPhase ?? 1.85));
+    const lookUp = si.lookUpMode ? pow(max(0, sin(tau - 0.78)), 2) : 0;
+    const lookNeckScale = si.lookUpMode === 'wall' ? 6.5 : 3.8;
+    const lookHeadScale = si.lookUpMode === 'wall' ? 7.8 : 4.5;
+
+    return {
+      hipsOffset: seatedLegs.hipsOffset,
+      bones: {
+        ...seatedLegs.bones,
+        [B_SPINE]: d((fem ? 3 : 3.6) - breath * 0.4 - lookUp * 0.85),
+        [B_SPINE1]: d((fem ? 2.5 : 2.8) - breath * 0.55 - lookUp * 0.85),
+        [B_SPINE2]: d(2 - breath * 0.6 - lookUp * 0.65),
+        [B_NECK]: d((fem ? 3.5 : 2.9) - lookUp * lookNeckScale + breath * 0.4, headScan * 2.6, headScan * 0.32),
+        [B_HEAD]: d((fem ? 4 : 3.4) - lookUp * lookHeadScale - breath * 0.48, headScan * (fem ? 3.6 : 3.4), headScan * 0.42),
+        [B_L_SH]: d(0, 0, a.shoulderRz * 0.85 + breath * 0.6),
+        [B_R_SH]: d(0, 0, -a.shoulderRz * 0.85 - breath * 0.6),
+        [B_L_ARM]: d(si.armRx + typeL * 0.8, si.armRy, si.armRz),
+        [B_R_ARM]: d(si.armRx + typeR * 0.8, -si.armRy, -si.armRz),
+        [B_L_FORE]: d(si.foreArmRx + typeL * 2.2, si.foreArmRy, si.foreArmRz, si.foreArmTwistY),
+        [B_R_FORE]: d(si.foreArmRx + typeR * 2.2, -si.foreArmRy, -si.foreArmRz, -si.foreArmTwistY),
+        [B_L_HAND]: d(si.handRx + typeL * 2.8),
+        [B_R_HAND]: d(si.handRx + typeR * 2.8),
+      },
+    };
+  });
+}
+
+export function buildSittingTalkingLoopClip(
+  frames: Map<string, BoneRestFrame>,
+  profile: RoleAnimationProfile,
+  seatedLegs: { hipsOffset: { x: number; y: number; z: number }; bones: PoseMap },
+): THREE.AnimationClip {
+  const fem = profile.archetype === 'female';
+  const a = profile.arms;
+  const ex = profile.expressive;
+  const armRx = ex.sitTalkArmRx ?? -14;
+  const armRz = ex.sitTalkArmRz ?? a.armRz - 3;
+  const foreRx = ex.sitTalkForeArmRx ?? (fem ? -28 : -26);
+  const foreRy = ex.sitTalkForeArmRy ?? -24;
+  const foreRz = ex.sitTalkForeArmRz ?? (fem ? -14 : -11.5);
+  const armLeftAmp = (fem ? 15 : 14.5) * ex.gestureScale;
+  const armRightAmp = ex.sitTalkRightArmAmp ?? (fem ? 18 : 16) * ex.gestureScale;
+  return sampleClip(
+    'Sitting_Talking_Loop',
+    profile.durations.sittingTalking,
+    24,
+    frames,
+    (phase) => {
+      const tau = phase * PI2;
+      const breath = sin(tau);
+      const gRight = max(0, sin(tau));
+      const gLeft = max(0, sin(tau - PI * (ex.waveOsc ? 0.9 : fem ? 0.8 : 0.85)));
+      const waveOsc = ex.waveOsc ? sin(tau * 4) * gRight : 0;
+      const nod = sin(tau * 2 + (ex.waveOsc ? 0.2 : 0));
+      const sinT = sin(tau + 0.3);
+      const cosT = cos(tau);
+
+      return {
+        hipsOffset: seatedLegs.hipsOffset,
+        bones: {
+          ...seatedLegs.bones,
+          [B_SPINE]: d(2.5 - breath * 0.4, gRight * 2.3 - gLeft * 1.9),
+          [B_SPINE1]: d(1.9 - breath * 0.55, gRight * 2.1 - gLeft * 1.7),
+          [B_SPINE2]: d(1.3 - breath * 0.6, gRight * 1.7 - gLeft * 1.3),
+          [B_NECK]: d(1.8 + nod * 2.2, sinT * 4, cosT * 1.6),
+          [B_HEAD]: d(1.2 + nod * 2.8, sinT * 4.6, cosT * 2),
+          [B_L_SH]: d(0, 0, a.shoulderRz * 0.8 + gLeft * 2.5),
+          [B_R_SH]: d(0, 0, -a.shoulderRz * 0.8 - gRight * 2.8),
+          [B_L_ARM]: d(armRx - gLeft * armLeftAmp, (fem ? -6 : -5.5) - gLeft * (fem ? 8 : 6.5), armRz),
+          [B_R_ARM]: d(armRx - gRight * armRightAmp, (fem ? 6 : 5.5) + gRight * (fem ? 10 : 8.5), -armRz - gRight * (ex.sitTalkRightArmRzLift ?? 0)),
+          [B_L_FORE]: d(foreRx - gLeft * (ex.waveOsc ? 28 : fem ? 36 : 35), foreRy - gLeft * 9.5, foreRz, (fem ? 82 : 80) - gLeft * (fem ? 48 : 39)),
+          [B_R_FORE]: d(foreRx - gRight * (fem ? 40 : 37), -foreRy + gRight * 11, -foreRz + waveOsc * 8, (fem ? -82 : -80) + gRight * (ex.waveOsc ? 58 : fem ? 52 : 43)),
+          [B_L_HAND]: d(-3 - gLeft * 6),
+          [B_R_HAND]: d(-3 - gRight * 7.5, 0, ex.waveOsc ? 4 + waveOsc * 10 : 0),
+        },
+      };
+    },
+  );
+}
+
+export function buildInteractClip(
+  frames: Map<string, BoneRestFrame>,
+  profile: RoleAnimationProfile,
+): THREE.AnimationClip {
+  const fem = profile.archetype === 'female';
+  const a = profile.arms;
+  const ex = profile.expressive;
+  const neckRx = ex.interactNeckRx ?? (fem ? 3.5 : 2.8);
+  const headRx = ex.interactHeadRx ?? (fem ? 5 : 4.2);
+  const armRxAmp = ex.interactArmRxAmp ?? (fem ? 36 : 32);
+  const armRzLift = ex.interactArmRzLift ?? (fem ? 4 : 3.2);
+  const foreRxAmp = ex.interactForeArmRxAmp ?? (fem ? 32 : 27);
+  return sampleClip(
+    'Interact',
+    profile.durations.interact,
+    profile.durations.interactSamples ?? 20,
+    frames,
+    (phase) => {
+      const env = sin(phase * PI);
+      const smoothEnv = env * env;
+      const wave = ex.waveOsc ? sin(phase * PI * 4) * smoothEnv : 0;
+      const legs = evalStandingLegs(profile, smoothEnv * (fem ? 0.4 : 0.28));
+
+      return {
+        hipsOffset: legs.hipsOffset,
+        bones: {
+          ...legs.bones,
+          [B_SPINE]: d(2.7 * smoothEnv, 3.2 * smoothEnv),
+          [B_SPINE1]: d(2.2 * smoothEnv, 2.6 * smoothEnv),
+          [B_SPINE2]: d(1.6 * smoothEnv),
+          [B_NECK]: d(neckRx * smoothEnv),
+          [B_HEAD]: d(headRx * smoothEnv, 0, (fem ? -2.5 : -1.1) * smoothEnv),
+          [B_L_SH]: d(0, 0, a.shoulderRz),
+          [B_R_SH]: d(0, 0, -a.shoulderRz - 3.5 * smoothEnv),
+          [B_L_ARM]: d(a.armRx - 3 * smoothEnv, a.armRy, a.armRz),
+          [B_L_FORE]: d(a.foreArmRx - 6.5 * smoothEnv, 0, a.foreArmRz, 65),
+          [B_L_HAND]: d(a.handRx, 0, a.handRz),
+          [B_R_ARM]: d(a.armRx - armRxAmp * smoothEnv, -a.armRy + (fem ? 14 : 8.5) * smoothEnv, -a.armRz - armRzLift * smoothEnv),
+          [B_R_FORE]: d(a.foreArmRx - foreRxAmp * smoothEnv, (fem ? 18 : 10.5) * smoothEnv, -a.foreArmRz + wave * 9, -65 + (fem ? 62 : 42) * smoothEnv),
+          [B_R_HAND]: d(a.handRx - (fem ? 12 : 8.5) * smoothEnv, 0, -a.handRz + wave * 12),
+        },
+      };
+    },
+  );
+}
+
+export function buildDanceLoopClip(
+  frames: Map<string, BoneRestFrame>,
+  profile: RoleAnimationProfile,
+): THREE.AnimationClip {
+  const isClap = profile.archetype === 'female';
+  const a = profile.arms;
+  const sl = profile.standingLegs;
+  const ex = profile.expressive;
+  const e = ex.danceEnergy;
+  const armRz = a.armRz + (isClap ? 1 : 2);
+  const upLegRz = profile.walk.upLegRz ?? (sl.weightLeg === 'left' ? sl.primaryUpLegRz : sl.softUpLegRz);
+  const footRz = profile.walk.footRz ?? (sl.weightLeg === 'left' ? sl.primaryFootRz : sl.softFootRz);
+  const foreRx = ex.danceForeArmRx ?? (isClap ? -56 : -50);
+  const foreRy = ex.danceForeArmRy ?? (isClap ? -32 : -20);
+  const foreRz = ex.danceForeArmRz ?? (isClap ? -12 : -6.2);
+
+  return sampleClip('Dance_Loop', profile.durations.dance, 24, frames, (phase) => {
+    const tau = phase * PI2;
+    const sway = sin(tau);
+    const bounce = abs(sin(tau * 2));
+    const beat = pow(max(0, cos(tau * 2)), isClap ? 3 : 2.5);
+    const legSway = isClap ? 1.3 : 0.9;
+
+    return {
+      hipsOffset: { x: sway * (isClap ? 0.022 : 0.015), y: (isClap ? -0.008 : -0.006) - bounce * (isClap ? 0.012 : 0.011), z: 0 },
+      bones: {
+        [B_HIPS]: d(0, sway * (isClap ? 6 : 4.2), sway * (isClap ? 3.5 : 1.9)),
+        [B_L_UPLEG]: d(-2.8 - bounce * 4.5 * e, 0, upLegRz - sway * legSway),
+        [B_R_UPLEG]: d(-2.8 - bounce * 4.5 * e, 0, -upLegRz - sway * legSway),
+        [B_L_LEG]: d(4.8 + bounce * 8.5 * e),
+        [B_R_LEG]: d(4.8 + bounce * 8.5 * e),
+        [B_L_FOOT]: d(-2 - bounce * 4 * e, 0, footRz),
+        [B_R_FOOT]: d(-2 - bounce * 4 * e, 0, -footRz),
+        [B_SPINE]: d(-0.8 + bounce * 1.3 * e, -sway * (isClap ? 2.8 : 2.2), -sway * (isClap ? 1.8 : 1.1)),
+        [B_SPINE1]: d(0, -sway * (isClap ? 2.3 : 1.8), -sway * (isClap ? 1.4 : 0.9)),
+        [B_SPINE2]: d(0, -sway * (isClap ? 1.8 : 1.5)),
+        [B_NECK]: d(bounce * 2.3 * e, 0, sway * (isClap ? 1.8 : 1.2)),
+        [B_HEAD]: d(-0.6 + bounce * 3.4 * e, sway * (isClap ? 3.8 : 2.9), sway * (isClap ? 3.1 : 1.9)),
+        [B_L_SH]: d(0, 0, a.shoulderRz * 0.75 + bounce * 1.9 * e),
+        [B_R_SH]: d(0, 0, -a.shoulderRz * 0.75 - bounce * 1.9 * e),
+        [B_L_ARM]: d((isClap ? -16 : -14.5) - beat * (isClap ? 6 : 9.5) * e, (isClap ? -10 : -7) - beat * (isClap ? 9 : 7.5) * e, armRz),
+        [B_R_ARM]: d((isClap ? -16 : -16.5) - beat * (isClap ? 6 : 11) * e, (isClap ? 10 : 7) + beat * (isClap ? 9 : 7.5) * e, -armRz),
+        [B_L_FORE]: d(foreRx - beat * (isClap ? 10 : 13) * e, foreRy - beat * (isClap ? 20 : 13.5) * e, foreRz, isClap ? 58 : 52),
+        [B_R_FORE]: d((isClap ? foreRx : foreRx - 2) - beat * (isClap ? 10 : 14.5) * e, -foreRy + beat * (isClap ? 20 : 13.5) * e, -foreRz, isClap ? -58 : -52),
+        [B_L_HAND]: d(isClap ? -4 : -3),
+        [B_R_HAND]: d(isClap ? -4 : -3),
+      },
+    };
+  });
+}
+
+/**
+ * Builds the complete 10-clip Mixamo procedural animation suite for any of the 11 flagship
+ * roles directly from its declarative `RoleAnimationProfile` and bind-pose skeleton (`targetRoot`).
+ */
+export function buildRoleCustomClips(
+  role: FlagshipAnimRole,
+  targetRoot: THREE.Object3D,
+): Map<OfficeAnimClipName, THREE.AnimationClip> {
+  const profile = ROLE_ANIMATION_PROFILES[role];
+  const frames = captureRestFrames(targetRoot, MIXAMO_CORE_ANIMATED_BONES);
+  const clips = new Map<OfficeAnimClipName, THREE.AnimationClip>();
+  const seatedLegs = buildProfileSeatedLegs(profile);
+
+  const walkClip = buildWalkLoopClip(frames, profile);
+  const walkAlias: OfficeAnimClipName =
+    profile.primaryWalkClip === 'Walk_Formal_Loop' ? 'Walk_Loop' : 'Walk_Formal_Loop';
+
+  clips.set('Idle_Loop', buildIdleLoopClip(frames, profile));
+  clips.set('Idle_Talking_Loop', buildIdleTalkingLoopClip(frames, profile));
+  setClipWithAlias(clips, profile.primaryWalkClip, walkClip, walkAlias);
+  clips.set('Sitting_Idle_Loop', buildSittingIdleLoopClip(frames, profile, seatedLegs));
+  clips.set('Sitting_Talking_Loop', buildSittingTalkingLoopClip(frames, profile, seatedLegs));
+  clips.set('Sitting_Relaxed_Loop', buildSittingRelaxedLoopClip(frames, seatedLegs));
+  clips.set('Sitting_Stretch_Loop', buildSittingStretchLoopClip(frames, seatedLegs));
+  clips.set('Interact', buildInteractClip(frames, profile));
+  clips.set('Dance_Loop', buildDanceLoopClip(frames, profile));
+
+  return clips;
 }

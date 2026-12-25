@@ -33,20 +33,32 @@ import {
   WALK_TIMESCALE_MIN,
   WALK_TRANSITION_CROSSFADE_SEC,
 } from '../three/rigAdapter';
-import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from '../three/claraAnimations';
-import { buildDevLeadCustomClips, DEV_LEAD_REF_WALK_SPEED } from '../three/devLeadAnimations';
-import { buildArtistCustomClips, ARTIST_REF_WALK_SPEED } from '../three/artistAnimations';
-import {
-  buildReceptionistCustomClips,
-  RECEPTIONIST_REF_WALK_SPEED,
-} from '../three/receptionistAnimations';
-import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from '../three/perfAnimations';
-import { buildPmCustomClips, PM_REF_WALK_SPEED } from '../three/pmAnimations';
-import { buildQaLeadCustomClips, QA_LEAD_REF_WALK_SPEED } from '../three/qaLeadAnimations';
-import { buildA11yCustomClips, A11Y_REF_WALK_SPEED } from '../three/a11yAnimations';
-import { buildDevEngCustomClips, DEV_ENG_REF_WALK_SPEED } from '../three/devEngAnimations';
-import { buildQaEngCustomClips, QA_ENG_REF_WALK_SPEED } from '../three/qaEngAnimations';
-import { buildOpsCustomClips, OPS_REF_WALK_SPEED } from '../three/opsAnimations';
+import { buildRoleCustomClips, type FlagshipAnimRole } from '../three/mixamoAnimationFactory';
+import { ROLE_ANIMATION_PROFILES } from '../three/roleAnimationProfiles';
+
+const buildClaraCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('clara', r);
+const buildDevLeadCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('dev-lead', r);
+const buildArtistCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('artist', r);
+const buildReceptionistCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('sec', r);
+const buildPerfCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('perf', r);
+const buildPmCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('pm', r);
+const buildQaLeadCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('qa-lead', r);
+const buildA11yCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('a11y', r);
+const buildDevEngCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('dev-eng', r);
+const buildQaEngCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('qa-eng', r);
+const buildOpsCustomClips = (r: THREE.Object3D) => buildRoleCustomClips('ops', r);
+
+const CLARA_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES.clara.refWalkSpeed;
+const DEV_LEAD_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES['dev-lead'].refWalkSpeed;
+const ARTIST_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES.artist.refWalkSpeed;
+const RECEPTIONIST_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES.sec.refWalkSpeed;
+const PERF_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES.perf.refWalkSpeed;
+const PM_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES.pm.refWalkSpeed;
+const QA_LEAD_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES['qa-lead'].refWalkSpeed;
+const A11Y_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES.a11y.refWalkSpeed;
+const DEV_ENG_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES['dev-eng'].refWalkSpeed;
+const QA_ENG_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES['qa-eng'].refWalkSpeed;
+const OPS_REF_WALK_SPEED = ROLE_ANIMATION_PROFILES.ops.refWalkSpeed;
 import { getSharedCharPool } from '../three/character/characterMaterials';
 import {
   CORRIDOR_NODES,
@@ -1772,5 +1784,59 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     }
 
     adapter.dispose();
+  });
+
+  it('generates valid AnimationClips with finite unit quaternions for all 11 roles and all 10 OfficeAnimClipName keys via buildRoleCustomClips', () => {
+    const roles = Object.keys(ROLE_ANIMATION_PROFILES) as FlagshipAnimRole[];
+    expect(roles).toHaveLength(11);
+
+    const requiredClipNames = [
+      'Idle_Loop',
+      'Idle_Talking_Loop',
+      'Walk_Loop',
+      'Walk_Formal_Loop',
+      'Sitting_Idle_Loop',
+      'Sitting_Talking_Loop',
+      'Sitting_Relaxed_Loop',
+      'Sitting_Stretch_Loop',
+      'Interact',
+      'Dance_Loop',
+    ] as const;
+
+    for (const role of roles) {
+      const { scene } = createMockMixamoCharacter();
+      const clips = buildRoleCustomClips(role, scene);
+
+      expect(clips.size).toBe(requiredClipNames.length);
+      for (const clipName of requiredClipNames) {
+        const clip = clips.get(clipName);
+        expect(clip, `${role} missing ${clipName}`).toBeInstanceOf(THREE.AnimationClip);
+        expect(clip!.name).toBe(clipName);
+        expect(clip!.duration).toBeGreaterThan(0.5);
+        expect(clip!.tracks.length).toBeGreaterThan(0);
+
+        let hasQuatTrack = false;
+        for (const track of clip!.tracks) {
+          for (let i = 0; i < track.values.length; i++) {
+            expect(Number.isFinite(track.values[i]), `${role}/${clipName}/${track.name}[${i}]`).toBe(
+              true,
+            );
+          }
+          if (track instanceof THREE.QuaternionKeyframeTrack) {
+            hasQuatTrack = true;
+            for (let k = 0; k < track.values.length; k += 4) {
+              const len = Math.hypot(
+                track.values[k],
+                track.values[k + 1],
+                track.values[k + 2],
+                track.values[k + 3],
+              );
+              expect(len).toBeCloseTo(1, 4);
+            }
+          }
+        }
+        expect(hasQuatTrack, `${role}/${clipName} missing quaternion tracks`).toBe(true);
+      }
+    }
   });
 });

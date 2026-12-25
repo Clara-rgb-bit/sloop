@@ -1,16 +1,6 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { buildClaraCustomClips } from '../three/claraAnimations';
-import { buildDevLeadCustomClips } from '../three/devLeadAnimations';
-import { buildArtistCustomClips } from '../three/artistAnimations';
-import { buildPerfCustomClips } from '../three/perfAnimations';
-import { buildPmCustomClips } from '../three/pmAnimations';
-import { buildQaLeadCustomClips } from '../three/qaLeadAnimations';
-import { buildA11yCustomClips } from '../three/a11yAnimations';
-import { buildDevEngCustomClips } from '../three/devEngAnimations';
-import { buildQaEngCustomClips } from '../three/qaEngAnimations';
-import { buildOpsCustomClips } from '../three/opsAnimations';
-import { buildReceptionistCustomClips } from '../three/receptionistAnimations';
+import { buildRoleCustomClips } from '../three/mixamoAnimationFactory';
 import {
   FLAGSHIP_CHARACTER_CONFIGS,
   GlbSkinnedRigAdapter,
@@ -121,17 +111,17 @@ const FLAGSHIP_SUITES: ReadonlyArray<{
   glbFile: string;
   buildClips: (root: THREE.Object3D) => Map<OfficeAnimClipName, THREE.AnimationClip>;
 }> = [
-  { role: 'clara', glbFile: 'clara.glb', buildClips: buildClaraCustomClips },
-  { role: 'dev-lead', glbFile: 'dev-lead.glb', buildClips: buildDevLeadCustomClips },
-  { role: 'dev-eng', glbFile: 'dev-eng.glb', buildClips: buildDevEngCustomClips },
-  { role: 'pm', glbFile: 'pm.glb', buildClips: buildPmCustomClips },
-  { role: 'qa-lead', glbFile: 'qa-lead.glb', buildClips: buildQaLeadCustomClips },
-  { role: 'qa-eng', glbFile: 'qa-eng.glb', buildClips: buildQaEngCustomClips },
-  { role: 'ops', glbFile: 'ops.glb', buildClips: buildOpsCustomClips },
-  { role: 'a11y', glbFile: 'a11y.glb', buildClips: buildA11yCustomClips },
-  { role: 'artist', glbFile: 'artist.glb', buildClips: buildArtistCustomClips },
-  { role: 'perf', glbFile: 'perf.glb', buildClips: buildPerfCustomClips },
-  { role: 'sec', glbFile: 'receptionist.glb', buildClips: buildReceptionistCustomClips },
+  { role: 'clara', glbFile: 'clara.glb', buildClips: (r) => buildRoleCustomClips('clara', r) },
+  { role: 'dev-lead', glbFile: 'dev-lead.glb', buildClips: (r) => buildRoleCustomClips('dev-lead', r) },
+  { role: 'dev-eng', glbFile: 'dev-eng.glb', buildClips: (r) => buildRoleCustomClips('dev-eng', r) },
+  { role: 'pm', glbFile: 'pm.glb', buildClips: (r) => buildRoleCustomClips('pm', r) },
+  { role: 'qa-lead', glbFile: 'qa-lead.glb', buildClips: (r) => buildRoleCustomClips('qa-lead', r) },
+  { role: 'qa-eng', glbFile: 'qa-eng.glb', buildClips: (r) => buildRoleCustomClips('qa-eng', r) },
+  { role: 'ops', glbFile: 'ops.glb', buildClips: (r) => buildRoleCustomClips('ops', r) },
+  { role: 'a11y', glbFile: 'a11y.glb', buildClips: (r) => buildRoleCustomClips('a11y', r) },
+  { role: 'artist', glbFile: 'artist.glb', buildClips: (r) => buildRoleCustomClips('artist', r) },
+  { role: 'perf', glbFile: 'perf.glb', buildClips: (r) => buildRoleCustomClips('perf', r) },
+  { role: 'sec', glbFile: 'receptionist.glb', buildClips: (r) => buildRoleCustomClips('sec', r) },
 ];
 
 const ARM_BONES = [
