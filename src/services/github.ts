@@ -38,7 +38,7 @@ export const DEMO_GITHUB_SNAPSHOT: GitHubLiveSnapshot = {
   latestCommit: {
     sha: '7a9e4c1b8f2d6e5a3c0b9d8e7f6a5b4c3d2e1f0a',
     shortSha: '7a9e4c1',
-    message: 'feat(bento): polish dark interactive 7-loop showcase & WCAG AA checks',
+    message: 'feat(bento): polish dark interactive 8-loop showcase & WCAG AA checks',
     author: 'Clara-rgb-bit',
     date: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
     url: `https://github.com/${GITHUB_REPO}/commits/main`,
@@ -56,10 +56,10 @@ export const DEMO_GITHUB_SNAPSHOT: GitHubLiveSnapshot = {
     },
     {
       number: 1286,
-      title: 'test(bento): verify 7-loop constellation, command palette & PR merge',
+      title: 'test(bento): verify 8-loop virtual office, role filters & PR merge',
       state: 'OPEN',
       isDraft: false,
-      branch: 'stitch/vitest-bento-7loop-suite-409',
+      branch: 'stitch/vitest-bento-8loop-suite-409',
       author: 'stitch-loop',
       updatedAt: new Date(Date.now() - 14 * 60 * 1000).toISOString(),
       url: `https://github.com/${GITHUB_REPO}/pull/1286`,

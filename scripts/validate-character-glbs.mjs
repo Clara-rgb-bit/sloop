@@ -6,14 +6,14 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MODELS_DIR = path.resolve(__dirname, '../public/models');
 const CHARACTERS_DIR = path.join(MODELS_DIR, 'characters');
 const FURNITURE_DIR = path.join(MODELS_DIR, 'furniture');
 
-const FLAGSHIP_CHARACTER_FILES = [
+export const FLAGSHIP_CHARACTER_FILES = [
   'clara.glb',
   'dev-lead.glb',
   'artist.glb',
@@ -603,4 +603,10 @@ function main() {
   );
 }
 
-main();
+const isDirectExecution =
+  typeof process.argv[1] === 'string' &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isDirectExecution) {
+  main();
+}

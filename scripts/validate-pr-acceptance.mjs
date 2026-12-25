@@ -35,10 +35,134 @@ export const PROTECTED_PATH_PREFIXES = [
   'public/models/',
   'shared/',
   'functions/',
+  'index.html',
+  'src/main.tsx',
+  'src/data/',
+  'src/utils/',
+  'public/_headers',
+  'public/_routes.json',
+  'public/workflow-state.json',
+  'vite.config.ts',
+  'package.json',
 ];
 
 const CHECKBOX_LINE_RE = /^\s*[-*]\s+\[([ xX])\]\s+(.+)$/;
 const NA_TOKEN_RE = /\bN\/A\b/i;
+const BACKTICK_FENCE_OPEN_RE = /^\s{0,3}(`{3,})[^`]*$/;
+const TILDE_FENCE_OPEN_RE = /^\s{0,3}(~{3,}).*$/;
+const PM_SECTION_HEADING_RE = /^\s{0,3}##\s+PM\s+Acceptance\s+Gates(?:\s+#+)?\s*$/i;
+const LEVEL_1_OR_2_HEADING_RE = /^\s{0,3}#{1,2}(?!#)\s+\S/;
+
+/**
+ * Strips fenced code blocks (backtick and tilde fences) and HTML comments
+ * (`<!-- ... -->`) from Markdown text before heading or checkbox extraction.
+ */
+function stripNonRenderedMarkdown(rawBody) {
+  const lines = rawBody.split(/\r?\n/);
+  const cleanedLines = [];
+  /** @type {{ char: string; length: number } | null} */
+  let activeFence = null;
+  let inHtmlComment = false;
+
+  for (const rawLine of lines) {
+    if (activeFence) {
+      const trimmedLine = rawLine.trim();
+      const isClosingFence =
+        trimmedLine.length >= activeFence.length &&
+        [...trimmedLine].every((ch) => ch === activeFence.char);
+      if (isClosingFence) {
+        activeFence = null;
+      }
+      continue;
+    }
+
+    let line = rawLine;
+
+    if (inHtmlComment) {
+      const closeIdx = line.indexOf('-->');
+      if (closeIdx === -1) {
+        continue;
+      }
+      line = line.slice(closeIdx + 3);
+      inHtmlComment = false;
+    }
+
+    // Check for fenced code block start when not inside an HTML comment
+    if (!line.includes('<!--')) {
+      const backtickMatch = line.match(BACKTICK_FENCE_OPEN_RE);
+      if (backtickMatch) {
+        activeFence = { char: '`', length: backtickMatch[1].length };
+        continue;
+      }
+      const tildeMatch = line.match(TILDE_FENCE_OPEN_RE);
+      if (tildeMatch) {
+        activeFence = { char: '~', length: tildeMatch[1].length };
+        continue;
+      }
+    }
+
+    // Strip inline and multiline HTML comments on this line
+    let output = '';
+    let cursor = 0;
+    while (cursor < line.length) {
+      const openIdx = line.indexOf('<!--', cursor);
+      if (openIdx === -1) {
+        output += line.slice(cursor);
+        break;
+      }
+      output += line.slice(cursor, openIdx);
+      const closeIdx = line.indexOf('-->', openIdx + 4);
+      if (closeIdx === -1) {
+        inHtmlComment = true;
+        break;
+      }
+      cursor = closeIdx + 3;
+    }
+
+    // If stripping an inline comment left a fenced code block opener, track it
+    const backtickAfter = output.match(BACKTICK_FENCE_OPEN_RE);
+    if (backtickAfter) {
+      activeFence = { char: '`', length: backtickAfter[1].length };
+      continue;
+    }
+    const tildeAfter = output.match(TILDE_FENCE_OPEN_RE);
+    if (tildeAfter) {
+      activeFence = { char: '~', length: tildeAfter[1].length };
+      continue;
+    }
+
+    cleanedLines.push(output);
+  }
+
+  return cleanedLines;
+}
+
+/**
+ * Extracts lines strictly within `## PM Acceptance Gates`, ending at the next
+ * level-1 or level-2 Markdown heading.
+ */
+function extractPmAcceptanceGatesSection(cleanedLines) {
+  let hasSection = false;
+  let inSection = false;
+  const sectionLines = [];
+
+  for (const line of cleanedLines) {
+    if (PM_SECTION_HEADING_RE.test(line)) {
+      hasSection = true;
+      inSection = true;
+      continue;
+    }
+    if (inSection && LEVEL_1_OR_2_HEADING_RE.test(line)) {
+      inSection = false;
+      continue;
+    }
+    if (inSection) {
+      sectionLines.push(line);
+    }
+  }
+
+  return { hasSection, sectionLines };
+}
 
 function normalizeFilePath(filePath) {
   return String(filePath ?? '')
@@ -112,9 +236,29 @@ export function validatePrAcceptanceBody(rawBody, options = {}) {
     };
   }
 
-  const lines = body.split(/\r?\n/);
+  const cleanedLines = stripNonRenderedMarkdown(body);
+  const { hasSection, sectionLines } =
+    extractPmAcceptanceGatesSection(cleanedLines);
+
+  if (!hasSection) {
+    return {
+      isEmpty: false,
+      overallStatus: 'incomplete',
+      matchedProtectedPaths,
+      gates: PM_ACCEPTANCE_GATES.map((gate) => ({
+        id: gate.id,
+        label: gate.label,
+        status: 'missing',
+        detail: 'Missing "## PM Acceptance Gates" section in PR body.',
+      })),
+      warnings: [
+        'Missing "## PM Acceptance Gates" section in PR body. Please copy the 4 PM acceptance gates checklist from .github/PULL_REQUEST_TEMPLATE.md.',
+      ],
+    };
+  }
+
   const checkboxEntries = [];
-  for (const line of lines) {
+  for (const line of sectionLines) {
     const m = line.match(CHECKBOX_LINE_RE);
     if (m) {
       checkboxEntries.push({
@@ -122,6 +266,23 @@ export function validatePrAcceptanceBody(rawBody, options = {}) {
         text: m[2].trim(),
       });
     }
+  }
+
+  if (checkboxEntries.length === 0) {
+    return {
+      isEmpty: false,
+      overallStatus: 'incomplete',
+      matchedProtectedPaths,
+      gates: PM_ACCEPTANCE_GATES.map((gate) => ({
+        id: gate.id,
+        label: gate.label,
+        status: 'missing',
+        detail: 'No checklist items found in "## PM Acceptance Gates" section.',
+      })),
+      warnings: [
+        '"## PM Acceptance Gates" section is empty. Please fill out the 4 PM acceptance gates checklist from .github/PULL_REQUEST_TEMPLATE.md.',
+      ],
+    };
   }
 
   const gates = [];
