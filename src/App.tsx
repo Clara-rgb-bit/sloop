@@ -348,6 +348,13 @@ export function App() {
     [githubSource],
   );
 
+  const handleTaskDispatched = useCallback(() => {
+    setAnnouncement(
+      '任务已派发至 GitHub Issue（stitch-task），正在刷新 Clara 工作流与 GitHub 实时数据...',
+    );
+    void refreshGitHub(true).then(() => refreshWorkflow());
+  }, [refreshGitHub, refreshWorkflow]);
+
   const captureActiveTrigger = useCallback((): HTMLElement | null => {
     const active = document.activeElement;
     return active instanceof HTMLElement && active !== document.body
@@ -856,6 +863,7 @@ export function App() {
             },
             onCreate: handleCreateTask,
             onUpdate: handleUpdateDraft,
+            onDispatched: handleTaskDispatched,
           };
           const LazyModal = modalLazyState.Component;
           return SyncCreateTaskModal ? (

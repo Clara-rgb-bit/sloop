@@ -97,6 +97,7 @@ jobs:
                     ((.labels // []) | any((.name // "" | ascii_downcase) == "workflow-signal"))
                     or ((.title // "" | ascii_downcase) | startswith("[workflow-signal]"))
                   )
+                | select(((.labels // []) | any((.name // "" | ascii_downcase) == "stitch-task")) | not)
                 | {
                     number: .number,
                     updated_at: (.updated_at // .created_at // ""),

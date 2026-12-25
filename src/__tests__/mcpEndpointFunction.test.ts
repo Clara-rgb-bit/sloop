@@ -256,6 +256,7 @@ describe('Remote MCP Endpoint: functions/api/mcp.ts', () => {
         'push_workflow_signal',
         'handoff_role',
         'get_workflow_status',
+        'update_task_issue',
       ]);
       for (const tool of body.result.tools) {
         expect(tool.inputSchema.type).toBe('object');
@@ -1013,6 +1014,236 @@ describe('Remote MCP Endpoint: functions/api/mcp.ts', () => {
       expect(toolResult.signal?.gateway?.loops?.security).toMatchObject({
         value: '通过',
         status: 'pass',
+      });
+    });
+  });
+
+  describe('update_task_issue tool', () => {
+    it('adds allowlisted labels, removes labels (ignoring 404), and posts a sanitized comment on an open trusted stitch-task issue', async () => {
+      const fetchMock = vi.fn(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = init?.method ?? 'GET';
+
+          if (
+            url === 'https://api.github.com/repos/Clara-rgb-bit/sloop/issues/88' &&
+            method === 'GET'
+          ) {
+            return jsonResponse({
+              number: 88,
+              state: 'open',
+              user: { login: 'Clara-rgb-bit' },
+              author_association: 'OWNER',
+              labels: [{ name: 'stitch-task' }],
+            });
+          }
+          if (
+            url ===
+              'https://api.github.com/repos/Clara-rgb-bit/sloop/issues/88/labels' &&
+            method === 'POST'
+          ) {
+            return jsonResponse(
+              [{ name: 'stitch-task' }, { name: 'stitch-in-progress' }],
+              200,
+            );
+          }
+          if (
+            url ===
+              'https://api.github.com/repos/Clara-rgb-bit/sloop/issues/88/labels/stitch-blocked' &&
+            method === 'DELETE'
+          ) {
+            // Already absent -> 404 should be ignored
+            return jsonResponse({ message: 'Label does not exist' }, 404);
+          }
+          if (
+            url ===
+              'https://api.github.com/repos/Clara-rgb-bit/sloop/issues/88/comments' &&
+            method === 'POST'
+          ) {
+            return jsonResponse(
+              {
+                html_url:
+                  'https://github.com/Clara-rgb-bit/sloop/issues/88#issuecomment-999',
+              },
+              201,
+            );
+          }
+          return jsonResponse({ message: 'unexpected' }, 500);
+        },
+      );
+      vi.stubGlobal('fetch', fetchMock);
+
+      const res = await onRequestPost(
+        createMcpPostContext(
+          {
+            jsonrpc: '2.0',
+            id: 301,
+            method: 'tools/call',
+            params: {
+              name: 'update_task_issue',
+              arguments: {
+                issueNumber: 88,
+                addLabels: ['stitch-in-progress'],
+                removeLabels: ['stitch-blocked'],
+                comment: 'Clara 已认领该任务，开始拆解规格。',
+              },
+            },
+          },
+          { authHeader: VALID_AUTH_HEADER },
+        ).context,
+      );
+
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        result: { isError?: boolean; content: Array<{ text: string }> };
+      };
+      expect(body.result.isError).toBe(false);
+      const payload = JSON.parse(body.result.content[0].text) as {
+        ok: boolean;
+        issueNumber: number;
+        labels: string[];
+        commentUrl?: string;
+      };
+      expect(payload).toEqual({
+        ok: true,
+        issueNumber: 88,
+        labels: ['stitch-task', 'stitch-in-progress'],
+        commentUrl:
+          'https://github.com/Clara-rgb-bit/sloop/issues/88#issuecomment-999',
+      });
+    });
+
+    it('rejects arbitrary non-allowlisted labels with JSONRPC_INVALID_PARAMS without calling GitHub', async () => {
+      const fetchMock = vi.fn();
+      vi.stubGlobal('fetch', fetchMock);
+
+      const badAddRes = await onRequestPost(
+        createMcpPostContext(
+          {
+            jsonrpc: '2.0',
+            id: 302,
+            method: 'tools/call',
+            params: {
+              name: 'update_task_issue',
+              arguments: {
+                issueNumber: 88,
+                addLabels: ['workflow-signal'],
+              },
+            },
+          },
+          { authHeader: VALID_AUTH_HEADER },
+        ).context,
+      );
+      expect(badAddRes.status).toBe(200);
+      expect(await badAddRes.json()).toMatchObject({
+        jsonrpc: '2.0',
+        id: 302,
+        error: { code: JSONRPC_INVALID_PARAMS },
+      });
+
+      const badRemoveRes = await onRequestPost(
+        createMcpPostContext(
+          {
+            jsonrpc: '2.0',
+            id: 303,
+            method: 'tools/call',
+            params: {
+              name: 'update_task_issue',
+              arguments: {
+                issueNumber: 88,
+                removeLabels: ['stitch-task'],
+              },
+            },
+          },
+          { authHeader: VALID_AUTH_HEADER },
+        ).context,
+      );
+      expect(badRemoveRes.status).toBe(200);
+      expect(await badRemoveRes.json()).toMatchObject({
+        jsonrpc: '2.0',
+        id: 303,
+        error: { code: JSONRPC_INVALID_PARAMS },
+      });
+
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('rejects pull requests and non-stitch-task issues', async () => {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url.endsWith('/issues/90')) {
+            return jsonResponse({
+              number: 90,
+              state: 'open',
+              pull_request: { url: 'https://api.github.com/repos/Clara-rgb-bit/sloop/pulls/90' },
+              user: { login: 'Clara-rgb-bit' },
+              author_association: 'OWNER',
+              labels: [{ name: 'stitch-task' }],
+            });
+          }
+          if (url.endsWith('/issues/91')) {
+            return jsonResponse({
+              number: 91,
+              state: 'open',
+              user: { login: 'Clara-rgb-bit' },
+              author_association: 'OWNER',
+              labels: [{ name: 'workflow-signal' }],
+            });
+          }
+          return jsonResponse({ message: 'not found' }, 404);
+        }),
+      );
+
+      const prRes = await onRequestPost(
+        createMcpPostContext(
+          {
+            jsonrpc: '2.0',
+            id: 304,
+            method: 'tools/call',
+            params: {
+              name: 'update_task_issue',
+              arguments: {
+                issueNumber: 90,
+                addLabels: ['stitch-in-progress'],
+              },
+            },
+          },
+          { authHeader: VALID_AUTH_HEADER },
+        ).context,
+      );
+      const prBody = (await prRes.json()) as {
+        result: { isError: boolean; content: Array<{ text: string }> };
+      };
+      expect(prBody.result.isError).toBe(true);
+      expect(JSON.parse(prBody.result.content[0].text)).toMatchObject({
+        error: 'invalid_target',
+      });
+
+      const nonTaskRes = await onRequestPost(
+        createMcpPostContext(
+          {
+            jsonrpc: '2.0',
+            id: 305,
+            method: 'tools/call',
+            params: {
+              name: 'update_task_issue',
+              arguments: {
+                issueNumber: 91,
+                addLabels: ['stitch-in-progress'],
+              },
+            },
+          },
+          { authHeader: VALID_AUTH_HEADER },
+        ).context,
+      );
+      const nonTaskBody = (await nonTaskRes.json()) as {
+        result: { isError: boolean; content: Array<{ text: string }> };
+      };
+      expect(nonTaskBody.result.isError).toBe(true);
+      expect(JSON.parse(nonTaskBody.result.content[0].text)).toMatchObject({
+        error: 'missing_stitch_task_label',
       });
     });
   });
