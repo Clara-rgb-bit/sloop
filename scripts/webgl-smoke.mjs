@@ -720,6 +720,53 @@ async function waitAnimationFrames(page, frames = 4, timeoutMs = 25_000) {
   }
 }
 
+async function waitForStageAttribute(page, attribute, expectedValue, actionLabel, timeoutMs = 10_000) {
+  try {
+    await page.waitForFunction(
+      ({ attr, expected }) =>
+        document
+          .querySelector('[data-testid="virtual-office-stage"]')
+          ?.getAttribute(attr) === expected,
+      { attr: attribute, expected: expectedValue },
+      { polling: 50, timeout: timeoutMs },
+    );
+  } catch {
+    const actual = await page
+      .locator('[data-testid="virtual-office-stage"]')
+      .getAttribute(attribute)
+      .catch(() => null);
+    throw new Error(
+      `Expected ${attribute}="${expectedValue}" ${actionLabel} (got "${actual}") within ${timeoutMs}ms`,
+    );
+  }
+}
+
+async function waitForStageClass(page, className, actionLabel, timeoutMs = 10_000) {
+  try {
+    await page.waitForFunction(
+      (cls) =>
+        document
+          .querySelector('[data-testid="virtual-office-stage"]')
+          ?.classList.contains(cls) === true,
+      className,
+      { polling: 50, timeout: timeoutMs },
+    );
+  } catch {
+    const actual = await page
+      .evaluate(() => {
+        const el = document.querySelector('[data-testid="virtual-office-stage"]');
+        return {
+          className: el?.className ?? '<missing>',
+          phase: el?.getAttribute('data-lifecycle-phase') ?? '<missing>',
+        };
+      })
+      .catch(() => ({ className: '<error>', phase: '<error>' }));
+    throw new Error(
+      `Expected [data-testid="virtual-office-stage"] to have class .${className} ${actionLabel} (className="${actual.className}", data-lifecycle-phase="${actual.phase}") within ${timeoutMs}ms`,
+    );
+  }
+}
+
 async function assertGlbAssetsLoaded(page, label, timeoutMs = 60_000) {
   try {
     await page.waitForFunction(
@@ -1071,49 +1118,37 @@ async function runDesktopChecks(browser, baseUrl) {
     // Phase 1: intake + pm_analysis sub-step
     const intakeBtn = page.locator('[data-testid="lifecycle-phase-intake"]');
     await intakeBtn.click();
+    await waitForStageAttribute(page, 'data-lifecycle-phase', 'intake', 'after clicking intake phase button');
     await waitAnimationFrames(page, 2);
-    if ((await stage.getAttribute('data-lifecycle-phase')) !== 'intake') {
-      throw new Error('Expected data-lifecycle-phase="intake" after clicking intake phase button');
-    }
     await sampleCanvasStatsFast(canvas, 'lifecycle-phase-intake');
     await substepTrigger.click();
     await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
     await page.locator('[data-testid="workflow-stage-pm_analysis"]').click();
     await substepPopover.waitFor({ state: 'hidden', timeout: 5_000 });
-    if ((await stage.getAttribute('data-stage')) !== 'pm_analysis') {
-      throw new Error('Expected data-stage="pm_analysis" after selecting pm_analysis sub-step');
-    }
+    await waitForStageAttribute(page, 'data-stage', 'pm_analysis', 'after selecting pm_analysis sub-step');
 
     // Phase 2: dispatch
     await page.locator('[data-testid="lifecycle-phase-dispatch"]').click();
+    await waitForStageAttribute(page, 'data-lifecycle-phase', 'dispatch', 'after clicking dispatch phase button');
     await waitAnimationFrames(page, 2);
-    if ((await stage.getAttribute('data-lifecycle-phase')) !== 'dispatch') {
-      throw new Error('Expected data-lifecycle-phase="dispatch" after clicking dispatch phase button');
-    }
     await sampleCanvasStatsFast(canvas, 'lifecycle-phase-dispatch');
 
     // Phase 3: working + qa_ci and gate_audit sub-steps + Escape closing popover
     await page.locator('[data-testid="lifecycle-phase-working"]').click();
+    await waitForStageAttribute(page, 'data-lifecycle-phase', 'working', 'after clicking working phase button');
     await waitAnimationFrames(page, 2);
-    if ((await stage.getAttribute('data-lifecycle-phase')) !== 'working') {
-      throw new Error('Expected data-lifecycle-phase="working" after clicking working phase button');
-    }
     await sampleCanvasStatsFast(canvas, 'lifecycle-phase-working');
     await substepTrigger.click();
     await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
     await page.locator('[data-testid="workflow-stage-qa_ci"]').click();
     await substepPopover.waitFor({ state: 'hidden', timeout: 5_000 });
-    if ((await stage.getAttribute('data-stage')) !== 'qa_ci') {
-      throw new Error('Expected data-stage="qa_ci" after selecting qa_ci sub-step');
-    }
+    await waitForStageAttribute(page, 'data-stage', 'qa_ci', 'after selecting qa_ci sub-step');
 
     await substepTrigger.click();
     await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
     await page.locator('[data-testid="workflow-stage-gate_audit"]').click();
     await substepPopover.waitFor({ state: 'hidden', timeout: 5_000 });
-    if ((await stage.getAttribute('data-stage')) !== 'gate_audit') {
-      throw new Error('Expected data-stage="gate_audit" after selecting gate_audit sub-step');
-    }
+    await waitForStageAttribute(page, 'data-stage', 'gate_audit', 'after selecting gate_audit sub-step');
 
     // Verify Escape closes open sub-step popover cleanly
     await substepTrigger.click();
@@ -1121,25 +1156,22 @@ async function runDesktopChecks(browser, baseUrl) {
     await page.keyboard.press('Escape');
     await substepPopover.waitFor({ state: 'hidden', timeout: 5_000 });
 
-    // Phase 4: release
+    // Phase 4: release (assert before rAFs so slow SwiftShader frames cannot outrun the 4.2s RELEASE_WRAPUP_DURATION_MS auto-transition to idle)
     await page.locator('[data-testid="lifecycle-phase-release"]').click();
+    await waitForStageAttribute(page, 'data-lifecycle-phase', 'release', 'after clicking release phase button');
     await waitAnimationFrames(page, 2);
-    if ((await stage.getAttribute('data-lifecycle-phase')) !== 'release') {
-      throw new Error('Expected data-lifecycle-phase="release" after clicking release phase button');
-    }
     await sampleCanvasStatsFast(canvas, 'lifecycle-phase-release');
 
     // Phase 5: idle -> confirm .is-break-mode is applied
     await page.locator('[data-testid="lifecycle-phase-idle"]').click();
+    await waitForStageAttribute(page, 'data-lifecycle-phase', 'idle', 'after clicking idle phase button');
+    await waitForStageClass(page, 'is-break-mode', 'in idle phase');
     await waitAnimationFrames(page, 2);
-    const hasBreakMode = await stage.evaluate((el) => el.classList.contains('is-break-mode'));
-    if (!hasBreakMode) {
-      throw new Error('Expected [data-testid="virtual-office-stage"] to have class .is-break-mode in idle phase');
-    }
     await sampleCanvasStatsFast(canvas, 'lifecycle-phase-idle');
 
     // Return to working phase for clean screenshot state
     await page.locator('[data-testid="lifecycle-phase-working"]').click();
+    await waitForStageAttribute(page, 'data-lifecycle-phase', 'working', 'after returning to working phase');
     await waitAnimationFrames(page, 2);
 
     // Gate 3: Expanded keyboard navigation checks (Tab focus movement, Control+k Command Palette, Escape close)
