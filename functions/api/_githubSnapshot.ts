@@ -1,3 +1,7 @@
+import {
+  isTrustedPullRequest,
+  isTrustedWorkflowRun,
+} from '../../shared/workflowEngine';
 import { API_SECURITY_HEADERS } from './_middleware';
 
 export interface SnapshotEnv {
@@ -16,7 +20,7 @@ interface CloudflareCacheStorage {
 
 export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
 export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
-export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=10`;
+export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=100`;
 export const GITHUB_ACTIONS_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
 export const GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=1`;
 
@@ -60,8 +64,6 @@ interface UpstreamFetchOutcome<T> {
   data?: T;
   rateLimited?: boolean;
 }
-
-const inFlightSnapshots = new Map<string, Promise<InternalSnapshotOutcome>>();
 
 function createTimeoutSignal(ms: number): AbortSignal | undefined {
   if (
@@ -150,6 +152,7 @@ function trimPullPayload(raw: unknown): Record<string, unknown> | null {
   const head = rawHead
     ? {
         ref: rawHead.ref,
+        ...(typeof rawHead.sha === 'string' ? { sha: rawHead.sha } : {}),
         ...(rawHeadRepo ? { repo: { full_name: rawHeadRepo.full_name } } : {}),
       }
     : undefined;
@@ -172,12 +175,24 @@ function trimPullPayload(raw: unknown): Record<string, unknown> | null {
 
 function trimWorkflowRunPayload(raw: unknown): Record<string, unknown> | null {
   if (!isRecord(raw)) return null;
+  const rawHeadRepo = isRecord(raw.head_repository)
+    ? raw.head_repository
+    : undefined;
+  const rawActor = isRecord(raw.actor) ? raw.actor : undefined;
   return {
     id: raw.id,
     name: raw.name,
     status: raw.status,
     conclusion: raw.conclusion,
     head_branch: raw.head_branch,
+    ...(typeof raw.head_sha === 'string' ? { head_sha: raw.head_sha } : {}),
+    ...(rawHeadRepo && typeof rawHeadRepo.full_name === 'string'
+      ? { head_repository: { full_name: rawHeadRepo.full_name } }
+      : {}),
+    ...(typeof raw.event === 'string' ? { event: raw.event } : {}),
+    ...(rawActor && typeof rawActor.login === 'string'
+      ? { actor: { login: rawActor.login } }
+      : {}),
     updated_at: raw.updated_at,
     html_url: raw.html_url,
   };
@@ -317,7 +332,10 @@ async function fetchSnapshotFromUpstream(
     pullsOutcome.ok && Array.isArray(pullsOutcome.data)
       ? pullsOutcome.data
           .map(trimPullPayload)
-          .filter((item): item is Record<string, unknown> => item !== null)
+          .filter(
+            (item): item is Record<string, unknown> =>
+              item !== null && isTrustedPullRequest(item),
+          )
       : [];
   const trimmedWorkflowRuns =
     actionsOutcome.ok &&
@@ -325,7 +343,10 @@ async function fetchSnapshotFromUpstream(
     Array.isArray(actionsOutcome.data.workflow_runs)
       ? actionsOutcome.data.workflow_runs
           .map(trimWorkflowRunPayload)
-          .filter((item): item is Record<string, unknown> => item !== null)
+          .filter(
+            (item): item is Record<string, unknown> =>
+              item !== null && isTrustedWorkflowRun(item, trimmedPulls),
+          )
       : [];
   const trimmedCommits =
     commitsOutcome.ok && Array.isArray(commitsOutcome.data)
@@ -398,24 +419,16 @@ export async function getSharedGitHubSnapshot(
   }
 
   const token = context.env?.GITHUB_TOKEN?.trim();
-  const coalescingKey = `${cacheKey.url}|${token ? 'auth' : 'anon'}`;
-
-  let inFlight = inFlightSnapshots.get(coalescingKey);
-  const isInitiator = !inFlight;
-
-  if (!inFlight) {
-    inFlight = fetchSnapshotFromUpstream(token).finally(() => {
-      inFlightSnapshots.delete(coalescingKey);
-    });
-    inFlightSnapshots.set(coalescingKey, inFlight);
-  }
-
-  const outcome = await inFlight;
+  const outcome = await fetchSnapshotFromUpstream(token);
   const response = buildResponseFromOutcome(outcome);
 
-  if (isInitiator && outcome.ok && cache) {
+  if (outcome.ok && cache) {
     try {
-      context.waitUntil(cache.put(cacheKey, response.clone()));
+      context.waitUntil(
+        Promise.resolve(cache.put(cacheKey, response.clone())).catch(() => {
+          // Ignore background edge cache storage errors
+        }),
+      );
     } catch {
       // Ignore edge cache storage errors
     }

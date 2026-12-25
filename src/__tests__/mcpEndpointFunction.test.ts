@@ -935,5 +935,85 @@ describe('Remote MCP Endpoint: functions/api/mcp.ts', () => {
         expect(await res.text()).toBe('');
       }
     });
+
+    it('synthesizes gateway.loops and returns non-breaking warnings when push_workflow_signal omits optional numeric gateway metrics', async () => {
+      vi.stubGlobal('caches', undefined);
+      const fetchMock = vi.fn((url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        if (url.includes('/issues?labels=workflow-signal') && url.includes('state=open')) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.includes('/issues?labels=workflow-signal') && url.includes('state=closed')) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.endsWith('/issues') && method === 'POST') {
+          return Promise.resolve(
+            jsonResponse(
+              {
+                number: 501,
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/issues/501',
+              },
+              201,
+            ),
+          );
+        }
+        if (url.includes('/issues/501/lock') && method === 'PUT') {
+          return Promise.resolve(new Response(null, { status: 204 }));
+        }
+        return Promise.resolve(jsonResponse([]));
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      const res = await onRequestPost(
+        createMcpPostContext(
+          {
+            jsonrpc: '2.0',
+            id: 201,
+            method: 'tools/call',
+            params: {
+              name: 'push_workflow_signal',
+              arguments: {
+                stage: 'dev_dispatch',
+                task: 'Status-only gateway push',
+                gateway: {
+                  wcag: { status: 'pass', summary: 'WCAG 2.2 AA passed' },
+                  security: { status: 'pass', summary: 'No high/critical issues' },
+                },
+              },
+            },
+          },
+          { authHeader: VALID_AUTH_HEADER },
+        ).context,
+      );
+
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        result: {
+          isError?: boolean;
+          content: Array<{ text: string }>;
+        };
+      };
+      expect(body.result.isError).toBeFalsy();
+      const toolResult = JSON.parse(body.result.content[0].text) as {
+        ok: boolean;
+        warnings?: string[];
+        signal?: {
+          gateway?: {
+            loops?: Record<string, { value: string; status: string }>;
+          };
+        };
+      };
+      expect(toolResult.ok).toBe(true);
+      expect(toolResult.warnings).toBeDefined();
+      expect(toolResult.warnings?.length).toBeGreaterThanOrEqual(2);
+      expect(toolResult.signal?.gateway?.loops?.a11y).toMatchObject({
+        value: '通过',
+        status: 'pass',
+      });
+      expect(toolResult.signal?.gateway?.loops?.security).toMatchObject({
+        value: '通过',
+        status: 'pass',
+      });
+    });
   });
 });

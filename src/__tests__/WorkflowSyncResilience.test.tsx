@@ -4,7 +4,10 @@ import {
   DEFAULT_WORKFLOW_STATE,
   deriveLiveWorkflowState,
   fetchWorkflowState,
+  normalizeFrontendRoleId,
+  resolveWorkflowOwners,
 } from '../services/workflowState';
+import * as workflowStateService from '../services/workflowState';
 import {
   onRequestGet as workflowOnRequestGet,
   type WorkflowEnv,
@@ -592,5 +595,161 @@ describe('Workstream 2: Client/Edge Workflow Engine Parity & Live-Data Resilienc
     expect(result.current.workflow.stage).not.toBe(stageAtStart);
 
     hiddenSpy.mockRestore();
+  });
+
+  it('preserves live_github workflow snapshot across transient background poll errors', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-23T12:00:00.000Z'));
+
+    let pollCount = 0;
+    vi.spyOn(workflowStateService, 'fetchWorkflowState').mockImplementation(() => {
+      pollCount += 1;
+      if (pollCount === 1) {
+        return Promise.resolve({
+          ...DEFAULT_WORKFLOW_STATE,
+          requirementId: 'ISSUE #204',
+          requirementTitle: 'Live workflow survives poll failure',
+          stage: 'qa_ci',
+          activeRoles: ['qa-lead'],
+          broadcast: 'Live QA gate active',
+          updatedAt: '2026-12-23T12:00:00.000Z',
+          lastSyncedAt: '2026-12-23T12:00:00.000Z',
+          prNumber: 204,
+          runId: 8800,
+          source: 'live_github',
+        });
+      }
+      // Subsequent background poll falls back to stale edge_asset after /api/workflow 500
+      return Promise.resolve({
+        ...DEFAULT_WORKFLOW_STATE,
+        requirementId: 'EDGE-STALE',
+        requirementTitle: 'Stale edge asset',
+        stage: 'intake_translate',
+        activeRoles: ['nOMWV1Hacco'],
+        broadcast: 'Stale fallback',
+        updatedAt: '2026-12-20T00:00:00.000Z',
+        lastSyncedAt: '2026-12-20T00:00:00.000Z',
+        prNumber: null,
+        runId: null,
+        source: 'edge_asset',
+      });
+    });
+
+    const { result } = renderHook(() =>
+      useWorkflowEngine({
+        githubSource: 'demo',
+        githubPulls: [],
+        workflowRuns: [],
+        drivenTask: null,
+        enablePassiveFallback: true,
+        pollIntervalMs: 5_000,
+      }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.workflow.source).toBe('live_github');
+    expect(result.current.workflow.requirementId).toBe('ISSUE #204');
+    expect(result.current.workflow.stage).toBe('qa_ci');
+
+    // Trigger next background poll -> degraded edge_asset must NOT overwrite live_github
+    await act(async () => {
+      vi.advanceTimersByTime(5_500);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(pollCount).toBeGreaterThanOrEqual(2);
+    expect(result.current.workflow.source).toBe('live_github');
+    expect(result.current.workflow.requirementId).toBe('ISSUE #204');
+    expect(result.current.workflow.stage).toBe('qa_ci');
+  });
+
+  it('clears manualStage when entering break mode so re-clicking the same stage activates it', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse({
+            requirementId: 'ISSUE #205',
+            requirementTitle: 'Break mode manual stage reset',
+            stage: 'intake_translate',
+            activeRoles: ['nOMWV1Hacco'],
+            broadcast: 'Intake',
+            updatedAt: '2026-12-23T12:00:00.000Z',
+            prNumber: null,
+            runId: null,
+            source: 'live_github',
+          }),
+        ),
+      ),
+    );
+
+    const { result } = renderHook(() =>
+      useWorkflowEngine({
+        githubSource: 'demo',
+        githubPulls: [],
+        workflowRuns: [],
+        drivenTask: null,
+        enablePassiveFallback: false,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.workflow.requirementId).toBe('ISSUE #205');
+    });
+
+    // 1. Manually select 'qa_ci'
+    act(() => {
+      result.current.selectStageOverride('qa_ci');
+    });
+    expect(result.current.hasManualOverride).toBe(true);
+    expect(result.current.workflow.stage).toBe('qa_ci');
+
+    // 2. Switch to break mode -> manualStage must reset to null
+    act(() => {
+      result.current.setOfficeModeOverride('break');
+    });
+    expect(result.current.officeModeOverride).toBe('break');
+    expect(result.current.officeActivityMode).toBe('break');
+
+    // 3. Click 'qa_ci' again -> activates 'qa_ci' instead of toggling it off
+    act(() => {
+      result.current.selectStageOverride('qa_ci');
+    });
+    expect(result.current.officeModeOverride).toBe('auto');
+    expect(result.current.hasManualOverride).toBe(true);
+    expect(result.current.workflow.stage).toBe('qa_ci');
+  });
+
+  it('ignores prototype-pollution keys in gateway.loops and prototype properties in role lookups', async () => {
+    const rawPayload =
+      '{"requirementId":"ISSUE #206","requirementTitle":"Proto safety","stage":"dev_dispatch","activeRoles":["bJ12_be9kYk"],"broadcast":"Safe","updatedAt":"2026-12-23T12:00:00.000Z","prNumber":null,"runId":null,"gateway":{"loops":{"__proto__":{"value":"pwned","status":"fail"},"constructor":{"value":"pwned","status":"fail"},"a11y":{"value":"99%","status":"pass"}}}}';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(rawPayload, {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        ),
+      ),
+    );
+
+    const snapshot = await fetchWorkflowState();
+    expect(snapshot).not.toBeNull();
+    expect(snapshot?.gateway?.loops?.a11y?.value).toBe('99%');
+    expect(Object.prototype.hasOwnProperty.call(snapshot?.gateway?.loops ?? {}, '__proto__')).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(snapshot?.gateway?.loops ?? {}, 'constructor')).toBe(false);
+    expect(({} as Record<string, unknown>).value).toBeUndefined();
+
+    expect(normalizeFrontendRoleId('toString')).toBeUndefined();
+    expect(normalizeFrontendRoleId('constructor')).toBeUndefined();
+    expect(normalizeFrontendRoleId('__proto__')).toBeUndefined();
+    expect(resolveWorkflowOwners(['toString', 'constructor', '__proto__'])).toEqual([]);
   });
 });

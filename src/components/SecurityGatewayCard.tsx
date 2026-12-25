@@ -153,7 +153,7 @@ export function SecurityGatewayCard({
     secStatus !== 'pending' && typeof gateway?.security?.blockingAlerts === 'number'
       ? `${gateway.security.blockingAlerts} 阻断告警`
       : secStatus !== 'pending'
-        ? secDisplay
+        ? getGatewayStatusLabel(secStatus)
         : '待同步';
 
   return (
@@ -274,14 +274,14 @@ export function SecurityGatewayCard({
               gateway?.loops?.[loop.id];
             const pillValue =
               loopGatewayEntry?.value ??
-              (canonicalRole === 'a11y' &&
-              wcagStatus !== 'pending' &&
-              typeof gateway?.wcag?.complianceRate === 'number'
-                ? `${gateway.wcag.complianceRate}%`
-                : canonicalRole === 'security' &&
-                    secStatus !== 'pending' &&
-                    typeof gateway?.security?.blockingAlerts === 'number'
-                  ? `${gateway.security.blockingAlerts} 告警`
+              (canonicalRole === 'a11y' && wcagStatus !== 'pending'
+                ? typeof gateway?.wcag?.complianceRate === 'number'
+                  ? `${gateway.wcag.complianceRate}%`
+                  : getGatewayStatusLabel(wcagStatus)
+                : canonicalRole === 'security' && secStatus !== 'pending'
+                  ? typeof gateway?.security?.blockingAlerts === 'number'
+                    ? `${gateway.security.blockingAlerts} 告警`
+                    : getGatewayStatusLabel(secStatus)
                   : '待同步');
 
             return (

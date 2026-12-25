@@ -374,4 +374,104 @@ describe('Cloudflare Pages Function: functions/api/github.ts', () => {
     const retryAfterRes = await onRequestGet(createContext().context);
     expect(retryAfterRes.status).toBe(429);
   });
+
+  it('filters untrusted fork PRs and fork CI workflow runs while preserving trusted repo runs and swallowing cache.put rejections', async () => {
+    const nowIso = new Date().toISOString();
+    const putMock = vi.fn().mockRejectedValue(new Error('edge cache unavailable'));
+    vi.stubGlobal('caches', {
+      default: { match: vi.fn().mockResolvedValue(undefined), put: putMock },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 999,
+                title: 'MARKER_UNTRUSTED_FORK_PR',
+                state: 'open',
+                draft: false,
+                updated_at: nowIso,
+                author_association: 'NONE',
+                user: { login: 'external-user' },
+                head: { ref: 'fork-pr', repo: { full_name: 'external-user/sloop' } },
+              },
+              {
+                number: 101,
+                title: 'Trusted repo PR',
+                state: 'open',
+                draft: false,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                head: { ref: 'feat/trusted', repo: { full_name: 'Clara-rgb-bit/sloop' } },
+              },
+            ]),
+          );
+        }
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 99901,
+                  name: 'CI',
+                  status: 'in_progress',
+                  conclusion: null,
+                  head_branch: 'fork-pr',
+                  head_repository: { full_name: 'external-user/sloop' },
+                  event: 'pull_request',
+                  actor: { login: 'external-user', email: 'drop-me@example.com' },
+                  updated_at: nowIso,
+                },
+                {
+                  id: 4002,
+                  name: 'CI',
+                  status: 'completed',
+                  conclusion: 'success',
+                  head_branch: 'main',
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'push',
+                  actor: { login: 'Clara-rgb-bit', email: 'drop-me-too@example.com' },
+                  updated_at: nowIso,
+                },
+              ],
+            }),
+          );
+        }
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const waitUntilPromises: Promise<unknown>[] = [];
+    const { context } = createContext();
+    context.waitUntil = vi.fn((p: Promise<unknown>) => {
+      waitUntilPromises.push(p);
+    });
+
+    const response = await onRequestGet(context);
+    expect(response.status).toBe(200);
+    const rawText = await response.text();
+    expect(rawText).not.toContain('drop-me@example.com');
+    expect(rawText).not.toContain('drop-me-too@example.com');
+
+    const body = JSON.parse(rawText) as {
+      pulls: Array<{ number: number }>;
+      actions: { workflow_runs: Array<{ id: number; head_repository?: { full_name: string } }> };
+    };
+    expect(body.pulls.map((p) => p.number)).toEqual([101]);
+    expect(body.actions.workflow_runs.map((r) => r.id)).toEqual([4002]);
+    expect(body.actions.workflow_runs[0].head_repository?.full_name).toBe('Clara-rgb-bit/sloop');
+    expect(putMock).toHaveBeenCalledTimes(1);
+    await expect(Promise.all(waitUntilPromises)).resolves.toBeDefined();
+  });
 });

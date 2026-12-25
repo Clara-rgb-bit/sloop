@@ -343,14 +343,33 @@ export const ROSTER_OWNER_LOOKUP: Record<string, RosterWorkflowOwner> =
     ]),
   );
 
+const FORBIDDEN_PROTOTYPE_KEYS: ReadonlySet<string> = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
+export function isForbiddenPrototypeKey(key: string): boolean {
+  return FORBIDDEN_PROTOTYPE_KEYS.has(key);
+}
+
+const ROSTER_LOOP_ID_TO_ROLE_ID_MAP = new Map<string, CanonicalRoleId>(
+  Object.entries(ROSTER_LOOP_ID_TO_ROLE_ID),
+);
+
+const ROSTER_ROLE_ID_ALIASES_MAP = new Map<string, CanonicalRoleId>(
+  Object.entries(ROSTER_ROLE_ID_ALIASES),
+);
+
 export function normalizeCanonicalRoleId(
   value: unknown,
 ): CanonicalRoleId | undefined {
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   if (!trimmed) return undefined;
-  if (ROSTER_LOOP_ID_TO_ROLE_ID[trimmed]) {
-    return ROSTER_LOOP_ID_TO_ROLE_ID[trimmed];
+  const byLoopId = ROSTER_LOOP_ID_TO_ROLE_ID_MAP.get(trimmed);
+  if (byLoopId !== undefined) {
+    return byLoopId;
   }
-  return ROSTER_ROLE_ID_ALIASES[trimmed.toLowerCase()];
+  return ROSTER_ROLE_ID_ALIASES_MAP.get(trimmed.toLowerCase());
 }

@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   deriveCoreWorkflowFromGitHub,
   isMeaningfulMainRun,
+  isWorkflowRunActive,
+  normalizeWorkflowRunConclusion,
+  normalizeWorkflowRunStatus,
   SHARED_WORKFLOW_IDLE_SETTLE_MS,
   type SharedWorkflowCommit,
   type SharedWorkflowRunInput,
 } from '../../shared/workflowEngine';
+import { normalizeCanonicalRoleId } from '../../shared/loopRoster';
 
 const BASE_NOW_MS = Date.parse('2026-12-23T12:00:00.000Z');
 const SYNCED_AT_ISO = new Date(BASE_NOW_MS).toISOString();
@@ -262,5 +266,28 @@ describe('deriveCoreWorkflowFromGitHub — main branch run filtering', () => {
     });
 
     expect(result).toEqual({ kind: 'none' });
+  });
+
+  it('normalizes CI run status/conclusion consistently and guards prototype keys in role normalization', () => {
+    expect(normalizeWorkflowRunStatus('waiting')).toBe('queued');
+    expect(normalizeWorkflowRunStatus('pending')).toBe('queued');
+    expect(normalizeWorkflowRunStatus('in_progress')).toBe('in_progress');
+    expect(normalizeWorkflowRunStatus('completed')).toBe('completed');
+    expect(isWorkflowRunActive({ status: 'waiting', conclusion: 'queued' })).toBe(true);
+    expect(isWorkflowRunActive({ status: 'pending', conclusion: 'queued' })).toBe(true);
+    expect(isWorkflowRunActive({ status: 'completed', conclusion: 'success' })).toBe(false);
+
+    expect(normalizeWorkflowRunConclusion('completed', 'timed_out')).toBe('failure');
+    expect(normalizeWorkflowRunConclusion('completed', 'action_required')).toBe('failure');
+    expect(normalizeWorkflowRunConclusion('completed', 'success')).toBe('success');
+    expect(normalizeWorkflowRunConclusion('completed', 'skipped')).toBe('skipped');
+    expect(normalizeWorkflowRunConclusion('in_progress', null)).toBe('in_progress');
+    expect(normalizeWorkflowRunConclusion('waiting', null)).toBe('queued');
+    expect(normalizeWorkflowRunConclusion('completed', null)).toBe('neutral');
+
+    for (const key of ['constructor', '__proto__', 'prototype', 'toString', 'valueOf']) {
+      expect(normalizeCanonicalRoleId(key)).toBeUndefined();
+    }
+    expect(normalizeCanonicalRoleId('dev-lead')).toBe('dev-lead');
   });
 });

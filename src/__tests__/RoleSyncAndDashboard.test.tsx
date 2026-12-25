@@ -367,6 +367,43 @@ describe('Lower Bento Dashboard Cards Per-Role & Gateway Integration', () => {
       '0 告警',
     );
   });
+
+  it('SecurityGatewayCard renders concise heading suffix and loop pill fallbacks for status-only gateway', () => {
+    const specializedLoops = SEED_LOOPS.filter(
+      (loop) => loop.roleGroup === 'specialized',
+    );
+
+    const statusOnlyGateway: WorkflowGatewayTelemetry = {
+      wcag: { status: 'pass', summary: 'WCAG 2.2 AA 巡检通过' },
+      security: { status: 'pass', summary: '安全巡检全部通过，无高危风险' },
+      updatedAt: NOW_ISO,
+    };
+
+    render(
+      <SecurityGatewayCard
+        specializedLoops={specializedLoops}
+        selectedLoopId="ALL"
+        gateway={statusOnlyGateway}
+        onSelectLoop={vi.fn()}
+      />,
+    );
+
+    // Heading suffix must stay concise ('通过') rather than repeating the long summary
+    expect(
+      screen.getByRole('heading', { name: '安全与无障碍门禁 · 通过' }),
+    ).toBeInTheDocument();
+    // a11y and security loop pills fall back to status label instead of '待同步'
+    expect(screen.getByTestId('gateway-loop-val-Up1trh_F8Hw')).toHaveTextContent(
+      '通过',
+    );
+    expect(screen.getByTestId('gateway-loop-val-Z5RnqIOqgY4')).toHaveTextContent(
+      '通过',
+    );
+    // perf loop has no top-level metric fallback and remains '待同步'
+    expect(screen.getByTestId('gateway-loop-val-6q03Q_Kh-H4')).toHaveTextContent(
+      '待同步',
+    );
+  });
 });
 
 describe('Product Command Wall activeWorkingRoles fallback (pre-PR stages)', () => {

@@ -4,6 +4,7 @@ import {
   ROSTER_ROLE_DISPLAY_NAMES,
   ROSTER_ROLE_ID_ALIASES,
   ROSTER_ROLE_TO_LOOP_ID,
+  isForbiddenPrototypeKey,
 } from '../../shared/loopRoster';
 import { STAGE_METADATA } from '../../shared/workflowContracts';
 import {
@@ -106,6 +107,26 @@ const ROLE_KEY_ALIASES: Record<string, CanonicalRoleId> = {
   ...ROSTER_ROLE_ID_ALIASES,
 };
 
+const OWNER_LOOKUP_MAP = new Map<string, WorkflowOwnerSummary>(
+  Object.entries(OWNER_LOOKUP),
+);
+
+const LOOP_ID_TO_ROLE_ID_MAP = new Map<string, CanonicalRoleId>(
+  Object.entries(LOOP_ID_TO_ROLE_ID),
+);
+
+const ROLE_ID_TO_LOOP_ID_MAP = new Map<CanonicalRoleId, string>(
+  Object.entries(ROLE_ID_TO_LOOP_ID) as Array<[CanonicalRoleId, string]>,
+);
+
+const ROLE_DISPLAY_NAMES_MAP = new Map<CanonicalRoleId, string>(
+  Object.entries(ROLE_DISPLAY_NAMES) as Array<[CanonicalRoleId, string]>,
+);
+
+const ROLE_KEY_ALIASES_MAP = new Map<string, CanonicalRoleId>(
+  Object.entries(ROLE_KEY_ALIASES),
+);
+
 const VALID_ROLE_TASK_STAGES: ReadonlySet<string> = new Set<RoleTaskStage>([
   'idle',
   'accepted',
@@ -132,14 +153,17 @@ export function normalizeFrontendRoleId(value: unknown): CanonicalRoleId | undef
   if (typeof value !== 'string') return undefined;
   const trimmed = value.trim();
   if (!trimmed) return undefined;
-  if (LOOP_ID_TO_ROLE_ID[trimmed]) return LOOP_ID_TO_ROLE_ID[trimmed];
-  return ROLE_KEY_ALIASES[trimmed.toLowerCase()];
+  const byLoopId = LOOP_ID_TO_ROLE_ID_MAP.get(trimmed);
+  if (byLoopId !== undefined) return byLoopId;
+  return ROLE_KEY_ALIASES_MAP.get(trimmed.toLowerCase());
 }
 
 export function getRoleDisplayName(roleId: string): string {
   const canonical = normalizeFrontendRoleId(roleId);
-  if (canonical) return ROLE_DISPLAY_NAMES[canonical];
-  return OWNER_LOOKUP[roleId]?.name ?? roleId;
+  if (canonical) {
+    return ROLE_DISPLAY_NAMES_MAP.get(canonical) ?? roleId;
+  }
+  return OWNER_LOOKUP_MAP.get(roleId)?.name ?? roleId;
 }
 
 export function isRoleStateFresh(
@@ -161,11 +185,13 @@ export function resolveRoleStateForCharacter(
 ): RoleTaskState | null {
   if (!roles) return null;
   const canonical =
-    LOOP_ID_TO_ROLE_ID[characterId] ??
-    (roleKey ? ROLE_KEY_ALIASES[roleKey.toLowerCase()] : undefined) ??
+    LOOP_ID_TO_ROLE_ID_MAP.get(characterId) ??
+    (roleKey ? ROLE_KEY_ALIASES_MAP.get(roleKey.toLowerCase()) : undefined) ??
     normalizeFrontendRoleId(characterId);
   const candidate =
-    (canonical ? roles[canonical] : undefined) ?? roles[characterId] ?? null;
+    (canonical && Object.hasOwn(roles, canonical) ? roles[canonical] : undefined) ??
+    (Object.hasOwn(roles, characterId) ? roles[characterId] : undefined) ??
+    null;
   return isRoleStateFresh(candidate, nowMs) ? candidate : null;
 }
 
@@ -199,14 +225,16 @@ export function formatRoleOverheadBubble(
 export function resolveWorkflowOwners(roleIds: readonly string[]): WorkflowOwnerSummary[] {
   const owners: WorkflowOwnerSummary[] = [];
   for (const id of roleIds) {
-    const owner = OWNER_LOOKUP[id];
+    const owner = OWNER_LOOKUP_MAP.get(id);
     if (owner) owners.push(owner);
   }
   return owners;
 }
 
 export function getStageMetadata(stage: WorkflowStageId) {
-  return STAGE_META_LOOKUP[stage] ?? STAGE_META_LOOKUP.pr_review;
+  return Object.hasOwn(STAGE_META_LOOKUP, stage)
+    ? STAGE_META_LOOKUP[stage]
+    : STAGE_META_LOOKUP.pr_review;
 }
 
 export const DEFAULT_WORKFLOW_STATE: WorkflowStateSnapshot = {
@@ -352,8 +380,9 @@ function parseWorkflowSnapshot(raw: unknown): WorkflowStateSnapshot | null {
 
 function parseRolesMap(raw: unknown): Record<string, RoleTaskState> | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
-  const result: Record<string, RoleTaskState> = {};
+  const result = Object.create(null) as Record<string, RoleTaskState>;
   for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (isForbiddenPrototypeKey(key)) continue;
     if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
     const item = val as Record<string, unknown>;
     const roleId = normalizeFrontendRoleId(item.roleId ?? key);
@@ -397,8 +426,8 @@ function parseRolesMap(raw: unknown): Record<string, RoleTaskState> | undefined 
       roleId,
       ...(typeof item.loopId === 'string'
         ? { loopId: item.loopId }
-        : ROLE_ID_TO_LOOP_ID[roleId]
-          ? { loopId: ROLE_ID_TO_LOOP_ID[roleId] }
+        : ROLE_ID_TO_LOOP_ID_MAP.has(roleId)
+          ? { loopId: ROLE_ID_TO_LOOP_ID_MAP.get(roleId) }
           : {}),
       ...(typeof item.taskId === 'string' && item.taskId.trim()
         ? { taskId: item.taskId.trim() }
@@ -524,8 +553,12 @@ function parseGatewayTelemetry(raw: unknown): WorkflowGatewayTelemetry | null {
 
   let loops: WorkflowGatewayTelemetry['loops'];
   if (obj.loops && typeof obj.loops === 'object' && !Array.isArray(obj.loops)) {
-    const parsedLoops: Record<string, { status: GatewayCheckStatus; value: string; updatedAt?: string }> = {};
+    const parsedLoops = Object.create(null) as Record<
+      string,
+      { status: GatewayCheckStatus; value: string; updatedAt?: string }
+    >;
     for (const [k, v] of Object.entries(obj.loops as Record<string, unknown>)) {
+      if (isForbiddenPrototypeKey(k)) continue;
       if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
       const item = v as Record<string, unknown>;
       if (typeof item.value !== 'string' || !item.value.trim()) continue;
@@ -646,9 +679,10 @@ function deriveRolesWithGitHubFallback(
   syncedAtIso: string,
 ): Record<string, RoleTaskState> | undefined {
   const nowMs = Date.now();
-  const roles: Record<string, RoleTaskState> = {};
+  const roles = Object.create(null) as Record<string, RoleTaskState>;
   if (explicitRoles) {
     for (const [key, role] of Object.entries(explicitRoles)) {
+      if (isForbiddenPrototypeKey(key)) continue;
       if (isRoleStateFresh(role, nowMs)) {
         roles[key] = role;
       }
