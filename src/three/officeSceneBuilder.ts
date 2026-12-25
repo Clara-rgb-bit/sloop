@@ -31,6 +31,8 @@ export interface BuiltOfficeScene {
   environmentalLife: EnvironmentalLifeRig;
   proceduralPlants: readonly ProceduralPlantSpot[];
   proceduralKeyboards: readonly ProceduralKeyboardSpot[];
+  /** Existing office prop meshes tagged with `userData.officePropId` for zero-draw-call raycasting. */
+  interactivePropMeshes: readonly THREE.Object3D[];
   updateAmbient: (
     elapsedSec: number,
     isEntranceActive: boolean,
@@ -48,6 +50,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
+  const interactivePropMeshes: THREE.Object3D[] = [];
   const ownedTextures: THREE.Texture[] = [];
   const ownedInstancedMeshes: THREE.InstancedMesh[] = [];
   const glbUpgradeRoot = new THREE.Group();
@@ -524,8 +527,11 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     }),
   );
   const wbFace = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.05, 1.25)), wbMat);
+  wbFace.name = 'office-whiteboard-face';
+  wbFace.userData.officePropId = 'whiteboard';
   wbFace.position.set(-10.795, 1.85, 0.7);
   wbFace.rotation.y = Math.PI / 2;
+  interactivePropMeshes.push(wbFace);
   root.add(wbFace);
 
   // Low-contrast woven lounge area rug grounding sofa + coffee table + lounge chair (X ∈ [-10.45, -6.38], Z ∈ [-0.70, 2.80])
@@ -2413,9 +2419,12 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     trackGeo(new THREE.BoxGeometry(0.42, 0.94, 0.42)),
     coolerBodyMat,
   );
+  coolerBase.name = 'water-cooler-body';
+  coolerBase.userData.officePropId = 'pantry_cooler';
   coolerBase.position.y = 0.47;
   coolerBase.castShadow = true;
   coolerBase.receiveShadow = true;
+  interactivePropMeshes.push(coolerBase);
   coolerGroup.add(coolerBase);
 
   const coolerRecess = new THREE.Mesh(
@@ -2452,7 +2461,10 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     trackGeo(new THREE.CylinderGeometry(0.16, 0.16, 0.42, 12)),
     waterBottleMat,
   );
+  waterJug.name = 'water-cooler-jug';
+  waterJug.userData.officePropId = 'pantry_cooler';
   waterJug.position.y = 1.16;
+  interactivePropMeshes.push(waterJug);
   coolerGroup.add(waterJug);
   root.add(coolerGroup);
 
@@ -2495,6 +2507,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     snackTiers.length,
   );
   snackBoardsInstanced.name = 'snack-shelf-boards-instanced';
+  snackBoardsInstanced.userData.officePropId = 'snack_shelf';
   snackBoardsInstanced.castShadow = true;
   snackBoardsInstanced.receiveShadow = true;
   for (let i = 0; i < snackTiers.length; i++) {
@@ -2504,6 +2517,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   snackBoardsInstanced.instanceMatrix.needsUpdate = true;
   snackBoardsInstanced.computeBoundingSphere();
   ownedInstancedMeshes.push(snackBoardsInstanced);
+  interactivePropMeshes.push(snackBoardsInstanced);
   snackGroup.add(snackBoardsInstanced);
 
   const snackColors = [0xf59e0b, 0x38bdf8, 0x34d399, 0xf472b6, 0xa78bfa];
@@ -2531,6 +2545,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   if (boxEntries.length > 0) {
     const boxesInstanced = new THREE.InstancedMesh(snackBoxGeo, snackItemMat, boxEntries.length);
     boxesInstanced.name = 'snack-shelf-boxes-instanced';
+    boxesInstanced.userData.officePropId = 'snack_shelf';
     boxesInstanced.castShadow = false;
     for (let i = 0; i < boxEntries.length; i++) {
       const e = boxEntries[i];
@@ -2542,11 +2557,13 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     if (boxesInstanced.instanceColor) boxesInstanced.instanceColor.needsUpdate = true;
     boxesInstanced.computeBoundingSphere();
     ownedInstancedMeshes.push(boxesInstanced);
+    interactivePropMeshes.push(boxesInstanced);
     snackGroup.add(boxesInstanced);
   }
   if (jarEntries.length > 0) {
     const jarsInstanced = new THREE.InstancedMesh(snackJarGeo, snackItemMat, jarEntries.length);
     jarsInstanced.name = 'snack-shelf-jars-instanced';
+    jarsInstanced.userData.officePropId = 'snack_shelf';
     jarsInstanced.castShadow = false;
     for (let i = 0; i < jarEntries.length; i++) {
       const e = jarEntries[i];
@@ -2558,6 +2575,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     if (jarsInstanced.instanceColor) jarsInstanced.instanceColor.needsUpdate = true;
     jarsInstanced.computeBoundingSphere();
     ownedInstancedMeshes.push(jarsInstanced);
+    interactivePropMeshes.push(jarsInstanced);
     snackGroup.add(jarsInstanced);
   }
   root.add(snackGroup);
@@ -3130,6 +3148,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     environmentalLife,
     proceduralPlants,
     proceduralKeyboards,
+    interactivePropMeshes,
     updateAmbient(
       elapsedSec: number,
       isEntranceActive: boolean,

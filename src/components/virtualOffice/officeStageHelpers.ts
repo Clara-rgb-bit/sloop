@@ -285,6 +285,7 @@ export interface BuildCharacters3DParams {
   isIssueAlert: boolean;
   isAmbientIdlePatrol: boolean;
   isBreakMode: boolean;
+  isNightMode?: boolean;
   isReleaseBeat: boolean;
   breakTick: number;
   breakSessionSeed?: number;
@@ -309,6 +310,7 @@ export function buildCharacters3D({
   isIssueAlert,
   isAmbientIdlePatrol,
   isBreakMode,
+  isNightMode = false,
   isReleaseBeat,
   breakTick,
   breakSessionSeed = 0,
@@ -345,7 +347,9 @@ export function buildCharacters3D({
     );
 
     if (isBreakMode) {
-      const breakState = computeBreakCharacterState(loop.id, breakTick, breakSessionSeed);
+      const breakState = computeBreakCharacterState(loop.id, breakTick, breakSessionSeed, {
+        isNightMode,
+      });
       if (breakState) {
         station = breakState.station;
         bubble = breakState.bubble ?? bubble;
@@ -474,7 +478,9 @@ export function buildCharacters3D({
     );
 
     if (isBreakMode) {
-      const breakState = computeBreakCharacterState(collab.id, breakTick, breakSessionSeed);
+      const breakState = computeBreakCharacterState(collab.id, breakTick, breakSessionSeed, {
+        isNightMode,
+      });
       if (breakState) {
         station = breakState.station;
         bubble = breakState.bubble ?? bubble;

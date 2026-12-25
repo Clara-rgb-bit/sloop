@@ -40,6 +40,14 @@ import {
 import { buildOfficeScene } from '../three/officeSceneBuilder';
 import { computeTimeOfDayMood } from '../three/officeMood';
 import {
+  CaughtSlackingTracker,
+  getCaughtSlackingBubble,
+  isClickableOfficePropId,
+  resolveCaughtSlackingPose,
+  type CaughtSlackingAgentSnapshot,
+  type ClickableOfficePropId,
+} from '../three/officeEasterEggs';
+import {
   computeIndividualMicroHabitInto,
   createMicroHabitScratch,
   hasNearbyConversationPartner,
@@ -102,6 +110,7 @@ export interface Office3DCanvasProps {
   reducedMotion?: boolean;
   isPaused?: boolean;
   onSelectCharacter: (id: string, kind: 'permanent' | 'temp' | 'ambient', dispatchedByLoopId?: string) => void;
+  onSelectOfficeProp?: (propId: ClickableOfficePropId) => void;
   onResetFocus?: () => void;
   onFatalError?: (error: Error) => void;
 }
@@ -140,6 +149,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   reducedMotion = false,
   isPaused = false,
   onSelectCharacter,
+  onSelectOfficeProp,
   onResetFocus,
   onFatalError,
 }: Office3DCanvasProps) {
@@ -161,6 +171,10 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   const schedulePausedRenderRef = useRef<(() => void) | null>(null);
   const [activePreset, setActivePreset] = useState<CameraPreset['id'] | 'character'>('overview');
   const [hoveredCharId, setHoveredCharId] = useState<string | null>(null);
+  const [caughtSlackingState, setCaughtSlackingState] = useState<{
+    id: string;
+    roll: number;
+  } | null>(null);
   const [loadedGlbRigs, setLoadedGlbRigs] = useState<string[]>([]);
 
   // Direct DOM refs for 2D projected HUD tags so 60fps position updates bypass React re-renders completely
@@ -197,18 +211,25 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       isHovered: boolean;
       isSpeaking: boolean;
       isWorkingRole: boolean;
+      isCaughtSlacking: boolean;
       speechBeatRole?: Office3DCharacterInput['speechBeatRole'];
       isClara?: boolean;
       taskCount?: number;
     }> = [];
     for (const char of characters) {
       const isHovered = hoveredCharId === char.id;
+      const isCaughtSlacking = Boolean(
+        isBreakMode && caughtSlackingState && caughtSlackingState.id === char.id,
+      );
       const isSpeaking = Boolean(char.isSpeaking);
       const isWorkingRole = Boolean(char.isWorkingRole);
       const isExpanded = Boolean(
-        char.isSelected || isHovered || isSpeaking || isWorkingRole,
+        char.isSelected || isHovered || isSpeaking || isWorkingRole || isCaughtSlacking,
       );
       if (!isExpanded) continue;
+      const resolvedBubble = isCaughtSlacking
+        ? getCaughtSlackingBubble(char.id, caughtSlackingState?.roll ?? 0)
+        : char.bubble;
       items.push({
         id: char.id,
         kind: char.kind,
@@ -216,20 +237,21 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         dispatchedByLoopId: char.dispatchedByLoopId,
         displayName: char.displayName,
         accent: char.accent,
-        bubble: char.bubble,
+        bubble: resolvedBubble,
         isExpanded: true,
-        showBubble: Boolean(char.bubble),
+        showBubble: Boolean(resolvedBubble),
         isSelected: char.isSelected,
         isHovered,
         isSpeaking,
         isWorkingRole,
+        isCaughtSlacking,
         speechBeatRole: char.speechBeatRole,
         isClara: char.isClara,
         taskCount: char.taskCount,
       });
     }
     return items;
-  }, [characters, hoveredCharId]);
+  }, [characters, hoveredCharId, isBreakMode, caughtSlackingState]);
 
   // Latest props ref so the 60fps animation loop always reads fresh React state without recreating WebGL context
   const propsRef = useRef({
@@ -245,6 +267,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     reducedMotion,
     isPaused,
     onSelectCharacter,
+    onSelectOfficeProp,
     onFatalError,
     hoveredCharId,
   });
@@ -262,6 +285,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     reducedMotion,
     isPaused,
     onSelectCharacter,
+    onSelectOfficeProp,
     onFatalError,
     hoveredCharId,
   };
@@ -932,6 +956,20 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       return null;
     };
 
+    const findHitOfficeProp = (clientX: number, clientY: number): ClickableOfficePropId | null => {
+      const propMeshes = officeScene.interactivePropMeshes;
+      if (propMeshes.length === 0) return null;
+      const rect = getCanvasRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObjects(propMeshes as THREE.Object3D[], false);
+      if (hits.length === 0) return null;
+      const propId = hits[0].object.userData?.officePropId;
+      return isClickableOfficePropId(propId) ? propId : null;
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       downX = e.clientX;
       downY = e.clientY;
@@ -947,6 +985,11 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           sim?.input.kind ?? hit.kind,
           sim?.input.dispatchedByLoopId,
         );
+        return;
+      }
+      const propId = findHitOfficeProp(e.clientX, e.clientY);
+      if (propId) {
+        propsRef.current.onSelectOfficeProp?.(propId);
       }
     };
     const onPointerMove = (e: PointerEvent) => {
@@ -968,8 +1011,14 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           hoverRafId = 0;
           if (isDisposed || propsRef.current.isPaused) return;
           const hit = findHitCharacter(pendingHoverX, pendingHoverY);
-          renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
-          setHoveredCharId((prev) => (prev === (hit?.id ?? null) ? prev : (hit?.id ?? null)));
+          if (hit) {
+            renderer.domElement.style.cursor = 'pointer';
+            setHoveredCharId((prev) => (prev === hit.id ? prev : hit.id));
+          } else {
+            const propHit = findHitOfficeProp(pendingHoverX, pendingHoverY);
+            renderer.domElement.style.cursor = propHit ? 'pointer' : 'grab';
+            setHoveredCharId((prev) => (prev === null ? prev : null));
+          }
         });
       }
     };
@@ -1074,6 +1123,10 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       isLoungeSeat: false,
     };
     const passerbyTracker = new PasserbyReactivityTracker();
+    const caughtSlackingTracker = new CaughtSlackingTracker();
+    const caughtSnapshotsPool: CaughtSlackingAgentSnapshot[] = [];
+    const caughtSnapshotsBuf: CaughtSlackingAgentSnapshot[] = [];
+    let lastNotifiedCaughtId: string | null = null;
     const microHabitScratch = createMicroHabitScratch();
     const prevCamPos = new THREE.Vector3();
     const prevControlsTarget = new THREE.Vector3();
@@ -1175,6 +1228,49 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             Boolean(curProps.isBreakMode),
           );
 
+          // Zero-alloc "Caught Slacking -> Pretend to Work" dwell & zoom detection
+          caughtSnapshotsBuf.length = 0;
+          for (let i = 0; i < allSimsBuf.length; i++) {
+            const sim = allSimsBuf[i];
+            let snap = caughtSnapshotsPool[i];
+            if (!snap) {
+              snap = {
+                id: sim.nav.id,
+                x: sim.nav.x,
+                z: sim.nav.z,
+                currentSpeed: sim.nav.currentSpeed,
+                isSelected: sim.input.isSelected,
+              };
+              caughtSnapshotsPool[i] = snap;
+            } else {
+              snap.id = sim.nav.id;
+              snap.x = sim.nav.x;
+              snap.z = sim.nav.z;
+              snap.currentSpeed = sim.nav.currentSpeed;
+              snap.isSelected = sim.input.isSelected;
+            }
+            caughtSnapshotsBuf.push(snap);
+          }
+          const nextCaughtId = caughtSlackingTracker.step({
+            agents: caughtSnapshotsBuf,
+            hoveredCharId: curProps.hoveredCharId,
+            cameraX: camera.position.x,
+            cameraY: camera.position.y,
+            cameraZ: camera.position.z,
+            dt,
+            isBreakMode: Boolean(curProps.isBreakMode),
+            reducedMotion: isReduced,
+          });
+          if (nextCaughtId !== lastNotifiedCaughtId) {
+            lastNotifiedCaughtId = nextCaughtId;
+            if (nextCaughtId) {
+              const roll = caughtSlackingTracker.getTriggerCount();
+              setCaughtSlackingState({ id: nextCaughtId, roll });
+            } else {
+              setCaughtSlackingState(null);
+            }
+          }
+
           // Populate zero-alloc conversation-partner snapshots before updating poses
           partnerSnapshotsBuf.length = 0;
           for (let i = 0; i < allSimsBuf.length; i++) {
@@ -1220,7 +1316,16 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             const stepOut = navResults.get(sim.nav.id);
             const rawPose = partnerSnapshotsBuf[i].pose;
             const hasPartner = hasNearbyConversationPartner(partnerSnapshotsBuf, i);
-            const pose = resolveNonSoloPose(rawPose, hasPartner);
+            const isSeatedNow = shouldRenderSeatedPose(
+              isStationSeated(sim.nav.targetStation),
+              sim.nav,
+            );
+            const isLoungeNow = Boolean(isSeatedNow) && isLoungeSeatPosition(sim.nav);
+            const isCaughtSlacking =
+              Boolean(curProps.isBreakMode) && caughtSlackingTracker.isCaught(sim.input.id);
+            const pose = isCaughtSlacking
+              ? resolveCaughtSlackingPose(isSeatedNow, isLoungeNow)
+              : resolveNonSoloPose(rawPose, hasPartner);
             const desiredHeading = stepOut?.desiredHeading ?? sim.nav.targetStation.facingY;
 
             // Frame-rate-independent quaternion slerp for silky-smooth yaw turns
@@ -1277,15 +1382,20 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             );
             if (!isReduced) {
               passerbyTracker.readReactionInto(sim.input.id, microHabitScratch);
+              if (isCaughtSlacking) {
+                const startle = caughtSlackingTracker.getStartleImpulse(sim.input.id);
+                if (startle > 0) {
+                  // Brief flustered snap upright when caught slacking (zero-alloc)
+                  microHabitScratch.nodPitchOffset -= startle * 0.12;
+                  microHabitScratch.glanceYawOffset *= 1 - startle * 0.6;
+                }
+              }
             }
 
             // Strict preference: never attach handheld coffee mugs to any character's hand
             poseOptsScratch.hasCoffeeCup = false;
             poseOptsScratch.reducedMotion = isReduced;
-            poseOptsScratch.isSeated = shouldRenderSeatedPose(
-              isStationSeated(sim.nav.targetStation),
-              sim.nav,
-            );
+            poseOptsScratch.isSeated = isSeatedNow;
             poseOptsScratch.seatSurfaceY = poseOptsScratch.isSeated
               ? resolveSeatSurfaceY(sim.nav, hasSeatingGlbsLoaded)
               : OFFICE_CHAIR_SEAT_Y;
@@ -1294,9 +1404,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             poseOptsScratch.headRollOffset = microHabitScratch.headRollOffset;
             poseOptsScratch.waveWeight = microHabitScratch.waveWeight;
             poseOptsScratch.stretchBoost = microHabitScratch.stretchBoost;
-            poseOptsScratch.hasConversationPartner = hasPartner;
-            poseOptsScratch.isLoungeSeat =
-              Boolean(poseOptsScratch.isSeated) && isLoungeSeatPosition(sim.nav);
+            poseOptsScratch.hasConversationPartner = isCaughtSlacking ? false : hasPartner;
+            poseOptsScratch.isLoungeSeat = isLoungeNow;
 
             sim.rig.updatePose(
               pose,
@@ -1334,11 +1443,13 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           for (let i = 0; i < allSimsBuf.length; i++) {
             const sim = allSimsBuf[i];
             const isHovered = curProps.hoveredCharId === sim.input.id;
+            const isCaught =
+              Boolean(curProps.isBreakMode) && caughtSlackingTracker.isCaught(sim.input.id);
             const isSpeaking = sim.effectiveIsSpeaking;
-            const showBubble = sim.effectiveShowBubble;
+            const showBubble = isCaught || sim.effectiveShowBubble;
             const isWorkingRole = Boolean(sim.input.isWorkingRole);
             const isExpanded = Boolean(
-              sim.input.isSelected || isHovered || isSpeaking || isWorkingRole,
+              sim.input.isSelected || isHovered || isSpeaking || isWorkingRole || isCaught,
             );
             if (!isExpanded) continue;
 
@@ -1701,7 +1812,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
                   : ''
             }${
               isBreakMode && item.showBubble ? ' is-break-bubble' : ''
-            }`}
+            }${item.isCaughtSlacking ? ' is-caught-slacking' : ''}`}
             aria-pressed={item.isSelected}
             aria-describedby="office-3d-tag-action-hint"
             onMouseEnter={() => setHoveredCharId(item.id)}

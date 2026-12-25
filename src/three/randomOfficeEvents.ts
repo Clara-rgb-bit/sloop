@@ -16,7 +16,8 @@ export type RandomOfficeEventId =
   | 'llm_hot_topic'
   | 'wellness_stretch'
   | 'secret_pantry_note'
-  | 'newyear_candy_share';
+  | 'newyear_candy_share'
+  | 'pantry_last_snack';
 
 export const RANDOM_OFFICE_EVENT_IDS: readonly RandomOfficeEventId[] = [
   'boba_delivery',
@@ -26,6 +27,7 @@ export const RANDOM_OFFICE_EVENT_IDS: readonly RandomOfficeEventId[] = [
   'wellness_stretch',
   'secret_pantry_note',
   'newyear_candy_share',
+  'pantry_last_snack',
 ] as const;
 
 export const RECEPTIONIST_LOOP_ID = 'Z5RnqIOqgY4';
@@ -336,6 +338,35 @@ const NEWYEAR_CANDY_SHARE_SCRIPTS: readonly RandomEventScript[] = [
   },
 ];
 
+const PANTRY_LAST_SNACK_SCRIPTS: readonly RandomEventScript[] = [
+  {
+    beats: [
+      [{ participantIndex: 0, text: '茶水间就剩最后一块提拉米苏了', pose: 'chat_talk' }],
+      [
+        { participantIndex: 1, text: '你上午刚修完大坑，这块归你！', pose: 'chat_talk' },
+        { participantIndex: 0, text: '别客气，一人一半才最公平～', pose: 'chat_talk' },
+      ],
+      [
+        { participantIndex: 2, text: '我来当裁判，剪刀石头布吧！', pose: 'celebrate' },
+        { participantIndex: 1, text: '哈哈成交，勺子我来拿！', pose: 'celebrate' },
+      ],
+    ],
+  },
+  {
+    beats: [
+      [{ participantIndex: 0, text: '冷柜就剩最后一杯冰美式了！', pose: 'chat_talk' }],
+      [
+        { participantIndex: 1, text: '我手速快半秒，不过让给你吧', pose: 'chat_talk' },
+        { participantIndex: 0, text: '不不，你下午还有评审你先喝', pose: 'chat_talk' },
+      ],
+      [
+        { participantIndex: 2, text: '别让啦，我刚又现磨了一整壶', pose: 'celebrate' },
+        { participantIndex: 1, text: '太救命了，全员续命成功！', pose: 'celebrate' },
+      ],
+    ],
+  },
+];
+
 const EVENT_LABELS: Record<RandomOfficeEventId, string> = {
   boba_delivery: '下午茶奶茶到了',
   flash_brainstorm: '2 分钟快闪头脑风暴',
@@ -344,6 +375,7 @@ const EVENT_LABELS: Record<RandomOfficeEventId, string> = {
   wellness_stretch: '护眼伸懒腰微休',
   secret_pantry_note: '茶水间神秘甜点便利贴',
   newyear_candy_share: '前台新年糖果与跨年彩蛋',
+  pantry_last_snack: '茶水间最后一份零食争夺战',
 };
 
 /** Exports all scripted bubbles for automated length & quality verification. */
@@ -356,6 +388,7 @@ export function getAllRandomEventBubbles(): string[] {
     ...WELLNESS_STRETCH_SCRIPTS,
     ...SECRET_PANTRY_NOTE_SCRIPTS,
     ...NEWYEAR_CANDY_SHARE_SCRIPTS,
+    ...PANTRY_LAST_SNACK_SCRIPTS,
   ];
   const bubbles: string[] = [];
   for (const script of allScripts) {
@@ -645,6 +678,45 @@ export function buildRandomOfficeEvent(
       NEWYEAR_CANDY_SHARE_SCRIPTS,
       step,
       `newyear-candy-script:${sessionSeed}`,
+    );
+
+    return {
+      id: eventId,
+      label: EVENT_LABELS[eventId],
+      step,
+      sessionSeed,
+      durationMs,
+      participantIds,
+      stationByParticipant,
+      basePoseByParticipant,
+      coffeeCupByParticipant,
+      beats: script.beats,
+    };
+  }
+
+  if (eventId === 'pantry_last_snack') {
+    const participantIds = pickDistinctParticipants(
+      ALL_BREAK_CHARACTER_IDS,
+      3,
+      step,
+      `pantry-last-snack-cast:${sessionSeed}`,
+    );
+    participantIds.forEach((id, idx) => {
+      const slot = PANTRY_ZONE.slots[idx];
+      stationByParticipant[id] = {
+        x: slot.x,
+        z: slot.z,
+        facingY: computeFacingAngle({ x: slot.x, z: slot.z }, PANTRY_FOCAL),
+        pose: 'chat_listen',
+      };
+      basePoseByParticipant[id] = 'chat_listen';
+      coffeeCupByParticipant[id] = false;
+    });
+
+    const script = pickFromShuffleBag(
+      PANTRY_LAST_SNACK_SCRIPTS,
+      step,
+      `pantry-last-snack-script:${sessionSeed}`,
     );
 
     return {
