@@ -1093,14 +1093,12 @@ export function VirtualOfficeStage({
     (
       id: string,
       kind: 'permanent' | 'temp' | 'ambient',
-      dispatchedByLoopId?: string,
+      _dispatchedByLoopId?: string,
     ) => {
       if (kind === 'permanent') {
         onSelectLoop(id);
-      } else if (kind === 'temp') {
+      } else {
         onSelectCollaborator(id);
-      } else if (dispatchedByLoopId) {
-        onSelectLoop(dispatchedByLoopId);
       }
     },
     [onSelectLoop, onSelectCollaborator],
@@ -1243,13 +1241,13 @@ export function VirtualOfficeStage({
   const focusedCharacterId = useMemo(() => {
     if (
       selectedCollaboratorId &&
-      activeTempCollaborators.some((c) => c.id === selectedCollaboratorId)
+      TEMPORARY_COLLABORATORS.some((c) => c.id === selectedCollaboratorId)
     ) {
       return selectedCollaboratorId;
     }
     if (selectedLoopId !== 'ALL') return selectedLoopId;
     return null;
-  }, [selectedCollaboratorId, activeTempCollaborators, selectedLoopId]);
+  }, [selectedCollaboratorId, selectedLoopId]);
 
   const focusedDetail = useMemo(
     () =>
@@ -1259,6 +1257,11 @@ export function VirtualOfficeStage({
         loopById,
         loopTelemetryById,
         stage: workflow.stage,
+        stageIndex: workflow.stageIndex,
+        stageLabel: workflow.stageLabel,
+        lifecyclePhase,
+        isBreakMode,
+        activeRoles: workflow.activeRoles,
         roles: workflow.roles,
         updatedAt: workflow.updatedAt,
         requirementId: workflow.requirementId,
@@ -1271,6 +1274,11 @@ export function VirtualOfficeStage({
       loopById,
       loopTelemetryById,
       workflow.stage,
+      workflow.stageIndex,
+      workflow.stageLabel,
+      lifecyclePhase,
+      isBreakMode,
+      workflow.activeRoles,
       workflow.roles,
       workflow.updatedAt,
       workflow.requirementId,
@@ -1450,15 +1458,10 @@ export function VirtualOfficeStage({
         setStageAnnouncement(
           `已选中角色：${charInfo ? `${charInfo.displayName}（${charInfo.roleTitle}）` : char.displayName}`,
         );
-      } else if (char.kind === 'temp') {
+      } else {
         const tempInfo = TEMPORARY_COLLABORATORS.find((c) => c.id === char.id);
         setStageAnnouncement(
           `已选中协作角色：${tempInfo ? `${tempInfo.name}（${tempInfo.roleTitle}）` : char.displayName}`,
-        );
-      } else if (char.dispatchedByLoopId) {
-        const ownerInfo = PERMANENT_OFFICE_CHARACTERS[char.dispatchedByLoopId];
-        setStageAnnouncement(
-          `已选中在岗成员 ${char.displayName}，已打开所属主管：${ownerInfo ? `${ownerInfo.displayName}（${ownerInfo.roleTitle}）` : char.dispatchedByLoopId}`,
         );
       }
       setShowRosterPopover(false);
@@ -1593,20 +1596,11 @@ export function VirtualOfficeStage({
           `已选中角色：${charInfo ? `${charInfo.displayName}（${charInfo.roleTitle}）` : slot.id}`,
         );
       } else {
-        const isActiveTemp = stageDef.activeTempIds.includes(slot.id);
         const tempInfo = TEMPORARY_COLLABORATORS.find((c) => c.id === slot.id);
-        if (isActiveTemp) {
-          onSelectCollaborator(slot.id);
-          setStageAnnouncement(
-            `已选中协作角色：${tempInfo ? `${tempInfo.name}（${tempInfo.roleTitle}）` : slot.id}`,
-          );
-        } else if (slot.dispatchedByLoopId) {
-          onSelectLoop(slot.dispatchedByLoopId);
-          const ownerInfo = PERMANENT_OFFICE_CHARACTERS[slot.dispatchedByLoopId];
-          setStageAnnouncement(
-            `已选中调度负责人：${ownerInfo ? `${ownerInfo.displayName}（${ownerInfo.roleTitle}）` : slot.dispatchedByLoopId}`,
-          );
-        }
+        onSelectCollaborator(slot.id);
+        setStageAnnouncement(
+          `已选中协作角色：${tempInfo ? `${tempInfo.name}（${tempInfo.roleTitle}）` : slot.id}`,
+        );
       }
     };
 
@@ -1738,7 +1732,6 @@ export function VirtualOfficeStage({
     showRosterPopover,
     showShortcutsHelp,
     singleKeyShortcutsEnabled,
-    stageDef.activeTempIds,
   ]);
 
   return (
@@ -2605,11 +2598,14 @@ export function VirtualOfficeStage({
             const pos =
               mobile2DPositions?.get(`ambient:${resident.id}`) ??
               resident.ambientStationPosition;
-            const depthZIndex = Math.round(pos.y * 0.45) + 3;
+            const isSelected = selectedCollaboratorId === resident.id;
+            const depthZIndex = Math.round(pos.y * 0.45) + (isSelected ? 45 : 3);
             return (
               <div
                 key={`ambient-${resident.id}`}
-                className={`office-sprite-anchor is-ambient-resident accent-${resident.accent}`}
+                className={`office-sprite-anchor is-ambient-resident accent-${resident.accent}${
+                  isSelected ? ' is-selected' : ''
+                }`}
                 style={{
                   left: `${pos.x}%`,
                   top: `${pos.y}%`,
@@ -2623,10 +2619,13 @@ export function VirtualOfficeStage({
                   data-y={pos.y}
                   data-posture={resident.defaultPosture}
                   className={`office-sprite is-ambient-resident accent-${resident.accent}${
+                    isSelected ? ' is-selected' : ''
+                  }${
                     resident.defaultPosture === 'seated' ? ' is-seated' : ''
                   }`}
+                  aria-pressed={isSelected}
                   aria-describedby={`ambient-resident-desc-${resident.id}`}
-                  onClick={() => onSelectLoop(resident.dispatchedByLoopId)}
+                  onClick={() => onSelectCollaborator(resident.id)}
                 >
                   {!webglReady && (
                     <span className="sprite-figure-wrap">
@@ -2648,7 +2647,7 @@ export function VirtualOfficeStage({
                   </span>
                 </button>
                 <span id={`ambient-resident-desc-${resident.id}`} className="sr-only">
-                  {`在岗值守（${resident.stationLabel}），点击查看所属主管详情`}
+                  {`在岗值守（${resident.stationLabel}），点击查看详情`}
                 </span>
               </div>
             );
