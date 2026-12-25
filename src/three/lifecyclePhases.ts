@@ -1,5 +1,52 @@
-import type { WorkflowStageId } from '../types/workflow';
-import type { OfficeActivityMode } from './socialBreakMode';
+import type { ResolvedWorkflowState, WorkflowStageId } from '../types/workflow';
+
+export type OfficeActivityMode = 'work' | 'break';
+export type OfficeModeOverride = 'auto' | OfficeActivityMode;
+
+/**
+ * Duration of the "上线 (Release / Live)" wrap-up celebration beat before smoothly
+ * transitioning characters (with staggered timing) into "待机 (Idle / Social Break Mode)".
+ */
+export const RELEASE_WRAPUP_DURATION_MS = 4200;
+
+export interface BreakModeResolutionInput {
+  override: OfficeModeOverride;
+  stage: WorkflowStageId;
+  workflowMode: ResolvedWorkflowState['mode'];
+  isReplaying: boolean;
+  isIssueAlert: boolean;
+  /**
+   * When false during deploy_release, keeps characters in 'work' (Release celebration beat)
+   * until the short wrap-up timer completes, then smoothly transitions into 'break' (Idle).
+   * Defaults to true for backwards compatibility.
+   */
+  releaseWrapupComplete?: boolean;
+}
+
+/**
+ * Resolves whether the virtual office should currently run in 'work' or 'break' mode.
+ * - Manual override ('work' | 'break') takes immediate effect.
+ * - In 'auto' mode, enters Break/Social Mode once workflow reaches completed state
+ *   ('deploy_release') AND the release wrap-up celebration beat finishes (including after
+ *   task-driven runs complete), with no active alert or mid-stage replay.
+ */
+export function resolveOfficeBreakMode(
+  input: BreakModeResolutionInput,
+): OfficeActivityMode {
+  if (input.override === 'work' || input.override === 'break') {
+    return input.override;
+  }
+  const wrapupDone = input.releaseWrapupComplete ?? true;
+  if (
+    input.stage === 'deploy_release' &&
+    wrapupDone &&
+    !input.isReplaying &&
+    !input.isIssueAlert
+  ) {
+    return 'break';
+  }
+  return 'work';
+}
 
 export type LifecyclePhaseId =
   | 'intake'

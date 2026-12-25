@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, RefreshCw, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import {
   PERMANENT_OFFICE_CHARACTERS,
@@ -57,7 +57,7 @@ interface OrchestrationHubCardProps {
   onJumpToPrStream?: () => void;
 }
 
-export function OrchestrationHubCard({
+export const OrchestrationHubCard = memo(function OrchestrationHubCard({
   loops,
   tasks,
   activePrTask,
@@ -271,24 +271,30 @@ export function OrchestrationHubCard({
     activePrTask,
   ]);
 
-  const handleSelectPermanentLoop = (loopId: string) => {
-    const hadCollaborator = selectedCollaboratorId !== null;
-    setSelectedCollaboratorId(null);
-    if (hadCollaborator && selectedLoopId === loopId) {
-      // Switching from a collaborator back to the already-active loop keeps it focused
-      return;
-    }
-    onSelectLoop(loopId);
-  };
+  const handleSelectPermanentLoop = useCallback(
+    (loopId: string) => {
+      const hadCollaborator = selectedCollaboratorId !== null;
+      setSelectedCollaboratorId(null);
+      if (hadCollaborator && selectedLoopId === loopId) {
+        // Switching from a collaborator back to the already-active loop keeps it focused
+        return;
+      }
+      onSelectLoop(loopId);
+    },
+    [onSelectLoop, selectedCollaboratorId, selectedLoopId],
+  );
 
-  const handleSelectCollaborator = (collaboratorId: string) => {
-    const nextId =
-      selectedCollaboratorId === collaboratorId ? null : collaboratorId;
-    setSelectedCollaboratorId(nextId);
-    if (nextId !== null && selectedLoopId !== 'ALL') {
-      onClearLoopFilter();
-    }
-  };
+  const handleSelectCollaborator = useCallback(
+    (collaboratorId: string) => {
+      const nextId =
+        selectedCollaboratorId === collaboratorId ? null : collaboratorId;
+      setSelectedCollaboratorId(nextId);
+      if (nextId !== null && selectedLoopId !== 'ALL') {
+        onClearLoopFilter();
+      }
+    },
+    [onClearLoopFilter, selectedCollaboratorId, selectedLoopId],
+  );
 
   const collaboratorTask =
     inspectedCollaborator && isInspectedCollaboratorActive
@@ -299,12 +305,20 @@ export function OrchestrationHubCard({
     ? collaboratorTask
     : primaryTaskForInspectedLoop;
 
-  const handleClearSelection = () => {
+  const handleClearSelection = useCallback(() => {
     setSelectedCollaboratorId(null);
     if (selectedLoopId !== 'ALL') {
       onClearLoopFilter();
     }
-  };
+  }, [onClearLoopFilter, selectedLoopId]);
+
+  const handleOpenInspectedTask = useMemo(
+    () =>
+      activeInspectedTask && onOpenTaskDetail
+        ? () => onOpenTaskDetail(activeInspectedTask)
+        : undefined,
+    [activeInspectedTask, onOpenTaskDetail],
+  );
 
   const SyncVirtualOfficeStage = getSyncVirtualOfficeStage();
   const virtualOfficeStageProps = {
@@ -334,10 +348,7 @@ export function OrchestrationHubCard({
     onSelectLoop: handleSelectPermanentLoop,
     onSelectCollaborator: handleSelectCollaborator,
     onClearSelection: handleClearSelection,
-    onOpenInspectedTask:
-      activeInspectedTask && onOpenTaskDetail
-        ? () => onOpenTaskDetail(activeInspectedTask)
-        : undefined,
+    onOpenInspectedTask: handleOpenInspectedTask,
     inspectedTaskId: activeInspectedTask?.id ?? null,
     onInspectPrHandoff: onJumpToPrStream,
   };
@@ -626,4 +637,4 @@ export function OrchestrationHubCard({
       </div>
     </BentoCard>
   );
-}
+});

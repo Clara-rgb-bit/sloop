@@ -204,6 +204,10 @@ export function App() {
     [filters.loopId, loopMap],
   );
 
+  const handleClearLoopFilter = useCallback(() => {
+    setFilters((prev) => ({ ...prev, loopId: 'ALL' }));
+  }, []);
+
   const handleNavigateSection = useCallback((sectionId: NavSectionId) => {
     setActiveSection(sectionId);
     const element = document.getElementById(sectionId);
@@ -211,6 +215,10 @@ export function App() {
       element.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }, []);
+
+  const handleJumpToPrStream = useCallback(() => {
+    handleNavigateSection('pr-stream');
+  }, [handleNavigateSection]);
 
   const handleMoveStage = useCallback(
     (taskId: string, nextStage: KanbanStage) => {
@@ -655,11 +663,9 @@ export function App() {
               singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
               onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
               onSelectLoop={handleSelectLoop}
-              onClearLoopFilter={() =>
-                setFilters((prev) => ({ ...prev, loopId: 'ALL' }))
-              }
+              onClearLoopFilter={handleClearLoopFilter}
               onOpenTaskDetail={handleSelectTaskRow}
-              onJumpToPrStream={() => handleNavigateSection('pr-stream')}
+              onJumpToPrStream={handleJumpToPrStream}
             />
           </ErrorBoundary>
 

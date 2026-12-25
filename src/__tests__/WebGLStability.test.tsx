@@ -862,7 +862,7 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     );
 
     const rigDisposeSpy = vi.spyOn(
-      rigAdapterModule.ProceduralRigAdapter.prototype,
+      rigAdapterModule.PlaceholderRigAdapter.prototype,
       'dispose',
     );
 
@@ -1270,5 +1270,54 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     renderer.domElement.dispatchEvent(new Event('webglcontextrestored'));
     expect(renderer.shadowMap.autoUpdate).toBe(false);
     expect(renderer.shadowMap.needsUpdate).toBe(true);
+  });
+
+  it('dynamically imports and mounts ProceduralRigAdapter fallback only when a flagship GLB fails to load', async () => {
+    installObserverMocks();
+    installRafMocks();
+    const proceduralModule = await import('../three/proceduralRigAdapter');
+    const procUpdateSpy = vi.spyOn(
+      proceduralModule.ProceduralRigAdapter.prototype,
+      'updatePose',
+    );
+    const procDisposeSpy = vi.spyOn(
+      proceduralModule.ProceduralRigAdapter.prototype,
+      'dispose',
+    );
+    const placeholderDisposeSpy = vi.spyOn(
+      rigAdapterModule.PlaceholderRigAdapter.prototype,
+      'dispose',
+    );
+    vi.spyOn(rigAdapterModule, 'loadFlagshipCharacterRigAdapter').mockRejectedValue(
+      new Error('simulated GLB 404'),
+    );
+
+    const { unmount } = renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    // Flush microtasks for rejected GLB load -> dynamic import('../three/proceduralRigAdapter')
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // PlaceholderRigAdapter was disposed and replaced by dynamically imported ProceduralRigAdapter
+    expect(placeholderDisposeSpy).toHaveBeenCalled();
+    expect(procUpdateSpy).toHaveBeenCalled();
+
+    unmount();
+    expect(procDisposeSpy).toHaveBeenCalled();
   });
 });

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import '../styles/overlays.css';
 import { Check, Copy, X } from 'lucide-react';
 import { KANBAN_STAGES, PRIORITY_OPTIONS } from '../data/seedData';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';

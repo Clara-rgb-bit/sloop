@@ -4,10 +4,10 @@ import { buildRoleCustomClips } from '../three/mixamoAnimationFactory';
 import {
   FLAGSHIP_CHARACTER_CONFIGS,
   GlbSkinnedRigAdapter,
-  ProceduralRigAdapter,
   retargetUalClipToMixamo,
   type OfficeAnimClipName,
 } from '../three/rigAdapter';
+import { ProceduralRigAdapter } from '../three/proceduralRigAdapter';
 import { JOINT_LIMITS } from '../three/character/poseSolver';
 import type { CharacterPoseType } from '../three/officeLayout';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';

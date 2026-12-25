@@ -7,10 +7,19 @@ import {
   NIGHT_MODE_SOLO_QUIPS,
 } from './officeEasterEggs';
 import type { CharacterPoseType, CharacterStation3D, Vec2XZ } from './officeLayout';
-import type { ResolvedWorkflowState, WorkflowStageId } from '../types/workflow';
+import {
+  resolveOfficeBreakMode,
+  type BreakModeResolutionInput,
+  type OfficeActivityMode,
+  type OfficeModeOverride,
+} from './lifecyclePhases';
 
-export type OfficeActivityMode = 'work' | 'break';
-export type OfficeModeOverride = 'auto' | OfficeActivityMode;
+export {
+  resolveOfficeBreakMode,
+  type BreakModeResolutionInput,
+  type OfficeActivityMode,
+  type OfficeModeOverride,
+};
 
 export interface SocialClusterMember {
   /** Normalized character id (loopId or collaborator id without 'ambient-' prefix) */
@@ -669,45 +678,6 @@ export const CHARACTER_PERSONA_SOLO_POOLS: Record<string, string[]> = {
   // 运维工程师 (ops): chill, low-key, quiet nights & green dashboards (+ subtle crush cues)
   'temp-ops-engineer': OPS_CRUSH_SOLO_THOUGHTS,
 };
-
-export interface BreakModeResolutionInput {
-  override: OfficeModeOverride;
-  stage: WorkflowStageId;
-  workflowMode: ResolvedWorkflowState['mode'];
-  isReplaying: boolean;
-  isIssueAlert: boolean;
-  /**
-   * When false during deploy_release, keeps characters in 'work' (Release celebration beat)
-   * until the short wrap-up timer completes, then smoothly transitions into 'break' (Idle).
-   * Defaults to true for backwards compatibility.
-   */
-  releaseWrapupComplete?: boolean;
-}
-
-/**
- * Resolves whether the virtual office should currently run in 'work' or 'break' mode.
- * - Manual override ('work' | 'break') takes immediate effect.
- * - In 'auto' mode, enters Break/Social Mode once workflow reaches completed state
- *   ('deploy_release') AND the release wrap-up celebration beat finishes (including after
- *   task-driven runs complete), with no active alert or mid-stage replay.
- */
-export function resolveOfficeBreakMode(
-  input: BreakModeResolutionInput,
-): OfficeActivityMode {
-  if (input.override === 'work' || input.override === 'break') {
-    return input.override;
-  }
-  const wrapupDone = input.releaseWrapupComplete ?? true;
-  if (
-    input.stage === 'deploy_release' &&
-    wrapupDone &&
-    !input.isReplaying &&
-    !input.isIssueAlert
-  ) {
-    return 'break';
-  }
-  return 'work';
-}
 
 export interface BreakCharacterAssignment {
   station: CharacterStation3D;

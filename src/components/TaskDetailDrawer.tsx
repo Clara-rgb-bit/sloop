@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import '../styles/overlays.css';
 import {
   Bot,
   Check,
