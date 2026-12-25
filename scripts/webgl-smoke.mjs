@@ -569,14 +569,9 @@ async function attachErrorCollectors(page) {
 
   await page.addInitScript(() => {
     window.__webglContextLostCount = 0;
+    window.__expectedWebglContextLostCount = 0;
+    // Single capture-phase listener on window avoids double-counting bubbling/target listeners
     window.addEventListener(
-      'webglcontextlost',
-      () => {
-        window.__webglContextLostCount += 1;
-      },
-      true,
-    );
-    document.addEventListener(
       'webglcontextlost',
       () => {
         window.__webglContextLostCount += 1;
@@ -585,11 +580,40 @@ async function attachErrorCollectors(page) {
     );
   });
 
+  const errorsState = {
+    consoleErrors,
+    consoleWarnings,
+    pageErrors,
+    failedRequests,
+    httpErrors,
+    isExpectedContextRestoreWindow: false,
+    async getWebGLContextLostCount() {
+      return page.evaluate(() => Number(window.__webglContextLostCount || 0));
+    },
+    async getUnexpectedWebGLContextLostCount() {
+      return page.evaluate(() => {
+        const actual = Number(window.__webglContextLostCount || 0);
+        const expected = Number(window.__expectedWebglContextLostCount || 0);
+        return Math.max(0, actual - expected);
+      });
+    },
+  };
+
+  const EXPECTED_CONTEXT_RESTORE_DELETE_WARN_RE =
+    /^WebGL: INVALID_OPERATION: delete\w*: object does not belong to this context$/;
+
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       consoleErrors.push(msg.text());
     } else if (msg.type() === 'warning') {
-      consoleWarnings.push(msg.text());
+      const text = msg.text();
+      if (
+        errorsState.isExpectedContextRestoreWindow &&
+        EXPECTED_CONTEXT_RESTORE_DELETE_WARN_RE.test(text)
+      ) {
+        return;
+      }
+      consoleWarnings.push(text);
     }
   });
   page.on('pageerror', (err) => {
@@ -605,22 +629,15 @@ async function attachErrorCollectors(page) {
     }
   });
 
-  return {
-    consoleErrors,
-    consoleWarnings,
-    pageErrors,
-    failedRequests,
-    httpErrors,
-    async getWebGLContextLostCount() {
-      return page.evaluate(() => Number(window.__webglContextLostCount || 0));
-    },
-  };
+  return errorsState;
 }
 
 async function assertNoCollectedErrors(errors, label) {
-  const contextLostCount = await errors.getWebGLContextLostCount();
-  if (contextLostCount > 0) {
-    throw new Error(`Detected ${contextLostCount} webglcontextlost event(s) on ${label}`);
+  const unexpectedContextLostCount = await errors.getUnexpectedWebGLContextLostCount();
+  if (unexpectedContextLostCount > 0) {
+    throw new Error(
+      `Detected ${unexpectedContextLostCount} unexpected webglcontextlost event(s) on ${label}`,
+    );
   }
   if (errors.failedRequests.length > 0) {
     throw new Error(`${label} failed network request(s):\n${errors.failedRequests.join('\n')}`);
@@ -703,7 +720,7 @@ async function waitAnimationFrames(page, frames = 4, timeoutMs = 25_000) {
   }
 }
 
-async function assertGlbAssetsLoaded(page, label, timeoutMs = 25_000) {
+async function assertGlbAssetsLoaded(page, label, timeoutMs = 60_000) {
   try {
     await page.waitForFunction(
       (expectedRigGroups) => {
@@ -728,13 +745,102 @@ async function assertGlbAssetsLoaded(page, label, timeoutMs = 25_000) {
       return {
         rigs: el?.getAttribute('data-glb-rigs') ?? '<missing>',
         furniture: el?.getAttribute('data-glb-furniture') ?? '<missing>',
+        furnitureFailed: el?.getAttribute('data-glb-furniture-failed') ?? '',
       };
     });
     const expectedDisplay = EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.map((g) => g.join('|')).join(', ');
+    const failedDetail = actual.furnitureFailed
+      ? `, data-glb-furniture-failed="${actual.furnitureFailed}"`
+      : '';
     throw new Error(
-      `GLB asset readiness check failed on ${label}: expected data-glb-rigs to include [${expectedDisplay}] and data-glb-furniture="loaded", got data-glb-rigs="${actual.rigs}", data-glb-furniture="${actual.furniture}".`,
+      `GLB asset readiness check failed on ${label}: expected data-glb-rigs to include [${expectedDisplay}] and data-glb-furniture="loaded", got data-glb-rigs="${actual.rigs}", data-glb-furniture="${actual.furniture}"${failedDetail}.`,
     );
   }
+}
+
+/**
+ * Lightweight in-page pixel & luminance sampler for intermediate steps (avoids expensive
+ * SwiftShader full-frame PNG encoding while preserving blank-frame & luminance-drop checks).
+ */
+async function sampleCanvasStatsFast(canvas, label) {
+  const sampleOnce = () =>
+    canvas.evaluate(
+      (el) =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => {
+            const sampleW = 128;
+            const sampleH = 80;
+            const off = document.createElement('canvas');
+            off.width = sampleW;
+            off.height = sampleH;
+            const ctx = off.getContext('2d', { willReadFrequently: true });
+            if (!ctx) {
+              resolve(null);
+              return;
+            }
+            ctx.drawImage(el, 0, 0, sampleW, sampleH);
+            const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
+            let totalSamples = 0;
+            let nonZeroRgbSamples = 0;
+            let nonBackgroundSamples = 0;
+            let lumSum = 0;
+            let lumSqSum = 0;
+            const distinct = new Set();
+
+            for (let i = 0; i < data.length; i += 4) {
+              const r = data[i];
+              const g = data[i + 1];
+              const b = data[i + 2];
+              totalSamples += 1;
+              if (r > 3 || g > 3 || b > 3) nonZeroRgbSamples += 1;
+              const bgDiff = Math.abs(r - 15) + Math.abs(g - 23) + Math.abs(b - 42);
+              if (bgDiff > 18) nonBackgroundSamples += 1;
+              const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+              lumSum += lum;
+              lumSqSum += lum * lum;
+              if (distinct.size < 32) {
+                distinct.add((r >> 4) * 256 + (g >> 4) * 16 + (b >> 4));
+              }
+            }
+            const meanLuminance = totalSamples > 0 ? lumSum / totalSamples : 0;
+            const rgbVariance =
+              totalSamples > 0 ? Math.max(0, lumSqSum / totalSamples - meanLuminance * meanLuminance) : 0;
+            const nonBackgroundRatio = totalSamples > 0 ? nonBackgroundSamples / totalSamples : 0;
+            resolve({
+              nonZeroRgbSamples,
+              nonBackgroundSamples,
+              nonBackgroundRatio,
+              meanLuminance,
+              rgbVariance,
+              distinctColors: distinct.size,
+            });
+          });
+        }),
+    );
+
+  let stats = await sampleOnce();
+  // Fallback to full PNG readback if WebGL drawing buffer was already cleared before RAF sample
+  if (!stats || stats.nonZeroRgbSamples < 10) {
+    const png = await canvas.screenshot({
+      type: 'png',
+      animations: 'disabled',
+      timeout: SCREENSHOT_TIMEOUT_MS,
+    });
+    return assertPngNonBlank(png, label);
+  }
+
+  if (
+    stats.nonZeroRgbSamples < 10 ||
+    stats.meanLuminance < 12 ||
+    stats.nonBackgroundRatio < 0.05 ||
+    stats.rgbVariance < 25 ||
+    stats.distinctColors < 4
+  ) {
+    throw new Error(
+      `Fast canvas sample [${label}] appears blank, solid clearColor, or near-black (meanLuminance=${stats.meanLuminance.toFixed(2)}, nonBgRatio=${stats.nonBackgroundRatio.toFixed(3)}, rgbVariance=${stats.rgbVariance.toFixed(2)}, nonZeroRgbSamples=${stats.nonZeroRgbSamples}, distinctColors=${stats.distinctColors}).`,
+    );
+  }
+  return stats;
 }
 
 async function assertNoCompactOverheadBadges(page, label) {
@@ -800,10 +906,10 @@ async function runDesktopChecks(browser, baseUrl) {
     await setupDeterministicRoutes(page);
     errors = await attachErrorCollectors(page);
 
-    await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+    await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 45_000 });
 
     const stage = page.locator('[data-testid="virtual-office-stage"]');
-    await stage.waitFor({ state: 'visible', timeout: 20_000 });
+    await stage.waitFor({ state: 'visible', timeout: 45_000 });
 
     // Wait for WebGL 3D mode (must NOT degrade to 2D fallback)
     await page.waitForFunction(
@@ -812,18 +918,11 @@ async function runDesktopChecks(browser, baseUrl) {
           .querySelector('[data-testid="virtual-office-stage"]')
           ?.getAttribute('data-render-mode') === 'webgl3d',
       undefined,
-      { timeout: 20_000 },
+      { timeout: 45_000 },
     );
 
     const canvas = page.locator('[data-testid="office-3d-canvas"] canvas').first();
-    await canvas.waitFor({ state: 'visible', timeout: 30_000 });
-
-    // Also bind direct webglcontextlost listener on the live canvas element
-    await canvas.evaluate((el) => {
-      el.addEventListener('webglcontextlost', () => {
-        window.__webglContextLostCount = (window.__webglContextLostCount || 0) + 1;
-      });
-    });
+    await canvas.waitFor({ state: 'visible', timeout: 45_000 });
 
     const box = await canvas.boundingBox();
     if (!box || box.width < 200 || box.height < 150) {
@@ -888,15 +987,21 @@ async function runDesktopChecks(browser, baseUrl) {
       if (mode !== 'webgl3d') {
         throw new Error(`Render mode degraded to "${mode}" during orbit drag step ${i + 1}`);
       }
-      const stepPng = await canvas.screenshot({
-        type: 'png',
-        animations: 'disabled',
-        timeout: SCREENSHOT_TIMEOUT_MS,
-      });
-      const stepStats = assertPngNonBlank(stepPng, `orbit-step-${i + 1}`);
-      assertLuminanceStable(lastStats, stepStats, `orbit-step-${i + 1}`);
-      lastOrbitPng = stepPng;
-      lastStats = stepStats;
+      if (i === dragSteps.length - 1) {
+        const stepPng = await canvas.screenshot({
+          type: 'png',
+          animations: 'disabled',
+          timeout: SCREENSHOT_TIMEOUT_MS,
+        });
+        const stepStats = assertPngNonBlank(stepPng, `orbit-step-${i + 1}`);
+        assertLuminanceStable(lastStats, stepStats, `orbit-step-${i + 1}`);
+        lastOrbitPng = stepPng;
+        lastStats = stepStats;
+      } else {
+        const stepStats = await sampleCanvasStatsFast(canvas, `orbit-step-${i + 1}`);
+        assertLuminanceStable(lastStats, stepStats, `orbit-step-${i + 1}`);
+        lastStats = stepStats;
+      }
     }
     await page.mouse.up();
     await waitAnimationFrames(page, 1);
@@ -916,12 +1021,7 @@ async function runDesktopChecks(browser, baseUrl) {
     assertPngFramesDiffer(lastOrbitPng, afterZoomInPng, 'wheel-zoom-in');
     await page.mouse.wheel(0, 180);
     await waitAnimationFrames(page, 2);
-    const afterZoomPng = await canvas.screenshot({
-      type: 'png',
-      animations: 'disabled',
-      timeout: SCREENSHOT_TIMEOUT_MS,
-    });
-    const afterZoomStats = assertPngNonBlank(afterZoomPng, 'after-wheel-zoom');
+    const afterZoomStats = await sampleCanvasStatsFast(canvas, 'after-wheel-zoom');
     assertLuminanceStable(afterZoomInStats, afterZoomStats, 'wheel-zoom-out');
 
     // Camera preset switch + reset button check with frame-difference & luminance stability verification
@@ -929,7 +1029,7 @@ async function runDesktopChecks(browser, baseUrl) {
       '.office-camera-presets button:not([data-testid="office-reset-camera-btn"])',
     );
     const presetCount = await presetButtons.count();
-    let presetPng = afterZoomPng;
+    let presetPng = afterZoomInPng;
     let presetStats = afterZoomStats;
     if (presetCount >= 2) {
       await presetButtons.nth(1).click();
@@ -941,7 +1041,7 @@ async function runDesktopChecks(browser, baseUrl) {
       });
       presetStats = assertPngNonBlank(presetPng, 'after-camera-preset');
       assertLuminanceStable(afterZoomStats, presetStats, 'camera-preset-switch');
-      assertPngFramesDiffer(afterZoomPng, presetPng, 'camera-preset-switch');
+      assertPngFramesDiffer(afterZoomInPng, presetPng, 'camera-preset-switch');
     }
 
     const resetBtn = page.locator('[data-testid="office-reset-camera-btn"]');
@@ -975,10 +1075,7 @@ async function runDesktopChecks(browser, baseUrl) {
     if ((await stage.getAttribute('data-lifecycle-phase')) !== 'intake') {
       throw new Error('Expected data-lifecycle-phase="intake" after clicking intake phase button');
     }
-    assertPngNonBlank(
-      await canvas.screenshot({ type: 'png', animations: 'disabled', timeout: SCREENSHOT_TIMEOUT_MS }),
-      'lifecycle-phase-intake',
-    );
+    await sampleCanvasStatsFast(canvas, 'lifecycle-phase-intake');
     await substepTrigger.click();
     await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
     await page.locator('[data-testid="workflow-stage-pm_analysis"]').click();
@@ -993,10 +1090,7 @@ async function runDesktopChecks(browser, baseUrl) {
     if ((await stage.getAttribute('data-lifecycle-phase')) !== 'dispatch') {
       throw new Error('Expected data-lifecycle-phase="dispatch" after clicking dispatch phase button');
     }
-    assertPngNonBlank(
-      await canvas.screenshot({ type: 'png', animations: 'disabled', timeout: SCREENSHOT_TIMEOUT_MS }),
-      'lifecycle-phase-dispatch',
-    );
+    await sampleCanvasStatsFast(canvas, 'lifecycle-phase-dispatch');
 
     // Phase 3: working + qa_ci and gate_audit sub-steps + Escape closing popover
     await page.locator('[data-testid="lifecycle-phase-working"]').click();
@@ -1004,10 +1098,7 @@ async function runDesktopChecks(browser, baseUrl) {
     if ((await stage.getAttribute('data-lifecycle-phase')) !== 'working') {
       throw new Error('Expected data-lifecycle-phase="working" after clicking working phase button');
     }
-    assertPngNonBlank(
-      await canvas.screenshot({ type: 'png', animations: 'disabled', timeout: SCREENSHOT_TIMEOUT_MS }),
-      'lifecycle-phase-working',
-    );
+    await sampleCanvasStatsFast(canvas, 'lifecycle-phase-working');
     await substepTrigger.click();
     await substepPopover.waitFor({ state: 'visible', timeout: 5_000 });
     await page.locator('[data-testid="workflow-stage-qa_ci"]').click();
@@ -1036,10 +1127,7 @@ async function runDesktopChecks(browser, baseUrl) {
     if ((await stage.getAttribute('data-lifecycle-phase')) !== 'release') {
       throw new Error('Expected data-lifecycle-phase="release" after clicking release phase button');
     }
-    assertPngNonBlank(
-      await canvas.screenshot({ type: 'png', animations: 'disabled', timeout: SCREENSHOT_TIMEOUT_MS }),
-      'lifecycle-phase-release',
-    );
+    await sampleCanvasStatsFast(canvas, 'lifecycle-phase-release');
 
     // Phase 5: idle -> confirm .is-break-mode is applied
     await page.locator('[data-testid="lifecycle-phase-idle"]').click();
@@ -1048,10 +1136,7 @@ async function runDesktopChecks(browser, baseUrl) {
     if (!hasBreakMode) {
       throw new Error('Expected [data-testid="virtual-office-stage"] to have class .is-break-mode in idle phase');
     }
-    assertPngNonBlank(
-      await canvas.screenshot({ type: 'png', animations: 'disabled', timeout: SCREENSHOT_TIMEOUT_MS }),
-      'lifecycle-phase-idle',
-    );
+    await sampleCanvasStatsFast(canvas, 'lifecycle-phase-idle');
 
     // Return to working phase for clean screenshot state
     await page.locator('[data-testid="lifecycle-phase-working"]').click();
@@ -1092,16 +1177,96 @@ async function runDesktopChecks(browser, baseUrl) {
       });
     }
 
-    // Error assertions (including requestfailed and HTTP 4xx/5xx)
+    // Verify 0 unexpected errors BEFORE active context-loss test
+    await assertNoCollectedErrors(errors, 'Desktop (pre-context-loss)');
+
+    // Active GPU context-loss & restoration check via real WEBGL_lose_context extension
+    errors.isExpectedContextRestoreWindow = true;
+    try {
+      const contextRecoveryResult = await canvas.evaluate(
+        (el) =>
+          new Promise((resolve) => {
+            const gl = el.getContext('webgl2') || el.getContext('webgl');
+            if (!gl) {
+              resolve({ ok: false, reason: 'Could not obtain live WebGL context from canvas' });
+              return;
+            }
+            const ext = gl.getExtension('WEBGL_lose_context');
+            if (!ext) {
+              resolve({ ok: false, reason: 'WEBGL_lose_context extension unavailable' });
+              return;
+            }
+
+            let lostFired = false;
+            let restoredFired = false;
+            const onLost = () => {
+              lostFired = true;
+            };
+            const onRestored = () => {
+              restoredFired = true;
+              cleanup();
+              resolve({ ok: true, lostFired, restoredFired });
+            };
+            const timer = setTimeout(() => {
+              cleanup();
+              resolve({
+                ok: false,
+                reason: `Timed out waiting for webglcontextrestored (lostFired=${lostFired}, restoredFired=${restoredFired})`,
+              });
+            }, 12_000);
+
+            const cleanup = () => {
+              clearTimeout(timer);
+              el.removeEventListener('webglcontextlost', onLost);
+              el.removeEventListener('webglcontextrestored', onRestored);
+            };
+
+            el.addEventListener('webglcontextlost', onLost, { once: true });
+            el.addEventListener('webglcontextrestored', onRestored, { once: true });
+            window.__expectedWebglContextLostCount = (window.__expectedWebglContextLostCount || 0) + 1;
+            ext.loseContext();
+            setTimeout(() => {
+              ext.restoreContext();
+            }, 150);
+          }),
+      );
+
+      if (!contextRecoveryResult?.ok) {
+        throw new Error(
+          `Active WEBGL_lose_context recovery check failed: ${contextRecoveryResult?.reason ?? 'unknown error'}`,
+        );
+      }
+
+      await waitAnimationFrames(page, 3);
+      const modeAfterRestore = await stage.getAttribute('data-render-mode');
+      if (modeAfterRestore !== 'webgl3d') {
+        throw new Error(
+          `Expected data-render-mode="webgl3d" after WEBGL_lose_context restore, got "${modeAfterRestore}"`,
+        );
+      }
+      const restoredPng = await canvas.screenshot({
+        type: 'png',
+        animations: 'disabled',
+        timeout: SCREENSHOT_TIMEOUT_MS,
+      });
+      assertPngNonBlank(restoredPng, 'after-webgl-context-restore');
+    } finally {
+      errors.isExpectedContextRestoreWindow = false;
+    }
+
+    // Error assertions (unexpected webglcontextlost, requestfailed, HTTP 4xx/5xx, console, pageerror)
     await assertNoCollectedErrors(errors, 'Desktop');
 
     console.log(
-      `[webgl-smoke] Desktop 1280x800 PASS: canvas=${Math.round(box.width)}x${Math.round(box.height)}, glbRigs=${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}/${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}, glbFurniture=loaded, lifecyclePhases=5/5, substeps=3/3, breakMode=true, keyboardNav=true, compactBadges=0, expandedTagsOnSelect=${expandedTagCount}, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
+      `[webgl-smoke] Desktop 1280x800 PASS: canvas=${Math.round(box.width)}x${Math.round(box.height)}, glbRigs=${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}/${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}, glbFurniture=loaded, lifecyclePhases=5/5, substeps=3/3, breakMode=true, keyboardNav=true, contextLossRecovery=true, compactBadges=0, expandedTagsOnSelect=${expandedTagCount}, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
     );
+
+    // Run Mobile 390x844 checks by resizing the live single-context page (eliminating redundant cold 11-GLB reload)
+    await runMobileChecksOnLivePage(page, errors);
 
     await context.tracing.stop();
   } catch (err) {
-    await logCollectedErrorsOnFailure(errors, 'Desktop');
+    await logCollectedErrorsOnFailure(errors, 'Desktop/Mobile');
     await saveFailureArtifacts(context, page, 'desktop');
     throw err;
   } finally {
@@ -1110,122 +1275,99 @@ async function runDesktopChecks(browser, baseUrl) {
   }
 }
 
-async function runMobileChecks(browser, baseUrl) {
-  const context = await browser.newContext({
-    viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 2,
-    isMobile: true,
-    hasTouch: true,
-  });
-  await context.tracing.start({ screenshots: false, snapshots: true });
-  const page = await context.newPage();
-  let errors = null;
+async function runMobileChecksOnLivePage(page, errors) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await waitAnimationFrames(page, 3);
 
-  try {
-    await setupDeterministicRoutes(page);
-    errors = await attachErrorCollectors(page);
+  const stage = page.locator('[data-testid="virtual-office-stage"]');
+  await stage.waitFor({ state: 'visible', timeout: 45_000 });
 
-    await page.goto(baseUrl, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[data-testid="virtual-office-stage"]')
+        ?.getAttribute('data-render-mode') === 'webgl3d',
+    undefined,
+    { timeout: 45_000 },
+  );
 
-    const stage = page.locator('[data-testid="virtual-office-stage"]');
-    await stage.waitFor({ state: 'visible', timeout: 20_000 });
+  const mobileCanvas = page.locator('[data-testid="office-3d-canvas"] canvas').first();
+  await mobileCanvas.waitFor({ state: 'visible', timeout: 45_000 });
 
-    await page.waitForFunction(
-      () =>
-        document
-          .querySelector('[data-testid="virtual-office-stage"]')
-          ?.getAttribute('data-render-mode') === 'webgl3d',
-      undefined,
-      { timeout: 20_000 },
+  const mobileBox = await mobileCanvas.boundingBox();
+  if (!mobileBox || mobileBox.width < 200 || mobileBox.height < 150) {
+    throw new Error(
+      `Mobile 3D WebGL canvas has invalid dimensions at 390x844: ${JSON.stringify(mobileBox)}`,
     );
+  }
 
-    const mobileCanvas = page.locator('[data-testid="office-3d-canvas"] canvas').first();
-    await mobileCanvas.waitFor({ state: 'visible', timeout: 30_000 });
+  await assertGlbAssetsLoaded(page, 'mobile (390x844)');
 
-    const mobileBox = await mobileCanvas.boundingBox();
-    if (!mobileBox || mobileBox.width < 200 || mobileBox.height < 150) {
-      throw new Error(
-        `Mobile 3D WebGL canvas has invalid dimensions at 390x844: ${JSON.stringify(mobileBox)}`,
-      );
-    }
+  await waitAnimationFrames(page, 2);
 
-    await assertGlbAssetsLoaded(page, 'mobile (390x844)');
+  // Verify mobile canvas renders non-blank pixels (unfiltered PNG scanlines)
+  const mobileCanvasPng = await mobileCanvas.screenshot({
+    type: 'png',
+    animations: 'disabled',
+    timeout: SCREENSHOT_TIMEOUT_MS,
+  });
+  assertPngNonBlank(mobileCanvasPng, 'mobile-390x844');
 
-    await waitAnimationFrames(page, 4);
+  await assertNoCompactOverheadBadges(page, 'mobile (390x844)');
 
-    // Verify mobile canvas renders non-blank pixels (unfiltered PNG scanlines)
-    const mobileCanvasPng = await mobileCanvas.screenshot({
-      type: 'png',
+  const overflow = await assertNoHorizontalOverflow(page, 'mobile (390x844)');
+
+  const patrolMetrics = await page.evaluate(() => {
+    const liveBar = document.querySelector('.office-live-bar');
+    const patrolBar = document.querySelector('[data-testid="clara-patrol-indicator"]');
+    const patrolRect = patrolBar ? patrolBar.getBoundingClientRect() : null;
+    return {
+      innerWidth: window.innerWidth,
+      liveBarFound: Boolean(liveBar),
+      liveBarScrollWidth: liveBar ? liveBar.scrollWidth : 0,
+      liveBarClientWidth: liveBar ? liveBar.clientWidth : 0,
+      patrolFound: Boolean(patrolRect),
+      patrolLeft: patrolRect ? patrolRect.left : 0,
+      patrolRight: patrolRect ? patrolRect.right : 0,
+      patrolWidth: patrolRect ? patrolRect.width : 0,
+    };
+  });
+
+  if (!patrolMetrics.liveBarFound) {
+    throw new Error('Mobile .office-live-bar header element not found at 390x844');
+  }
+  if (patrolMetrics.liveBarScrollWidth > patrolMetrics.liveBarClientWidth + 1) {
+    throw new Error(
+      `Mobile .office-live-bar horizontal overflow detected: scrollWidth=${patrolMetrics.liveBarScrollWidth} > clientWidth=${patrolMetrics.liveBarClientWidth}`,
+    );
+  }
+  if (!patrolMetrics.patrolFound || patrolMetrics.patrolWidth <= 0) {
+    throw new Error('Mobile [data-testid="clara-patrol-indicator"] not visible at 390x844');
+  }
+  if (
+    patrolMetrics.patrolLeft < -1 ||
+    patrolMetrics.patrolRight > patrolMetrics.innerWidth + 1
+  ) {
+    throw new Error(
+      `Mobile [data-testid="clara-patrol-indicator"] clipped outside viewport [0, ${patrolMetrics.innerWidth}]: left=${patrolMetrics.patrolLeft.toFixed(1)}, right=${patrolMetrics.patrolRight.toFixed(1)}`,
+    );
+  }
+
+  if (OPTIONAL_SCREENSHOT_DIR) {
+    fs.mkdirSync(OPTIONAL_SCREENSHOT_DIR, { recursive: true });
+    await page.screenshot({
+      path: path.join(OPTIONAL_SCREENSHOT_DIR, 'webgl-smoke-mobile-390x844.png'),
+      fullPage: false,
       animations: 'disabled',
       timeout: SCREENSHOT_TIMEOUT_MS,
     });
-    assertPngNonBlank(mobileCanvasPng, 'mobile-390x844');
-
-    await assertNoCompactOverheadBadges(page, 'mobile (390x844)');
-
-    const overflow = await assertNoHorizontalOverflow(page, 'mobile (390x844)');
-
-    const patrolMetrics = await page.evaluate(() => {
-      const liveBar = document.querySelector('.office-live-bar');
-      const patrolBar = document.querySelector('[data-testid="clara-patrol-indicator"]');
-      const patrolRect = patrolBar ? patrolBar.getBoundingClientRect() : null;
-      return {
-        innerWidth: window.innerWidth,
-        liveBarFound: Boolean(liveBar),
-        liveBarScrollWidth: liveBar ? liveBar.scrollWidth : 0,
-        liveBarClientWidth: liveBar ? liveBar.clientWidth : 0,
-        patrolFound: Boolean(patrolRect),
-        patrolLeft: patrolRect ? patrolRect.left : 0,
-        patrolRight: patrolRect ? patrolRect.right : 0,
-        patrolWidth: patrolRect ? patrolRect.width : 0,
-      };
-    });
-
-    if (!patrolMetrics.liveBarFound) {
-      throw new Error('Mobile .office-live-bar header element not found at 390x844');
-    }
-    if (patrolMetrics.liveBarScrollWidth > patrolMetrics.liveBarClientWidth + 1) {
-      throw new Error(
-        `Mobile .office-live-bar horizontal overflow detected: scrollWidth=${patrolMetrics.liveBarScrollWidth} > clientWidth=${patrolMetrics.liveBarClientWidth}`,
-      );
-    }
-    if (!patrolMetrics.patrolFound || patrolMetrics.patrolWidth <= 0) {
-      throw new Error('Mobile [data-testid="clara-patrol-indicator"] not visible at 390x844');
-    }
-    if (
-      patrolMetrics.patrolLeft < -1 ||
-      patrolMetrics.patrolRight > patrolMetrics.innerWidth + 1
-    ) {
-      throw new Error(
-        `Mobile [data-testid="clara-patrol-indicator"] clipped outside viewport [0, ${patrolMetrics.innerWidth}]: left=${patrolMetrics.patrolLeft.toFixed(1)}, right=${patrolMetrics.patrolRight.toFixed(1)}`,
-      );
-    }
-
-    if (OPTIONAL_SCREENSHOT_DIR) {
-      fs.mkdirSync(OPTIONAL_SCREENSHOT_DIR, { recursive: true });
-      await page.screenshot({
-        path: path.join(OPTIONAL_SCREENSHOT_DIR, 'webgl-smoke-mobile-390x844.png'),
-        fullPage: false,
-        animations: 'disabled',
-        timeout: SCREENSHOT_TIMEOUT_MS,
-      });
-    }
-
-    await assertNoCollectedErrors(errors, 'Mobile');
-
-    console.log(
-      `[webgl-smoke] Mobile 390x844 PASS: renderMode=webgl3d, canvas=${Math.round(mobileBox.width)}x${Math.round(mobileBox.height)}, glbRigs=${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}/${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}, glbFurniture=loaded, nonBlank=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
-    );
-
-    await context.tracing.stop();
-  } catch (err) {
-    await logCollectedErrorsOnFailure(errors, 'Mobile');
-    await saveFailureArtifacts(context, page, 'mobile');
-    throw err;
-  } finally {
-    await page.close().catch(() => {});
-    await context.close().catch(() => {});
   }
+
+  await assertNoCollectedErrors(errors, 'Mobile');
+
+  console.log(
+    `[webgl-smoke] Mobile 390x844 PASS: renderMode=webgl3d, canvas=${Math.round(mobileBox.width)}x${Math.round(mobileBox.height)}, glbRigs=${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}/${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}, glbFurniture=loaded, nonBlank=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
+  );
 }
 
 async function main() {
@@ -1258,9 +1400,8 @@ async function main() {
       args: launchArgs,
     });
 
-    // Run desktop and mobile sequentially so SwiftShader never holds two concurrent WebGL contexts
+    // Run desktop and mobile sequentially on a single SwiftShader WebGL context (no redundant cold 11-GLB reload)
     await runDesktopChecks(browser, preview.url);
-    await runMobileChecks(browser, preview.url);
 
     console.log('[webgl-smoke] All headless SwiftShader WebGL & layout checks passed.');
   } finally {

@@ -30,8 +30,11 @@ export const PROTECTED_PATH_PREFIXES = [
   'src/three/',
   'src/styles/',
   'src/App.tsx',
+  'src/services/',
+  'src/hooks/',
   'public/models/',
   'shared/',
+  'functions/',
 ];
 
 const CHECKBOX_LINE_RE = /^\s*[-*]\s+\[([ xX])\]\s+(.+)$/;
@@ -236,7 +239,7 @@ export function formatJobSummary(result, options = {}) {
     result.matchedProtectedPaths.length > 0
       ? [
           '',
-          `Protected UI/3D/model/shared paths modified (\`N/A\` disallowed): ${result.matchedProtectedPaths.map((p) => `\`${p}\``).join(', ')}`,
+          `Protected runtime/UI/3D/model/backend/shared paths modified (\`N/A\` disallowed): ${result.matchedProtectedPaths.map((p) => `\`${p}\``).join(', ')}`,
         ]
       : [];
 

@@ -142,10 +142,6 @@ export function computePerfWallSignature(snapshot: WallScreensSnapshot): string 
   ].join('|');
 }
 
-function isJsdomEnvironment(): boolean {
-  return typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent);
-}
-
 function createCanvas(width: number, height: number): {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D | null;
@@ -153,7 +149,12 @@ function createCanvas(width: number, height: number): {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
-  const ctx = isJsdomEnvironment() ? null : canvas.getContext('2d');
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    ctx = canvas.getContext('2d');
+  } catch {
+    ctx = null;
+  }
   return { canvas, ctx };
 }
 

@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MODELS_DIR = path.resolve(__dirname, '../public/models');
 const CHARACTERS_DIR = path.join(MODELS_DIR, 'characters');
+const FURNITURE_DIR = path.join(MODELS_DIR, 'furniture');
 
 const FLAGSHIP_CHARACTER_FILES = [
   'clara.glb',
@@ -26,10 +27,28 @@ const FLAGSHIP_CHARACTER_FILES = [
   'ops.glb',
 ];
 
+const FURNITURE_GLB_FILES = [
+  'glam-velvet-sofa.glb',
+  'sheen-chair.glb',
+  'potted-plant.glb',
+  'coffee-mug.glb',
+  'mech-keyboard.glb',
+];
+
 const MAX_CHARACTER_BYTES = 750 * 1024; // 750 KiB per character
+const MAX_FURNITURE_BYTES = 300 * 1024; // 300 KiB per furniture asset
 const MAX_TOTAL_MODELS_BYTES = 4.5 * 1024 * 1024; // 4.5 MiB total public/models/
 const MAX_CHARACTER_TRIANGLES = 45_000;
+const MAX_FURNITURE_TRIANGLES = 15_000;
 const MIN_SKIN_JOINTS = 44; // Supports both standard 52-joint and 4-finger 44–46-joint Mixamo rigs
+
+// Explicit per-asset allowlist for existing furniture GLB doubleSided=true materials.
+// Any other furniture file or new doubleSided material fails CI validation.
+const FURNITURE_DOUBLE_SIDED_ALLOWLIST = {
+  'potted-plant.glb': new Set(['Material.030', 'Material.007', 'Material.028']),
+  'coffee-mug.glb': new Set(['Material.002']),
+  'mech-keyboard.glb': new Set(['Black rubber', 'Keycap material']),
+};
 
 const MAX_BASE_COLOR_DIMENSION = 1024;
 const MAX_NORMAL_DIMENSION = 512;
@@ -399,8 +418,116 @@ function validateCharacterFile(fileName) {
   };
 }
 
+function validateFurnitureFile(fileName) {
+  const errors = [];
+  const filePath = path.join(FURNITURE_DIR, fileName);
+
+  if (!fs.existsSync(filePath)) {
+    return {
+      fileName,
+      ok: false,
+      errors: [`missing file at ${path.relative(process.cwd(), filePath)}`],
+    };
+  }
+
+  const buf = fs.readFileSync(filePath);
+  const sizeBytes = buf.length;
+  const sizeKiB = sizeBytes / 1024;
+
+  if (sizeBytes > MAX_FURNITURE_BYTES) {
+    errors.push(
+      `file size ${sizeKiB.toFixed(1)} KiB exceeds budget ${(MAX_FURNITURE_BYTES / 1024).toFixed(0)} KiB`,
+    );
+  }
+
+  let gltf;
+  let binChunk;
+  try {
+    ({ gltf, binChunk } = parseGlbChunks(buf, fileName));
+  } catch (err) {
+    return { fileName, sizeKiB, ok: false, errors: [err.message] };
+  }
+
+  const triangles = countTriangles(gltf);
+  if (triangles <= 0) {
+    errors.push('mesh has 0 triangles');
+  } else if (triangles > MAX_FURNITURE_TRIANGLES) {
+    errors.push(
+      `triangle count ${triangles.toLocaleString()} exceeds budget ${MAX_FURNITURE_TRIANGLES.toLocaleString()}`,
+    );
+  }
+
+  const images = Array.isArray(gltf.images) ? gltf.images : [];
+  const bufferViews = Array.isArray(gltf.bufferViews) ? gltf.bufferViews : [];
+  const imageDimensions = new Map();
+
+  for (let i = 0; i < images.length; i++) {
+    const img = images[i];
+    if (img.uri) {
+      errors.push(`images[${i}] uses external uri "${img.uri}" instead of embedded bufferView`);
+    }
+    if (img.bufferView == null) {
+      errors.push(`images[${i}] is missing bufferView`);
+    }
+    if (img.mimeType !== 'image/webp') {
+      errors.push(
+        `images[${i}] mimeType is "${img.mimeType ?? 'unknown'}" (expected "image/webp")`,
+      );
+    }
+    if (img.bufferView != null && binChunk) {
+      const bv = bufferViews[img.bufferView];
+      if (!bv) {
+        errors.push(`images[${i}] references invalid bufferView[${img.bufferView}]`);
+      } else {
+        const start = bv.byteOffset ?? 0;
+        const end = start + (bv.byteLength ?? 0);
+        if (end > binChunk.length) {
+          errors.push(`images[${i}] bufferView range [${start}, ${end}] exceeds BIN chunk`);
+        } else {
+          const dims = parseWebpDimensions(binChunk.subarray(start, end));
+          if (!dims) {
+            errors.push(`images[${i}] failed to parse embedded WebP dimensions`);
+          } else {
+            imageDimensions.set(i, dims);
+            if (dims.width > MAX_BASE_COLOR_DIMENSION || dims.height > MAX_BASE_COLOR_DIMENSION) {
+              errors.push(
+                `images[${i}] is ${dims.width}x${dims.height}, exceeding maximum budget ${MAX_BASE_COLOR_DIMENSION}x${MAX_BASE_COLOR_DIMENSION}`,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const materials = Array.isArray(gltf.materials) ? gltf.materials : [];
+  const allowedDoubleSided = FURNITURE_DOUBLE_SIDED_ALLOWLIST[fileName] ?? new Set();
+  const doubleSidedMaterials = materials
+    .map((mat, idx) => (mat?.doubleSided === true ? mat.name || `material[${idx}]` : null))
+    .filter(Boolean);
+  const disallowedDoubleSided = doubleSidedMaterials.filter(
+    (name) => !allowedDoubleSided.has(name),
+  );
+  if (disallowedDoubleSided.length > 0) {
+    errors.push(
+      `unexpected doubleSided=true on furniture material(s): ${disallowedDoubleSided.join(', ')}`,
+    );
+  }
+
+  return {
+    fileName,
+    sizeKiB,
+    triangles,
+    imageCount: images.length,
+    doubleSidedCount: doubleSidedMaterials.length,
+    ok: errors.length === 0,
+    errors,
+  };
+}
+
 function main() {
   const results = FLAGSHIP_CHARACTER_FILES.map(validateCharacterFile);
+  const furnitureResults = FURNITURE_GLB_FILES.map(validateFurnitureFile);
   const totalModelsBytes = computeDirectoryBytes(MODELS_DIR);
   const totalModelsMiB = totalModelsBytes / (1024 * 1024);
 
@@ -424,6 +551,20 @@ function main() {
       console.error(`       - ${err}`);
     }
   }
+  console.log('');
+  console.log('Furniture GLB Validation Report');
+  console.log('================================');
+  for (const r of furnitureResults) {
+    const status = r.ok ? 'PASS' : 'FAIL';
+    const meta =
+      r.triangles != null
+        ? `${r.sizeKiB.toFixed(1)} KiB | ${r.triangles.toLocaleString()} tris | ${r.imageCount} webp | doubleSided=${r.doubleSidedCount}`
+        : '';
+    console.log(`[${status}] ${r.fileName.padEnd(22)} ${meta}`);
+    for (const err of r.errors) {
+      console.error(`       - ${err}`);
+    }
+  }
   console.log('--------------------------------');
   console.log(
     `Total public/models/ size: ${totalModelsMiB.toFixed(2)} MiB (${totalModelsBytes.toLocaleString()} B) / limit ${(MAX_TOTAL_MODELS_BYTES / (1024 * 1024)).toFixed(2)} MiB`,
@@ -433,11 +574,16 @@ function main() {
     console.error(`[FAIL] ${err}`);
   }
 
-  const failed = results.some((r) => !r.ok) || globalErrors.length > 0;
+  const failed =
+    results.some((r) => !r.ok) ||
+    furnitureResults.some((r) => !r.ok) ||
+    globalErrors.length > 0;
   if (failed) {
     process.exit(1);
   }
-  console.log(`All ${FLAGSHIP_CHARACTER_FILES.length} flagship character GLBs passed validation.`);
+  console.log(
+    `All ${FLAGSHIP_CHARACTER_FILES.length} flagship character GLBs and ${FURNITURE_GLB_FILES.length} furniture GLBs passed validation.`,
+  );
 }
 
 main();

@@ -45,4 +45,4 @@ For PRs that do not touch UI, 3D rendering, 3D models, or shared runtime code (f
 Rules (enforced as blocking checks in CI):
 - Every gate checkbox must be checked (`- [x]`); unchecked `- [ ]` lines fail as `unchecked` even if they contain `N/A`.
 - Always provide a concrete reason after `N/A` (bare `N/A` without a reason fails validation).
-- Any PR modifying protected paths (`src/components/`, `src/three/`, `src/styles/`, `src/App.tsx`, `public/models/`, or `shared/`) **must** verify all 4 gates — marking any gate `N/A` fails the blocking `pr-acceptance` CI job (`na_disallowed_for_paths`).
+- Any PR modifying protected paths (`src/components/`, `src/three/`, `src/styles/`, `src/App.tsx`, `src/services/`, `src/hooks/`, `public/models/`, `shared/`, or `functions/`) **must** verify all 4 gates — marking any gate `N/A` fails the blocking `pr-acceptance` CI job (`na_disallowed_for_paths`).

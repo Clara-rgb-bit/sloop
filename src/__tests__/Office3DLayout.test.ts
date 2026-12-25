@@ -2434,4 +2434,110 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     const mobileWithoutKeepOut = layoutProjectedOverlays(mobileItem, 390, 520, false);
     expect(mobileWithoutKeepOut[0].screenY).toBe(140);
   });
+
+  it('maintains 3D geometry invariants: zero Clara L-desk opaque coplanar Y-overlaps, lanterns clear of glassFrontRight, and pantry tin grounded on top snack shelf', () => {
+    const textures = createOfficeScreenTextures();
+    const built = buildOfficeScene(textures);
+    built.root.updateMatrixWorld(true);
+
+    // 1. Clara L-desk opaque coplanar Y-face overlap check (excluding polygonOffset materials)
+    const claraDeskNames = new Set([
+      'clara-main-top',
+      'clara-wing-top',
+      'clara-cantilever-body',
+      'clara-cantilever-support',
+      'clara-underdesk-glow',
+      'clara-modesty-back',
+    ]);
+    const claraBoxes: Array<{ name: string; box: THREE.Box3 }> = [];
+    built.root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !claraDeskNames.has(obj.name)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const hasPolygonOffset = mats.some((m) => m && m.polygonOffset === true);
+      const isTransparent = mats.some((m) => m && m.transparent === true);
+      if (hasPolygonOffset || isTransparent) return;
+
+      const box = new THREE.Box3().setFromObject(obj);
+      claraBoxes.push({ name: obj.name, box });
+    });
+
+    expect(claraBoxes.length).toBe(claraDeskNames.size);
+
+    const Y_EPS = 0.0015;
+    const XZ_OVERLAP_EPS = 0.002;
+    for (let i = 0; i < claraBoxes.length; i += 1) {
+      for (let j = i + 1; j < claraBoxes.length; j += 1) {
+        const a = claraBoxes[i];
+        const b = claraBoxes[j];
+        const overlapX = Math.min(a.box.max.x, b.box.max.x) - Math.max(a.box.min.x, b.box.min.x);
+        const overlapZ = Math.min(a.box.max.z, b.box.max.z) - Math.max(a.box.min.z, b.box.min.z);
+        if (overlapX <= XZ_OVERLAP_EPS || overlapZ <= XZ_OVERLAP_EPS) continue;
+
+        // Two opaque boxes sharing the same top (max.y) or bottom (min.y) plane with XZ overlap
+        // produce same-normal coplanar z-fighting. Vertically stacked contact (a.min.y === b.max.y)
+        // has opposite normals and is intentional structural support.
+        const sharesCoplanarSameFaceY =
+          Math.abs(a.box.max.y - b.box.max.y) < Y_EPS ||
+          Math.abs(a.box.min.y - b.box.min.y) < Y_EPS;
+
+        expect(
+          sharesCoplanarSameFaceY,
+          `Opaque coplanar Y-face overlap detected between "${a.name}" and "${b.name}" (overlapX=${overlapX.toFixed(4)}, overlapZ=${overlapZ.toFixed(4)})`,
+        ).toBe(false);
+      }
+    }
+
+    // 2. Meeting-room lanterns (newyear-lanterns-instanced) must not intersect glassFrontRight
+    const lanternsMesh = built.root.getObjectByName('newyear-lanterns-instanced');
+    expect(lanternsMesh).toBeInstanceOf(THREE.InstancedMesh);
+    const lanternInstanced = lanternsMesh as THREE.InstancedMesh;
+    lanternInstanced.geometry.computeBoundingBox();
+    const lanternBaseBox = lanternInstanced.geometry.boundingBox!;
+
+    // glassFrontRight spans X[0.270, 4.280], Y[0.020, 3.010], Z[-0.625, -0.575]
+    const glassFrontRightObj = built.root.getObjectByName('meeting-glass-front-right');
+    const glassFrontRightBox = glassFrontRightObj
+      ? new THREE.Box3().setFromObject(glassFrontRightObj)
+      : new THREE.Box3(
+          new THREE.Vector3(0.27, 0.02, -0.625),
+          new THREE.Vector3(4.28, 3.01, -0.575),
+        );
+
+    const instanceMatrix = new THREE.Matrix4();
+    const worldMatrix = new THREE.Matrix4();
+    for (let i = 0; i < lanternInstanced.count; i += 1) {
+      lanternInstanced.getMatrixAt(i, instanceMatrix);
+      worldMatrix.multiplyMatrices(lanternInstanced.matrixWorld, instanceMatrix);
+      const instanceBox = lanternBaseBox.clone().applyMatrix4(worldMatrix);
+      expect(
+        instanceBox.intersectsBox(glassFrontRightBox),
+        `Lantern instance [${i}] intersects glassFrontRight`,
+      ).toBe(false);
+    }
+
+    // 3. Pantry candy tin (newyear-pantry-decor) must rest within 0.005m of top snack shelf board
+    const pantryDecor = built.root.getObjectByName('newyear-pantry-decor');
+    const snackBoards = built.root.getObjectByName('snack-shelf-boards-instanced');
+    expect(pantryDecor).toBeTruthy();
+    expect(snackBoards).toBeInstanceOf(THREE.InstancedMesh);
+
+    const pantryBox = new THREE.Box3().setFromObject(pantryDecor!);
+    const boardsInstanced = snackBoards as THREE.InstancedMesh;
+    boardsInstanced.geometry.computeBoundingBox();
+    const boardBaseBox = boardsInstanced.geometry.boundingBox!;
+    let topShelfY = -Infinity;
+    for (let i = 0; i < boardsInstanced.count; i += 1) {
+      boardsInstanced.getMatrixAt(i, instanceMatrix);
+      worldMatrix.multiplyMatrices(boardsInstanced.matrixWorld, instanceMatrix);
+      const boardBox = boardBaseBox.clone().applyMatrix4(worldMatrix);
+      if (boardBox.max.y > topShelfY) {
+        topShelfY = boardBox.max.y;
+      }
+    }
+
+    expect(Math.abs(pantryBox.min.y - topShelfY)).toBeLessThanOrEqual(0.005);
+
+    built.dispose();
+    textures.dispose();
+  });
 });

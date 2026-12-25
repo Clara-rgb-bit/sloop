@@ -12,6 +12,18 @@ on:
         required: false
         type: string
         default: ''
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Optional Git ref or commit SHA to check out'
+        required: false
+        type: string
+        default: ''
+      pr_number:
+        description: 'Optional pull request number for PR acceptance gate validation'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -23,7 +35,7 @@ concurrency:
 jobs:
   pr-acceptance:
     name: PM Acceptance Gates
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && inputs.pr_number != '')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -33,6 +45,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || '' }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -43,11 +57,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_ACCEPTANCE_STRICT: 'true'
         run: |
           set -euo pipefail
+          if [ -z "${PR_BODY}" ] && [ -n "${PR_NUMBER}" ]; then
+            PR_BODY=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.body // ""')
+            export PR_BODY
+          fi
           CHANGED_FILES=$(
             gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" \
               --jq '.[].filename'
@@ -148,7 +166,15 @@ jobs:
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
             npx playwright install chromium
           fi
-          npx playwright install-deps chromium
+          # Skip slow apt-get reinstall when required Chromium shared libraries are already present on ubuntu-latest
+          if ! ldconfig -p | grep -q 'libgbm\.so\.1' \
+            || ! ldconfig -p | grep -q 'libnss3\.so' \
+            || ! ldconfig -p | grep -q 'libatk-bridge-2\.0\.so\.0' \
+            || ! ldconfig -p | grep -q 'libxkbcommon\.so\.0'; then
+            npx playwright install-deps chromium
+          else
+            echo "Required Chromium system libraries already present; skipping apt install-deps."
+          fi
 
       - name: Run headless SwiftShader WebGL smoke suite
         run: npm run test:webgl

@@ -646,10 +646,16 @@ export async function loadCharacterGlb(
     throw signal.reason ?? createAbortError();
   }
 
-  const gltf = await raceWithAbortSignal(
-    loader.parseAsync(buf.slice(0), resourceBase),
-    signal,
-  );
+  const parsePromise = loader.parseAsync(buf.slice(0), resourceBase).then((parsed) => {
+    if (signal?.aborted) {
+      disposeObject3DResources(parsed.scene);
+    }
+    return parsed;
+  });
+  // Prevent unhandled rejection if parseAsync fails after raceWithAbortSignal already rejected
+  parsePromise.catch(() => {});
+
+  const gltf = await raceWithAbortSignal(parsePromise, signal);
   if (signal?.aborted) {
     disposeObject3DResources(gltf.scene);
     throw signal.reason ?? createAbortError();
@@ -709,7 +715,16 @@ export function disposeObject3DResources(root: THREE.Object3D): void {
   skeletons.forEach((sk) => sk.dispose());
   geometries.forEach((g) => g.dispose());
   materials.forEach((m) => m.dispose());
-  textures.forEach((t) => t.dispose());
+  textures.forEach((t) => {
+    if (typeof ImageBitmap !== 'undefined' && t.image instanceof ImageBitmap) {
+      try {
+        t.image.close();
+      } catch {
+        // Ignore already-closed or detached ImageBitmap
+      }
+    }
+    t.dispose();
+  });
 }
 
 /**

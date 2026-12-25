@@ -143,6 +143,11 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   onResetFocus,
   onFatalError,
 }: Office3DCanvasProps) {
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const glbFurnitureStatusRef = useRef<'procedural' | 'loaded' | 'partial' | 'failed'>(
+    'procedural',
+  );
+  const glbFurnitureFailedRef = useRef<string>('');
   const mountRef = useRef<HTMLDivElement | null>(null);
   const canvasSizeRef = useRef<{ width: number; height: number }>({
     width: 960,
@@ -157,7 +162,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   const [activePreset, setActivePreset] = useState<CameraPreset['id'] | 'character'>('overview');
   const [hoveredCharId, setHoveredCharId] = useState<string | null>(null);
   const [loadedGlbRigs, setLoadedGlbRigs] = useState<string[]>([]);
-  const [glbFurnitureLoaded, setGlbFurnitureLoaded] = useState(false);
 
   // Direct DOM refs for 2D projected HUD tags so 60fps position updates bypass React re-renders completely
   const tagDomRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
@@ -610,17 +614,28 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     // Progressively upgrade core furniture & desk props with Draco/WebP .glb models
     let isEffectDisposed = false;
     const rigLoadAbortController = new AbortController();
-    let isGlbFurnitureLoaded = false;
+    let hasSeatingGlbsLoaded = false;
     void officeScene
       .upgradeFurnitureWithGlbs()
-      .then((upgraded) => {
-        if (!isEffectDisposed && upgraded) {
-          isGlbFurnitureLoaded = true;
-          setGlbFurnitureLoaded(true);
+      .then((result) => {
+        if (isEffectDisposed) return;
+        hasSeatingGlbsLoaded = Boolean(result.hasSeatingGlbs);
+        glbFurnitureStatusRef.current = result.status;
+        glbFurnitureFailedRef.current = result.failedAssets.join(',');
+        shellRef.current?.setAttribute('data-glb-furniture', result.status);
+        shellRef.current?.setAttribute(
+          'data-glb-furniture-failed',
+          glbFurnitureFailedRef.current,
+        );
+        if (result.loadedCount > 0) {
           schedulePausedRenderRef.current?.();
         }
       })
       .catch(() => {
+        if (isEffectDisposed) return;
+        hasSeatingGlbsLoaded = false;
+        glbFurnitureStatusRef.current = 'failed';
+        shellRef.current?.setAttribute('data-glb-furniture', 'failed');
         // Keep instant procedural fallback active on load failure
       });
 
@@ -628,6 +643,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const simMap = simMapRef.current;
     simMap.clear();
     const vrmUpgradeRequested = new Set<string>();
+    const glbUpgradeAttempts = new Map<string, number>();
+    const MAX_GLB_UPGRADE_ATTEMPTS = 3;
     const rigLoadControllers = new Map<string, AbortController>();
     const hitProxies: THREE.Mesh[] = [];
     const rebuildHitProxies = () => {
@@ -664,6 +681,104 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       }
     };
 
+    const requestFlagshipGlbUpgrade = (item: Office3DCharacterInput) => {
+      if (!FLAGSHIP_CHARACTER_CONFIGS[item.roleKey]) return;
+      if (vrmUpgradeRequested.has(item.id)) return;
+      const attempts = glbUpgradeAttempts.get(item.id) ?? 0;
+      if (attempts >= MAX_GLB_UPGRADE_ATTEMPTS) return;
+
+      vrmUpgradeRequested.add(item.id);
+      glbUpgradeAttempts.set(item.id, attempts + 1);
+      const charId = item.id;
+      const charKind = item.kind;
+      const roleKey = item.roleKey;
+      const charController = new AbortController();
+      rigLoadControllers.set(charId, charController);
+      void loadFlagshipCharacterRigAdapter(
+        charId,
+        charKind,
+        roleKey,
+        charController.signal,
+      )
+        .then((glbRig) => {
+          if (rigLoadControllers.get(charId) === charController) {
+            rigLoadControllers.delete(charId);
+          }
+          if (!glbRig) {
+            vrmUpgradeRequested.delete(charId);
+            return;
+          }
+          const liveSim = simMap.get(charId);
+          if (isEffectDisposed || charController.signal.aborted || !liveSim) {
+            glbRig.dispose();
+            return;
+          }
+          const oldRig = liveSim.rig;
+          glbRig.root.position.copy(oldRig.root.position);
+          glbRig.root.quaternion.copy(oldRig.root.quaternion);
+          glbRig.hitProxy.userData.kind = liveSim.input.kind;
+          scene.remove(oldRig.root);
+          scene.add(glbRig.root);
+          liveSim.rig = glbRig;
+          const isSeated = shouldRenderSeatedPose(
+            isStationSeated(liveSim.nav.targetStation),
+            liveSim.nav,
+          );
+          const seatSurfaceY = isSeated
+            ? resolveSeatSurfaceY(liveSim.nav, hasSeatingGlbsLoaded)
+            : OFFICE_CHAIR_SEAT_Y;
+          const liveSnapshots: ConversationPartnerSnapshot[] = [];
+          let selfIdx = -1;
+          for (const s of simMap.values()) {
+            if (s.nav.id === liveSim.nav.id) {
+              selfIdx = liveSnapshots.length;
+            }
+            liveSnapshots.push({
+              id: s.nav.id,
+              x: s.nav.x,
+              z: s.nav.z,
+              currentSpeed: s.nav.currentSpeed,
+              pose: s.nav.targetStation.pose,
+            });
+          }
+          const hasPartner =
+            selfIdx >= 0 && hasNearbyConversationPartner(liveSnapshots, selfIdx);
+          const effectiveSwapPose = resolveNonSoloPose(
+            liveSim.nav.targetStation.pose,
+            hasPartner,
+          );
+          glbRig.updatePose(
+            effectiveSwapPose,
+            liveSim.nav.currentSpeed,
+            elapsedSec,
+            0,
+            liveSim.input.isSelected || propsRef.current.hoveredCharId === liveSim.input.id,
+            Boolean(liveSim.input.isSyncPulsing),
+            {
+              hasCoffeeCup: false,
+              reducedMotion: Boolean(propsRef.current.reducedMotion),
+              isSeated,
+              seatSurfaceY,
+              hasConversationPartner: hasPartner,
+              isLoungeSeat: isSeated && isLoungeSeatPosition(liveSim.nav),
+            },
+          );
+          oldRig.dispose();
+          rebuildHitProxies();
+          setLoadedGlbRigs((prev) =>
+            prev.includes(roleKey) ? prev : [...prev, roleKey],
+          );
+          schedulePausedRenderRef.current?.();
+        })
+        .catch(() => {
+          if (rigLoadControllers.get(charId) === charController) {
+            rigLoadControllers.delete(charId);
+          }
+          vrmUpgradeRequested.delete(charId);
+          // Keep ProceduralRigAdapter active seamlessly on load failure
+        });
+    };
+
     const syncCharacters = (list: Office3DCharacterInput[], currentPhase: LifecyclePhaseId) => {
       // Structural guard: if IDs, stations, poses, and lifecyclePhase are unchanged,
       // only refresh per-character UI metadata (`sim.input`) and skip deconflictTargetStations.
@@ -674,6 +789,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           const existing = simMap.get(item.id);
           if (existing) {
             existing.input = item;
+            existing.rig.hitProxy.userData.kind = item.kind;
+            requestFlagshipGlbUpgrade(item);
           }
         }
         return;
@@ -704,6 +821,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           sim.rig.dispose();
           simMap.delete(id);
           vrmUpgradeRequested.delete(id);
+          glbUpgradeAttempts.delete(id);
           tagScreenPosRef.current.delete(id);
           setHoveredCharId((prev) => (prev === id ? null : prev));
           proxiesDirty = true;
@@ -737,95 +855,11 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           proxiesDirty = true;
 
           // Asynchronously hot-swap all 11 flagship characters to custom Mixamo GLB rigs
-          if (FLAGSHIP_CHARACTER_CONFIGS[item.roleKey] && !vrmUpgradeRequested.has(item.id)) {
-            vrmUpgradeRequested.add(item.id);
-            const charId = item.id;
-            const charKind = item.kind;
-            const roleKey = item.roleKey;
-            const charController = new AbortController();
-            rigLoadControllers.set(charId, charController);
-            void loadFlagshipCharacterRigAdapter(
-              charId,
-              charKind,
-              roleKey,
-              charController.signal,
-            )
-              .then((glbRig) => {
-                if (rigLoadControllers.get(charId) === charController) {
-                  rigLoadControllers.delete(charId);
-                }
-                if (!glbRig) return;
-                const liveSim = simMap.get(charId);
-                if (isEffectDisposed || charController.signal.aborted || !liveSim) {
-                  glbRig.dispose();
-                  return;
-                }
-                const oldRig = liveSim.rig;
-                glbRig.root.position.copy(oldRig.root.position);
-                glbRig.root.quaternion.copy(oldRig.root.quaternion);
-                scene.remove(oldRig.root);
-                scene.add(glbRig.root);
-                liveSim.rig = glbRig;
-                const isSeated = shouldRenderSeatedPose(
-                  isStationSeated(liveSim.nav.targetStation),
-                  liveSim.nav,
-                );
-                const seatSurfaceY = isSeated
-                  ? resolveSeatSurfaceY(liveSim.nav, isGlbFurnitureLoaded)
-                  : OFFICE_CHAIR_SEAT_Y;
-                const liveSnapshots: ConversationPartnerSnapshot[] = [];
-                let selfIdx = -1;
-                for (const s of simMap.values()) {
-                  if (s.nav.id === liveSim.nav.id) {
-                    selfIdx = liveSnapshots.length;
-                  }
-                  liveSnapshots.push({
-                    id: s.nav.id,
-                    x: s.nav.x,
-                    z: s.nav.z,
-                    currentSpeed: s.nav.currentSpeed,
-                    pose: s.nav.targetStation.pose,
-                  });
-                }
-                const hasPartner =
-                  selfIdx >= 0 && hasNearbyConversationPartner(liveSnapshots, selfIdx);
-                const effectiveSwapPose = resolveNonSoloPose(
-                  liveSim.nav.targetStation.pose,
-                  hasPartner,
-                );
-                glbRig.updatePose(
-                  effectiveSwapPose,
-                  liveSim.nav.currentSpeed,
-                  elapsedSec,
-                  0,
-                  liveSim.input.isSelected || propsRef.current.hoveredCharId === liveSim.input.id,
-                  Boolean(liveSim.input.isSyncPulsing),
-                  {
-                    hasCoffeeCup: false,
-                    reducedMotion: Boolean(propsRef.current.reducedMotion),
-                    isSeated,
-                    seatSurfaceY,
-                    hasConversationPartner: hasPartner,
-                    isLoungeSeat: isSeated && isLoungeSeatPosition(liveSim.nav),
-                  },
-                );
-                oldRig.dispose();
-                rebuildHitProxies();
-                setLoadedGlbRigs((prev) =>
-                  prev.includes(roleKey) ? prev : [...prev, roleKey],
-                );
-                schedulePausedRenderRef.current?.();
-              })
-              .catch(() => {
-                if (rigLoadControllers.get(charId) === charController) {
-                  rigLoadControllers.delete(charId);
-                }
-                vrmUpgradeRequested.delete(charId);
-                // Keep ProceduralRigAdapter active seamlessly on load failure
-              });
-          }
+          requestFlagshipGlbUpgrade(item);
         } else {
           existing.input = item;
+          existing.rig.hitProxy.userData.kind = item.kind;
+          requestFlagshipGlbUpgrade(item);
           const refStation = existing.pendingStation ?? existing.nav.targetStation;
           const stationChanged =
             Math.hypot(refStation.x - resolvedStation.x, refStation.z - resolvedStation.z) > 0.15 ||
@@ -910,7 +944,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         const sim = simMap.get(hit.id);
         propsRef.current.onSelectCharacter(
           hit.id,
-          hit.kind,
+          sim?.input.kind ?? hit.kind,
           sim?.input.dispatchedByLoopId,
         );
       }
@@ -1253,7 +1287,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
               sim.nav,
             );
             poseOptsScratch.seatSurfaceY = poseOptsScratch.isSeated
-              ? resolveSeatSurfaceY(sim.nav, isGlbFurnitureLoaded)
+              ? resolveSeatSurfaceY(sim.nav, hasSeatingGlbsLoaded)
               : OFFICE_CHAIR_SEAT_Y;
             poseOptsScratch.glanceYawOffset = microHabitScratch.glanceYawOffset;
             poseOptsScratch.nodPitchOffset = microHabitScratch.nodPitchOffset;
@@ -1580,6 +1614,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       }
       rigLoadControllers.clear();
       vrmUpgradeRequested.clear();
+      glbUpgradeAttempts.clear();
       tagScreenPosMap.clear();
       allSimsBuf.length = 0;
       navAgentsBuf.length = 0;
@@ -1629,10 +1664,12 @@ export const Office3DCanvas = memo(function Office3DCanvas({
 
   return (
     <div
+      ref={shellRef}
       className="office-3d-canvas-shell"
       data-testid="office-3d-canvas"
       data-glb-rigs={loadedGlbRigs.join(',')}
-      data-glb-furniture={glbFurnitureLoaded ? 'loaded' : 'procedural'}
+      data-glb-furniture={glbFurnitureStatusRef.current}
+      data-glb-furniture-failed={glbFurnitureFailedRef.current}
     >
       <div
         ref={mountRef}

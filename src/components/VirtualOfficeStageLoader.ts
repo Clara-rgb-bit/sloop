@@ -1,4 +1,4 @@
-import { lazy, type ComponentType } from 'react';
+import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 import { isWebGLAvailable } from '../three/webglSupport';
 import type { VirtualOfficeStageProps } from './VirtualOfficeStage';
 
@@ -95,6 +95,49 @@ export async function retryDynamicImport<T>(
     }
   }
   throw lastError;
+}
+
+export interface RetryableLazyHandle<TProps extends object> {
+  /** Loads the module with bounded retries, clearing cached promise on rejection. */
+  load: () => Promise<{ default: ComponentType<TProps> }>;
+  /** Creates a fresh React.lazy wrapper so manual retries bypass React's rejected lazy cache. */
+  createLazy: () => LazyExoticComponent<ComponentType<TProps>>;
+  /** Clears any cached in-flight or resolved module promise (used in tests/reset). */
+  reset: () => void;
+}
+
+/**
+ * Shared factory that wraps a dynamic importer with `retryDynamicImport`, deduplicates
+ * concurrent calls, clears the cached promise on rejection, and produces fresh
+ * `React.lazy()` wrappers on demand so ErrorBoundary retries can recover cleanly.
+ */
+export function createRetryableLazy<TProps extends object>(
+  importer: () => Promise<{ default: ComponentType<TProps> }>,
+  options: {
+    retryOptions?: RetryDynamicImportOptions;
+    onRejected?: (error: unknown) => void;
+  } = {},
+): RetryableLazyHandle<TProps> {
+  let cachedPromise: Promise<{ default: ComponentType<TProps> }> | null = null;
+
+  const load = (): Promise<{ default: ComponentType<TProps> }> => {
+    if (!cachedPromise) {
+      cachedPromise = retryDynamicImport(importer, options.retryOptions).catch((err) => {
+        cachedPromise = null;
+        options.onRejected?.(err);
+        throw err;
+      });
+    }
+    return cachedPromise;
+  };
+
+  return {
+    load,
+    createLazy: () => lazy(load),
+    reset: () => {
+      cachedPromise = null;
+    },
+  };
 }
 
 function getSafeSessionStorage(): Storage | null {

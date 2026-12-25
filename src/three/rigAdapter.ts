@@ -1139,8 +1139,10 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     if (nextAction && resolvedClip !== this.activeClipName) {
       const prevAction = this.activeClipName ? this.actions.get(this.activeClipName) : undefined;
       if (isStaticSnap) {
-        if (prevAction && prevAction !== nextAction) {
-          prevAction.stop();
+        for (const action of this.actions.values()) {
+          if (action !== nextAction) {
+            action.stop();
+          }
         }
         nextAction.reset();
         nextAction.enabled = true;
