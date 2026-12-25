@@ -9,19 +9,19 @@ permissions:
   contents: write
   pull-requests: write
   issues: write
-
-concurrency:
-  group: auto-merge-main
-  cancel-in-progress: false
+  actions: write
 
 jobs:
   auto-merge:
     name: Verify & Auto-Merge PR
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: auto-merge-main
+      cancel-in-progress: false
     if: >-
       github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'pull_request' &&
+      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch') &&
       github.event.workflow_run.head_repository.full_name == github.repository
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
@@ -32,6 +32,7 @@ jobs:
         id: merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          UPDATE_BRANCH_TOKEN: ${{ secrets.AUTO_MERGE_UPDATE_TOKEN }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
@@ -251,18 +252,70 @@ jobs:
             MERGE_BASE_SHA=$(jq -r '.merge_base_commit.sha // ""' <<< "${COMPARE_JSON}")
 
             if [[ "${BEHIND_BY}" -gt 0 || "${MERGE_BASE_SHA}" != "${MAIN_HEAD_SHA}" || ( -n "${PR_BASE_SHA}" && "${PR_BASE_SHA}" != "${MAIN_HEAD_SHA}" ) ]]; then
+              PR_HEAD_REF=$(jq -r '.head.ref // ""' <<< "${PR_JSON}")
               echo "::notice::PR #${PR_NUMBER} is behind main (behind_by=${BEHIND_BY}, merge_base=${MERGE_BASE_SHA}, pr_base=${PR_BASE_SHA}, main=${MAIN_HEAD_SHA}). Updating PR branch so fresh CI runs..."
-              set +e
-              UPDATE_OUTPUT=$(
-                gh api -X PUT "repos/${REPO}/pulls/${PR_NUMBER}/update-branch" \
-                  -f expected_head_sha="${HEAD_SHA}" 2>&1
-              )
-              UPDATE_STATUS=$?
-              set -e
+
+              EFFECTIVE_UPDATE_TOKEN="${GH_TOKEN}"
+              USING_CUSTOM_UPDATE_TOKEN="false"
+              if [[ -n "${UPDATE_BRANCH_TOKEN:-}" ]]; then
+                EFFECTIVE_UPDATE_TOKEN="${UPDATE_BRANCH_TOKEN}"
+                USING_CUSTOM_UPDATE_TOKEN="true"
+              fi
+
+              UPDATE_STATUS=1
+              UPDATE_OUTPUT=""
+              for UPDATE_ATTEMPT in 1 2; do
+                set +e
+                UPDATE_OUTPUT=$(
+                  GH_TOKEN="${EFFECTIVE_UPDATE_TOKEN}" gh api -X PUT "repos/${REPO}/pulls/${PR_NUMBER}/update-branch" \
+                    -f expected_head_sha="${HEAD_SHA}" 2>&1
+                )
+                UPDATE_STATUS=$?
+                set -e
+                if [[ "${UPDATE_STATUS}" -eq 0 ]]; then
+                  break
+                fi
+                if [[ "${UPDATE_ATTEMPT}" -lt 2 ]]; then
+                  echo "::warning::Attempt ${UPDATE_ATTEMPT} failed to update PR #${PR_NUMBER} branch (exit ${UPDATE_STATUS}): ${UPDATE_OUTPUT}; retrying in 3s..."
+                  sleep 3
+                fi
+              done
+
               if [[ "${UPDATE_STATUS}" -eq 0 ]]; then
-                echo "Successfully requested branch update for PR #${PR_NUMBER}; exiting cleanly to wait for fresh CI."
+                if [[ "${USING_CUSTOM_UPDATE_TOKEN}" == "true" ]]; then
+                  echo "Successfully updated PR #${PR_NUMBER} using scoped update token; waiting for pull_request synchronize CI."
+                else
+                  echo "Successfully updated PR #${PR_NUMBER} with GITHUB_TOKEN; dispatching fresh CI workflow_dispatch run..."
+                  UPDATED_HEAD_SHA=""
+                  for SHA_POLL in 1 2 3 4; do
+                    sleep 2
+                    UPDATED_HEAD_SHA=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.head.sha // ""' 2>/dev/null || true)
+                    if [[ -n "${UPDATED_HEAD_SHA}" && "${UPDATED_HEAD_SHA}" != "${HEAD_SHA}" ]]; then
+                      break
+                    fi
+                  done
+                  if [[ -z "${UPDATED_HEAD_SHA}" ]]; then
+                    UPDATED_HEAD_SHA="${PR_HEAD_REF}"
+                  fi
+                  DISPATCH_REF="${PR_HEAD_REF:-main}"
+                  set +e
+                  DISPATCH_OUTPUT=$(
+                    gh workflow run ci.yml \
+                      --repo "${REPO}" \
+                      --ref "${DISPATCH_REF}" \
+                      -f ref="${UPDATED_HEAD_SHA}" \
+                      -f pr_number="${PR_NUMBER}" 2>&1
+                  )
+                  DISPATCH_STATUS=$?
+                  set -e
+                  if [[ "${DISPATCH_STATUS}" -eq 0 ]]; then
+                    echo "Dispatched fresh CI run for PR #${PR_NUMBER} (ref=${UPDATED_HEAD_SHA}); exiting cleanly to wait for CI."
+                  else
+                    echo "::warning::Updated PR #${PR_NUMBER} branch but failed to dispatch fresh CI (exit ${DISPATCH_STATUS}): ${DISPATCH_OUTPUT}. Configure AUTO_MERGE_UPDATE_TOKEN or grant actions:write."
+                  fi
+                fi
               else
-                echo "::warning::Failed to update PR #${PR_NUMBER} branch (exit ${UPDATE_STATUS}): ${UPDATE_OUTPUT}"
+                echo "::warning::Failed to update PR #${PR_NUMBER} branch after retries (exit ${UPDATE_STATUS}): ${UPDATE_OUTPUT}"
               fi
               continue
             fi
@@ -356,6 +409,9 @@ jobs:
   post-merge-ci:
     name: Post-Merge CI on main
     needs: auto-merge
+    concurrency:
+      group: post-merge-ci-${{ needs.auto-merge.outputs.merged_sha }}
+      cancel-in-progress: false
     if: needs.auto-merge.outputs.merged == 'true' && needs.auto-merge.outputs.merged_sha != ''
     permissions:
       contents: read

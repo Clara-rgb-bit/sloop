@@ -12,6 +12,7 @@ import {
 } from './scene/sceneTextures';
 import {
   upgradeFurnitureWithGlbs,
+  type FurnitureGlbUpgradeResult,
   type ProceduralKeyboardSpot,
   type ProceduralMeetingChairSpot,
   type ProceduralPlantSpot,
@@ -37,7 +38,7 @@ export interface BuiltOfficeScene {
     reducedMotion?: boolean,
   ) => void;
   /** Progressively upgrades core furniture & props with compressed .glb models (instant procedural fallback on failure). */
-  upgradeFurnitureWithGlbs: () => Promise<boolean>;
+  upgradeFurnitureWithGlbs: () => Promise<FurnitureGlbUpgradeResult>;
   dispose: () => void;
 }
 
@@ -3174,7 +3175,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       // Update coffee steam wisps, sunlit dust motes & real-time local wall clock (zero-alloc)
       environmentalLife.update(elapsedSec, reducedMotion);
     },
-    async upgradeFurnitureWithGlbs(): Promise<boolean> {
+    async upgradeFurnitureWithGlbs(): Promise<FurnitureGlbUpgradeResult> {
       return upgradeFurnitureWithGlbs({
         glbUpgradeRoot,
         proceduralSofaGroup,

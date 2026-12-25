@@ -352,7 +352,20 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     vi.spyOn(
       furnitureUpgradesModule,
       'upgradeFurnitureWithGlbs',
-    ).mockResolvedValue(false);
+    ).mockResolvedValue({
+      status: 'failed',
+      loadedAssets: [],
+      failedAssets: [
+        'glam-velvet-sofa.glb',
+        'sheen-chair.glb',
+        'potted-plant.glb',
+        'coffee-mug.glb',
+        'mech-keyboard.glb',
+      ],
+      loadedCount: 0,
+      totalCount: 5,
+      hasSeatingGlbs: false,
+    });
   });
 
   afterEach(() => {
@@ -908,5 +921,138 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     expect(pmrem.dispose).toHaveBeenCalledTimes(1);
     expect(renderer.dispose).toHaveBeenCalledTimes(1);
     expect(renderer.domElement.parentNode).toBeNull();
+  });
+
+  it('exposes data-glb-furniture="partial" and data-glb-furniture-failed when furniture upgrades partially fail', async () => {
+    installObserverMocks();
+    installRafMocks();
+    vi.spyOn(
+      furnitureUpgradesModule,
+      'upgradeFurnitureWithGlbs',
+    ).mockResolvedValue({
+      status: 'partial',
+      loadedAssets: [
+        'glam-velvet-sofa.glb',
+        'sheen-chair.glb',
+        'potted-plant.glb',
+        'coffee-mug.glb',
+      ],
+      failedAssets: ['mech-keyboard.glb'],
+      loadedCount: 4,
+      totalCount: 5,
+      hasSeatingGlbs: true,
+    });
+
+    const { getByTestId } = renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const shell = getByTestId('office-3d-canvas');
+    expect(shell.getAttribute('data-glb-furniture')).toBe('partial');
+    expect(shell.getAttribute('data-glb-furniture-failed')).toBe('mech-keyboard.glb');
+  });
+
+  it('syncs hitProxy.userData.kind when an ambient collaborator activates to temp and retries failed GLB upgrades with a bounded cap', async () => {
+    installObserverMocks();
+    installRafMocks();
+
+    const loadRigSpy = vi
+      .spyOn(rigAdapterModule, 'loadFlagshipCharacterRigAdapter')
+      .mockRejectedValueOnce(new Error('transient network failure'))
+      .mockResolvedValue(null);
+
+    const onSelectCharacter = vi.fn();
+    const baseChar = makeTestCharacters()[0];
+    const initialChars: Office3DCharacterInput[] = [
+      {
+        ...baseChar,
+        id: 'temp-dev-eng',
+        kind: 'ambient',
+        roleKey: 'dev-eng',
+        dispatchedByLoopId: 'bJ12_be9kYk',
+      },
+    ];
+
+    const { rerender } = renderComponent(
+      <Office3DCanvas
+        characters={initialChars}
+        isEntranceActive={false}
+        isHoloActive={false}
+        onSelectCharacter={onSelectCharacter}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(loadRigSpy).toHaveBeenCalledTimes(1);
+
+    // Promote character from ambient -> temp on re-render (triggers syncCharacters + bounded retry)
+    const activatedChars: Office3DCharacterInput[] = [
+      {
+        ...initialChars[0],
+        kind: 'temp',
+        station: {
+          ...initialChars[0].station,
+          x: initialChars[0].station.x + 1.0,
+        },
+      },
+    ];
+
+    rerender(
+      <Office3DCanvas
+        characters={activatedChars}
+        isEntranceActive={false}
+        isHoloActive={false}
+        onSelectCharacter={onSelectCharacter}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Failed first attempt must be retried on subsequent syncCharacters
+    expect(loadRigSpy).toHaveBeenCalledTimes(2);
+
+    // Trigger additional syncs to verify bounded attempt cap (max 3 attempts)
+    for (let i = 0; i < 4; i += 1) {
+      rerender(
+        <Office3DCanvas
+          characters={[
+            {
+              ...activatedChars[0],
+              station: {
+                ...activatedChars[0].station,
+                x: activatedChars[0].station.x + (i + 1) * 0.5,
+              },
+            },
+          ]}
+          isEntranceActive={false}
+          isHoloActive={false}
+          onSelectCharacter={onSelectCharacter}
+          onFatalError={vi.fn()}
+        />,
+      );
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(loadRigSpy.mock.calls.length).toBeLessThanOrEqual(3);
   });
 });

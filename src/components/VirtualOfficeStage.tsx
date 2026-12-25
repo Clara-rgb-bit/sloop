@@ -110,9 +110,9 @@ import { CharacterAvatarBadge } from './CharacterAvatarBadge';
 import { ErrorBoundary } from './ErrorBoundary';
 import type { HumanPosture } from './HumanCharacter3D';
 import {
+  createLazyHumanCharacter3D,
+  createLazyOfficeDioramaSvg,
   getSyncOffice2DFallback,
-  LazyHumanCharacter3D,
-  LazyOfficeDioramaSvg,
 } from './Office2DFallbackLoader';
 import type { Office3DCharacterInput } from './Office3DCanvas';
 import { Office3DSkeleton } from './Office3DSkeleton';
@@ -222,6 +222,18 @@ function OfficeDioramaStaticStatus({
 }
 
 function OfficeDioramaFallback({ stage }: { stage: WorkflowStageId }) {
+  const [lazyState, setLazyState] = useState(() => ({
+    Component: createLazyOfficeDioramaSvg(),
+    attempt: 0,
+  }));
+
+  const handleRetryDiorama = useCallback(() => {
+    setLazyState((prev) => ({
+      Component: createLazyOfficeDioramaSvg(),
+      attempt: prev.attempt + 1,
+    }));
+  }, []);
+
   const syncFallback = getSyncOffice2DFallback();
   if (syncFallback) {
     const SyncDiorama = syncFallback.OfficeDioramaSvg;
@@ -235,14 +247,17 @@ function OfficeDioramaFallback({ stage }: { stage: WorkflowStageId }) {
       </ErrorBoundary>
     );
   }
+  const LazyDiorama = lazyState.Component;
   return (
     <ErrorBoundary
+      key={`office-diorama-boundary-${lazyState.attempt}`}
+      onRetry={handleRetryDiorama}
       fallbackRender={({ retry }) => (
         <OfficeDioramaStaticStatus stage={stage} onRetry={retry} />
       )}
     >
       <Suspense fallback={<Office3DSkeleton />}>
-        <LazyOfficeDioramaSvg stage={stage} />
+        <LazyDiorama stage={stage} />
       </Suspense>
     </ErrorBoundary>
   );
@@ -255,15 +270,18 @@ function HumanCharacterFallback({
   role: PermanentOfficeCharacter['roleKey'] | (typeof TEMPORARY_COLLABORATORS)[number]['roleKey'];
   posture: HumanPosture;
 }) {
+  const [LazyHuman] = useState(() => createLazyHumanCharacter3D());
   const syncFallback = getSyncOffice2DFallback();
   if (syncFallback) {
     const SyncHuman = syncFallback.HumanCharacter3D;
     return <SyncHuman role={role} posture={posture} />;
   }
   return (
-    <Suspense fallback={null}>
-      <LazyHumanCharacter3D role={role} posture={posture} />
-    </Suspense>
+    <ErrorBoundary fallback={null}>
+      <Suspense fallback={null}>
+        <LazyHuman role={role} posture={posture} />
+      </Suspense>
+    </ErrorBoundary>
   );
 }
 

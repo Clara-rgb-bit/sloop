@@ -10,9 +10,9 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LivePrStreamCard } from './components/LivePrStreamCard';
 import { OrchestrationHubCard } from './components/OrchestrationHubCard';
 import {
+  createLazyCreateTaskModal,
+  createLazyTaskDetailDrawer,
   getSyncOverlays,
-  LazyCreateTaskModal,
-  LazyTaskDetailDrawer,
 } from './components/OverlayLoader';
 import { PerformanceRadarCard } from './components/PerformanceRadarCard';
 import { SecurityGatewayCard } from './components/SecurityGatewayCard';
@@ -446,6 +446,29 @@ export function App() {
   const isAnyModalOpen = isCreateModalOpen || Boolean(selectedTask);
   const isBackgroundInert = isAnyModalOpen && mountedModalCount > 0;
 
+  const [drawerLazyState, setDrawerLazyState] = useState(() => ({
+    Component: createLazyTaskDetailDrawer(),
+    attempt: 0,
+  }));
+  const [modalLazyState, setModalLazyState] = useState(() => ({
+    Component: createLazyCreateTaskModal(),
+    attempt: 0,
+  }));
+
+  const handleRetryTaskDetailDrawer = useCallback(() => {
+    setDrawerLazyState((prev) => ({
+      Component: createLazyTaskDetailDrawer(),
+      attempt: prev.attempt + 1,
+    }));
+  }, []);
+
+  const handleRetryCreateTaskModal = useCallback(() => {
+    setModalLazyState((prev) => ({
+      Component: createLazyCreateTaskModal(),
+      attempt: prev.attempt + 1,
+    }));
+  }, []);
+
   return (
     <div className="showcase-root">
       {/* Ambient top radial spotlight */}
@@ -762,12 +785,53 @@ export function App() {
             onEditDraft: handleStartEditDraft,
             onDeleteDraft: handleDeleteDraft,
           };
+          const LazyDrawer = drawerLazyState.Component;
           return SyncTaskDetailDrawer ? (
             <SyncTaskDetailDrawer {...drawerProps} />
           ) : (
-            <Suspense fallback={null}>
-              <LazyTaskDetailDrawer {...drawerProps} />
-            </Suspense>
+            <ErrorBoundary
+              key={`task-detail-drawer-boundary-${drawerLazyState.attempt}`}
+              onRetry={handleRetryTaskDetailDrawer}
+              fallbackRender={({ error, retry }) => (
+                <div
+                  className="modal-backdrop"
+                  role="alert"
+                  aria-live="polite"
+                  data-testid="task-detail-drawer-error-fallback"
+                >
+                  <div className="bento-card error-boundary-card" style={{ maxWidth: 420 }}>
+                    <div className="bento-card-content error-boundary-card-content">
+                      <h2 className="error-boundary-card-title">任务详情面板加载失败</h2>
+                      <p className="error-boundary-card-desc">
+                        {error?.message?.trim() || '网络连接波动导致模块加载中断，请重试或关闭。'}
+                      </p>
+                      <div className="error-boundary-actions">
+                        <button
+                          type="button"
+                          className="error-boundary-btn error-boundary-btn-primary"
+                          onClick={retry}
+                          data-testid="task-detail-drawer-error-retry"
+                        >
+                          重试加载
+                        </button>
+                        <button
+                          type="button"
+                          className="error-boundary-btn error-boundary-btn-secondary"
+                          onClick={drawerProps.onClose}
+                          data-testid="task-detail-drawer-error-close"
+                        >
+                          关闭
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            >
+              <Suspense fallback={null}>
+                <LazyDrawer {...drawerProps} />
+              </Suspense>
+            </ErrorBoundary>
           );
         })()}
 
@@ -787,12 +851,53 @@ export function App() {
             onCreate: handleCreateTask,
             onUpdate: handleUpdateDraft,
           };
+          const LazyModal = modalLazyState.Component;
           return SyncCreateTaskModal ? (
             <SyncCreateTaskModal {...modalProps} />
           ) : (
-            <Suspense fallback={null}>
-              <LazyCreateTaskModal {...modalProps} />
-            </Suspense>
+            <ErrorBoundary
+              key={`create-task-modal-boundary-${modalLazyState.attempt}`}
+              onRetry={handleRetryCreateTaskModal}
+              fallbackRender={({ error, retry }) => (
+                <div
+                  className="modal-backdrop"
+                  role="alert"
+                  aria-live="polite"
+                  data-testid="create-task-modal-error-fallback"
+                >
+                  <div className="bento-card error-boundary-card" style={{ maxWidth: 420 }}>
+                    <div className="bento-card-content error-boundary-card-content">
+                      <h2 className="error-boundary-card-title">新建任务弹窗加载失败</h2>
+                      <p className="error-boundary-card-desc">
+                        {error?.message?.trim() || '网络连接波动导致模块加载中断，请重试或关闭。'}
+                      </p>
+                      <div className="error-boundary-actions">
+                        <button
+                          type="button"
+                          className="error-boundary-btn error-boundary-btn-primary"
+                          onClick={retry}
+                          data-testid="create-task-modal-error-retry"
+                        >
+                          重试加载
+                        </button>
+                        <button
+                          type="button"
+                          className="error-boundary-btn error-boundary-btn-secondary"
+                          onClick={modalProps.onClose}
+                          data-testid="create-task-modal-error-close"
+                        >
+                          关闭
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            >
+              <Suspense fallback={null}>
+                <LazyModal {...modalProps} />
+              </Suspense>
+            </ErrorBoundary>
           );
         })()}
     </div>

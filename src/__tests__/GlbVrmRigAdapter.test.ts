@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
+  disposeObject3DResources,
   fitGlbToAABB,
   normalizeCharacterPbrMaterials,
   normalizeGlbMaterials,
@@ -1688,5 +1689,88 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
 
     adapter.dispose();
     pausedAdapter.dispose();
+  });
+
+  it('closes owned ImageBitmap textures on disposeObject3DResources while skipping sharedTemplateResource meshes', () => {
+    class FakeImageBitmap {
+      closed = false;
+      close() {
+        this.closed = true;
+      }
+    }
+    const origImageBitmap = (globalThis as { ImageBitmap?: unknown }).ImageBitmap;
+    (globalThis as { ImageBitmap?: unknown }).ImageBitmap = FakeImageBitmap;
+
+    try {
+      const ownedBitmap = new FakeImageBitmap();
+      const sharedBitmap = new FakeImageBitmap();
+
+      const ownedTex = new THREE.Texture();
+      ownedTex.image = ownedBitmap;
+      const sharedTex = new THREE.Texture();
+      sharedTex.image = sharedBitmap;
+
+      const ownedMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshStandardMaterial({ map: ownedTex }),
+      );
+      const sharedMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshStandardMaterial({ map: sharedTex }),
+      );
+      sharedMesh.userData.sharedTemplateResource = true;
+
+      const group = new THREE.Group();
+      group.add(ownedMesh, sharedMesh);
+
+      disposeObject3DResources(group);
+
+      expect(ownedBitmap.closed).toBe(true);
+      expect(sharedBitmap.closed).toBe(false);
+    } finally {
+      (globalThis as { ImageBitmap?: unknown }).ImageBitmap = origImageBitmap;
+    }
+  });
+
+  it('stops all earlier crossfading actions during isStaticSnap in GlbSkinnedRigAdapter.updatePose', () => {
+    const { scene } = createMockMixamoCharacter();
+    const animLib = createMockAnimLibrary();
+    const adapter = new GlbSkinnedRigAdapter(
+      'clara-snap-stop-all',
+      'permanent',
+      FLAGSHIP_CHARACTER_CONFIGS.clara!,
+      scene,
+      animLib,
+    );
+
+    // Start crossfade Idle_Loop -> Walk_Formal_Loop -> Talk_Formal_Loop
+    adapter.updatePose('walk', 1.2, 0.1, 0.05, false, false);
+    adapter.updatePose('chat_talk', 0, 0.15, 0.05, false, false, {
+      hasConversationPartner: true,
+    });
+
+    // Now trigger isStaticSnap (reducedMotion: true) to Sitting_Idle_Loop
+    adapter.updatePose('sit_type', 0, 0.2, 0.016, false, false, {
+      isSeated: true,
+      reducedMotion: true,
+    });
+
+    expect(adapter.getActiveClipName()).toBe('Sitting_Idle_Loop');
+
+    // Inspect internal actions map: every action other than Sitting_Idle_Loop must be stopped
+    const actionsMap = (
+      adapter as unknown as { actions: Map<string, THREE.AnimationAction> }
+    ).actions;
+    for (const [name, action] of actionsMap.entries()) {
+      if (name === 'Sitting_Idle_Loop') {
+        expect(action.isScheduled()).toBe(true);
+        expect(action.getEffectiveWeight()).toBe(1);
+      } else {
+        expect(action.isRunning(), `Expected ${name} to be stopped on isStaticSnap`).toBe(false);
+        expect(action.isScheduled(), `Expected ${name} to be unscheduled on isStaticSnap`).toBe(false);
+      }
+    }
+
+    adapter.dispose();
   });
 });

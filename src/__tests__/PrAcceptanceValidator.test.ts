@@ -213,8 +213,11 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
       'src/three/',
       'src/styles/',
       'src/App.tsx',
+      'src/services/',
+      'src/hooks/',
       'public/models/',
       'shared/',
+      'functions/',
     ]);
 
     const protectedSamples = [
@@ -222,8 +225,11 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
       'src/three/rigAdapter.ts',
       'src/styles/app.css',
       'src/App.tsx',
+      'src/services/workflowState.ts',
+      'src/hooks/useWorkflowEngine.ts',
       'public/models/characters/clara.glb',
       'shared/loopRoster.ts',
+      'functions/api/workflow.ts',
     ];
 
     for (const samplePath of protectedSamples) {
@@ -356,6 +362,7 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
       'utf8',
     );
     expect(ciWorkflow).toContain('workflow_call:');
+    expect(ciWorkflow).toContain('workflow_dispatch:');
     expect(ciWorkflow).toContain('types: [opened, edited, synchronize, reopened]');
     expect(ciWorkflow).toContain('pr-acceptance:');
     expect(ciWorkflow).toContain('pull-requests: read');
@@ -371,6 +378,9 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
     expect(autoMergeWorkflow).toContain('cancel-in-progress: false');
     expect(autoMergeWorkflow).toContain('update-branch');
     expect(autoMergeWorkflow).toContain('post-merge-ci:');
+    expect(autoMergeWorkflow).toContain('group: post-merge-ci-');
     expect(autoMergeWorkflow).toContain('uses: ./.github/workflows/ci.yml');
+    // Concurrency must be scoped to jobs rather than workflow top level
+    expect(autoMergeWorkflow).not.toMatch(/^concurrency:/m);
   });
 });
