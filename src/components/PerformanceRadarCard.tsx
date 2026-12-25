@@ -17,7 +17,7 @@ function buildSparklineGeometry(points: number[]): {
   const safePoints = points.length >= 2 ? points : [50, points[0] ?? 50];
   const left = 4;
   const right = 216;
-  const top = 8;
+  const top = 12;
   const bottom = 72;
   const stepX = (right - left) / (safePoints.length - 1);
 

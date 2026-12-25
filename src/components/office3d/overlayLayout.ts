@@ -162,6 +162,18 @@ const EXPANDED_COMPACT_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]>
   [0, -54],
 ];
 
+const BUBBLE_COMPACT_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [0, -56],
+  [-86, -30],
+  [86, -30],
+  [0, -112],
+  [0, 58],
+  [-86, 30],
+  [86, 30],
+  [0, 114],
+];
+
 const EXPANDED_DESKTOP_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
   [0, 0],
   [0, -28],
@@ -174,6 +186,22 @@ const EXPANDED_DESKTOP_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]>
   [32, -28],
   [-32, 32],
   [32, 32],
+];
+
+const BUBBLE_DESKTOP_OVERLAY_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [0, -64],
+  [-116, -34],
+  [116, -34],
+  [0, -128],
+  [-116, -98],
+  [116, -98],
+  [-180, 0],
+  [180, 0],
+  [0, 66],
+  [-116, 34],
+  [116, 34],
+  [0, 132],
 ];
 
 function overlayPriority(it: ProjectedOverlayItem): number {
@@ -413,9 +441,13 @@ export function layoutProjectedOverlays(
     const baseX = Math.max(minX, Math.min(maxX, it.screenX));
     const baseY = Math.max(minY, Math.min(maxY, it.screenY));
 
-    const offsets = isCompact
-      ? EXPANDED_COMPACT_OVERLAY_OFFSETS
-      : EXPANDED_DESKTOP_OVERLAY_OFFSETS;
+    const offsets = it.showBubble
+      ? isCompact
+        ? BUBBLE_COMPACT_OVERLAY_OFFSETS
+        : BUBBLE_DESKTOP_OVERLAY_OFFSETS
+      : isCompact
+        ? EXPANDED_COMPACT_OVERLAY_OFFSETS
+        : EXPANDED_DESKTOP_OVERLAY_OFFSETS;
 
     let chosenX = baseX;
     let chosenY = baseY;

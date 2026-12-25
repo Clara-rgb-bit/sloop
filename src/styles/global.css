@@ -996,7 +996,12 @@ textarea:focus-visible {
   align-items: center;
   gap: 6px;
   overflow-x: auto;
+  scrollbar-width: none;
   padding-bottom: 2px;
+}
+
+.pr-switcher-row::-webkit-scrollbar {
+  display: none;
 }
 
 .pr-tab-pill {
@@ -1881,12 +1886,32 @@ textarea:focus-visible {
 
 .gateway-status-tag.emerald {
   background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.28);
   color: var(--accent-emerald-bright);
 }
 
 .gateway-status-tag.cyan {
   background: rgba(6, 182, 212, 0.14);
+  border: 1px solid rgba(6, 182, 212, 0.28);
   color: var(--accent-cyan-bright);
+}
+
+.gateway-status-tag.amber {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: var(--accent-amber-bright);
+}
+
+.gateway-status-tag.red {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.32);
+  color: var(--accent-red-bright);
+}
+
+.gateway-status-tag.neutral {
+  background: rgba(148, 163, 184, 0.1);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: var(--text-secondary);
 }
 
 .gateway-loops-section {
@@ -1953,9 +1978,10 @@ textarea:focus-visible {
   padding: 24px 16px;
   text-align: center;
   font-size: 0.82rem;
+  line-height: 1.6;
   color: var(--text-secondary);
-  background: var(--bg-surface-lowest);
-  border: 1px dashed rgba(255, 255, 255, 0.12);
+  background: linear-gradient(180deg, rgba(24, 24, 27, 0.48), rgba(12, 12, 15, 0.72));
+  border: 1px dashed rgba(255, 255, 255, 0.14);
   border-radius: var(--radius-md);
 }
 
@@ -2969,14 +2995,16 @@ textarea:focus-visible {
   z-index: 32;
   width: 256px;
   max-width: calc(100vw - 32px);
-  max-height: min(360px, 60vh);
+  max-height: min(400px, 65vh);
   overflow-y: auto;
-  padding: 10px 12px;
+  padding: 10px 12px 12px;
   border-radius: 12px;
   background: rgba(11, 17, 32, 0.96);
   border: 1px solid rgba(76, 215, 246, 0.34);
   box-shadow: 0 14px 32px rgba(2, 6, 23, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   color: #f1f5f9;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
 }
 
 .office-roster-header {

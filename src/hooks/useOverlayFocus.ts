@@ -64,7 +64,7 @@ function restoreOverlayFocus(
     prev.focus();
   } else {
     const fallback = document.querySelector<HTMLElement>(fallbackFocusSelector);
-    fallback?.focus();
+    fallback?.focus({ preventScroll: true });
   }
 }
 
