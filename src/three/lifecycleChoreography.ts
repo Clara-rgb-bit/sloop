@@ -2,6 +2,7 @@ import type { WorkflowStageId } from '../types/workflow';
 import { pickFromShuffleBag } from './dialogueSelector';
 import {
   LIFECYCLE_PHASES,
+  RELEASE_WRAPUP_DURATION_MS,
   getLifecyclePhaseById,
   resolveLifecyclePhase,
   type LifecyclePhaseDefinition,
@@ -10,6 +11,7 @@ import {
 
 export {
   LIFECYCLE_PHASES,
+  RELEASE_WRAPUP_DURATION_MS,
   getLifecyclePhaseById,
   resolveLifecyclePhase,
   type LifecyclePhaseDefinition,
@@ -24,12 +26,6 @@ export type LifecycleTransitionKind =
   | 'release_to_idle'
   | 'idle_to_intake'
   | 'steady';
-
-/**
- * Duration of the "上线 (Release / Live)" wrap-up celebration beat before smoothly
- * transitioning characters (with staggered timing) into "待机 (Idle / Social Break Mode)".
- */
-export const RELEASE_WRAPUP_DURATION_MS = 4200;
 
 /**
  * Roles that gather inside the glass meeting room around the conference table

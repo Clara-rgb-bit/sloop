@@ -152,19 +152,42 @@ describe('Build & static asset slimming regression checks', () => {
     expect(assets.some((name) => /^TaskDetailDrawer-.*\.js$/.test(name))).toBe(true);
     expect(assets.some((name) => /^CreateTaskModal-.*\.js$/.test(name))).toBe(true);
 
-    // Entry chunk must not eagerly bundle virtual office stage choreography or closed overlays
+    // Entry chunk must not eagerly bundle virtual office stage choreography, socialBreakMode dialogues, or closed overlays
     const entryContent = fs.readFileSync(
       path.resolve(distAssetsDir, entryChunk!),
       'utf8',
     );
     expect(entryContent).not.toContain('CLARA_PATROL_LOOP');
     expect(entryContent).not.toContain('office-3d-detail-drawer');
+    expect(entryContent).not.toContain('NIGHT_MODE_CONVERSATIONS');
+    expect(entryContent).not.toContain('咖啡机旁');
+
+    // WOFF2-only font assets: 0 legacy .woff files and all 7 .woff2 files
+    const legacyWoffFiles = assets.filter((name) => name.endsWith('.woff'));
+    const woff2Files = assets.filter((name) => name.endsWith('.woff2'));
+    expect(legacyWoffFiles).toHaveLength(0);
+    expect(woff2Files).toHaveLength(7);
+
+    // Split lazy CSS chunks & slim render-blocking entry CSS budget (< 70 KiB raw)
+    const entryCss = assets.find((name) => /^index-.*\.css$/.test(name));
+    expect(entryCss).toBeDefined();
+    const entryCssBytes = fs.readFileSync(path.resolve(distAssetsDir, entryCss!)).byteLength;
+    expect(entryCssBytes).toBeLessThan(70 * 1024);
+    expect(assets.some((name) => /^VirtualOfficeStage-.*\.css$/.test(name))).toBe(true);
+    expect(assets.some((name) => /^Office3DCanvas-.*\.css$/.test(name))).toBe(true);
+    expect(assets.some((name) => /^overlays-.*\.css$/.test(name))).toBe(true);
 
     // three/examples/jsm/* addons (GLTFLoader, OrbitControls, DRACOLoader) must live in three-*.js, not Office3DCanvas-*.js
     const threeChunk = assets.find((name) => /^three-.*\.js$/.test(name));
     const officeChunk = assets.find((name) => /^Office3DCanvas-.*\.js$/.test(name));
     expect(threeChunk).toBeDefined();
     expect(officeChunk).toBeDefined();
+
+    // Procedural rig fallback must be split into its own async chunk, not statically bundled in Office3DCanvas-*.js
+    const proceduralRigChunk = assets.find((name) =>
+      /^proceduralRigAdapter-.*\.js$/.test(name),
+    );
+    expect(proceduralRigChunk).toBeDefined();
 
     const threeContent = fs.readFileSync(
       path.resolve(distAssetsDir, threeChunk!),
@@ -178,5 +201,7 @@ describe('Build & static asset slimming regression checks', () => {
     expect(threeContent).toContain('THREE.DRACOLoader');
     expect(officeContent).not.toContain('THREE.GLTFLoader');
     expect(officeContent).not.toContain('THREE.DRACOLoader');
+    expect(officeContent).not.toContain('buildArticulatedHuman');
+    expect(officeContent).not.toContain('updateArticulatedHumanPose');
   });
 });

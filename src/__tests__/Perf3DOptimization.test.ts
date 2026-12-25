@@ -42,8 +42,8 @@ import {
   FLAGSHIP_CHARACTER_CONFIGS,
   getSharedContactShadowRefCount,
   GlbSkinnedRigAdapter,
-  ProceduralRigAdapter,
 } from '../three/rigAdapter';
+import { ProceduralRigAdapter } from '../three/proceduralRigAdapter';
 import { OFFICE_RENDER_STABILITY } from '../components/office3d/overlayLayout';
 import * as glbAssetLoaderModule from '../three/glbAssetLoader';
 import { upgradeFurnitureWithGlbs } from '../three/scene/furnitureUpgrades';
@@ -497,10 +497,14 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         { resolve(...parts: string[]): string },
       ];
       const proc = (globalThis as { process?: { cwd?: () => string } }).process;
-      const css = fs.readFileSync(
-        path.resolve(proc?.cwd?.() ?? '.', 'src/styles/global.css'),
-        'utf8',
-      );
+      const cwd = proc?.cwd?.() ?? '.';
+      const css = [
+        'src/styles/global.css',
+        'src/styles/virtualOfficeStage.css',
+        'src/styles/office3DCanvas.css',
+      ]
+        .map((relPath) => fs.readFileSync(path.resolve(cwd, relPath), 'utf8'))
+        .join('\n');
 
       const extractRuleBodies = (selector: string): string[] => {
         const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

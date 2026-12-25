@@ -11,13 +11,13 @@ import {
   shouldTryEdgeWorkflowApi,
   WORKFLOW_STAGE_ORDER,
 } from '../services/workflowState';
-import { RELEASE_WRAPUP_DURATION_MS } from '../three/lifecycleChoreography';
-import { resolveLifecyclePhase } from '../three/lifecyclePhases';
 import {
+  RELEASE_WRAPUP_DURATION_MS,
+  resolveLifecyclePhase,
   resolveOfficeBreakMode,
   type OfficeActivityMode,
   type OfficeModeOverride,
-} from '../three/socialBreakMode';
+} from '../three/lifecyclePhases';
 import type {
   GitHubCommitSummary,
   GitHubDataSource,

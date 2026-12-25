@@ -7,6 +7,7 @@ import {
   normalizeGlbMaterials,
   resolvePublicAssetUrl,
 } from '../three/glbAssetLoader';
+import { ProceduralRigAdapter } from '../three/proceduralRigAdapter';
 import {
   applyRelaxedFingerCurl,
   computeClipCrossfadeSec,
@@ -14,7 +15,7 @@ import {
   FLAGSHIP_CHARACTER_CONFIGS,
   GlbSkinnedRigAdapter,
   loadFlagshipCharacterRigAdapter,
-  ProceduralRigAdapter,
+  PlaceholderRigAdapter,
   REF_WALK_SPEED_ARTIST,
   REF_WALK_SPEED_FEMALE,
   REF_WALK_SPEED_MALE,
@@ -501,6 +502,25 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
       adapter.updatePose('sit_type', 0, i * 0.05, 0.05, false, false, { isSeated: true });
     }
     expect(adapter.sitWeight).toBeGreaterThan(0.7);
+    expect(() => adapter.dispose()).not.toThrow();
+  });
+
+  it('mounts lightweight PlaceholderRigAdapter with headWorldAnchor and raycast hitProxy on frame 0 and disposes cleanly', () => {
+    const adapter = new PlaceholderRigAdapter('nOMWV1Hacco', 'permanent', 'clara');
+    expect(adapter.isGlbRig).toBe(false);
+    expect(adapter.role).toBe('clara');
+    expect(adapter.root.userData.isPlaceholderRig).toBe(true);
+    expect(adapter.hitProxy.userData.characterId).toBe('nOMWV1Hacco');
+    expect(adapter.hitProxy.userData.isHitProxy).toBe(true);
+    expect(adapter.headWorldAnchor.position.y).toBeCloseTo(1.7, 2);
+
+    adapter.updatePose('sit_type', 0, 0.5, 0.016, false, false, { isSeated: true });
+    expect(adapter.sitWeight).toBe(1);
+    expect(adapter.headWorldAnchor.position.y).toBeLessThan(1.5);
+
+    adapter.updatePose('idle', 0, 1.0, 0.016, false, false, { isSeated: false });
+    expect(adapter.sitWeight).toBe(0);
+    expect(() => adapter.dispose()).not.toThrow();
     expect(() => adapter.dispose()).not.toThrow();
   });
 

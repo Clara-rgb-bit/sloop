@@ -1,14 +1,15 @@
+import '../styles/office3DCanvas.css';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Camera, RotateCcw } from 'lucide-react';
 import type { HumanRoleKey } from './HumanCharacter3D';
-import { expDamp } from '../three/humanCharacterBuilder';
+import { expDamp } from '../three/mathUtils';
 import {
   FLAGSHIP_CHARACTER_CONFIGS,
   loadFlagshipCharacterRigAdapter,
-  ProceduralRigAdapter,
+  PlaceholderRigAdapter,
   resolveNonSoloPose,
   type CharacterRigAdapter,
   type RigPoseUpdateOptions,
@@ -672,10 +673,11 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         // Keep instant procedural fallback active on load failure
       });
 
-    // 6. Articulated 3D Character Registry (instant frame-0 ProceduralRigAdapter + async GLB hot-swap)
+    // 6. Articulated 3D Character Registry (lightweight frame-0 PlaceholderRigAdapter + async GLB hot-swap + lazy ProceduralRigAdapter fallback)
     const simMap = simMapRef.current;
     simMap.clear();
     const vrmUpgradeRequested = new Set<string>();
+    const proceduralFallbackRequested = new Set<string>();
     const glbUpgradeAttempts = new Map<string, number>();
     const MAX_GLB_UPGRADE_ATTEMPTS = 3;
     const rigLoadControllers = new Map<string, AbortController>();
@@ -714,8 +716,92 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       }
     };
 
+    const applyImmediateRigSwapPose = (liveSim: CharacterSimState, nextRig: CharacterRigAdapter) => {
+      const isSeated = shouldRenderSeatedPose(
+        isStationSeated(liveSim.nav.targetStation),
+        liveSim.nav,
+      );
+      const seatSurfaceY = isSeated
+        ? resolveSeatSurfaceY(liveSim.nav, hasSeatingGlbsLoaded)
+        : OFFICE_CHAIR_SEAT_Y;
+      const liveSnapshots: ConversationPartnerSnapshot[] = [];
+      let selfIdx = -1;
+      for (const s of simMap.values()) {
+        if (s.nav.id === liveSim.nav.id) {
+          selfIdx = liveSnapshots.length;
+        }
+        liveSnapshots.push({
+          id: s.nav.id,
+          x: s.nav.x,
+          z: s.nav.z,
+          currentSpeed: s.nav.currentSpeed,
+          pose: s.nav.targetStation.pose,
+        });
+      }
+      const hasPartner =
+        selfIdx >= 0 && hasNearbyConversationPartner(liveSnapshots, selfIdx);
+      const effectiveSwapPose = resolveNonSoloPose(
+        liveSim.nav.targetStation.pose,
+        hasPartner,
+      );
+      nextRig.updatePose(
+        effectiveSwapPose,
+        liveSim.nav.currentSpeed,
+        elapsedSec,
+        0,
+        liveSim.input.isSelected || propsRef.current.hoveredCharId === liveSim.input.id,
+        Boolean(liveSim.input.isSyncPulsing),
+        {
+          hasCoffeeCup: false,
+          reducedMotion: Boolean(propsRef.current.reducedMotion),
+          isSeated,
+          seatSurfaceY,
+          hasConversationPartner: hasPartner,
+          isLoungeSeat: isSeated && isLoungeSeatPosition(liveSim.nav),
+        },
+      );
+    };
+
+    const requestProceduralFallback = (
+      charId: string,
+      charKind: Office3DCharacterInput['kind'],
+      roleKey: HumanRoleKey,
+    ) => {
+      if (proceduralFallbackRequested.has(charId)) return;
+      proceduralFallbackRequested.add(charId);
+      void import('../three/proceduralRigAdapter')
+        .then(({ ProceduralRigAdapter }) => {
+          const liveSim = simMap.get(charId);
+          if (isEffectDisposed || !liveSim || liveSim.rig.isGlbRig) {
+            return;
+          }
+          const oldRig = liveSim.rig;
+          const fallbackRig: CharacterRigAdapter = new ProceduralRigAdapter(
+            charId,
+            charKind,
+            roleKey,
+          );
+          fallbackRig.root.position.copy(oldRig.root.position);
+          fallbackRig.root.quaternion.copy(oldRig.root.quaternion);
+          fallbackRig.hitProxy.userData.kind = liveSim.input.kind;
+          scene.remove(oldRig.root);
+          scene.add(fallbackRig.root);
+          liveSim.rig = fallbackRig;
+          applyImmediateRigSwapPose(liveSim, fallbackRig);
+          oldRig.dispose();
+          rebuildHitProxies();
+          schedulePausedRenderRef.current?.();
+        })
+        .catch(() => {
+          proceduralFallbackRequested.delete(charId);
+        });
+    };
+
     const requestFlagshipGlbUpgrade = (item: Office3DCharacterInput) => {
-      if (!FLAGSHIP_CHARACTER_CONFIGS[item.roleKey]) return;
+      if (!FLAGSHIP_CHARACTER_CONFIGS[item.roleKey]) {
+        requestProceduralFallback(item.id, item.kind, item.roleKey);
+        return;
+      }
       if (vrmUpgradeRequested.has(item.id)) return;
       const attempts = glbUpgradeAttempts.get(item.id) ?? 0;
       if (attempts >= MAX_GLB_UPGRADE_ATTEMPTS) return;
@@ -739,6 +825,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           }
           if (!glbRig) {
             vrmUpgradeRequested.delete(charId);
+            requestProceduralFallback(charId, charKind, roleKey);
             return;
           }
           const liveSim = simMap.get(charId);
@@ -753,49 +840,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           scene.remove(oldRig.root);
           scene.add(glbRig.root);
           liveSim.rig = glbRig;
-          const isSeated = shouldRenderSeatedPose(
-            isStationSeated(liveSim.nav.targetStation),
-            liveSim.nav,
-          );
-          const seatSurfaceY = isSeated
-            ? resolveSeatSurfaceY(liveSim.nav, hasSeatingGlbsLoaded)
-            : OFFICE_CHAIR_SEAT_Y;
-          const liveSnapshots: ConversationPartnerSnapshot[] = [];
-          let selfIdx = -1;
-          for (const s of simMap.values()) {
-            if (s.nav.id === liveSim.nav.id) {
-              selfIdx = liveSnapshots.length;
-            }
-            liveSnapshots.push({
-              id: s.nav.id,
-              x: s.nav.x,
-              z: s.nav.z,
-              currentSpeed: s.nav.currentSpeed,
-              pose: s.nav.targetStation.pose,
-            });
-          }
-          const hasPartner =
-            selfIdx >= 0 && hasNearbyConversationPartner(liveSnapshots, selfIdx);
-          const effectiveSwapPose = resolveNonSoloPose(
-            liveSim.nav.targetStation.pose,
-            hasPartner,
-          );
-          glbRig.updatePose(
-            effectiveSwapPose,
-            liveSim.nav.currentSpeed,
-            elapsedSec,
-            0,
-            liveSim.input.isSelected || propsRef.current.hoveredCharId === liveSim.input.id,
-            Boolean(liveSim.input.isSyncPulsing),
-            {
-              hasCoffeeCup: false,
-              reducedMotion: Boolean(propsRef.current.reducedMotion),
-              isSeated,
-              seatSurfaceY,
-              hasConversationPartner: hasPartner,
-              isLoungeSeat: isSeated && isLoungeSeatPosition(liveSim.nav),
-            },
-          );
+          applyImmediateRigSwapPose(liveSim, glbRig);
           oldRig.dispose();
           rebuildHitProxies();
           setLoadedGlbRigs((prev) =>
@@ -808,7 +853,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             rigLoadControllers.delete(charId);
           }
           vrmUpgradeRequested.delete(charId);
-          // Keep ProceduralRigAdapter active seamlessly on load failure
+          // Dynamically load ProceduralRigAdapter fallback only when GLB fails to load
+          requestProceduralFallback(charId, charKind, roleKey);
         });
     };
 
@@ -854,6 +900,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           sim.rig.dispose();
           simMap.delete(id);
           vrmUpgradeRequested.delete(id);
+          proceduralFallbackRequested.delete(id);
           glbUpgradeAttempts.delete(id);
           tagScreenPosRef.current.delete(id);
           setHoveredCharId((prev) => (prev === id ? null : prev));
@@ -865,7 +912,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         const resolvedStation = safeStations.get(item.id) ?? item.station;
         const existing = simMap.get(item.id);
         if (!existing) {
-          const rig: CharacterRigAdapter = new ProceduralRigAdapter(
+          const rig: CharacterRigAdapter = new PlaceholderRigAdapter(
             item.id,
             item.kind,
             item.roleKey,

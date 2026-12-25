@@ -1,3 +1,4 @@
+import '../styles/virtualOfficeStage.css';
 import {
   Component,
   lazy,

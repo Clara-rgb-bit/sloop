@@ -1,10 +1,5 @@
 import * as THREE from 'three';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
-import {
-  buildArticulatedHuman,
-  updateArticulatedHumanPose,
-  type ArticulatedHumanRig,
-} from './humanCharacterBuilder';
 import { OFFICE_CHAIR_SEAT_Y, type CharacterPoseType } from './officeLayout';
 import {
   disposeObject3DResources,
@@ -68,9 +63,9 @@ export interface CharacterRigAdapter {
   dispose(): void;
 }
 
-const DEFAULT_PROCEDURAL_HEIGHT_M = 1.7;
+export const DEFAULT_PROCEDURAL_HEIGHT_M = 1.7;
 
-function createCharacterHitProxy(
+export function createCharacterHitProxy(
   characterId: string,
   kind: 'permanent' | 'temp' | 'ambient',
   role: HumanRoleKey,
@@ -99,7 +94,7 @@ function createCharacterHitProxy(
   return { mesh, geometry, material };
 }
 
-function syncHitProxyForSitWeight(
+export function syncHitProxyForSitWeight(
   hitProxy: THREE.Mesh,
   standingHeightM: number,
   sitWeight: number,
@@ -160,7 +155,7 @@ function acquireSharedContactShadowResources(): {
   return { geometry: sharedContactShadowGeo, texture: sharedContactShadowTex };
 }
 
-function releaseSharedContactShadowResources(): void {
+export function releaseSharedContactShadowResources(): void {
   sharedContactShadowRefCount = Math.max(0, sharedContactShadowRefCount - 1);
   if (sharedContactShadowRefCount === 0) {
     sharedContactShadowGeo?.dispose();
@@ -174,7 +169,7 @@ export function getSharedContactShadowRefCount(): number {
   return sharedContactShadowRefCount;
 }
 
-function createCharacterContactShadow(): {
+export function createCharacterContactShadow(): {
   mesh: THREE.Mesh;
   material: THREE.MeshBasicMaterial;
 } {
@@ -200,7 +195,7 @@ function createCharacterContactShadow(): {
   return { mesh, material };
 }
 
-function syncContactShadowForSitWeight(
+export function syncContactShadowForSitWeight(
   contactShadow: THREE.Mesh,
   material: THREE.MeshBasicMaterial,
   sitWeight: number,
@@ -742,18 +737,19 @@ export function retargetUalClipToMixamo(
 }
 
 // ============================================================================
-// ProceduralRigAdapter (Instant Frame-0 & Non-Pilot Characters + Fallback)
+// PlaceholderRigAdapter (Zero-Geometry Frame-0 Anchor + Hitbox While GLB Loads)
 // ============================================================================
 
-export class ProceduralRigAdapter implements CharacterRigAdapter {
-  private readonly rig: ArticulatedHumanRig;
+export class PlaceholderRigAdapter implements CharacterRigAdapter {
+  readonly root: THREE.Group;
+  readonly headWorldAnchor: THREE.Object3D;
   readonly hitProxy: THREE.Mesh;
   private readonly hitProxyGeo: THREE.CylinderGeometry;
   private readonly hitProxyMat: THREE.MeshBasicMaterial;
-  private readonly contactShadow: THREE.Mesh;
-  private readonly contactShadowMat: THREE.MeshBasicMaterial;
   private readonly standingHeightM = DEFAULT_PROCEDURAL_HEIGHT_M;
   readonly isGlbRig = false;
+  readonly role: HumanRoleKey;
+  private _sitWeight = 0;
   private disposed = false;
 
   constructor(
@@ -761,67 +757,50 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
     kind: 'permanent' | 'temp' | 'ambient',
     role: HumanRoleKey,
   ) {
-    this.rig = buildArticulatedHuman(characterId, kind, role);
+    this.role = role;
+    this.root = new THREE.Group();
+    this.root.name = `placeholder-rig-${characterId}`;
+    this.root.userData = { characterId, kind, role, isPlaceholderRig: true };
+
+    this.headWorldAnchor = new THREE.Object3D();
+    this.headWorldAnchor.name = `head-anchor-${characterId}`;
+    this.headWorldAnchor.position.set(0, this.standingHeightM, 0);
+    this.root.add(this.headWorldAnchor);
+
     const proxy = createCharacterHitProxy(characterId, kind, role, this.standingHeightM);
     this.hitProxy = proxy.mesh;
     this.hitProxyGeo = proxy.geometry;
     this.hitProxyMat = proxy.material;
-    this.rig.root.add(this.hitProxy);
-
-    const shadow = createCharacterContactShadow();
-    this.contactShadow = shadow.mesh;
-    this.contactShadowMat = shadow.material;
-    this.rig.root.add(this.contactShadow);
-  }
-
-  get root(): THREE.Group {
-    return this.rig.root;
-  }
-
-  get headWorldAnchor(): THREE.Object3D {
-    return this.rig.headWorldAnchor;
+    this.root.add(this.hitProxy);
   }
 
   get sitWeight(): number {
-    return this.rig.sitWeight;
-  }
-
-  get role(): HumanRoleKey {
-    return this.rig.role;
+    return this._sitWeight;
   }
 
   updatePose(
-    pose: CharacterPoseType,
-    speedMps: number,
-    elapsedSec: number,
-    dt: number,
-    isSelected: boolean,
-    isSyncPulsing: boolean,
+    _pose: CharacterPoseType,
+    _speedMps: number,
+    _elapsedSec: number,
+    _dt: number,
+    _isSelected: boolean,
+    _isSyncPulsing: boolean,
     opts?: RigPoseUpdateOptions,
   ): void {
-    updateArticulatedHumanPose(
-      this.rig,
-      pose,
-      speedMps,
-      elapsedSec,
-      dt,
-      isSelected,
-      isSyncPulsing,
-      opts,
-    );
-    syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this.rig.sitWeight);
-    syncContactShadowForSitWeight(this.contactShadow, this.contactShadowMat, this.rig.sitWeight);
+    const nextSit = opts?.isSeated ? 1 : 0;
+    if (nextSit !== this._sitWeight) {
+      this._sitWeight = nextSit;
+      this.headWorldAnchor.position.y = this.standingHeightM - 0.36 * nextSit;
+      syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, nextSit);
+    }
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.rig.root.remove(this.contactShadow);
-    this.contactShadowMat.dispose();
-    releaseSharedContactShadowResources();
+    this.root.remove(this.hitProxy);
     this.hitProxyGeo.dispose();
     this.hitProxyMat.dispose();
-    this.rig.dispose();
   }
 }
 
