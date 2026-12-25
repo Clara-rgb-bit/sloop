@@ -4,7 +4,9 @@ import {
   GITHUB_API_BASE,
   GITHUB_COMMITS_URL,
   GITHUB_PULLS_URL,
+  MAX_SNAPSHOT_PULLS,
   onRequestGet,
+  resetGitHubSnapshotCachesForTests,
   type PagesFunctionContext,
 } from '../../functions/api/github';
 
@@ -62,6 +64,7 @@ function stubUpstreamSuccess() {
 
 describe('Cloudflare Pages Function: functions/api/github.ts', () => {
   afterEach(() => {
+    resetGitHubSnapshotCachesForTests();
     vi.unstubAllGlobals();
   });
 
@@ -473,5 +476,275 @@ describe('Cloudflare Pages Function: functions/api/github.ts', () => {
     expect(body.actions.workflow_runs[0].head_repository?.full_name).toBe('Clara-rgb-bit/sloop');
     expect(putMock).toHaveBeenCalledTimes(1);
     await expect(Promise.all(waitUntilPromises)).resolves.toBeDefined();
+  });
+
+  it('bounds GITHUB_PULLS_URL to per_page=20 and caps serialized trusted pulls to MAX_SNAPSHOT_PULLS while preserving fork filtering', async () => {
+    expect(GITHUB_PULLS_URL).toContain('per_page=20');
+    expect(GITHUB_PULLS_URL).not.toContain('per_page=100');
+    expect(MAX_SNAPSHOT_PULLS).toBeGreaterThanOrEqual(10);
+    expect(MAX_SNAPSHOT_PULLS).toBeLessThanOrEqual(15);
+
+    const nowIso = new Date().toISOString();
+    const rawPulls = [
+      // 2 untrusted fork PRs at the front
+      {
+        number: 901,
+        title: 'Untrusted fork PR 1',
+        state: 'open',
+        draft: false,
+        updated_at: nowIso,
+        author_association: 'NONE',
+        user: { login: 'outsider-1' },
+        head: { ref: 'fork-1', repo: { full_name: 'outsider-1/sloop' } },
+      },
+      {
+        number: 902,
+        title: 'Untrusted fork PR 2',
+        state: 'open',
+        draft: false,
+        updated_at: nowIso,
+        author_association: 'NONE',
+        user: { login: 'outsider-2' },
+        head: { ref: 'fork-2', repo: { full_name: 'outsider-2/sloop' } },
+      },
+      // 18 trusted repo PRs
+      ...Array.from({ length: 18 }, (_, idx) => ({
+        number: 200 - idx,
+        title: `Trusted PR #${200 - idx}`,
+        state: 'closed',
+        merged_at: nowIso,
+        draft: false,
+        updated_at: nowIso,
+        author_association: 'OWNER',
+        user: { login: 'Clara-rgb-bit' },
+        head: {
+          ref: `feat/pr-${200 - idx}`,
+          repo: { full_name: 'Clara-rgb-bit/sloop' },
+        },
+      })),
+    ];
+
+    vi.stubGlobal('caches', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === GITHUB_PULLS_URL) return Promise.resolve(jsonResponse(rawPulls));
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const response = await onRequestGet(createContext().context);
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      pulls: Array<{ number: number }>;
+    };
+    expect(body.pulls).toHaveLength(MAX_SNAPSHOT_PULLS);
+    expect(body.pulls.map((p) => p.number)).not.toContain(901);
+    expect(body.pulls.map((p) => p.number)).not.toContain(902);
+    expect(body.pulls[0].number).toBe(200);
+    expect(body.pulls[body.pulls.length - 1].number).toBe(
+      200 - MAX_SNAPSHOT_PULLS + 1,
+    );
+  });
+
+  it('revalidates all 4 upstream endpoints with If-None-Match/304 after edge cache expiry and returns downstream 304 Not Modified on matching ETag', async () => {
+    const etagsByUrl: Record<string, string> = {
+      [GITHUB_PULLS_URL]: '"pulls-v1"',
+      [GITHUB_ACTIONS_RUNS_URL]: '"runs-v1"',
+      [GITHUB_API_BASE]: '"repo-v1"',
+      [GITHUB_COMMITS_URL]: '"commits-v1"',
+    };
+    const seenIfNoneMatchByUrl = new Map<string, string[]>();
+
+    vi.stubGlobal('caches', undefined);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const reqHeaders = new Headers(init?.headers);
+        const inm = reqHeaders.get('If-None-Match');
+        const list = seenIfNoneMatchByUrl.get(url) ?? [];
+        list.push(inm ?? '');
+        seenIfNoneMatchByUrl.set(url, list);
+
+        const expectedEtag = etagsByUrl[url];
+        if (expectedEtag && inm === expectedEtag) {
+          return Promise.resolve(
+            new Response(null, {
+              status: 304,
+              headers: { ETag: expectedEtag },
+            }),
+          );
+        }
+
+        if (url === GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                {
+                  number: 77,
+                  title: 'PR #77',
+                  state: 'open',
+                  author_association: 'OWNER',
+                  user: { login: 'Clara-rgb-bit' },
+                  head: {
+                    ref: 'feat/pr-77',
+                    repo: { full_name: 'Clara-rgb-bit/sloop' },
+                  },
+                },
+              ]),
+              {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json',
+                  ETag: expectedEtag,
+                },
+              },
+            ),
+          );
+        }
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({ workflow_runs: [{ id: 3001, name: 'CI' }] }),
+              {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json',
+                  ETag: expectedEtag,
+                },
+              },
+            ),
+          );
+        }
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                full_name: 'Clara-rgb-bit/sloop',
+                stargazers_count: 42,
+              }),
+              {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json',
+                  ETag: expectedEtag,
+                },
+              },
+            ),
+          );
+        }
+        if (url === GITHUB_COMMITS_URL) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify([
+                { sha: '1234567890abcdef', commit: { message: 'init' } },
+              ]),
+              {
+                status: 200,
+                headers: {
+                  'Content-Type': 'application/json',
+                  ETag: expectedEtag,
+                },
+              },
+            ),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    // 1st GET: cold miss populates upstream ETag cache and emits deterministic downstream ETag
+    const res1 = await onRequestGet(
+      createContext('https://sloop.pages.dev/api/github', 'ghp_etag_test')
+        .context,
+    );
+    expect(res1.status).toBe(200);
+    const etag1 = res1.headers.get('ETag');
+    expect(etag1).toBeTruthy();
+
+    // 2nd GET (simulating expired edge cache): all 4 upstream calls send If-None-Match and reuse 304 cached payloads
+    const res2 = await onRequestGet(
+      createContext('https://sloop.pages.dev/api/github', 'ghp_etag_test')
+        .context,
+    );
+    expect(res2.status).toBe(200);
+    const etag2 = res2.headers.get('ETag');
+    expect(etag2).toBe(etag1);
+    for (const [url, expectedEtag] of Object.entries(etagsByUrl)) {
+      expect(seenIfNoneMatchByUrl.get(url)).toEqual(['', expectedEtag]);
+    }
+    const body2 = (await res2.json()) as {
+      repo: { stargazers_count: number };
+      pulls: Array<{ number: number }>;
+    };
+    expect(body2.repo.stargazers_count).toBe(42);
+    expect(body2.pulls[0].number).toBe(77);
+
+    // 3rd GET with matching client If-None-Match returns HTTP 304 with ETag & Cache-Control
+    const res3 = await onRequestGet({
+      request: new Request('https://sloop.pages.dev/api/github', {
+        method: 'GET',
+        headers: { 'If-None-Match': etag2! },
+      }),
+      env: { GITHUB_TOKEN: 'ghp_etag_test' },
+      waitUntil: vi.fn(),
+    });
+    expect(res3.status).toBe(304);
+    expect(res3.headers.get('ETag')).toBe(etag2);
+    expect(res3.headers.get('Cache-Control')).toBe(
+      'public, max-age=60, s-maxage=120, stale-while-revalidate=120',
+    );
+    expect(await res3.text()).toBe('');
+  });
+
+  it('awaits caches.default.put before returning on cold miss so an immediate follower hits the populated edge cache', async () => {
+    stubUpstreamSuccess();
+    let resolvePut!: () => void;
+    let putCompleted = false;
+    const stored = new Map<string, Response>();
+
+    const putMock = vi.fn((key: Request, value: Response) => {
+      return new Promise<void>((resolve) => {
+        resolvePut = () => {
+          stored.set(key.url, value);
+          putCompleted = true;
+          resolve();
+        };
+      });
+    });
+    const matchMock = vi.fn((key: Request) =>
+      Promise.resolve(stored.get(key.url)?.clone()),
+    );
+    vi.stubGlobal('caches', {
+      default: { match: matchMock, put: putMock },
+    });
+
+    let settled = false;
+    const reqPromise = onRequestGet(createContext().context).then((res) => {
+      settled = true;
+      return res;
+    });
+
+    await new Promise((r) => setTimeout(r, 10));
+    expect(putMock).toHaveBeenCalledTimes(1);
+    expect(settled).toBe(false);
+    expect(putCompleted).toBe(false);
+
+    resolvePut();
+    const res = await reqPromise;
+    expect(res.status).toBe(200);
+    expect(putCompleted).toBe(true);
+    expect(stored.has('https://sloop.pages.dev/api/github')).toBe(true);
   });
 });

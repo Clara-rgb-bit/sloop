@@ -7,7 +7,10 @@ import {
   type SharedWorkflowRunInput,
 } from '../../shared/workflowEngine';
 import { API_SECURITY_HEADERS } from './_middleware';
-import { getSharedGitHubSnapshot } from './_githubSnapshot';
+import {
+  getSharedGitHubSnapshot,
+  resetGitHubSnapshotCachesForTests,
+} from './_githubSnapshot';
 import {
   GITHUB_API_BASE,
   MAX_TASK_LENGTH,
@@ -146,13 +149,28 @@ interface UpstreamEtagEntry {
 let workflowWriteGeneration = 0;
 const upstreamEtagCache = new Map<string, UpstreamEtagEntry>();
 
-function clearUpstreamEtagCache(): void {
-  upstreamEtagCache.clear();
+function invalidateUpstreamEtagCache(
+  options: { includeClosedIssues?: boolean } = {},
+): void {
+  const { includeClosedIssues = false } = options;
+  if (includeClosedIssues) {
+    upstreamEtagCache.clear();
+    return;
+  }
+  for (const key of upstreamEtagCache.keys()) {
+    const separatorIndex = key.indexOf('|');
+    const url = separatorIndex >= 0 ? key.slice(separatorIndex + 1) : key;
+    if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+      continue;
+    }
+    upstreamEtagCache.delete(key);
+  }
 }
 
 export function resetWorkflowEdgeCachesForTests(): void {
   workflowWriteGeneration = 0;
   upstreamEtagCache.clear();
+  resetGitHubSnapshotCachesForTests();
 }
 
 function getUpstreamEtagKey(
@@ -475,11 +493,15 @@ async function fetchLatestClosedGatewayFallback(
   nowMs: number = Date.now(),
   budget?: CommentFetchBudget,
   isComplete: (gateway: EdgeGatewayTelemetry | null | undefined) => boolean = hasCompleteGatewayTelemetry,
+  prefetchedClosedIssues?: RawGitHubIssue[] | null,
 ): Promise<EdgeGatewayTelemetry | null> {
-  const closedIssues = await fetchJsonSafe<RawGitHubIssue[]>(
-    WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL,
-    headers,
-  );
+  const closedIssues =
+    prefetchedClosedIssues !== undefined
+      ? prefetchedClosedIssues
+      : await fetchJsonSafe<RawGitHubIssue[]>(
+          WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL,
+          headers,
+        );
   if (!Array.isArray(closedIssues) || closedIssues.length === 0) {
     return null;
   }
@@ -875,15 +897,26 @@ async function computeWorkflowGetOutcome(
     remainingCommentPages: 1,
   };
 
-  // Attempt lightweight live GitHub sync via shared snapshot helper + concurrent signal query
-  const [snapshotResult, prePrSignal] = await Promise.all([
-    getSharedGitHubSnapshot(context, { parsePayloadOnCacheHit: true }),
-    fetchLatestPrePrSignal(headers, nowMs, commentBudget),
-  ]);
+  // Attempt lightweight live GitHub sync via shared snapshot helper + concurrent signal & closed-gateway queries
+  const [snapshotResult, prePrSignal, prefetchedClosedIssues] =
+    await Promise.all([
+      getSharedGitHubSnapshot(context, { parsePayloadOnCacheHit: true }),
+      fetchLatestPrePrSignal(headers, nowMs, commentBudget),
+      fetchJsonSafe<RawGitHubIssue[]>(
+        WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL,
+        headers,
+      ),
+    ]);
 
   const fallbackGateway = hasCompleteGatewayTelemetry(prePrSignal?.gateway)
     ? null
-    : await fetchLatestClosedGatewayFallback(headers, nowMs, commentBudget);
+    : await fetchLatestClosedGatewayFallback(
+        headers,
+        nowMs,
+        commentBudget,
+        hasCompleteGatewayTelemetry,
+        prefetchedClosedIssues,
+      );
 
   const snapshotPayload = snapshotResult.ok ? snapshotResult.payload : null;
   const failedEndpoints = new Set(
@@ -1245,10 +1278,29 @@ export async function onRequestPost(
 
   const payload = validation.value;
   const nowIso = new Date().toISOString();
+  const nowMs = Date.parse(nowIso) || Date.now();
   const ghHeaders = {
     ...buildGitHubHeaders(githubToken),
     'Content-Type': 'application/json',
   };
+
+  const isPureIdleClose =
+    payload.stage === 'idle' &&
+    !payload.roles &&
+    !payload.handoff &&
+    !payload.gateway;
+  const shouldPrefetchClosedGateway =
+    !isPureIdleClose && !hasFullGatewayMetrics(payload.gateway);
+
+  const closedGatewayPrefetchPromise: Promise<EdgeGatewayTelemetry | null> =
+    shouldPrefetchClosedGateway
+      ? fetchLatestClosedGatewayFallback(
+          ghHeaders,
+          nowMs,
+          { remainingCommentPages: 1 },
+          hasFullGatewayMetrics,
+        ).catch(() => null)
+      : Promise.resolve(null);
 
   const lookupResult = await findOpenSignalIssues(ghHeaders);
   if (!lookupResult.ok) {
@@ -1268,9 +1320,11 @@ export async function onRequestPost(
 
   const cache = getDefaultEdgeCache();
   const cacheKey = buildCanonicalCacheKey(context.request.url);
-  const invalidateCache = async (): Promise<void> => {
+  const invalidateCache = async (
+    options: { includeClosedIssues?: boolean } = {},
+  ): Promise<void> => {
     workflowWriteGeneration += 1;
-    clearUpstreamEtagCache();
+    invalidateUpstreamEtagCache(options);
     if (!cache || typeof cache.delete !== 'function') return;
     try {
       const deletePromise = Promise.resolve(cache.delete(cacheKey)).catch(() => {
@@ -1301,18 +1355,52 @@ export async function onRequestPost(
     }
   };
 
-  if (
-    payload.stage === 'idle' &&
-    !payload.roles &&
-    !payload.handoff &&
-    !payload.gateway
-  ) {
+  const closeDuplicateIssueBestEffort = async (
+    dup: RawGitHubIssue & { number: number },
+  ): Promise<void> => {
+    try {
+      const dupSignal = createAbortSignal(4000);
+      await fetch(`${GITHUB_API_BASE}/issues/${dup.number}`, {
+        method: 'PATCH',
+        headers: ghHeaders,
+        body: JSON.stringify({
+          state: 'closed',
+          labels: buildPreservedSignalLabels(dup),
+        }),
+        ...(dupSignal ? { signal: dupSignal } : {}),
+      });
+    } catch {
+      // Best-effort duplicate cleanup
+    }
+  };
+
+  const runBestEffortPostWriteCleanup = async (
+    tasks: Array<() => Promise<unknown>>,
+  ): Promise<void> => {
+    if (tasks.length === 0) return;
+    const cleanupPromise = Promise.allSettled(
+      tasks.map((task) => {
+        try {
+          return Promise.resolve(task());
+        } catch (err) {
+          return Promise.reject(err);
+        }
+      }),
+    ).then(() => undefined);
+    if (typeof context.waitUntil === 'function') {
+      context.waitUntil(cleanupPromise);
+    } else {
+      await cleanupPromise;
+    }
+  };
+
+  if (isPureIdleClose) {
     const issuesToClose = openSignalIssues.filter(
       (issue): issue is RawGitHubIssue & { number: number } =>
         typeof issue.number === 'number',
     );
     if (issuesToClose.length === 0) {
-      await invalidateCache();
+      await invalidateCache({ includeClosedIssues: false });
       return noStoreJson(
         {
           ok: true,
@@ -1325,19 +1413,25 @@ export async function onRequestPost(
       );
     }
 
-    const nowMs = Date.parse(nowIso) || Date.now();
     try {
       const closeResults = await Promise.all(
         issuesToClose.map(async (issue) => {
-          const issueComments = await fetchTrustedSignalComments(
+          let parsedIssue = resolveSignalFromIssueAndComments(
             issue,
-            ghHeaders,
-          );
-          const parsedIssue = resolveSignalFromIssueAndComments(
-            issue,
-            issueComments,
+            null,
             nowMs,
           );
+          if (!parsedIssue?.gateway) {
+            const issueComments = await fetchTrustedSignalComments(
+              issue,
+              ghHeaders,
+            );
+            if (issueComments) {
+              parsedIssue =
+                resolveSignalFromIssueAndComments(issue, issueComments, nowMs) ??
+                parsedIssue;
+            }
+          }
           const preservedGateway = parsedIssue?.gateway ?? undefined;
 
           const signal = createAbortSignal(8000);
@@ -1375,7 +1469,7 @@ export async function onRequestPost(
         );
       }
       const closedIssueNumbers = closeResults.map((res) => res.issueNumber);
-      await invalidateCache();
+      await invalidateCache({ includeClosedIssues: true });
       return noStoreJson(
         {
           ok: true,
@@ -1397,7 +1491,6 @@ export async function onRequestPost(
     }
   }
 
-  const nowMs = Date.parse(nowIso) || Date.now();
   const existingComments = existingIssue
     ? await fetchTrustedSignalComments(existingIssue, ghHeaders)
     : null;
@@ -1436,12 +1529,7 @@ export async function onRequestPost(
     ? mergeGatewayTelemetry(existingParsed?.gateway ?? null, payload.gateway, nowIso)
     : (existingParsed?.gateway ?? null);
   const persistedClosedGateway = !hasFullGatewayMetrics(provisionalGateway)
-    ? await fetchLatestClosedGatewayFallback(
-        ghHeaders,
-        nowMs,
-        { remainingCommentPages: 1 },
-        hasFullGatewayMetrics,
-      )
+    ? await closedGatewayPrefetchPromise
     : null;
   const baseGateway =
     existingParsed?.gateway && persistedClosedGateway
@@ -1523,33 +1611,23 @@ export async function onRequestPost(
           502,
         );
       }
-      await lockSignalIssueBestEffort(existingIssue.number);
       const duplicateIssues = openSignalIssues.filter(
         (issue): issue is RawGitHubIssue & { number: number } =>
           typeof issue.number === 'number' &&
           issue.number !== existingIssue.number,
       );
-      if (duplicateIssues.length > 0) {
-        await Promise.all(
-          duplicateIssues.map(async (dup) => {
-            try {
-              const dupSignal = createAbortSignal(4000);
-              await fetch(`${GITHUB_API_BASE}/issues/${dup.number}`, {
-                method: 'PATCH',
-                headers: ghHeaders,
-                body: JSON.stringify({
-                  state: 'closed',
-                  labels: buildPreservedSignalLabels(dup),
-                }),
-                ...(dupSignal ? { signal: dupSignal } : {}),
-              });
-            } catch {
-              // Best-effort duplicate cleanup
-            }
-          }),
-        );
+      const cleanupTasks: Array<() => Promise<unknown>> = [];
+      if (existingIssue.locked !== true) {
+        const issueNumber = existingIssue.number;
+        cleanupTasks.push(() => lockSignalIssueBestEffort(issueNumber));
       }
-      await invalidateCache();
+      for (const dup of duplicateIssues) {
+        cleanupTasks.push(() => closeDuplicateIssueBestEffort(dup));
+      }
+      await invalidateCache({
+        includeClosedIssues: duplicateIssues.length > 0,
+      });
+      await runBestEffortPostWriteCleanup(cleanupTasks);
       return noStoreJson(
         {
           ok: true,
@@ -1582,15 +1660,19 @@ export async function onRequestPost(
       );
     }
     const created = (await createRes.json()) as RawGitHubIssue;
-    if (typeof created.number === 'number') {
-      await lockSignalIssueBestEffort(created.number);
+    const createdNumber =
+      typeof created.number === 'number' ? created.number : null;
+    await invalidateCache({ includeClosedIssues: false });
+    if (createdNumber !== null) {
+      await runBestEffortPostWriteCleanup([
+        () => lockSignalIssueBestEffort(createdNumber),
+      ]);
     }
-    await invalidateCache();
     return noStoreJson(
       {
         ok: true,
         action: 'created',
-        issueNumber: typeof created.number === 'number' ? created.number : null,
+        issueNumber: createdNumber,
         signal: signalRecord,
         ...(warnings.length > 0 ? { warnings } : {}),
       },

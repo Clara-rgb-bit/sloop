@@ -469,4 +469,143 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
     );
     expect(loadUserTasksFromStorage().map((t) => t.id)).toEqual([draftB.id]);
   });
+
+  it('sequences /api/github before /api/workflow on cold initial load and manual refresh', async () => {
+    const originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        ...originalLocation,
+        hostname: 'sloop.pages.dev',
+        href: 'https://sloop.pages.dev/',
+        origin: 'https://sloop.pages.dev',
+      },
+    });
+
+    try {
+      const events: string[] = [];
+      let resolveGitHubFetch!: (res: Response) => void;
+      let githubCallCount = 0;
+
+      const makeProxySnapshotResponse = () =>
+        ({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'Content-Type': 'application/json' }),
+          json: async () => ({
+            repo: {
+              full_name: 'Clara-rgb-bit/sloop',
+              default_branch: 'main',
+              stargazers_count: 12,
+              open_issues_count: 1,
+              pushed_at: '2026-04-06T09:05:00Z',
+              html_url: 'https://github.com/Clara-rgb-bit/sloop',
+            },
+            pulls: [],
+            actions: { workflow_runs: [] },
+            commits: [],
+            fetchedAt: Date.now(),
+            partial: false,
+          }),
+        }) as Response;
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((input: RequestInfo | URL) => {
+          const url = String(input);
+          if (url === '/api/github') {
+            githubCallCount += 1;
+            const callNum = githubCallCount;
+            events.push(`github:start:${callNum}`);
+            return new Promise<Response>((resolve) => {
+              resolveGitHubFetch = (res) => {
+                events.push(`github:end:${callNum}`);
+                resolve(res);
+              };
+            });
+          }
+          if (url === '/api/workflow') {
+            events.push(`workflow:start:${githubCallCount}`);
+            return Promise.resolve(
+              jsonResponse({
+                requirementId: 'SL-408',
+                requirementTitle: 'Sequenced workflow test',
+                stage: 'dev_dispatch',
+                lifecyclePhase: 'working',
+                stageLabel: '派发开发',
+                activeDepartment: '研发工程部',
+                activeRoles: ['bJ12_be9kYk'],
+                activeTaskSummary: 'Sequenced workflow test',
+                broadcast: 'Sequenced workflow test',
+                updatedAt: '2026-04-06T09:05:00Z',
+                lastSyncedAt: '2026-04-06T09:05:00Z',
+                prNumber: null,
+                runId: null,
+                ciStatus: 'idle',
+                source: 'live_github',
+              }),
+            );
+          }
+          return Promise.resolve(jsonResponse({ ok: false }, 404));
+        }),
+      );
+
+      const user = userEvent.setup();
+      render(<App />);
+
+      // On cold initial load, /api/github starts first and /api/workflow must wait until /api/github resolves
+      await waitFor(() => {
+        expect(events).toContain('github:start:1');
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      expect(events).toEqual(['github:start:1']);
+
+      resolveGitHubFetch(makeProxySnapshotResponse());
+
+      await waitFor(() => {
+        expect(events).toEqual([
+          'github:start:1',
+          'github:end:1',
+          'workflow:start:1',
+        ]);
+      });
+
+      // Manual refresh must also await /api/github before firing /api/workflow
+      const refreshBtn = screen.getByTestId('github-refresh-btn');
+      await waitFor(() => {
+        expect(refreshBtn).not.toBeDisabled();
+      });
+      const clickPromise = user.click(refreshBtn);
+
+      await waitFor(() => {
+        expect(events).toContain('github:start:2');
+      });
+      await new Promise((r) => setTimeout(r, 15));
+      expect(events).toEqual([
+        'github:start:1',
+        'github:end:1',
+        'workflow:start:1',
+        'github:start:2',
+      ]);
+
+      resolveGitHubFetch(makeProxySnapshotResponse());
+      await clickPromise;
+
+      await waitFor(() => {
+        expect(events).toEqual([
+          'github:start:1',
+          'github:end:1',
+          'workflow:start:1',
+          'github:start:2',
+          'github:end:2',
+          'workflow:start:2',
+        ]);
+      });
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+  });
 });

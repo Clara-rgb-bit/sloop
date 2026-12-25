@@ -23,6 +23,7 @@ export interface UseGitHubLiveDataOptions {
 export interface UseGitHubLiveDataResult {
   source: GitHubDataSource;
   loading: boolean;
+  initialLoadComplete: boolean;
   data: GitHubLiveSnapshot;
   fallbackReason: GitHubFallbackReason;
   errorMessage?: string;
@@ -63,6 +64,9 @@ export function useGitHubLiveData(
   });
   const [source, setSource] = useState<GitHubDataSource>(initialBootstrap.source);
   const [loading, setLoading] = useState<boolean>(initialBootstrap.loading);
+  const [initialLoadComplete, setInitialLoadComplete] = useState<boolean>(
+    !initialBootstrap.loading,
+  );
   const [data, setData] = useState<GitHubLiveSnapshot>(initialBootstrap.data);
   const [fallbackReason, setFallbackReason] =
     useState<GitHubFallbackReason>(null);
@@ -140,6 +144,7 @@ export function useGitHubLiveData(
         } else if (result.source === 'live') {
           setLastSyncedAt((prev) => prev ?? result.data.fetchedAt);
         }
+        setInitialLoadComplete(true);
         releaseManualLoadingIfOwner();
         return result.source;
       } catch (error) {
@@ -148,6 +153,7 @@ export function useGitHubLiveData(
           return sourceRef.current;
         }
         if (mountedRef.current) {
+          setInitialLoadComplete(true);
           if (!silent) {
             sourceRef.current = 'demo';
             lastSignatureRef.current = getGitHubSnapshotSignature(DEMO_GITHUB_SNAPSHOT);
@@ -216,6 +222,7 @@ export function useGitHubLiveData(
   return {
     source,
     loading,
+    initialLoadComplete,
     data,
     fallbackReason,
     errorMessage,
