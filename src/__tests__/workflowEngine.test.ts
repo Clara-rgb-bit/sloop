@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   deriveCoreWorkflowFromGitHub,
   isMeaningfulMainRun,
@@ -10,6 +11,10 @@ import {
   type SharedWorkflowRunInput,
 } from '../../shared/workflowEngine';
 import { normalizeCanonicalRoleId } from '../../shared/loopRoster';
+import { useWorkflowEngine } from '../hooks/useWorkflowEngine';
+import { RELEASE_WRAPUP_DURATION_MS } from '../three/lifecyclePhases';
+import { resolveOfficeBreakMode } from '../three/socialBreakMode';
+import type { GitHubWorkflowRun } from '../types/github';
 
 const BASE_NOW_MS = Date.parse('2026-12-23T12:00:00.000Z');
 const SYNCED_AT_ISO = new Date(BASE_NOW_MS).toISOString();
@@ -289,5 +294,252 @@ describe('deriveCoreWorkflowFromGitHub — main branch run filtering', () => {
       expect(normalizeCanonicalRoleId(key)).toBeUndefined();
     }
     expect(normalizeCanonicalRoleId('dev-lead')).toBe('dev-lead');
+  });
+});
+
+describe('useWorkflowEngine — five-stage alignment across idle, preview & replay', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function makeLiveRun(overrides: Partial<GitHubWorkflowRun> = {}): GitHubWorkflowRun {
+    return {
+      id: 9001,
+      name: 'CI',
+      status: 'completed',
+      conclusion: 'success',
+      branch: 'main',
+      url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/9001',
+      updatedAt: new Date(Date.now() - 25 * 60 * 1000).toISOString(),
+      ...overrides,
+    };
+  }
+
+  it('enters idle break mode immediately on settled load (>15m) without a 4.2s release flash, while still playing wrap-up on manual deploy_release preview', () => {
+    vi.useFakeTimers();
+    const settledRun = makeLiveRun({
+      updatedAt: new Date(Date.now() - SHARED_WORKFLOW_IDLE_SETTLE_MS - 10 * 60 * 1000).toISOString(),
+    });
+
+    const { result } = renderHook(() =>
+      useWorkflowEngine({
+        githubSource: 'live',
+        githubPulls: [],
+        workflowRuns: [settledRun],
+        drivenTask: null,
+        deferInitialLoad: true,
+        enablePassiveFallback: false,
+      }),
+    );
+
+    // First settled render is immediately idle + break mode with synthesized idle broadcast
+    expect(result.current.workflow.stage).toBe('deploy_release');
+    expect(result.current.workflow.lifecyclePhase).toBe('idle');
+    expect(result.current.officeActivityMode).toBe('break');
+    expect(result.current.workflow.broadcast).toContain('待机休整');
+
+    // Manual deploy_release preview still plays the 4200ms release wrap-up beat before transitioning to idle
+    act(() => {
+      result.current.selectStageOverride('deploy_release');
+    });
+    expect(result.current.workflow.lifecyclePhase).toBe('release');
+    expect(result.current.officeActivityMode).toBe('work');
+
+    act(() => {
+      vi.advanceTimersByTime(RELEASE_WRAPUP_DURATION_MS);
+    });
+    expect(result.current.workflow.lifecyclePhase).toBe('idle');
+    expect(result.current.officeActivityMode).toBe('break');
+  });
+
+  it('synthesizes break-mode broadcast copy on manual Phase 5 idle override with zero live broadcast leakage', async () => {
+    const liveBroadcastText = 'LIVE-PR-888 正在进行代码审查';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() =>
+        Promise.resolve(
+          new Response(
+            JSON.stringify({
+              requirementId: 'PR #888',
+              requirementTitle: 'Live PR Broadcast',
+              stage: 'pr_review',
+              lifecyclePhase: 'working',
+              stageLabel: 'PR 代码审查',
+              activeDepartment: '研发工程部',
+              activeRoles: ['bJ12_be9kYk'],
+              activeTaskSummary: 'PR #888 · Live PR Broadcast',
+              broadcast: liveBroadcastText,
+              updatedAt: new Date().toISOString(),
+              lastSyncedAt: new Date().toISOString(),
+              prNumber: 888,
+              runId: null,
+              ciStatus: 'passing',
+              source: 'live_github',
+              roles: {
+                'dev-lead': {
+                  roleId: 'dev-lead',
+                  stage: 'review',
+                  stageLabel: 'PR 审查中',
+                  progress: 75,
+                  updatedAt: new Date().toISOString(),
+                  prNumber: 888,
+                },
+              },
+              lastHandoff: {
+                from: 'clara',
+                to: 'dev-lead',
+                summary: 'Live handoff to Dev Lead',
+                updatedAt: new Date().toISOString(),
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+        ),
+      ),
+    );
+
+    const { result } = renderHook(() =>
+      useWorkflowEngine({
+        githubSource: 'demo',
+        githubPulls: [],
+        workflowRuns: [],
+        drivenTask: null,
+        enablePassiveFallback: false,
+      }),
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(result.current.workflow.broadcast).toBe(liveBroadcastText);
+    expect(result.current.workflow.roles?.['dev-lead']).toBeDefined();
+    expect(result.current.workflow.lastHandoff?.to).toBe('dev-lead');
+
+    // Manual Phase 5 idle override synthesizes break broadcast with zero live broadcast leakage
+    act(() => {
+      result.current.setOfficeModeOverride('break');
+    });
+    expect(result.current.officeActivityMode).toBe('break');
+    expect(result.current.workflow.lifecyclePhase).toBe('idle');
+    expect(result.current.workflow.broadcast).toContain('待机休整');
+    expect(result.current.workflow.broadcast).not.toContain(liveBroadcastText);
+
+    // Manual preview isolates roles and lastHandoff from liveDerived
+    act(() => {
+      result.current.selectStageOverride('pm_analysis');
+    });
+    expect(result.current.workflow.stage).toBe('pm_analysis');
+    expect(result.current.workflow.roles).toBeUndefined();
+    expect(result.current.workflow.lastHandoff).toBeUndefined();
+
+    // Clicking the already-active sub-step is idempotent (stays in manual preview until clearManualOverride)
+    act(() => {
+      result.current.selectStageOverride('pm_analysis');
+    });
+    expect(result.current.hasManualOverride).toBe(true);
+    expect(result.current.workflow.stage).toBe('pm_analysis');
+
+    act(() => {
+      result.current.clearManualOverride();
+    });
+    expect(result.current.hasManualOverride).toBe(false);
+    expect(result.current.workflow.stage).toBe('pr_review');
+  });
+
+  it('cycles through all 7 work stages across phases 1-4 and enters Phase 5 idle break mode on step 8 before looping back to Phase 1 intake', () => {
+    vi.useFakeTimers();
+
+    const { result } = renderHook(() =>
+      useWorkflowEngine({
+        githubSource: 'demo',
+        githubPulls: [],
+        workflowRuns: [],
+        drivenTask: null,
+        stepIntervalMs: 1000,
+        deferInitialLoad: true,
+        enablePassiveFallback: false,
+      }),
+    );
+
+    act(() => {
+      result.current.toggleReplay();
+    });
+
+    // Step 1 (index 0): intake_translate in work mode, clean roles/lastHandoff
+    expect(result.current.isReplaying).toBe(true);
+    expect(result.current.workflow.stage).toBe('intake_translate');
+    expect(result.current.workflow.lifecyclePhase).toBe('intake');
+    expect(result.current.officeActivityMode).toBe('work');
+    expect(result.current.workflow.roles).toBeUndefined();
+    expect(result.current.workflow.lastHandoff).toBeUndefined();
+
+    // Advance through indices 1..6 (remaining 6 work stages) -> all stay in work mode
+    for (let step = 1; step <= 6; step += 1) {
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(result.current.officeActivityMode).toBe('work');
+      expect(result.current.workflow.roles).toBeUndefined();
+      expect(result.current.workflow.lastHandoff).toBeUndefined();
+    }
+    expect(result.current.workflow.stage).toBe('deploy_release');
+    expect(result.current.workflow.lifecyclePhase).toBe('release');
+
+    // Step 8 (index 7): Phase 5 idle break mode
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(result.current.workflow.lifecyclePhase).toBe('idle');
+    expect(result.current.officeActivityMode).toBe('break');
+    expect(result.current.workflow.broadcast).toContain('待机休整');
+    expect(result.current.workflow.roles).toBeUndefined();
+    expect(result.current.workflow.lastHandoff).toBeUndefined();
+
+    // Step 9 (wraps to index 0): cleanly loops back to Phase 1 intake in work mode
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(result.current.workflow.stage).toBe('intake_translate');
+    expect(result.current.workflow.lifecyclePhase).toBe('intake');
+    expect(result.current.officeActivityMode).toBe('work');
+  });
+
+  it('resolveOfficeBreakMode supports explicit isReplayIdle flag while preserving isIssueAlert priority', () => {
+    expect(
+      resolveOfficeBreakMode({
+        override: 'auto',
+        stage: 'deploy_release',
+        workflowMode: 'replay',
+        isReplaying: true,
+        isReplayIdle: false,
+        isIssueAlert: false,
+      }),
+    ).toBe('work');
+
+    expect(
+      resolveOfficeBreakMode({
+        override: 'auto',
+        stage: 'deploy_release',
+        workflowMode: 'replay',
+        isReplaying: true,
+        isReplayIdle: true,
+        isIssueAlert: false,
+      }),
+    ).toBe('break');
+
+    // Active CI failure alert keeps office in work mode even on replay idle step
+    expect(
+      resolveOfficeBreakMode({
+        override: 'auto',
+        stage: 'deploy_release',
+        workflowMode: 'replay',
+        isReplaying: true,
+        isReplayIdle: true,
+        isIssueAlert: true,
+      }),
+    ).toBe('work');
   });
 });

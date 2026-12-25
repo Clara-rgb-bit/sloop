@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import '../styles/overlays.css';
 import {
+  AlertCircle,
   AlertTriangle,
   Check,
   CheckCircle2,
@@ -101,7 +102,9 @@ export function CreateTaskModal({
   const [stage, setStage] = useState<KanbanStage>(
     editingTask?.stage ?? 'discovery',
   );
-  const [copiedTemplate, setCopiedTemplate] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>(
+    'idle',
+  );
   const [error, setError] = useState('');
   const copyResetTimerRef = useRef<number | null>(null);
 
@@ -138,7 +141,7 @@ export function CreateTaskModal({
   useEffect(() => {
     clearCopyResetTimer();
     if (!isOpen) {
-      setCopiedTemplate(false);
+      setCopyStatus('idle');
       setIsUnlockFormOpen(false);
       setTokenDraft('');
       setShowToken(false);
@@ -164,7 +167,7 @@ export function CreateTaskModal({
       setAltitude('MEDIUM');
       setStage('discovery');
     }
-    setCopiedTemplate(false);
+    setCopyStatus('idle');
     setError('');
     setIsUnlockFormOpen(false);
     setTokenDraft('');
@@ -237,7 +240,7 @@ export function CreateTaskModal({
     setAltitude('MEDIUM');
     setStage('discovery');
     clearCopyResetTimer();
-    setCopiedTemplate(false);
+    setCopyStatus('idle');
     setError('');
     setDispatchError(null);
     onClose();
@@ -305,16 +308,23 @@ export function CreateTaskModal({
       },
       selectedLoop,
     );
+    let nextStatus: 'copied' | 'failed' = 'failed';
     try {
-      await navigator.clipboard?.writeText(template);
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.clipboard?.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(template);
+        nextStatus = 'copied';
+      }
     } catch {
-      // Clipboard API may be unavailable in restricted contexts
+      nextStatus = 'failed';
     }
-    setCopiedTemplate(true);
+    setCopyStatus(nextStatus);
     clearCopyResetTimer();
     copyResetTimerRef.current = window.setTimeout(() => {
       copyResetTimerRef.current = null;
-      setCopiedTemplate(false);
+      setCopyStatus('idle');
     }, 2000);
   };
 
@@ -346,7 +356,7 @@ export function CreateTaskModal({
           stage !== 'discovery'
             ? editingTask.solutionProposal ??
               '本地草稿方案记录（未创建真实 GitHub PR 或 CI 流水线）。'
-            : undefined,
+            : editingTask.solutionProposal,
         progress: getStageProgress(stage),
         updatedAt: '刚刚',
         isLocalDraft: true,
@@ -354,7 +364,7 @@ export function CreateTaskModal({
       };
       onUpdate(updatedTask);
       clearCopyResetTimer();
-      setCopiedTemplate(false);
+      setCopyStatus('idle');
       setError('');
       onClose();
       return;
@@ -917,18 +927,24 @@ export function CreateTaskModal({
             <div className="panel-footer">
               <button
                 type="button"
-                className="secondary-btn"
+                className={`secondary-btn${copyStatus === 'failed' ? ' is-copy-failed' : ''}`}
                 data-testid="create-modal-copy-template-btn"
                 disabled={isDispatching}
                 onClick={() => void handleCopyDispatchTemplate()}
               >
-                {copiedTemplate ? (
+                {copyStatus === 'copied' ? (
                   <Check size={14} aria-hidden="true" />
+                ) : copyStatus === 'failed' ? (
+                  <AlertCircle size={14} aria-hidden="true" />
                 ) : (
                   <Copy size={14} aria-hidden="true" />
                 )}
                 <span>
-                  {copiedTemplate ? '已复制派发模板' : '复制 GitHub / Clara 模板'}
+                  {copyStatus === 'copied'
+                    ? '已复制派发模板'
+                    : copyStatus === 'failed'
+                      ? '复制失败'
+                      : '复制 GitHub / Clara 模板'}
                 </span>
               </button>
               <button

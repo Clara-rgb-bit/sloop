@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import '../styles/overlays.css';
 import {
+  AlertCircle,
   Bot,
   Check,
   CheckCircle2,
@@ -88,8 +89,12 @@ export function TaskDetailDrawer({
 }: TaskDetailDrawerProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const [copiedTemplate, setCopiedTemplate] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>(
+    'idle',
+  );
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const copyResetTimerRef = useRef<number | null>(null);
+  const deleteConfirmTimerRef = useRef<number | null>(null);
 
   const clearCopyResetTimer = () => {
     if (copyResetTimerRef.current !== null) {
@@ -98,14 +103,24 @@ export function TaskDetailDrawer({
     }
   };
 
+  const clearDeleteConfirmTimer = () => {
+    if (deleteConfirmTimerRef.current !== null) {
+      window.clearTimeout(deleteConfirmTimerRef.current);
+      deleteConfirmTimerRef.current = null;
+    }
+  };
+
   useEffect(() => {
     clearCopyResetTimer();
-    setCopiedTemplate(false);
+    clearDeleteConfirmTimer();
+    setCopyStatus('idle');
+    setConfirmingDelete(false);
   }, [task?.id]);
 
   useEffect(() => {
     return () => {
       clearCopyResetTimer();
+      clearDeleteConfirmTimer();
     };
   }, []);
 
@@ -141,17 +156,44 @@ export function TaskDetailDrawer({
 
   const handleCopyTemplate = async () => {
     const template = buildTaskDispatchTemplate(task, loop);
+    let nextStatus: 'copied' | 'failed' = 'failed';
     try {
-      await navigator.clipboard?.writeText(template);
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.clipboard?.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(template);
+        nextStatus = 'copied';
+      }
     } catch {
-      // Clipboard API may be unavailable in restricted contexts
+      nextStatus = 'failed';
     }
-    setCopiedTemplate(true);
+    setCopyStatus(nextStatus);
     clearCopyResetTimer();
     copyResetTimerRef.current = window.setTimeout(() => {
       copyResetTimerRef.current = null;
-      setCopiedTemplate(false);
+      setCopyStatus('idle');
     }, 2000);
+  };
+
+  const handleRequestDeleteDraft = () => {
+    if (confirmingDelete) {
+      clearDeleteConfirmTimer();
+      setConfirmingDelete(false);
+      onDeleteDraft?.(task.id);
+      return;
+    }
+    clearDeleteConfirmTimer();
+    setConfirmingDelete(true);
+    deleteConfirmTimerRef.current = window.setTimeout(() => {
+      deleteConfirmTimerRef.current = null;
+      setConfirmingDelete(false);
+    }, 4500);
+  };
+
+  const handleCancelDeleteDraft = () => {
+    clearDeleteConfirmTimer();
+    setConfirmingDelete(false);
   };
 
   return (
@@ -413,16 +455,24 @@ export function TaskDetailDrawer({
             <>
               <button
                 type="button"
-                className="secondary-btn"
+                className={`secondary-btn${copyStatus === 'failed' ? ' is-copy-failed' : ''}`}
                 data-testid="drawer-copy-template-btn"
                 onClick={() => void handleCopyTemplate()}
               >
-                {copiedTemplate ? (
+                {copyStatus === 'copied' ? (
                   <Check size={14} aria-hidden="true" />
+                ) : copyStatus === 'failed' ? (
+                  <AlertCircle size={14} aria-hidden="true" />
                 ) : (
                   <Copy size={14} aria-hidden="true" />
                 )}
-                <span>{copiedTemplate ? '已复制派发模板' : '复制派发模板'}</span>
+                <span>
+                  {copyStatus === 'copied'
+                    ? '已复制派发模板'
+                    : copyStatus === 'failed'
+                      ? '复制失败'
+                      : '复制派发模板'}
+                </span>
               </button>
               {onEditDraft && (
                 <button
@@ -440,16 +490,32 @@ export function TaskDetailDrawer({
                 </button>
               )}
               {onDeleteDraft && (
-                <button
-                  type="button"
-                  className="secondary-btn draft-delete-btn"
-                  data-testid="drawer-delete-draft-btn"
-                  aria-label={`删除本地草稿 ${task.title}`}
-                  onClick={() => onDeleteDraft(task.id)}
-                >
-                  <Trash2 size={14} aria-hidden="true" />
-                  <span>删除草稿</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className={`secondary-btn draft-delete-btn${confirmingDelete ? ' is-confirming' : ''}`}
+                    data-testid="drawer-delete-draft-btn"
+                    aria-label={
+                      confirmingDelete
+                        ? `确认删除本地草稿 ${task.title}`
+                        : `删除本地草稿 ${task.title}`
+                    }
+                    onClick={handleRequestDeleteDraft}
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>{confirmingDelete ? '确认删除草稿' : '删除草稿'}</span>
+                  </button>
+                  {confirmingDelete && (
+                    <button
+                      type="button"
+                      className="secondary-btn"
+                      data-testid="drawer-cancel-delete-btn"
+                      onClick={handleCancelDeleteDraft}
+                    >
+                      取消
+                    </button>
+                  )}
+                </>
               )}
             </>
           )}

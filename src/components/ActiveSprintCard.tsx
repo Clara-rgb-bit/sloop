@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   ChevronRight,
   Copy,
   GitPullRequest,
   Pencil,
   RotateCcw,
+  Search,
   Terminal,
   Trash2,
   X,
@@ -67,8 +69,32 @@ export function ActiveSprintCard({
   onEditDraft,
   onDeleteDraft,
 }: ActiveSprintCardProps) {
-  const [copiedDraftId, setCopiedDraftId] = useState<string | null>(null);
+  const [copyFeedback, setCopyFeedback] = useState<{
+    id: string;
+    status: 'copied' | 'failed';
+  } | null>(null);
+  const [pendingDeleteDraftId, setPendingDeleteDraftId] = useState<
+    string | null
+  >(null);
+  const [pendingResetConfirm, setPendingResetConfirm] = useState(false);
   const copyResetTimerRef = useRef<number | null>(null);
+  const deleteConfirmTimerRef = useRef<number | null>(null);
+  const resetConfirmTimerRef = useRef<number | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const clearDeleteConfirmTimer = () => {
+    if (deleteConfirmTimerRef.current !== null) {
+      window.clearTimeout(deleteConfirmTimerRef.current);
+      deleteConfirmTimerRef.current = null;
+    }
+  };
+
+  const clearResetConfirmTimer = () => {
+    if (resetConfirmTimerRef.current !== null) {
+      window.clearTimeout(resetConfirmTimerRef.current);
+      resetConfirmTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -76,8 +102,16 @@ export function ActiveSprintCard({
         window.clearTimeout(copyResetTimerRef.current);
         copyResetTimerRef.current = null;
       }
+      clearDeleteConfirmTimer();
+      clearResetConfirmTimer();
     };
   }, []);
+
+  useEffect(() => {
+    clearResetConfirmTimer();
+    setPendingResetConfirm(false);
+  }, [githubSource]);
+
   const isLive = githubSource === 'live';
   const activeSyncedRoles = Object.values(workflowRoles ?? {}).filter(
     (role): role is RoleTaskState =>
@@ -94,21 +128,78 @@ export function ActiveSprintCard({
   const liveTasks = tasks.filter((t) => !t.isLocalDraft);
   const localDraftTasks = tasks.filter((t) => Boolean(t.isLocalDraft));
 
+  useEffect(() => {
+    if (
+      pendingDeleteDraftId &&
+      !localDraftTasks.some((t) => t.id === pendingDeleteDraftId)
+    ) {
+      clearDeleteConfirmTimer();
+      setPendingDeleteDraftId(null);
+    }
+  }, [pendingDeleteDraftId, localDraftTasks]);
+
   const handleCopyDraftTemplate = async (task: KanbanTask) => {
     const template = buildTaskDispatchTemplate(task, loopMap.get(task.loopId));
+    let status: 'copied' | 'failed' = 'failed';
     try {
-      await navigator.clipboard?.writeText(template);
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.clipboard?.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(template);
+        status = 'copied';
+      }
     } catch {
-      // Clipboard API may be unavailable in restricted contexts
+      status = 'failed';
     }
-    setCopiedDraftId(task.id);
+    setCopyFeedback({ id: task.id, status });
     if (copyResetTimerRef.current !== null) {
       window.clearTimeout(copyResetTimerRef.current);
     }
     copyResetTimerRef.current = window.setTimeout(() => {
       copyResetTimerRef.current = null;
-      setCopiedDraftId((prev) => (prev === task.id ? null : prev));
+      setCopyFeedback((prev) => (prev?.id === task.id ? null : prev));
     }, 2000);
+  };
+
+  const handleRequestDeleteDraft = (taskId: string) => {
+    if (pendingDeleteDraftId === taskId) {
+      clearDeleteConfirmTimer();
+      setPendingDeleteDraftId(null);
+      onDeleteDraft?.(taskId);
+      return;
+    }
+    clearDeleteConfirmTimer();
+    setPendingDeleteDraftId(taskId);
+    deleteConfirmTimerRef.current = window.setTimeout(() => {
+      deleteConfirmTimerRef.current = null;
+      setPendingDeleteDraftId((prev) => (prev === taskId ? null : prev));
+    }, 4500);
+  };
+
+  const handleCancelDeleteDraft = () => {
+    clearDeleteConfirmTimer();
+    setPendingDeleteDraftId(null);
+  };
+
+  const handleRequestResetData = () => {
+    if (pendingResetConfirm) {
+      clearResetConfirmTimer();
+      setPendingResetConfirm(false);
+      onResetDemoData();
+      return;
+    }
+    clearResetConfirmTimer();
+    setPendingResetConfirm(true);
+    resetConfirmTimerRef.current = window.setTimeout(() => {
+      resetConfirmTimerRef.current = null;
+      setPendingResetConfirm(false);
+    }, 4500);
+  };
+
+  const handleCancelResetData = () => {
+    clearResetConfirmTimer();
+    setPendingResetConfirm(false);
   };
 
   const renderTaskRow = (task: KanbanTask) => {
@@ -126,7 +217,9 @@ export function ActiveSprintCard({
       ? matchedRole.progress
       : getStageProgress(task.stage, task.progress);
     const isPreviewedPr = task.id === activePrTaskId;
-    const isCopied = copiedDraftId === task.id;
+    const draftCopyStatus =
+      copyFeedback?.id === task.id ? copyFeedback.status : 'idle';
+    const isConfirmingDelete = pendingDeleteDraftId === task.id;
 
     return (
       <div
@@ -200,17 +293,25 @@ export function ActiveSprintCard({
           <div className="draft-row-actions">
             <button
               type="button"
-              className="pr-preview-chip draft-copy-chip"
+              className={`pr-preview-chip draft-copy-chip${draftCopyStatus === 'failed' ? ' is-copy-failed' : ''}`}
               data-testid={`copy-draft-template-${task.id}`}
               onClick={() => void handleCopyDraftTemplate(task)}
               title="复制 GitHub Issue / Clara 派发模板"
             >
-              {isCopied ? (
+              {draftCopyStatus === 'copied' ? (
                 <Check size={12} aria-hidden="true" />
+              ) : draftCopyStatus === 'failed' ? (
+                <AlertCircle size={12} aria-hidden="true" />
               ) : (
                 <Copy size={12} aria-hidden="true" />
               )}
-              <span>{isCopied ? '已复制' : '复制模板'}</span>
+              <span>
+                {draftCopyStatus === 'copied'
+                  ? '已复制'
+                  : draftCopyStatus === 'failed'
+                    ? '复制失败'
+                    : '复制模板'}
+              </span>
             </button>
             {onEditDraft && (
               <button
@@ -226,17 +327,38 @@ export function ActiveSprintCard({
               </button>
             )}
             {onDeleteDraft && (
-              <button
-                type="button"
-                className="pr-preview-chip draft-delete-chip"
-                data-testid={`delete-draft-${task.id}`}
-                onClick={() => onDeleteDraft(task.id)}
-                aria-label={`删除本地草稿 ${task.title}`}
-                title="删除此本地草稿"
-              >
-                <Trash2 size={12} aria-hidden="true" />
-                <span>删除</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={`pr-preview-chip draft-delete-chip${isConfirmingDelete ? ' is-confirming' : ''}`}
+                  data-testid={`delete-draft-${task.id}`}
+                  onClick={() => handleRequestDeleteDraft(task.id)}
+                  aria-label={
+                    isConfirmingDelete
+                      ? `确认删除本地草稿 ${task.title}`
+                      : `删除本地草稿 ${task.title}`
+                  }
+                  title={
+                    isConfirmingDelete
+                      ? '再次点击以确认删除此本地草稿'
+                      : '删除此本地草稿'
+                  }
+                >
+                  <Trash2 size={12} aria-hidden="true" />
+                  <span>{isConfirmingDelete ? '确认删除' : '删除'}</span>
+                </button>
+                {isConfirmingDelete && (
+                  <button
+                    type="button"
+                    className="pr-preview-chip draft-cancel-chip"
+                    data-testid={`cancel-delete-draft-${task.id}`}
+                    onClick={handleCancelDeleteDraft}
+                    aria-label={`取消删除本地草稿 ${task.title}`}
+                  >
+                    <span>取消</span>
+                  </button>
+                )}
+              </>
             )}
           </div>
         ) : (
@@ -381,6 +503,40 @@ export function ActiveSprintCard({
         </div>
 
         <div className="sprint-toolbar-right">
+          <div className="sprint-search-box">
+            <Search
+              size={13}
+              className="sprint-search-icon"
+              aria-hidden="true"
+            />
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="sprint-search-input"
+              data-testid="sprint-search-input"
+              value={filters.search}
+              onChange={(e) =>
+                onChangeFilters({ ...filters, search: e.target.value })
+              }
+              placeholder="搜索任务 / Loop / 分支 / #PR..."
+              aria-label="搜索任务、Loop、分支或 PR 编号"
+            />
+            {filters.search.length > 0 && (
+              <button
+                type="button"
+                className="sprint-search-clear-btn"
+                data-testid="sprint-search-clear-btn"
+                aria-label="清除搜索关键词"
+                onClick={() => {
+                  onChangeFilters({ ...filters, search: '' });
+                  searchInputRef.current?.focus();
+                }}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
           <div
             className="priority-mini-group"
             role="group"
@@ -407,19 +563,42 @@ export function ActiveSprintCard({
             })}
           </div>
 
-          <button
-            type="button"
-            className="ghost-icon-text-btn"
-            onClick={onResetDemoData}
-            title={
-              isLive
-                ? '清空本地新增任务并重新同步 GitHub 实时数据'
-                : `重置为初始 ${loopMap.size}-Loop 演示数据`
-            }
-          >
-            <RotateCcw size={12} aria-hidden="true" />
-            <span>{isLive ? '重置本地' : '重置数据'}</span>
-          </button>
+          <div className="sprint-reset-confirm-group">
+            <button
+              type="button"
+              className={`ghost-icon-text-btn${pendingResetConfirm ? ' is-confirming' : ''}`}
+              data-testid="sprint-reset-data-btn"
+              onClick={handleRequestResetData}
+              title={
+                pendingResetConfirm
+                  ? '再次点击以确认重置'
+                  : isLive
+                    ? '清空本地新增任务并重新同步 GitHub 实时数据'
+                    : `重置为初始 ${loopMap.size}-Loop 演示数据`
+              }
+            >
+              <RotateCcw size={12} aria-hidden="true" />
+              <span>
+                {pendingResetConfirm
+                  ? isLive
+                    ? '确认重置本地'
+                    : '确认重置数据'
+                  : isLive
+                    ? '重置本地'
+                    : '重置数据'}
+              </span>
+            </button>
+            {pendingResetConfirm && (
+              <button
+                type="button"
+                className="ghost-icon-text-btn sprint-reset-cancel-btn"
+                data-testid="sprint-cancel-reset-btn"
+                onClick={handleCancelResetData}
+              >
+                <span>取消</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

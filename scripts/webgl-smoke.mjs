@@ -1347,7 +1347,114 @@ async function runMobileChecksOnLivePage(page, errors) {
 
   await assertNoCompactOverheadBadges(page, 'mobile (390x844)');
 
+  // Verify mobile 3D HUD badges and single-row camera toolbar do not overlap at 390x844
+  // First switch to intake phase so .room-handoff-artifact is visible alongside .room-ci-hud,
+  // then also select a character so .office-3d-detail-drawer opens above .office-camera-presets.
+  const mobileIntakeBtn = page.locator('[data-testid="lifecycle-phase-intake"]');
+  if (await mobileIntakeBtn.isVisible()) {
+    await mobileIntakeBtn.click();
+    await waitForStageAttribute(page, 'data-lifecycle-phase', 'intake', 'mobile HUD overlap check');
+    await waitAnimationFrames(page, 2);
+  }
+
+  // Blur any focused input/button and select character #1 to open .office-3d-detail-drawer
+  await page.evaluate(() => {
+    const active = document.activeElement;
+    if (active && typeof active.blur === 'function') {
+      active.blur();
+    }
+  });
+  await page.keyboard.press('1');
+  const mobileDrawer = page.locator('.office-3d-detail-drawer');
+  await mobileDrawer.waitFor({ state: 'visible', timeout: 10_000 });
+  await waitAnimationFrames(page, 2);
+
+  const hudLayoutCheck = await page.evaluate(() => {
+    const getVisibleRect = (selector) => {
+      const el = document.querySelector(selector);
+      if (!el) return null;
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') {
+        return null;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return null;
+      return {
+        left: r.left,
+        right: r.right,
+        top: r.top,
+        bottom: r.bottom,
+        width: r.width,
+        height: r.height,
+      };
+    };
+
+    const rectsIntersect = (a, b) => {
+      if (!a || !b) return false;
+      const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      return overlapX > 0.5 && overlapY > 0.5;
+    };
+
+    const ciHud = getVisibleRect('.virtual-office-stage.is-webgl-3d .room-ci-hud');
+    const handoff = getVisibleRect('.virtual-office-stage.is-webgl-3d .room-handoff-artifact');
+    const prBeacon = getVisibleRect('.virtual-office-stage.is-webgl-3d .room-pr-cube-beacon.is-webgl-docked');
+    const drawer = getVisibleRect('.office-3d-detail-drawer');
+    const cameraPresets = getVisibleRect('.office-camera-presets');
+
+    return {
+      ciHud,
+      handoff,
+      prBeacon,
+      drawer,
+      cameraPresets,
+      ciAndHandoffOverlap: rectsIntersect(ciHud, handoff),
+      ciAndPrBeaconOverlap: rectsIntersect(ciHud, prBeacon),
+      drawerAndCameraOverlap: rectsIntersect(drawer, cameraPresets),
+    };
+  });
+
+  if (!hudLayoutCheck.drawer) {
+    throw new Error('Mobile .office-3d-detail-drawer not visible after character selection at 390x844');
+  }
+  if (!hudLayoutCheck.cameraPresets) {
+    throw new Error('Mobile .office-camera-presets toolbar not visible at 390x844');
+  }
+  if (hudLayoutCheck.cameraPresets.height > 46) {
+    throw new Error(
+      `Mobile .office-camera-presets wrapped to multiple rows (height=${hudLayoutCheck.cameraPresets.height.toFixed(1)}px > 46px)`,
+    );
+  }
+  if (hudLayoutCheck.ciAndHandoffOverlap) {
+    throw new Error(
+      `Mobile HUD overlap detected between .room-ci-hud (${JSON.stringify(hudLayoutCheck.ciHud)}) and .room-handoff-artifact (${JSON.stringify(hudLayoutCheck.handoff)})`,
+    );
+  }
+  if (hudLayoutCheck.ciAndPrBeaconOverlap) {
+    throw new Error(
+      `Mobile HUD overlap detected between .room-ci-hud (${JSON.stringify(hudLayoutCheck.ciHud)}) and .room-pr-cube-beacon.is-webgl-docked (${JSON.stringify(hudLayoutCheck.prBeacon)})`,
+    );
+  }
+  if (hudLayoutCheck.drawerAndCameraOverlap) {
+    throw new Error(
+      `Mobile HUD overlap detected between .office-3d-detail-drawer (${JSON.stringify(hudLayoutCheck.drawer)}) and .office-camera-presets (${JSON.stringify(hudLayoutCheck.cameraPresets)})`,
+    );
+  }
+
   const overflow = await assertNoHorizontalOverflow(page, 'mobile (390x844)');
+
+  if (OPTIONAL_SCREENSHOT_DIR) {
+    fs.mkdirSync(OPTIONAL_SCREENSHOT_DIR, { recursive: true });
+    await page.screenshot({
+      path: path.join(OPTIONAL_SCREENSHOT_DIR, 'webgl-smoke-mobile-390x844-drawer.png'),
+      fullPage: false,
+      animations: 'disabled',
+      timeout: SCREENSHOT_TIMEOUT_MS,
+    });
+  }
+
+  await page.keyboard.press('Escape');
+  await mobileDrawer.waitFor({ state: 'hidden', timeout: 10_000 });
 
   const patrolMetrics = await page.evaluate(() => {
     const liveBar = document.querySelector('.office-live-bar');
