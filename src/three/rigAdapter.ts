@@ -11,21 +11,13 @@ import {
   loadCharacterGlb,
   type SharedAnimationLibrary,
 } from './glbAssetLoader';
-import { buildClaraCustomClips, CLARA_REF_WALK_SPEED } from './claraAnimations';
-import { buildDevLeadCustomClips, DEV_LEAD_REF_WALK_SPEED } from './devLeadAnimations';
-import { buildArtistCustomClips, ARTIST_REF_WALK_SPEED } from './artistAnimations';
 import {
-  buildReceptionistCustomClips,
-  RECEPTIONIST_REF_WALK_SPEED,
-} from './receptionistAnimations';
-import { buildPerfCustomClips, PERF_REF_WALK_SPEED } from './perfAnimations';
-import { buildPmCustomClips, PM_REF_WALK_SPEED } from './pmAnimations';
-import { buildQaLeadCustomClips, QA_LEAD_REF_WALK_SPEED } from './qaLeadAnimations';
-import { buildA11yCustomClips, A11Y_REF_WALK_SPEED } from './a11yAnimations';
-import { buildDevEngCustomClips, DEV_ENG_REF_WALK_SPEED } from './devEngAnimations';
-import { buildQaEngCustomClips, QA_ENG_REF_WALK_SPEED } from './qaEngAnimations';
-import { buildOpsCustomClips, OPS_REF_WALK_SPEED } from './opsAnimations';
-import { buildBoneLookup, captureRestFrames } from './mixamoAnimationFactory';
+  buildBoneLookup,
+  buildRoleCustomClips,
+  captureRestFrames,
+  type FlagshipAnimRole,
+} from './mixamoAnimationFactory';
+import { ROLE_ANIMATION_PROFILES } from './roleAnimationProfiles';
 
 export interface RigPoseUpdateOptions {
   hasCoffeeCup?: boolean;
@@ -739,31 +731,19 @@ type RoleCustomClipBuilder = (
   modelScene: THREE.Object3D,
 ) => Map<OfficeAnimClipName, THREE.AnimationClip>;
 
-const ROLE_CUSTOM_CLIP_BUILDERS: Partial<Record<HumanRoleKey, RoleCustomClipBuilder>> = {
-  clara: buildClaraCustomClips,
-  'dev-lead': buildDevLeadCustomClips,
-  pm: buildPmCustomClips,
-  'qa-lead': buildQaLeadCustomClips,
-  a11y: buildA11yCustomClips,
-  'dev-eng': buildDevEngCustomClips,
-  'qa-eng': buildQaEngCustomClips,
-  ops: buildOpsCustomClips,
-  artist: buildArtistCustomClips,
-  perf: buildPerfCustomClips,
-  sec: buildReceptionistCustomClips,
-};
+const FLAGSHIP_ANIM_ROLES = Object.keys(ROLE_ANIMATION_PROFILES) as FlagshipAnimRole[];
 
-const ROLE_REF_WALK_SPEEDS: Partial<Record<HumanRoleKey, number>> = {
-  artist: ARTIST_REF_WALK_SPEED,
-  perf: PERF_REF_WALK_SPEED,
-  pm: PM_REF_WALK_SPEED,
-  'qa-lead': QA_LEAD_REF_WALK_SPEED,
-  a11y: A11Y_REF_WALK_SPEED,
-  'dev-eng': DEV_ENG_REF_WALK_SPEED,
-  'qa-eng': QA_ENG_REF_WALK_SPEED,
-  ops: OPS_REF_WALK_SPEED,
-  sec: RECEPTIONIST_REF_WALK_SPEED,
-};
+const ROLE_CUSTOM_CLIP_BUILDERS: Partial<Record<HumanRoleKey, RoleCustomClipBuilder>> =
+  Object.fromEntries(
+    FLAGSHIP_ANIM_ROLES.map((role) => [
+      role,
+      (modelScene: THREE.Object3D) => buildRoleCustomClips(role, modelScene),
+    ]),
+  );
+
+const ROLE_REF_WALK_SPEEDS: Partial<Record<HumanRoleKey, number>> = Object.fromEntries(
+  FLAGSHIP_ANIM_ROLES.map((role) => [role, ROLE_ANIMATION_PROFILES[role].refWalkSpeed]),
+);
 
 function isWalkAnimClip(clip: OfficeAnimClipName | null): boolean {
   return clip === 'Walk_Loop' || clip === 'Walk_Formal_Loop';
@@ -793,16 +773,16 @@ export function computeClipCrossfadeSec(
  * - Female (Artist): calibrated to Artist's custom `Walk_Formal_Loop` on her 1.66 m Mixamo rig.
  * - Male (Dev Lead): calibrated to Dev Lead's custom `Walk_Loop` on his 1.78 m Mixamo rig.
  */
-export const REF_WALK_SPEED_FEMALE = CLARA_REF_WALK_SPEED;
-export const REF_WALK_SPEED_ARTIST = ARTIST_REF_WALK_SPEED;
-export const REF_WALK_SPEED_PERF = PERF_REF_WALK_SPEED;
-export const REF_WALK_SPEED_PM = PM_REF_WALK_SPEED;
-export const REF_WALK_SPEED_QA_LEAD = QA_LEAD_REF_WALK_SPEED;
-export const REF_WALK_SPEED_A11Y = A11Y_REF_WALK_SPEED;
-export const REF_WALK_SPEED_DEV_ENG = DEV_ENG_REF_WALK_SPEED;
-export const REF_WALK_SPEED_QA_ENG = QA_ENG_REF_WALK_SPEED;
-export const REF_WALK_SPEED_OPS = OPS_REF_WALK_SPEED;
-export const REF_WALK_SPEED_MALE = DEV_LEAD_REF_WALK_SPEED;
+export const REF_WALK_SPEED_FEMALE = ROLE_ANIMATION_PROFILES.clara.refWalkSpeed;
+export const REF_WALK_SPEED_ARTIST = ROLE_ANIMATION_PROFILES.artist.refWalkSpeed;
+export const REF_WALK_SPEED_PERF = ROLE_ANIMATION_PROFILES.perf.refWalkSpeed;
+export const REF_WALK_SPEED_PM = ROLE_ANIMATION_PROFILES.pm.refWalkSpeed;
+export const REF_WALK_SPEED_QA_LEAD = ROLE_ANIMATION_PROFILES['qa-lead'].refWalkSpeed;
+export const REF_WALK_SPEED_A11Y = ROLE_ANIMATION_PROFILES.a11y.refWalkSpeed;
+export const REF_WALK_SPEED_DEV_ENG = ROLE_ANIMATION_PROFILES['dev-eng'].refWalkSpeed;
+export const REF_WALK_SPEED_QA_ENG = ROLE_ANIMATION_PROFILES['qa-eng'].refWalkSpeed;
+export const REF_WALK_SPEED_OPS = ROLE_ANIMATION_PROFILES.ops.refWalkSpeed;
+export const REF_WALK_SPEED_MALE = ROLE_ANIMATION_PROFILES['dev-lead'].refWalkSpeed;
 export const WALK_TIMESCALE_MIN = 0.55;
 export const WALK_TIMESCALE_MAX = 1.85;
 

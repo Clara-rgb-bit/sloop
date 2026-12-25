@@ -54,18 +54,7 @@ import {
   syncOverlaySpeakingDom,
   type TagDomStyleCache,
 } from '../components/office3d/overlayLayout';
-import { buildBoneLookup } from '../three/mixamoAnimationFactory';
-import { buildClaraCustomClips } from '../three/claraAnimations';
-import { buildDevLeadCustomClips } from '../three/devLeadAnimations';
-import { buildDevEngCustomClips } from '../three/devEngAnimations';
-import { buildPmCustomClips } from '../three/pmAnimations';
-import { buildQaLeadCustomClips } from '../three/qaLeadAnimations';
-import { buildQaEngCustomClips } from '../three/qaEngAnimations';
-import { buildOpsCustomClips } from '../three/opsAnimations';
-import { buildA11yCustomClips } from '../three/a11yAnimations';
-import { buildArtistCustomClips } from '../three/artistAnimations';
-import { buildPerfCustomClips } from '../three/perfAnimations';
-import { buildReceptionistCustomClips } from '../three/receptionistAnimations';
+import { buildBoneLookup, buildRoleCustomClips } from '../three/mixamoAnimationFactory';
 
 describe('Batch 2.5 — Clara Workstation Scheme A (Rugless Smoked Oak)', () => {
   it('upgrades Clara desk with rugless architectural trim, cantilevered cabinet, curved dual monitors, ring lamp, and recessed glow without adding lights', () => {
@@ -942,17 +931,17 @@ describe('Batch 4 — Solo-Gesturing Hardening, Wall-Aware Line of Sight & 11-GL
     };
 
     const suites = [
-      { role: 'clara', file: 'clara.glb', build: buildClaraCustomClips },
-      { role: 'dev-lead', file: 'dev-lead.glb', build: buildDevLeadCustomClips },
-      { role: 'dev-eng', file: 'dev-eng.glb', build: buildDevEngCustomClips },
-      { role: 'pm', file: 'pm.glb', build: buildPmCustomClips },
-      { role: 'qa-lead', file: 'qa-lead.glb', build: buildQaLeadCustomClips },
-      { role: 'qa-eng', file: 'qa-eng.glb', build: buildQaEngCustomClips },
-      { role: 'ops', file: 'ops.glb', build: buildOpsCustomClips },
-      { role: 'a11y', file: 'a11y.glb', build: buildA11yCustomClips },
-      { role: 'artist', file: 'artist.glb', build: buildArtistCustomClips },
-      { role: 'perf', file: 'perf.glb', build: buildPerfCustomClips },
-      { role: 'sec', file: 'receptionist.glb', build: buildReceptionistCustomClips },
+      { role: 'clara', file: 'clara.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('clara', r) },
+      { role: 'dev-lead', file: 'dev-lead.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('dev-lead', r) },
+      { role: 'dev-eng', file: 'dev-eng.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('dev-eng', r) },
+      { role: 'pm', file: 'pm.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('pm', r) },
+      { role: 'qa-lead', file: 'qa-lead.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('qa-lead', r) },
+      { role: 'qa-eng', file: 'qa-eng.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('qa-eng', r) },
+      { role: 'ops', file: 'ops.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('ops', r) },
+      { role: 'a11y', file: 'a11y.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('a11y', r) },
+      { role: 'artist', file: 'artist.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('artist', r) },
+      { role: 'perf', file: 'perf.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('perf', r) },
+      { role: 'sec', file: 'receptionist.glb', build: (r: THREE.Object3D) => buildRoleCustomClips('sec', r) },
     ] as const;
 
     expect(suites).toHaveLength(11);
