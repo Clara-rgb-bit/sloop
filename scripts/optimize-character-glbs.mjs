@@ -2,12 +2,12 @@
 /**
  * Repeatable character GLB PBR-slot WebP texture downscaling script.
  * Resizes embedded WebP textures in the flagship Mixamo character GLBs
- * by PBR slot to slash uncompressed GPU VRAM from ~88 MiB to ~22 MiB (with mipmaps)
- * while preserving close-up facial, hair, and clothing sharpness:
+ * by PBR slot to preserve crisp close-up facial, hair, and clothing sharpness
+ * while staying comfortably under the 4.50 MiB asset budget:
  *
- *  - baseColorTexture (albedo):         max 512x512, high-quality WebP
- *  - normalTexture:                     max 256x256, tangent-space re-normalized WebP
- *  - metallicRoughnessTexture:          max 256x256, high-quality WebP
+ *  - baseColorTexture (albedo):         max 1024x1024, high-quality WebP
+ *  - normalTexture:                     max 512x512, tangent-space re-normalized WebP
+ *  - metallicRoughnessTexture:          max 512x512, high-quality WebP
  *
  * Preserves Mixamo skinning rigs, joint hierarchies, UV coordinates, PBR material
  * parameters, doubleSided flags, triangle counts, and KHR_draco_mesh_compression.
@@ -39,14 +39,14 @@ const FLAGSHIP_CHARACTER_FILES = [
 ];
 
 const SLOT_LIMITS = {
-  baseColor: { maxSize: 512, quality: 90 },
-  normal: { maxSize: 256, quality: 92 },
-  metallicRoughness: { maxSize: 256, quality: 90 },
+  baseColor: { maxSize: 1024, quality: 90 },
+  normal: { maxSize: 512, quality: 92 },
+  metallicRoughness: { maxSize: 512, quality: 90 },
 };
 
 /**
  * Classifies each Texture in the document by the highest-priority PBR slot referencing it.
- * If a texture is referenced by baseColorTexture, it keeps the 512x512 budget.
+ * If a texture is referenced by baseColorTexture, it keeps the 1024x1024 budget.
  */
 function buildTextureSlotMap(doc) {
   const slotMap = new Map();
