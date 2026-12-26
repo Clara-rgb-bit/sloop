@@ -933,9 +933,9 @@ export interface SharedAnimationLibrary {
 
 /**
  * Balances standard PBR character materials for the cyber-obsidian studio lights:
- * - Applies crisp anisotropic texture filtering (`anisotropy = 4` by default) for close-ups
- * - Prevents highlight blowout on light fabrics (e.g. Clara's white blazer) while keeping
- *   dark outfits rich and never crushed to black
+ * - Applies crisp anisotropic texture filtering (`anisotropy = 8` by default) for close-ups
+ * - Ensures baseColor maps use sRGB color space while preventing highlight blowout on light fabrics
+ *   (e.g. Clara's white blazer) and keeping dark outfits rich and never crushed to black
  * - Clamps excessive `emissiveIntensity` and strips unstable `transmission`
  * Deduplicates shared materials & textures so each instance is adjusted once.
  */
@@ -943,7 +943,7 @@ export function normalizeCharacterPbrMaterials(
   root: THREE.Object3D,
   options: { anisotropy?: number; maxEmissiveIntensity?: number } = {},
 ): void {
-  const anisotropy = options.anisotropy ?? 4;
+  const anisotropy = options.anisotropy ?? 8;
   const maxEmissive = options.maxEmissiveIntensity ?? 0.5;
   const visitedMaterials = new Set<THREE.Material>();
   const visitedTextures = new Set<THREE.Texture>();
@@ -968,6 +968,9 @@ export function normalizeCharacterPbrMaterials(
       }
 
       if (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) {
+        if (mat.map && mat.map.colorSpace === THREE.NoColorSpace) {
+          mat.map.colorSpace = THREE.SRGBColorSpace;
+        }
         applyTextureFiltering(mat.map);
         applyTextureFiltering(mat.normalMap);
         applyTextureFiltering(mat.roughnessMap);
@@ -1070,7 +1073,7 @@ export async function loadCharacterGlb(
         }
       });
       applyPaddedSkinnedFrustumCulling(gltf.scene);
-      normalizeCharacterPbrMaterials(gltf.scene, { anisotropy: 4 });
+      normalizeCharacterPbrMaterials(gltf.scene, { anisotropy: 8 });
       return gltf.scene;
     });
   }

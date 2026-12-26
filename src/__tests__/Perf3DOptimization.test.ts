@@ -1193,7 +1193,7 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       expect(getSharedContactShadowRefCount()).toBe(refBefore);
     });
 
-    it('tightens validate-character-glbs.mjs limits to 512/256/256 and rejects KHR_materials_variants on furniture GLBs', async () => {
+    it('enforces validate-character-glbs.mjs limits of 1024/512/512 for characters, 256 for furniture, and rejects KHR_materials_variants on furniture GLBs', async () => {
       const fsSpecifier = 'node:fs';
       const pathSpecifier = 'node:path';
       const [fs, path] = (await Promise.all([
@@ -1210,9 +1210,9 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         'utf8',
       ) as string;
 
-      expect(validatorSrc).toMatch(/MAX_BASE_COLOR_DIMENSION\s*=\s*512\b/);
-      expect(validatorSrc).toMatch(/MAX_NORMAL_DIMENSION\s*=\s*256\b/);
-      expect(validatorSrc).toMatch(/MAX_METALLIC_ROUGHNESS_DIMENSION\s*=\s*256\b/);
+      expect(validatorSrc).toMatch(/MAX_BASE_COLOR_DIMENSION\s*=\s*1024\b/);
+      expect(validatorSrc).toMatch(/MAX_NORMAL_DIMENSION\s*=\s*512\b/);
+      expect(validatorSrc).toMatch(/MAX_METALLIC_ROUGHNESS_DIMENSION\s*=\s*512\b/);
       expect(validatorSrc).toMatch(/MAX_FURNITURE_TEXTURE_DIMENSION\s*=\s*256\b/);
       expect(validatorSrc).toContain('KHR_materials_variants');
 
@@ -1227,6 +1227,147 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         expect(jsonText).not.toContain('KHR_materials_variants');
       }
     });
+
+    it('preserves 1024x1024 baseColor facial resolution and zero sharp head normal seams across all 11 flagship character GLBs', async () => {
+      const pathSpecifier = 'node:path';
+      const gltfCoreSpecifier = '@gltf-transform/core';
+      const gltfExtSpecifier = '@gltf-transform/extensions';
+      const dracoSpecifier = 'draco3dgltf';
+
+      interface GltfAccessorLike {
+        getCount(): number;
+        getArray(): Float32Array | Uint16Array | Uint32Array | null;
+      }
+      interface GltfPrimLike {
+        getAttribute(name: string): GltfAccessorLike | null;
+      }
+      interface GltfMeshLike {
+        listPrimitives(): GltfPrimLike[];
+      }
+      interface GltfTexLike {
+        getSize(): [number, number] | null;
+      }
+      interface GltfMatLike {
+        getBaseColorTexture(): GltfTexLike | null;
+      }
+      interface GltfDocLike {
+        getRoot(): {
+          listMeshes(): GltfMeshLike[];
+          listMaterials(): GltfMatLike[];
+        };
+      }
+      interface NodeIOInstance {
+        registerExtensions(exts: unknown[]): NodeIOInstance;
+        registerDependencies(deps: Record<string, unknown>): NodeIOInstance;
+        read(filePath: string): Promise<GltfDocLike>;
+      }
+
+      const [path, gltfCore, gltfExt, dracoMod] = (await Promise.all([
+        import(/* @vite-ignore */ pathSpecifier),
+        import(/* @vite-ignore */ gltfCoreSpecifier),
+        import(/* @vite-ignore */ gltfExtSpecifier),
+        import(/* @vite-ignore */ dracoSpecifier),
+      ])) as [
+        { resolve(...parts: string[]): string },
+        { NodeIO: new () => NodeIOInstance },
+        { ALL_EXTENSIONS: unknown[] },
+        { default: { createDecoderModule(): Promise<unknown> } },
+      ];
+
+      const io = new gltfCore.NodeIO()
+        .registerExtensions(gltfExt.ALL_EXTENSIONS)
+        .registerDependencies({
+          'draco3d.decoder': await dracoMod.default.createDecoderModule(),
+        });
+
+      const proc = (globalThis as { process?: { cwd?: () => string } }).process;
+      const cwd = proc?.cwd?.() ?? '.';
+      const flagshipCharacters = [
+        'clara.glb',
+        'dev-lead.glb',
+        'artist.glb',
+        'receptionist.glb',
+        'perf.glb',
+        'pm.glb',
+        'qa-lead.glb',
+        'a11y.glb',
+        'dev-eng.glb',
+        'qa-eng.glb',
+        'ops.glb',
+      ];
+
+      for (const file of flagshipCharacters) {
+        const doc = await io.read(path.resolve(cwd, `public/models/characters/${file}`));
+
+        // 1. Verify 1024x1024 baseColor texture resolution for crisp close-up facial detail
+        const materials = doc.getRoot().listMaterials();
+        const baseColorSizes = materials
+          .map((m) => m.getBaseColorTexture()?.getSize())
+          .filter((s): s is [number, number] => Array.isArray(s));
+        expect(baseColorSizes.length, `${file} missing baseColorTexture`).toBeGreaterThan(0);
+        for (const [w, h] of baseColorSizes) {
+          expect(w, `${file} baseColor width`).toBe(1024);
+          expect(h, `${file} baseColor height`).toBe(1024);
+        }
+
+        // 2. Verify zero sharp split-normal seams across coincident head vertices (top 18% of height)
+        let minY = Infinity;
+        let maxY = -Infinity;
+        const posList: [number, number, number][] = [];
+        const normList: [number, number, number][] = [];
+
+        for (const mesh of doc.getRoot().listMeshes()) {
+          for (const prim of mesh.listPrimitives()) {
+            const pos = prim.getAttribute('POSITION');
+            const norm = prim.getAttribute('NORMAL');
+            const pArr = pos?.getArray();
+            const nArr = norm?.getArray();
+            if (!pos || !norm || !pArr || !nArr) continue;
+            for (let i = 0; i < pos.getCount(); i++) {
+              const y = pArr[i * 3 + 1];
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+              posList.push([pArr[i * 3], y, pArr[i * 3 + 2]]);
+              normList.push([nArr[i * 3], nArr[i * 3 + 1], nArr[i * 3 + 2]]);
+            }
+          }
+        }
+
+        const headThreshold = maxY - (maxY - minY) * 0.18;
+        const buckets = new Map<string, number[]>();
+        for (let i = 0; i < posList.length; i++) {
+          const [x, y, z] = posList[i];
+          if (y < headThreshold) continue;
+          const key = `${Math.round(x * 10000)},${Math.round(y * 10000)},${Math.round(z * 10000)}`;
+          let bucket = buckets.get(key);
+          if (!bucket) {
+            bucket = [];
+            buckets.set(key, bucket);
+          }
+          bucket.push(i);
+        }
+
+        let sharpHeadSeams = 0;
+        let minDot = 1.0;
+        for (const idxs of buckets.values()) {
+          if (idxs.length < 2) continue;
+          for (let a = 0; a < idxs.length; a++) {
+            for (let b = a + 1; b < idxs.length; b++) {
+              const na = normList[idxs[a]];
+              const nb = normList[idxs[b]];
+              const la = Math.hypot(na[0], na[1], na[2]) || 1;
+              const lb = Math.hypot(nb[0], nb[1], nb[2]) || 1;
+              const dot = (na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2]) / (la * lb);
+              if (dot < minDot) minDot = dot;
+              if (dot < 0.99) sharpHeadSeams += 1;
+            }
+          }
+        }
+
+        expect(sharpHeadSeams, `${file} has sharp head normal seams`).toBe(0);
+        expect(minDot, `${file} head normal minDot`).toBeGreaterThanOrEqual(0.99);
+      }
+    }, 30_000);
   });
 
   describe('10. Performance Batch 4 — PBR Unification, Static Matrix Freezing, Bounded GLB Queue & Zero-Copy Character Clones', () => {
