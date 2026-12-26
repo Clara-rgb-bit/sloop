@@ -21,12 +21,16 @@ import {
   ChevronDown,
   Clock,
   Diamond,
+  ExternalLink,
   FileCode2,
+  GitCommitHorizontal,
   GitPullRequest,
   Keyboard,
+  Loader2,
   Pause,
   Play,
   Radio,
+  RefreshCw,
   Rocket,
   RotateCcw,
   ShieldCheck,
@@ -50,7 +54,13 @@ import {
   WORKFLOW_STAGES,
   type PermanentOfficeCharacter,
 } from '../data/officeCharacters';
-import type { GitHubDataSource } from '../types/github';
+import type {
+  GitHubCommitSummary,
+  GitHubDataSource,
+  GitHubFallbackReason,
+} from '../types/github';
+import { formatRelativeTime } from '../services/github';
+import { isSafeHttpUrl } from '../utils/storage';
 import type { LoopAgent } from '../types/stitch';
 import {
   resolveGateTerminalPills,
@@ -292,6 +302,18 @@ function HumanCharacterFallback({
   );
 }
 
+export interface MobileHeroTelemetryMeta {
+  repoFullName: string;
+  defaultBranch: string;
+  loopCount: number;
+  githubSource: GitHubDataSource;
+  githubLoading: boolean;
+  githubFallbackReason: GitHubFallbackReason;
+  githubErrorMessage?: string;
+  latestCommit: GitHubCommitSummary | null;
+  onRefreshGitHub: () => Promise<void> | void;
+}
+
 export interface VirtualOfficeStageProps {
   loops: LoopAgent[];
   selectedLoopId: string | 'ALL';
@@ -322,6 +344,10 @@ export interface VirtualOfficeStageProps {
   onOpenInspectedTask?: () => void;
   inspectedTaskId?: string | null;
   onInspectPrHandoff?: () => void;
+  isMobileViewport?: boolean;
+  mobileTelemetryDrawerOpen?: boolean;
+  onCloseMobileTelemetryDrawer?: () => void;
+  mobileHeroMeta?: MobileHeroTelemetryMeta;
 }
 
 interface CharacterMotionState {
@@ -701,6 +727,10 @@ export function VirtualOfficeStage({
   onOpenInspectedTask,
   inspectedTaskId = null,
   onInspectPrHandoff,
+  isMobileViewport = false,
+  mobileTelemetryDrawerOpen = false,
+  onCloseMobileTelemetryDrawer,
+  mobileHeroMeta,
 }: VirtualOfficeStageProps) {
   const stageDef =
     WORKFLOW_STAGES.find((item) => item.id === workflow.stage) ??
@@ -1726,6 +1756,12 @@ export function VirtualOfficeStage({
           setShowShortcutsHelp(false);
           return;
         }
+        if (mobileTelemetryDrawerOpen && onCloseMobileTelemetryDrawer) {
+          event.preventDefault();
+          onCloseMobileTelemetryDrawer();
+          setStageAnnouncement('已收起移动端状态与控制抽屉');
+          return;
+        }
         if (focusedCharacterId && onClearSelection) {
           event.preventDefault();
           onClearSelection();
@@ -1826,6 +1862,8 @@ export function VirtualOfficeStage({
     showSubstepPopover,
     showRosterPopover,
     showShortcutsHelp,
+    mobileTelemetryDrawerOpen,
+    onCloseMobileTelemetryDrawer,
     singleKeyShortcutsEnabled,
   ]);
 
@@ -1839,8 +1877,126 @@ export function VirtualOfficeStage({
       >
         {stageAnnouncement}
       </div>
-      {/* Live Workflow Broadcast Bar + Clara Sync/Patrol Indicator + Subtle Replay Toggle */}
-      <div className="office-live-bar">
+      {/* Live Workflow Broadcast Bar + Clara Sync/Patrol Indicator + Subtle Replay Toggle
+          Desktop (> 768px): display:contents renders inline above stage unchanged.
+          Mobile (<= 768px): collapsible dark-obsidian telemetry drawer toggled from header. */}
+      <div
+        id="office-mobile-telemetry-drawer"
+        data-testid="mobile-telemetry-drawer"
+        data-open={mobileTelemetryDrawerOpen ? 'true' : 'false'}
+        role={isMobileViewport ? 'region' : undefined}
+        aria-label={isMobileViewport ? '状态与控制抽屉' : undefined}
+        hidden={isMobileViewport && !mobileTelemetryDrawerOpen ? true : undefined}
+        className={`office-telemetry-drawer${
+          mobileTelemetryDrawerOpen ? ' is-open' : ''
+        }`}
+      >
+        {isMobileViewport && mobileHeroMeta && (
+          <div className="mobile-drawer-hero-meta" data-testid="mobile-drawer-hero-meta">
+            <div className="mobile-drawer-repo-row">
+              <div className="repo-context-pill">
+                <span className="mono-value text-cyan">
+                  {mobileHeroMeta.repoFullName}
+                </span>
+                <span className="pill-divider" aria-hidden="true">
+                  ·
+                </span>
+                <span className="mono-value text-muted">
+                  {mobileHeroMeta.defaultBranch} · {mobileHeroMeta.loopCount}-Loop Bento v3
+                </span>
+              </div>
+
+              <div className="sync-status-cluster">
+                <span
+                  data-testid="github-data-source-badge"
+                  className={`sync-status-badge ${
+                    mobileHeroMeta.githubLoading
+                      ? 'is-loading'
+                      : mobileHeroMeta.githubSource === 'live'
+                        ? 'is-live'
+                        : 'is-demo'
+                  }`}
+                  title={
+                    mobileHeroMeta.githubLoading
+                      ? '正在拉取 Clara 工作流信号与 GitHub 公开数据'
+                      : mobileHeroMeta.githubSource === 'live'
+                        ? '由各部门同步至 Clara 后更新推送（页面聚焦时自动校验，支持手动刷新）'
+                        : mobileHeroMeta.githubErrorMessage ??
+                          '未获取到实时接口数据，已自动回退至本地演示模式'
+                  }
+                >
+                  {mobileHeroMeta.githubLoading ? (
+                    <Loader2 size={11} className="spin-icon" aria-hidden="true" />
+                  ) : (
+                    <span className="sync-status-dot" aria-hidden="true" />
+                  )}
+                  <span>
+                    {mobileHeroMeta.githubLoading
+                      ? 'GitHub 同步中...'
+                      : mobileHeroMeta.githubSource === 'live'
+                        ? 'GitHub 实时同步'
+                        : mobileHeroMeta.githubFallbackReason === 'rate_limited'
+                          ? '本地演示模式 · 已限流'
+                          : '本地演示模式'}
+                  </span>
+                </span>
+
+                <button
+                  type="button"
+                  data-testid="github-refresh-btn"
+                  className="sync-refresh-btn"
+                  onClick={() => void mobileHeroMeta.onRefreshGitHub()}
+                  disabled={mobileHeroMeta.githubLoading}
+                  aria-label="刷新 GitHub 实时数据"
+                  title="立即拉取 Clara 推送的最新工作流信号与 GitHub 实时数据"
+                >
+                  <RefreshCw
+                    size={12}
+                    className={mobileHeroMeta.githubLoading ? 'spin-icon' : undefined}
+                    aria-hidden="true"
+                  />
+                  <span>刷新</span>
+                </button>
+              </div>
+            </div>
+
+            {mobileHeroMeta.latestCommit && (
+              <div
+                className="latest-commit-strip mobile-drawer-commit-strip"
+                data-testid="github-latest-commit"
+              >
+                <GitCommitHorizontal
+                  size={13}
+                  className="text-violet"
+                  aria-hidden="true"
+                />
+                <span className="mono-value text-cyan">
+                  {mobileHeroMeta.latestCommit.shortSha}
+                </span>
+                <span className="latest-commit-msg">
+                  {mobileHeroMeta.latestCommit.message}
+                </span>
+                <span className="latest-commit-meta">
+                  {mobileHeroMeta.latestCommit.author} ·{' '}
+                  {formatRelativeTime(mobileHeroMeta.latestCommit.date)}
+                </span>
+                {isSafeHttpUrl(mobileHeroMeta.latestCommit.url) && (
+                  <a
+                    href={mobileHeroMeta.latestCommit.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="latest-commit-link"
+                    aria-label={`查看最新提交 ${mobileHeroMeta.latestCommit.shortSha}`}
+                  >
+                    <ExternalLink size={11} aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="office-live-bar">
         <div className="office-live-status" aria-live="polite">
           <span
             className={`office-drive-pill mode-${workflow.mode}`}
@@ -2218,6 +2374,21 @@ export function VirtualOfficeStage({
             {claraMotion.metaLabel}
           </span>
         </div>
+
+        {isMobileViewport && handoffArc && arcMid && !isPrArcStage && (
+          <div
+            className={`mobile-drawer-handoff-pill accent-${handoffArc.accent}`}
+            data-testid="mobile-drawer-handoff-pill"
+          >
+            <span className="artifact-icon-orb" aria-hidden="true">
+              {handoffArc.artifactType === 'crystal' && <Diamond size={12} />}
+              {handoffArc.artifactType === 'spec' && <FileCode2 size={12} />}
+              {handoffArc.artifactType === 'deploy_beam' && <Rocket size={12} />}
+            </span>
+            <span className="mobile-drawer-handoff-label">{handoffArc.label}</span>
+          </div>
+        )}
+      </div>
       </div>
 
       {/* Unified 3D WebGL Virtual Office Stage (with Graceful Non-WebGL Fallback) */}

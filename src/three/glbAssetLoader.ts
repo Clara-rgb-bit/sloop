@@ -592,20 +592,21 @@ export function fitGlbToAABB(
 // ============================================================================
 
 export const MAX_CONCURRENT_GLB_LOADS = 2;
-export const GLB_LOAD_PRIORITY_FURNITURE = 100;
-export const GLB_LOAD_PRIORITY_PRIMARY_CHARACTER = 50;
-export const GLB_LOAD_PRIORITY_CHARACTER = 10;
+export const GLB_LOAD_PRIORITY_PRIMARY_CHARACTER = 100;
+export const GLB_LOAD_PRIORITY_CHARACTER = 50;
+export const GLB_LOAD_PRIORITY_FURNITURE = 10;
 
 export interface GlbLoadOptions {
   priority?: number;
   signal?: AbortSignal;
 }
 
-interface CharacterTemplateCacheEntry {
-  promise: Promise<THREE.Group>;
+interface BoundedGlbCacheEntry<T> {
+  promise: Promise<T>;
   activeCallers: number;
-  started: boolean;
-  cancelQueued: (() => void) | null;
+  parseStarted: boolean;
+  cancel: () => void;
+  cancelQueuedParse: (() => void) | null;
 }
 
 interface QueuedGlbTask {
@@ -618,8 +619,8 @@ interface QueuedGlbTask {
 let sharedDracoLoader: DRACOLoader | null = null;
 let sharedGltfLoader: GLTFLoader | null = null;
 
-const glbTemplateCache = new Map<string, Promise<GLTF>>();
-const characterGlbTemplateCache = new Map<string, CharacterTemplateCacheEntry>();
+const glbTemplateCache = new Map<string, BoundedGlbCacheEntry<GLTF>>();
+const characterGlbTemplateCache = new Map<string, BoundedGlbCacheEntry<THREE.Group>>();
 
 let activeGlbLoads = 0;
 let glbQueueSeq = 0;
@@ -778,10 +779,122 @@ export function stripEmbeddedLightsAndCameras(root: THREE.Object3D): void {
   }
 }
 
+function createDecoupledGlbCacheEntry<T>(
+  url: string,
+  priority: number,
+  cache: Map<string, BoundedGlbCacheEntry<T>>,
+  parseBuffer: (buf: ArrayBuffer) => Promise<T>,
+): BoundedGlbCacheEntry<T> {
+  const fetchController = new AbortController();
+  let aborted = false;
+
+  const entry: BoundedGlbCacheEntry<T> = {
+    promise: null as unknown as Promise<T>,
+    activeCallers: 0,
+    parseStarted: false,
+    cancelQueuedParse: null,
+    cancel: () => {
+      if (aborted || entry.parseStarted) return;
+      aborted = true;
+      fetchController.abort();
+      if (entry.cancelQueuedParse) {
+        const cancelParse = entry.cancelQueuedParse;
+        entry.cancelQueuedParse = null;
+        cancelParse();
+      }
+      if (cache.get(url) === entry) {
+        cache.delete(url);
+      }
+    },
+  };
+
+  const runFetchAndQueuedParse = async (): Promise<T> => {
+    const res = await fetch(url, { signal: fetchController.signal });
+    if (aborted || fetchController.signal.aborted) {
+      throw createAbortError();
+    }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} fetching ${url}`);
+    }
+    let buf: ArrayBuffer | null = await res.arrayBuffer();
+    if (aborted || fetchController.signal.aborted) {
+      buf = null;
+      throw createAbortError();
+    }
+
+    const { promise: parsePromise, cancelQueued } = enqueueBoundedGlbTask(
+      priority,
+      async () => {
+        const localBuf = buf;
+        buf = null;
+        if (!localBuf || aborted || fetchController.signal.aborted) {
+          throw createAbortError();
+        }
+        return parseBuffer(localBuf);
+      },
+      () => {
+        entry.parseStarted = true;
+        entry.cancelQueuedParse = null;
+      },
+    );
+
+    entry.cancelQueuedParse = () => {
+      buf = null;
+      cancelQueued();
+    };
+
+    if (aborted || fetchController.signal.aborted) {
+      const cancelParse = entry.cancelQueuedParse;
+      entry.cancelQueuedParse = null;
+      cancelParse();
+    }
+
+    return parsePromise;
+  };
+
+  entry.promise = runFetchAndQueuedParse().catch((err) => {
+    if (cache.get(url) === entry) {
+      cache.delete(url);
+    }
+    throw err;
+  });
+  // Prevent unhandled rejection when all callers abort an in-flight fetch or queued parse
+  entry.promise.catch(() => {});
+
+  cache.set(url, entry);
+  return entry;
+}
+
+async function awaitTrackedCacheEntry<T>(
+  entry: BoundedGlbCacheEntry<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  entry.activeCallers += 1;
+  let callerDone = false;
+  const releaseCaller = (wasAborted: boolean) => {
+    if (callerDone) return;
+    callerDone = true;
+    entry.activeCallers = Math.max(0, entry.activeCallers - 1);
+    if (wasAborted && entry.activeCallers === 0 && !entry.parseStarted) {
+      entry.cancel();
+    }
+  };
+
+  const onAbort = () => releaseCaller(true);
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    return await raceWithAbortSignal(entry.promise, signal);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    releaseCaller(Boolean(signal?.aborted));
+  }
+}
+
 /**
  * Loads and caches a static `.glb` asset (furniture, props, or shared animations)
- * through the shared bounded priority queue, normalizing physical materials into
- * `MeshStandardMaterial` once per cached template.
+ * with overlapping network `fetch()` and a shared bounded Draco `parseAsync()` priority queue,
+ * normalizing physical materials into `MeshStandardMaterial` once per cached template.
  */
 export function loadCachedGlb(
   relativePath: string,
@@ -792,52 +905,25 @@ export function loadCachedGlb(
   }
 
   const url = resolvePublicAssetUrl(relativePath);
-  const cached = glbTemplateCache.get(url);
-  if (cached) {
-    return raceWithAbortSignal(cached, options.signal);
-  }
+  let entry = glbTemplateCache.get(url);
+  if (!entry) {
+    const resourceBase = url.slice(0, url.lastIndexOf('/') + 1);
+    // Kick off Draco JS/WASM preload before fetch so decoder download overlaps GLB transfer
+    const loader = getSharedGltfLoader();
+    const priority = options.priority ?? GLB_LOAD_PRIORITY_FURNITURE;
 
-  const resourceBase = url.slice(0, url.lastIndexOf('/') + 1);
-  // Kick off Draco JS/WASM preload before fetch so decoder download overlaps GLB transfer
-  const loader = getSharedGltfLoader();
-  const priority = options.priority ?? GLB_LOAD_PRIORITY_FURNITURE;
-
-  const { promise: queuedPromise, cancelQueued } = enqueueBoundedGlbTask(priority, async () => {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
-    const buf = await res.arrayBuffer();
-    const gltf = await loader.parseAsync(buf, resourceBase);
-    stripEmbeddedLightsAndCameras(gltf.scene);
-    normalizeGlbMaterials(gltf.scene, {
-      shadows: true,
-      convertPhysicalToStandard: true,
+    entry = createDecoupledGlbCacheEntry(url, priority, glbTemplateCache, async (buf) => {
+      const gltf = await loader.parseAsync(buf, resourceBase);
+      stripEmbeddedLightsAndCameras(gltf.scene);
+      normalizeGlbMaterials(gltf.scene, {
+        shadows: true,
+        convertPhysicalToStandard: true,
+      });
+      return gltf;
     });
-    return gltf;
-  });
-
-  const trackedPromise = queuedPromise.catch((err) => {
-    if (glbTemplateCache.get(url) === trackedPromise) {
-      glbTemplateCache.delete(url);
-    }
-    throw err;
-  });
-  glbTemplateCache.set(url, trackedPromise);
-
-  if (options.signal) {
-    const signal = options.signal;
-    const onAbort = () => {
-      if (cancelQueued()) {
-        if (glbTemplateCache.get(url) === trackedPromise) {
-          glbTemplateCache.delete(url);
-        }
-      }
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-    trackedPromise.finally(() => signal.removeEventListener('abort', onAbort)).catch(() => {});
-    return raceWithAbortSignal(trackedPromise, signal);
   }
 
-  return trackedPromise;
+  return awaitTrackedCacheEntry(entry, options.signal);
 }
 
 export interface SharedAnimationLibrary {
@@ -974,79 +1060,22 @@ export async function loadCharacterGlb(
 
   let entry = characterGlbTemplateCache.get(url);
   if (!entry) {
-    const newEntry: CharacterTemplateCacheEntry = {
-      promise: null as unknown as Promise<THREE.Group>,
-      activeCallers: 0,
-      started: false,
-      cancelQueued: null,
-    };
-
-    const { promise: queuedPromise, cancelQueued } = enqueueBoundedGlbTask(
-      priority,
-      async () => {
-        const res = await fetch(url);
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status} fetching ${url}`);
+    entry = createDecoupledGlbCacheEntry(url, priority, characterGlbTemplateCache, async (buf) => {
+      const gltf = await loader.parseAsync(buf, resourceBase);
+      stripEmbeddedLightsAndCameras(gltf.scene);
+      gltf.scene.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = false;
+          obj.receiveShadow = true;
         }
-        const buf = await res.arrayBuffer();
-        const gltf = await loader.parseAsync(buf, resourceBase);
-        stripEmbeddedLightsAndCameras(gltf.scene);
-        gltf.scene.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.castShadow = false;
-            obj.receiveShadow = true;
-          }
-        });
-        applyPaddedSkinnedFrustumCulling(gltf.scene);
-        normalizeCharacterPbrMaterials(gltf.scene, { anisotropy: 4 });
-        return gltf.scene;
-      },
-      () => {
-        newEntry.started = true;
-        newEntry.cancelQueued = null;
-      },
-    );
-
-    newEntry.cancelQueued = () => {
-      cancelQueued();
-    };
-    newEntry.promise = queuedPromise.catch((err) => {
-      if (characterGlbTemplateCache.get(url) === newEntry) {
-        characterGlbTemplateCache.delete(url);
-      }
-      throw err;
+      });
+      applyPaddedSkinnedFrustumCulling(gltf.scene);
+      normalizeCharacterPbrMaterials(gltf.scene, { anisotropy: 4 });
+      return gltf.scene;
     });
-    // Prevent unhandled rejection when all callers abort a queued task
-    newEntry.promise.catch(() => {});
-
-    characterGlbTemplateCache.set(url, newEntry);
-    entry = newEntry;
   }
 
-  entry.activeCallers += 1;
-  let callerDone = false;
-  const releaseCaller = (aborted: boolean) => {
-    if (callerDone) return;
-    callerDone = true;
-    entry!.activeCallers = Math.max(0, entry!.activeCallers - 1);
-    if (aborted && entry!.activeCallers === 0 && !entry!.started && entry!.cancelQueued) {
-      if (characterGlbTemplateCache.get(url) === entry) {
-        characterGlbTemplateCache.delete(url);
-      }
-      entry!.cancelQueued();
-    }
-  };
-
-  const onAbort = () => releaseCaller(true);
-  signal?.addEventListener('abort', onAbort, { once: true });
-
-  let template: THREE.Group;
-  try {
-    template = await raceWithAbortSignal(entry.promise, signal);
-  } finally {
-    signal?.removeEventListener('abort', onAbort);
-    releaseCaller(Boolean(signal?.aborted));
-  }
+  const template = await awaitTrackedCacheEntry(entry, signal);
 
   if (signal?.aborted) {
     throw signal.reason ?? createAbortError();
@@ -1134,7 +1163,7 @@ export function disposeObject3DResources(
  * Intended for full teardown or test cleanup.
  */
 export async function disposeGlbTemplateCache(): Promise<void> {
-  const entries = Array.from(glbTemplateCache.values());
+  const entries = Array.from(glbTemplateCache.values()).map((e) => e.promise);
   const characterEntries = Array.from(characterGlbTemplateCache.values()).map((e) => e.promise);
   glbTemplateCache.clear();
   characterGlbTemplateCache.clear();

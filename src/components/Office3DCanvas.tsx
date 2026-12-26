@@ -1570,6 +1570,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           rawProjectedBuf.length = 0;
           for (let i = 0; i < allSimsBuf.length; i++) {
             const sim = allSimsBuf[i];
+            if (sim.rig.isPlaceholderRig) continue;
             const isHovered = curProps.hoveredCharId === sim.input.id;
             const isCaught =
               Boolean(curProps.isBreakMode) && caughtSlackingTracker.isCaught(sim.input.id);

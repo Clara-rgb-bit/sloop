@@ -48,7 +48,9 @@ import {
   FLAGSHIP_CHARACTER_CONFIGS,
   getSharedContactShadowRefCount,
   GlbSkinnedRigAdapter,
+  PlaceholderRigAdapter,
 } from '../three/rigAdapter';
+import office3DCanvasRaw from '../components/Office3DCanvas.tsx?raw';
 import { ProceduralRigAdapter } from '../three/proceduralRigAdapter';
 import { OFFICE_RENDER_STABILITY } from '../components/office3d/overlayLayout';
 import * as glbAssetLoaderModule from '../three/glbAssetLoader';
@@ -1479,19 +1481,34 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         expect(parseStartOrder).toHaveLength(16);
         expect(peakConcurrentParses).toBeLessThanOrEqual(MAX_CONCURRENT_GLB_LOADS);
         expect(peakConcurrentParses).toBeGreaterThanOrEqual(1);
+        expect(GLB_LOAD_PRIORITY_PRIMARY_CHARACTER).toBeGreaterThan(
+          GLB_LOAD_PRIORITY_CHARACTER,
+        );
+        expect(GLB_LOAD_PRIORITY_CHARACTER).toBeGreaterThan(
+          GLB_LOAD_PRIORITY_FURNITURE,
+        );
 
-        // After the initial active slots that started immediately, queued furniture & primary
-        // characters must execute ahead of remaining background characters.
+        // After the initial active slots that started immediately, primary characters and
+        // background characters must execute ahead of queued furniture upgrades.
         const queuedOrder = parseStartOrder.slice(MAX_CONCURRENT_GLB_LOADS);
-        const lastFurnitureIdx = Math.max(
+        const lastPrimaryIdx = Math.max(
           ...queuedOrder
-            .map((name, idx) => (name.startsWith('furn-') ? idx : -1))
+            .map((name, idx) => (name.startsWith('primary-char-') ? idx : -1))
             .filter((idx) => idx >= 0),
         );
         const firstBgAfterQueueIdx = queuedOrder.findIndex((name) =>
           name.startsWith('bg-char-'),
         );
-        expect(lastFurnitureIdx).toBeLessThan(firstBgAfterQueueIdx);
+        const lastBgAfterQueueIdx = Math.max(
+          ...queuedOrder
+            .map((name, idx) => (name.startsWith('bg-char-') ? idx : -1))
+            .filter((idx) => idx >= 0),
+        );
+        const firstFurnitureIdx = queuedOrder.findIndex((name) =>
+          name.startsWith('furn-'),
+        );
+        expect(lastPrimaryIdx).toBeLessThan(firstBgAfterQueueIdx);
+        expect(lastBgAfterQueueIdx).toBeLessThan(firstFurnitureIdx);
       } finally {
         preloadSpy.mockRestore();
         parseSpy.mockRestore();
@@ -1500,7 +1517,7 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       }
     });
 
-    it('cancels queued loadCharacterGlb via AbortSignal without invoking fetch or parseAsync', async () => {
+    it('overlaps character fetch downloads while furniture parseAsync holds queue slots and cancels aborted fetch/queued parse cleanly', async () => {
       await disposeGlbTemplateCache();
       const preloadSpy = vi
         .spyOn(DRACOLoader.prototype, 'preload')
@@ -1511,15 +1528,34 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
 
       const blockers: Array<() => void> = [];
       const fetchedUrls: string[] = [];
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-        fetchedUrls.push(String(input));
+      const abortedFetchUrls: string[] = [];
+      const parsedUrls: string[] = [];
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+        const url = String(input);
+        fetchedUrls.push(url);
+        if (url.includes('aborted-during-fetch.glb')) {
+          return new Promise<Response>((_resolve, reject) => {
+            const onAbort = () => {
+              abortedFetchUrls.push(url);
+              reject(new DOMException('The operation was aborted.', 'AbortError'));
+            };
+            if (init?.signal?.aborted) {
+              onAbort();
+              return;
+            }
+            init?.signal?.addEventListener('abort', onAbort, { once: true });
+          });
+        }
+        const tag = url.split('/').pop() ?? url;
         return {
           ok: true,
           status: 200,
-          arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+          arrayBuffer: async () => new TextEncoder().encode(tag).buffer,
         } as unknown as Response;
       });
-      const parseSpy = vi.spyOn(loader, 'parseAsync').mockImplementation(async () => {
+      const parseSpy = vi.spyOn(loader, 'parseAsync').mockImplementation(async (buf) => {
+        const tag = new TextDecoder().decode(new Uint8Array(buf as ArrayBuffer));
+        parsedUrls.push(tag);
         await new Promise<void>((resolve) => {
           blockers.push(resolve);
         });
@@ -1535,39 +1571,87 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       });
 
       try {
-        // Fill all active queue slots
-        const activeLoads: Promise<THREE.Group>[] = [];
+        // Fill all active parseAsync slots with furniture loads
+        const activeLoads: Promise<unknown>[] = [];
         for (let i = 0; i < MAX_CONCURRENT_GLB_LOADS; i += 1) {
-          activeLoads.push(loadCharacterGlb(`models/characters/blocker-${i}.glb`));
+          activeLoads.push(
+            loadCachedGlb(`models/furniture/blocker-furn-${i}.glb`, {
+              priority: GLB_LOAD_PRIORITY_FURNITURE,
+            }),
+          );
         }
+        // Wait for furniture parses to occupy both parseAsync slots
+        await new Promise((r) => setTimeout(r, 0));
+        expect(blockers).toHaveLength(MAX_CONCURRENT_GLB_LOADS);
 
-        // Enqueue an additional character load and abort it while still queued
-        const controller = new AbortController();
+        // 1. Character fetch starts immediately without waiting for furniture parseAsync to finish
+        const overlappingCharPromise = loadCharacterGlb(
+          'models/characters/clara-overlap.glb',
+          undefined,
+          { priority: GLB_LOAD_PRIORITY_PRIMARY_CHARACTER },
+        );
+        expect(fetchedUrls.some((u) => u.includes('clara-overlap.glb'))).toBe(true);
+
+        // 2. Abort while queued for parseAsync (after fetch resolves)
+        const queuedAbortController = new AbortController();
         const queuedAbortPromise = loadCharacterGlb(
           'models/characters/aborted-while-queued.glb',
-          controller.signal,
+          queuedAbortController.signal,
         );
-        controller.abort();
+        await new Promise((r) => setTimeout(r, 0));
+        queuedAbortController.abort();
         await expect(queuedAbortPromise).rejects.toThrow(/abort/i);
 
-        // Release blockers
-        await new Promise((r) => setTimeout(r, 0));
-        while (blockers.length > 0) {
-          blockers.shift()?.();
-        }
-        await Promise.all(activeLoads);
+        // 3. Abort while fetch is still in-flight
+        const fetchAbortController = new AbortController();
+        const fetchAbortPromise = loadCharacterGlb(
+          'models/characters/aborted-during-fetch.glb',
+          fetchAbortController.signal,
+        );
+        fetchAbortController.abort();
+        await expect(fetchAbortPromise).rejects.toThrow(/abort/i);
 
-        // Aborted queued asset never invoked fetch or parseAsync and left no stale cache entry
-        expect(
-          fetchedUrls.some((u) => u.includes('aborted-while-queued.glb')),
-        ).toBe(false);
-        expect(parseSpy).toHaveBeenCalledTimes(MAX_CONCURRENT_GLB_LOADS);
-        expect(getCharacterGlbBufferCacheSize()).toBe(MAX_CONCURRENT_GLB_LOADS);
+        // Release blockers and let overlappingCharPromise finish parsing
+        let guard = 0;
+        while (guard < 50) {
+          await new Promise((r) => setTimeout(r, 0));
+          const next = blockers.shift();
+          if (next) {
+            next();
+          } else if (parsedUrls.length >= MAX_CONCURRENT_GLB_LOADS + 1) {
+            break;
+          }
+          guard += 1;
+        }
+        await Promise.all([...activeLoads, overlappingCharPromise]);
+
+        // In-flight fetch was aborted, neither aborted asset ever invoked parseAsync, and cache holds only the valid character
+        expect(abortedFetchUrls.some((u) => u.includes('aborted-during-fetch.glb'))).toBe(true);
+        expect(parsedUrls).not.toContain('aborted-while-queued.glb');
+        expect(parsedUrls).not.toContain('aborted-during-fetch.glb');
+        expect(parsedUrls).toContain('clara-overlap.glb');
+        expect(parseSpy).toHaveBeenCalledTimes(MAX_CONCURRENT_GLB_LOADS + 1);
+        expect(getCharacterGlbBufferCacheSize()).toBe(1);
       } finally {
         preloadSpy.mockRestore();
         parseSpy.mockRestore();
         fetchSpy.mockRestore();
         await disposeGlbTemplateCache();
+      }
+    });
+
+    it('marks PlaceholderRigAdapter with isPlaceholderRig=true, visible rigs with false, and gates 2D overlay projection in Office3DCanvas', () => {
+      const placeholder = new PlaceholderRigAdapter('clara-test', 'permanent', 'clara');
+      const procedural = new ProceduralRigAdapter('clara-proc-test', 'permanent', 'clara');
+      try {
+        expect(placeholder.isPlaceholderRig).toBe(true);
+        expect(placeholder.isGlbRig).toBe(false);
+        expect(procedural.isPlaceholderRig).toBe(false);
+        expect(procedural.isGlbRig).toBe(false);
+        expect(office3DCanvasRaw).toContain('if (sim.rig.isPlaceholderRig) continue;');
+      } finally {
+        placeholder.dispose();
+        procedural.dispose();
       }
     });
 

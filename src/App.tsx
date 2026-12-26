@@ -28,6 +28,7 @@ import { SecurityGatewayCard } from './components/SecurityGatewayCard';
 import { TopNavbar, type NavSectionId } from './components/TopNavbar';
 import { KANBAN_STAGES, SEED_LOOPS, SEED_TASKS } from './data/seedData';
 import { useGitHubLiveData } from './hooks/useGitHubLiveData';
+import { useIsMobileViewport } from './hooks/useIsMobileViewport';
 import { useWorkflowEngine } from './hooks/useWorkflowEngine';
 import { formatRelativeTime } from './services/github';
 import type { KanbanStage, KanbanTask, TaskFilters } from './types/stitch';
@@ -198,6 +199,8 @@ export function App() {
 
   const { refreshWorkflow } = workflowEngine;
 
+  const isMobileViewport = useIsMobileViewport();
+
   const handleManualRefreshGitHub = useCallback(async () => {
     setAnnouncement('正在拉取 Clara 最新工作流信号与 GitHub 实时数据...');
     const nextSource = await refreshGitHub(true);
@@ -208,6 +211,30 @@ export function App() {
         : 'GitHub API 暂不可用，已优雅回退至本地演示模式',
     );
   }, [refreshGitHub, refreshWorkflow]);
+
+  const mobileHeroMeta = useMemo(
+    () => ({
+      repoFullName: githubSnapshot.repo.fullName,
+      defaultBranch: githubSnapshot.repo.defaultBranch,
+      loopCount: SEED_LOOPS.length,
+      githubSource,
+      githubLoading,
+      githubFallbackReason,
+      githubErrorMessage,
+      latestCommit: githubSnapshot.latestCommit,
+      onRefreshGitHub: handleManualRefreshGitHub,
+    }),
+    [
+      githubSnapshot.repo.fullName,
+      githubSnapshot.repo.defaultBranch,
+      githubSource,
+      githubLoading,
+      githubFallbackReason,
+      githubErrorMessage,
+      githubSnapshot.latestCommit,
+      handleManualRefreshGitHub,
+    ],
+  );
 
   useEffect(() => {
     saveTasksToStorage(offlineTasks);
@@ -750,122 +777,133 @@ export function App() {
 
         <main id="main-content" tabIndex={-1} className="showcase-main">
         {/* Compact Repo Context Hero Bar */}
-        <section id="showcase-top" className="showcase-hero-bar">
+        <section
+          id="showcase-top"
+          className={`showcase-hero-bar${isMobileViewport ? ' is-mobile-collapsed' : ''}`}
+        >
           <div className="hero-primary-cluster">
-            <h1 className="showcase-headline">多智能体研发编排矩阵</h1>
+            <h1 className={`showcase-headline${isMobileViewport ? ' sr-only' : ''}`}>
+              多智能体研发编排矩阵
+            </h1>
 
-            <div className="hero-meta-row">
-              <div className="repo-context-pill">
-                <span className="mono-value text-cyan">
-                  {githubSnapshot.repo.fullName}
-                </span>
-                <span className="pill-divider" aria-hidden="true">
-                  ·
-                </span>
-                <span className="mono-value text-muted">
-                  {githubSnapshot.repo.defaultBranch} · {SEED_LOOPS.length}-Loop Bento v3
-                </span>
-              </div>
+            {!isMobileViewport && (
+              <>
+                <div className="hero-meta-row">
+                  <div className="repo-context-pill">
+                    <span className="mono-value text-cyan">
+                      {githubSnapshot.repo.fullName}
+                    </span>
+                    <span className="pill-divider" aria-hidden="true">
+                      ·
+                    </span>
+                    <span className="mono-value text-muted">
+                      {githubSnapshot.repo.defaultBranch} · {SEED_LOOPS.length}-Loop Bento v3
+                    </span>
+                  </div>
 
-              <div className="sync-status-cluster">
-                <span
-                  data-testid="github-data-source-badge"
-                  className={`sync-status-badge ${
-                    githubLoading
-                      ? 'is-loading'
-                      : githubSource === 'live'
-                        ? 'is-live'
-                        : 'is-demo'
-                  }`}
-                  title={
-                    githubLoading
-                      ? '正在拉取 Clara 工作流信号与 GitHub 公开数据'
-                      : githubSource === 'live'
-                        ? '由各部门同步至 Clara 后更新推送（页面聚焦时自动校验，支持手动刷新）'
-                        : githubErrorMessage ??
-                          '未获取到实时接口数据，已自动回退至本地演示模式'
-                  }
-                >
-                  {githubLoading ? (
-                    <Loader2
-                      size={11}
-                      className="spin-icon"
+                  <div className="sync-status-cluster">
+                    <span
+                      data-testid="github-data-source-badge"
+                      className={`sync-status-badge ${
+                        githubLoading
+                          ? 'is-loading'
+                          : githubSource === 'live'
+                            ? 'is-live'
+                            : 'is-demo'
+                      }`}
+                      title={
+                        githubLoading
+                          ? '正在拉取 Clara 工作流信号与 GitHub 公开数据'
+                          : githubSource === 'live'
+                            ? '由各部门同步至 Clara 后更新推送（页面聚焦时自动校验，支持手动刷新）'
+                            : githubErrorMessage ??
+                              '未获取到实时接口数据，已自动回退至本地演示模式'
+                      }
+                    >
+                      {githubLoading ? (
+                        <Loader2
+                          size={11}
+                          className="spin-icon"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <span className="sync-status-dot" aria-hidden="true" />
+                      )}
+                      <span>
+                        {githubLoading
+                          ? 'GitHub 同步中...'
+                          : githubSource === 'live'
+                            ? 'GitHub 实时同步'
+                            : githubFallbackReason === 'rate_limited'
+                              ? '本地演示模式 · 已限流'
+                              : '本地演示模式'}
+                      </span>
+                    </span>
+
+                    <button
+                      type="button"
+                      data-testid="github-refresh-btn"
+                      className="sync-refresh-btn"
+                      onClick={() => void handleManualRefreshGitHub()}
+                      disabled={githubLoading}
+                      aria-label="刷新 GitHub 实时数据"
+                      title="立即拉取 Clara 推送的最新工作流信号与 GitHub 实时数据"
+                    >
+                      <RefreshCw
+                        size={12}
+                        className={githubLoading ? 'spin-icon' : undefined}
+                        aria-hidden="true"
+                      />
+                      <span>刷新</span>
+                    </button>
+                  </div>
+                </div>
+
+                {githubSnapshot.latestCommit && (
+                  <div
+                    className="latest-commit-strip"
+                    data-testid="github-latest-commit"
+                  >
+                    <GitCommitHorizontal
+                      size={13}
+                      className="text-violet"
                       aria-hidden="true"
                     />
-                  ) : (
-                    <span className="sync-status-dot" aria-hidden="true" />
-                  )}
-                  <span>
-                    {githubLoading
-                      ? 'GitHub 同步中...'
-                      : githubSource === 'live'
-                        ? 'GitHub 实时同步'
-                        : githubFallbackReason === 'rate_limited'
-                          ? '本地演示模式 · 已限流'
-                          : '本地演示模式'}
-                  </span>
-                </span>
-
-                <button
-                  type="button"
-                  data-testid="github-refresh-btn"
-                  className="sync-refresh-btn"
-                  onClick={() => void handleManualRefreshGitHub()}
-                  disabled={githubLoading}
-                  aria-label="刷新 GitHub 实时数据"
-                  title="立即拉取 Clara 推送的最新工作流信号与 GitHub 实时数据"
-                >
-                  <RefreshCw
-                    size={12}
-                    className={githubLoading ? 'spin-icon' : undefined}
-                    aria-hidden="true"
-                  />
-                  <span>刷新</span>
-                </button>
-              </div>
-            </div>
-
-            {githubSnapshot.latestCommit && (
-              <div
-                className="latest-commit-strip"
-                data-testid="github-latest-commit"
-              >
-                <GitCommitHorizontal
-                  size={13}
-                  className="text-violet"
-                  aria-hidden="true"
-                />
-                <span className="mono-value text-cyan">
-                  {githubSnapshot.latestCommit.shortSha}
-                </span>
-                <span
-                  className="latest-commit-msg"
-                  title={githubSnapshot.latestCommit.message}
-                >
-                  {githubSnapshot.latestCommit.message}
-                </span>
-                <span className="latest-commit-meta">
-                  {githubSnapshot.latestCommit.author} ·{' '}
-                  {formatRelativeTime(githubSnapshot.latestCommit.date)}
-                </span>
-                {isSafeHttpUrl(githubSnapshot.latestCommit.url) && (
-                  <a
-                    href={githubSnapshot.latestCommit.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="latest-commit-link"
-                    aria-label={`查看最新提交 ${githubSnapshot.latestCommit.shortSha}`}
-                  >
-                    <ExternalLink size={11} aria-hidden="true" />
-                  </a>
+                    <span className="mono-value text-cyan">
+                      {githubSnapshot.latestCommit.shortSha}
+                    </span>
+                    <span
+                      className="latest-commit-msg"
+                      title={githubSnapshot.latestCommit.message}
+                    >
+                      {githubSnapshot.latestCommit.message}
+                    </span>
+                    <span className="latest-commit-meta">
+                      {githubSnapshot.latestCommit.author} ·{' '}
+                      {formatRelativeTime(githubSnapshot.latestCommit.date)}
+                    </span>
+                    {isSafeHttpUrl(githubSnapshot.latestCommit.url) && (
+                      <a
+                        href={githubSnapshot.latestCommit.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="latest-commit-link"
+                        aria-label={`查看最新提交 ${githubSnapshot.latestCommit.shortSha}`}
+                      >
+                        <ExternalLink size={11} aria-hidden="true" />
+                      </a>
+                    )}
+                  </div>
                 )}
-              </div>
+              </>
             )}
           </div>
 
-          <p className="showcase-subtitle">
-            {SEED_LOOPS.length} 个自治 AI Office 智能体协同驱动
-          </p>
+          {!isMobileViewport && (
+            <p className="showcase-subtitle">
+              {SEED_LOOPS.length} 个自治 AI Office 智能体协同驱动
+            </p>
+          )}
         </section>
 
         {/* 12-Column Asymmetric Bento Grid */}
@@ -889,7 +927,10 @@ export function App() {
               githubPulls={githubSnapshot.pulls}
               workflowRuns={githubSnapshot.workflowRuns}
               githubSource={githubSource}
+              githubLoading={githubLoading}
               lastSyncedAt={githubLastSyncedAt}
+              mobileHeroMeta={mobileHeroMeta}
+              isMobileViewport={isMobileViewport}
               selectedLoopId={filters.loopId}
               taskCountByLoop={taskCountByLoop}
               closureRate={overviewMetrics.closureRate}

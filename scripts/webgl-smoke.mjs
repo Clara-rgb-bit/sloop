@@ -1456,6 +1456,80 @@ async function runMobileChecksOnLivePage(page, errors) {
   await page.keyboard.press('Escape');
   await mobileDrawer.waitFor({ state: 'hidden', timeout: 10_000 });
 
+  // Scroll back to top of viewport after clicking lower phase buttons so first-fold vertical budget is measured accurately
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await waitAnimationFrames(page, 2);
+
+  // Verify default collapsed 390x844 mobile vertical budget & single top HUD row
+  const mobileVerticalBudget = await page.evaluate(() => {
+    const stageEl = document.querySelector('[data-testid="virtual-office-stage"]');
+    const stageRect = stageEl ? stageEl.getBoundingClientRect() : null;
+    const prBeacon = document.querySelector('.virtual-office-stage.is-webgl-3d .room-pr-cube-beacon.is-webgl-docked');
+    const ciHud = document.querySelector('.virtual-office-stage.is-webgl-3d .room-ci-hud');
+    const handoffEl = document.querySelector('.virtual-office-stage.is-webgl-3d .room-handoff-artifact');
+    const cameraBar = document.querySelector('.office-camera-bar');
+    const handoffStyle = handoffEl ? window.getComputedStyle(handoffEl) : null;
+    const handoffVisible = Boolean(
+      handoffEl &&
+        handoffStyle &&
+        handoffStyle.display !== 'none' &&
+        handoffStyle.visibility !== 'hidden' &&
+        handoffEl.getBoundingClientRect().height > 0,
+    );
+    const prRect = prBeacon ? prBeacon.getBoundingClientRect() : null;
+    const ciRect = ciHud ? ciHud.getBoundingClientRect() : null;
+    const camRect = cameraBar ? cameraBar.getBoundingClientRect() : null;
+    const topHudBottom = Math.max(
+      prRect ? prRect.bottom : stageRect ? stageRect.top : 0,
+      ciRect ? ciRect.bottom : stageRect ? stageRect.top : 0,
+    );
+    const bottomBarTop = camRect ? camRect.top : stageRect ? stageRect.bottom : 0;
+    return {
+      stageTop: stageRect ? stageRect.top : -1,
+      stageHeight: stageRect ? stageRect.height : 0,
+      unobstructedCanvasHeight: bottomBarTop - topHudBottom,
+      handoffVisible,
+    };
+  });
+
+  if (mobileVerticalBudget.stageTop < 0 || mobileVerticalBudget.stageTop > 145) {
+    throw new Error(
+      `Mobile 390x844 .virtual-office-stage top offset ${mobileVerticalBudget.stageTop.toFixed(1)}px exceeds 145px budget`,
+    );
+  }
+  if (mobileVerticalBudget.stageHeight < 524) {
+    throw new Error(
+      `Mobile 390x844 .virtual-office-stage height ${mobileVerticalBudget.stageHeight.toFixed(1)}px is below 524px budget`,
+    );
+  }
+  if (mobileVerticalBudget.unobstructedCanvasHeight < 420) {
+    throw new Error(
+      `Mobile 390x844 unobstructed 3D canvas height ${mobileVerticalBudget.unobstructedCanvasHeight.toFixed(1)}px is below 420px budget`,
+    );
+  }
+  if (mobileVerticalBudget.handoffVisible) {
+    throw new Error(
+      'Mobile 390x844 .room-handoff-artifact should be moved out of the second in-stage HUD row into the telemetry drawer',
+    );
+  }
+
+  if (OPTIONAL_SCREENSHOT_DIR) {
+    fs.mkdirSync(OPTIONAL_SCREENSHOT_DIR, { recursive: true });
+    await page.screenshot({
+      path: path.join(OPTIONAL_SCREENSHOT_DIR, 'webgl-smoke-mobile-390x844.png'),
+      fullPage: false,
+      animations: 'disabled',
+      timeout: SCREENSHOT_TIMEOUT_MS,
+    });
+  }
+
+  // Open the collapsible mobile telemetry drawer and verify live-bar + patrol indicator layout
+  const telemetryToggle = page.locator('[data-testid="mobile-telemetry-toggle"]');
+  await telemetryToggle.waitFor({ state: 'visible', timeout: 10_000 });
+  await telemetryToggle.click();
+  const telemetryDrawer = page.locator('[data-testid="mobile-telemetry-drawer"]');
+  await telemetryDrawer.waitFor({ state: 'visible', timeout: 10_000 });
+
   const patrolMetrics = await page.evaluate(() => {
     const liveBar = document.querySelector('.office-live-bar');
     const patrolBar = document.querySelector('[data-testid="clara-patrol-indicator"]');
@@ -1481,7 +1555,7 @@ async function runMobileChecksOnLivePage(page, errors) {
     );
   }
   if (!patrolMetrics.patrolFound || patrolMetrics.patrolWidth <= 0) {
-    throw new Error('Mobile [data-testid="clara-patrol-indicator"] not visible at 390x844');
+    throw new Error('Mobile [data-testid="clara-patrol-indicator"] not visible inside open telemetry drawer at 390x844');
   }
   if (
     patrolMetrics.patrolLeft < -1 ||
@@ -1495,17 +1569,21 @@ async function runMobileChecksOnLivePage(page, errors) {
   if (OPTIONAL_SCREENSHOT_DIR) {
     fs.mkdirSync(OPTIONAL_SCREENSHOT_DIR, { recursive: true });
     await page.screenshot({
-      path: path.join(OPTIONAL_SCREENSHOT_DIR, 'webgl-smoke-mobile-390x844.png'),
+      path: path.join(OPTIONAL_SCREENSHOT_DIR, 'webgl-smoke-mobile-390x844-telemetry-open.png'),
       fullPage: false,
       animations: 'disabled',
       timeout: SCREENSHOT_TIMEOUT_MS,
     });
   }
 
+  // Close telemetry drawer via Escape and confirm it hides cleanly
+  await page.keyboard.press('Escape');
+  await telemetryDrawer.waitFor({ state: 'hidden', timeout: 10_000 });
+
   await assertNoCollectedErrors(errors, 'Mobile');
 
   console.log(
-    `[webgl-smoke] Mobile 390x844 PASS: renderMode=webgl3d, canvas=${Math.round(mobileBox.width)}x${Math.round(mobileBox.height)}, glbRigs=${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}/${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}, glbFurniture=loaded, nonBlank=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
+    `[webgl-smoke] Mobile 390x844 PASS: renderMode=webgl3d, stageTop=${Math.round(mobileVerticalBudget.stageTop)}px, stageHeight=${Math.round(mobileVerticalBudget.stageHeight)}px, unobstructedCanvas=${Math.round(mobileVerticalBudget.unobstructedCanvasHeight)}px, canvas=${Math.round(mobileBox.width)}x${Math.round(mobileBox.height)}, glbRigs=${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}/${EXPECTED_FLAGSHIP_GLB_RIG_GROUPS.length}, glbFurniture=loaded, nonBlank=true, scrollWidth=${overflow.scrollWidth}/${overflow.innerWidth}, 0 errors`,
   );
 }
 
