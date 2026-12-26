@@ -31,6 +31,7 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
   private readonly contactShadowMat: THREE.MeshBasicMaterial;
   private readonly standingHeightM = DEFAULT_PROCEDURAL_HEIGHT_M;
   readonly isGlbRig = false;
+  readonly isPlaceholderRig = false;
   private disposed = false;
 
   constructor(

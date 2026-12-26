@@ -50,6 +50,7 @@ export interface CharacterRigAdapter {
   readonly hitProxy: THREE.Mesh;
   readonly sitWeight: number;
   readonly isGlbRig: boolean;
+  readonly isPlaceholderRig: boolean;
   readonly role: HumanRoleKey;
   updatePose(
     pose: CharacterPoseType,
@@ -748,6 +749,7 @@ export class PlaceholderRigAdapter implements CharacterRigAdapter {
   private readonly hitProxyMat: THREE.MeshBasicMaterial;
   private readonly standingHeightM = DEFAULT_PROCEDURAL_HEIGHT_M;
   readonly isGlbRig = false;
+  readonly isPlaceholderRig = true;
   readonly role: HumanRoleKey;
   private _sitWeight = 0;
   private disposed = false;
@@ -948,6 +950,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   readonly headWorldAnchor: THREE.Object3D;
   readonly hitProxy: THREE.Mesh;
   readonly isGlbRig = true;
+  readonly isPlaceholderRig = false;
   readonly role: HumanRoleKey;
 
   private readonly modelScene: THREE.Group;

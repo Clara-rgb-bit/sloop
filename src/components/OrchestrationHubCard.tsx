@@ -1,5 +1,13 @@
 import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, RefreshCw, RotateCcw, Sparkles, Zap } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  ChevronDown,
+  RefreshCw,
+  RotateCcw,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
 import {
   PERMANENT_OFFICE_CHARACTERS,
   TEMPORARY_COLLABORATORS,
@@ -34,6 +42,7 @@ import {
   LazyVirtualOfficeStage,
   triggerManualCacheBustReload,
 } from './VirtualOfficeStageLoader';
+import type { MobileHeroTelemetryMeta } from './VirtualOfficeStage';
 
 interface OrchestrationHubCardProps {
   loops: LoopAgent[];
@@ -44,7 +53,10 @@ interface OrchestrationHubCardProps {
   githubPulls?: GitHubPullRequest[];
   workflowRuns?: GitHubWorkflowRun[];
   githubSource?: GitHubDataSource;
+  githubLoading?: boolean;
   lastSyncedAt?: number | null;
+  mobileHeroMeta?: MobileHeroTelemetryMeta;
+  isMobileViewport?: boolean;
   selectedLoopId: string | 'ALL';
   taskCountByLoop: Map<string, number>;
   closureRate: string;
@@ -66,7 +78,10 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
   githubPulls = [],
   workflowRuns = [],
   githubSource = 'demo',
+  githubLoading = false,
   lastSyncedAt = null,
+  mobileHeroMeta,
+  isMobileViewport = false,
   selectedLoopId,
   taskCountByLoop,
   closureRate,
@@ -82,6 +97,19 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
     string | null
   >(null);
   const [stageRetryCount, setStageRetryCount] = useState(0);
+  const [mobileTelemetryDrawerOpen, setMobileTelemetryDrawerOpen] = useState(false);
+  const mobileTelemetryToggleRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!isMobileViewport && mobileTelemetryDrawerOpen) {
+      setMobileTelemetryDrawerOpen(false);
+    }
+  }, [isMobileViewport, mobileTelemetryDrawerOpen]);
+
+  const handleCloseMobileTelemetryDrawer = useCallback(() => {
+    setMobileTelemetryDrawerOpen(false);
+    mobileTelemetryToggleRef.current?.focus();
+  }, []);
 
   const StageLazyComponent = useMemo(
     () =>
@@ -351,6 +379,10 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
     onOpenInspectedTask: handleOpenInspectedTask,
     inspectedTaskId: activeInspectedTask?.id ?? null,
     onInspectPrHandoff: onJumpToPrStream,
+    isMobileViewport,
+    mobileTelemetryDrawerOpen,
+    onCloseMobileTelemetryDrawer: handleCloseMobileTelemetryDrawer,
+    mobileHeroMeta,
   };
 
   return (
@@ -394,12 +426,56 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
               ? `Clara 同步 · ${formatRelativeTime(new Date(lastSyncedAt).toISOString())}`
               : '离线回退'}
           </span>
+          <span
+            className={`mobile-sync-dot ${
+              githubLoading
+                ? 'is-loading'
+                : githubSource === 'live'
+                  ? 'is-live'
+                  : 'is-demo'
+            }`}
+            data-testid="mobile-sync-dot"
+            role="status"
+            aria-label={
+              githubLoading
+                ? 'GitHub 同步中'
+                : githubSource === 'live'
+                  ? 'GitHub 实时同步在线'
+                  : '本地演示模式'
+            }
+            title={
+              githubLoading
+                ? 'GitHub 同步中...'
+                : githubSource === 'live'
+                  ? 'GitHub 实时同步'
+                  : '本地演示模式'
+            }
+          />
           <span className="cyan-status-pill" data-testid="hub-active-badge">
             阶段 {activeLifecyclePhase.stepNumber}/5 · {activeLifecyclePhase.label}
-            {activeLifecyclePhase.id !== 'idle'
-              ? ` · ${activeStageMeta.shortLabel}`
-              : ''}
+            {activeLifecyclePhase.id !== 'idle' && (
+              <span className="hub-active-substep">
+                {' '}
+                · {activeStageMeta.shortLabel}
+              </span>
+            )}
           </span>
+          <button
+            ref={mobileTelemetryToggleRef}
+            type="button"
+            data-testid="mobile-telemetry-toggle"
+            className={`mobile-telemetry-toggle-btn${mobileTelemetryDrawerOpen ? ' is-open' : ''}`}
+            aria-expanded={mobileTelemetryDrawerOpen}
+            aria-controls="office-mobile-telemetry-drawer"
+            onClick={() => setMobileTelemetryDrawerOpen((prev) => !prev)}
+          >
+            <span>状态与控制</span>
+            <ChevronDown
+              size={12}
+              className="mobile-telemetry-toggle-chevron"
+              aria-hidden="true"
+            />
+          </button>
         </div>
       </div>
 
