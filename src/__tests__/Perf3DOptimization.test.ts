@@ -44,6 +44,7 @@ import {
   updateArticulatedHumanPose,
 } from '../three/humanCharacterBuilder';
 import {
+  CONTACT_SHADOW_Y,
   FLAGSHIP_CHARACTER_CONFIGS,
   getSharedContactShadowRefCount,
   GlbSkinnedRigAdapter,
@@ -1163,8 +1164,9 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       // Shared CircleGeometry across both rig adapters
       expect(procShadow.geometry).toBe(glbShadow.geometry);
 
+      expect(CONTACT_SHADOW_Y).toBe(0.02);
       for (const shadow of [procShadow, glbShadow]) {
-        expect(shadow.position.y).toBeCloseTo(0.008, 4);
+        expect(shadow.position.y).toBeCloseTo(CONTACT_SHADOW_Y, 4);
         expect(shadow.castShadow).toBe(false);
         expect(shadow.receiveShadow).toBe(false);
         const mat = shadow.material as THREE.MeshBasicMaterial;

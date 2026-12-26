@@ -87,47 +87,57 @@ export function PerformanceRadarCard({
 
       {/* Dynamic SVG Sparkline driven by real workflow run / sprint progress */}
       <div className="sparkline-box" aria-hidden="true">
-        <svg
-          className="sparkline-svg"
-          viewBox="0 0 220 82"
-          preserveAspectRatio="none"
-        >
-          <defs>
-            <linearGradient id="spark-stroke" x1="0%" y1="0%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#06B6D4" />
-              <stop offset="55%" stopColor="#4CD7F6" />
-              <stop offset="100%" stopColor="#8B5CF6" />
-            </linearGradient>
-            <linearGradient id="spark-area" x1="0%" y1="0%" x2="0%" y2="100%">
-              <stop offset="0%" stopColor="#06B6D4" stopOpacity="0.32" />
-              <stop offset="100%" stopColor="#8B5CF6" stopOpacity="0" />
-            </linearGradient>
-          </defs>
+        <div className="sparkline-stage">
+          <svg
+            className="sparkline-svg"
+            viewBox="0 0 220 82"
+            preserveAspectRatio="none"
+          >
+            <defs>
+              <linearGradient
+                id="spark-stroke"
+                gradientUnits="userSpaceOnUse"
+                x1="0"
+                y1="0"
+                x2="220"
+                y2="0"
+              >
+                <stop offset="0%" stopColor="#06B6D4" />
+                <stop offset="55%" stopColor="#4CD7F6" />
+                <stop offset="100%" stopColor="#8B5CF6" />
+              </linearGradient>
+              <linearGradient id="spark-area" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#06B6D4" stopOpacity="0.32" />
+                <stop offset="100%" stopColor="#8B5CF6" stopOpacity="0" />
+              </linearGradient>
+            </defs>
 
-          {/* Subtle horizontal reference gridlines */}
-          <line x1="0" y1="20" x2="220" y2="20" stroke="rgba(148,163,184,0.12)" strokeDasharray="3 4" />
-          <line x1="0" y1="44" x2="220" y2="44" stroke="rgba(148,163,184,0.12)" strokeDasharray="3 4" />
-          <line x1="0" y1="68" x2="220" y2="68" stroke="rgba(148,163,184,0.12)" strokeDasharray="3 4" />
+            {/* Subtle horizontal reference gridlines */}
+            <line x1="0" y1="20" x2="220" y2="20" stroke="rgba(148,163,184,0.12)" strokeDasharray="3 4" />
+            <line x1="0" y1="44" x2="220" y2="44" stroke="rgba(148,163,184,0.12)" strokeDasharray="3 4" />
+            <line x1="0" y1="68" x2="220" y2="68" stroke="rgba(148,163,184,0.12)" strokeDasharray="3 4" />
 
-          <path d={spark.areaPath} fill="url(#spark-area)" />
-          <path
-            d={spark.linePath}
-            fill="none"
-            stroke="url(#spark-stroke)"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="sparkline-glow-path"
+            <path d={spark.areaPath} fill="url(#spark-area)" />
+            <path
+              d={spark.linePath}
+              fill="none"
+              stroke="url(#spark-stroke)"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+              className="sparkline-glow-path"
+            />
+          </svg>
+          <span
+            className="sparkline-endpoint-dot"
+            aria-hidden="true"
+            style={{
+              left: `${(spark.lastX / 220) * 100}%`,
+              top: `${(spark.lastY / 82) * 100}%`,
+            }}
           />
-          <circle cx={spark.lastX} cy={spark.lastY} r="4" fill="#A78BFA" />
-          <circle
-            cx={spark.lastX}
-            cy={spark.lastY}
-            r="8"
-            fill="#8B5CF6"
-            fillOpacity="0.28"
-          />
-        </svg>
+        </div>
       </div>
 
       {/* Balanced Loop Efficiency Breakdown */}

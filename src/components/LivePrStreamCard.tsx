@@ -517,7 +517,7 @@ export function LivePrStreamCard({
                     )}
                   </div>
                   <div className="github-pr-row-meta">
-                    <span className="github-pr-branch mono-value">
+                    <span className="github-pr-branch mono-value" title={pr.branch}>
                       <GitBranch size={11} aria-hidden="true" />
                       <span>{pr.branch}</span>
                     </span>
