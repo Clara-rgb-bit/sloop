@@ -105,7 +105,7 @@ export function syncHitProxyForSitWeight(
   hitProxy.position.y = centerY;
 }
 
-const CONTACT_SHADOW_Y = 0.008;
+export const CONTACT_SHADOW_Y = 0.02;
 const CONTACT_SHADOW_RADIUS = 0.36;
 const CONTACT_SHADOW_STANDING_OPACITY = 0.42;
 const CONTACT_SHADOW_SEATED_OPACITY = 0.18;
@@ -1076,12 +1076,17 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       opacity: 0.78,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.extraGeometries.push(ringGeo);
     this.extraMaterials.push(ringMat);
     this.selectionRing = new THREE.Mesh(ringGeo, ringMat);
+    this.selectionRing.name = 'selection-ring';
     this.selectionRing.rotation.x = -Math.PI / 2;
-    this.selectionRing.position.y = 0.015;
+    this.selectionRing.position.y = 0.026;
+    this.selectionRing.renderOrder = 2;
     this.selectionRing.visible = false;
     this.root.add(this.selectionRing);
 
@@ -1093,12 +1098,17 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
         opacity: 0.55,
         side: THREE.DoubleSide,
         depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -3,
+        polygonOffsetUnits: -3,
       });
       this.extraGeometries.push(pulseGeo);
       this.extraMaterials.push(pulseMat);
       this.syncPulseRing = new THREE.Mesh(pulseGeo, pulseMat);
+      this.syncPulseRing.name = 'sync-pulse-ring';
       this.syncPulseRing.rotation.x = -Math.PI / 2;
-      this.syncPulseRing.position.y = 0.014;
+      this.syncPulseRing.position.y = 0.03;
+      this.syncPulseRing.renderOrder = 3;
       this.syncPulseRing.visible = false;
       this.root.add(this.syncPulseRing);
     } else {

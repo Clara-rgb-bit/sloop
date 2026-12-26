@@ -39,6 +39,12 @@ import {
 } from '../three/officeLayout';
 import { computeAnalyticGlbPlacement } from '../three/glbAssetLoader';
 import {
+  CONTACT_SHADOW_Y,
+  FLAGSHIP_CHARACTER_CONFIGS,
+  GlbSkinnedRigAdapter,
+} from '../three/rigAdapter';
+import { ProceduralRigAdapter } from '../three/proceduralRigAdapter';
+import {
   BREAK_ARTIST_CHILL_STATION,
   BREAK_DESK_CHILL_STATION,
   BREAK_SECONDARY_STROLL_WAYPOINTS,
@@ -169,8 +175,19 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       expect(
         absDelta,
         `Clara patrol for ${loopId} faces away from workstation (delta=${absDelta.toFixed(3)} rad)`,
-      ).toBeLessThanOrEqual(Math.PI / 2);
+      ).toBeLessThanOrEqual(0.2);
     }
+
+    const a11yGate = PERMANENT_STATIONS_3D.Up1trh_F8Hw.gate_audit;
+    const claraGate = PERMANENT_STATIONS_3D.nOMWV1Hacco.gate_audit;
+    const expectedA11yGateBearing = Math.atan2(
+      claraGate.x - a11yGate.x,
+      claraGate.z - a11yGate.z,
+    );
+    expect(
+      Math.abs(normalizeDelta(a11yGate.facingY - expectedA11yGateBearing)),
+      'Web Accessibility gate_audit station must face Clara',
+    ).toBeLessThanOrEqual(0.1);
   });
 
   it('places standing roles outside obstacles and seated roles aligned with chairs', () => {
@@ -1442,13 +1459,68 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     expect(plinthTopY).not.toBeNull();
     expect(Math.abs(floorTopY! - plinthTopY!)).toBeGreaterThanOrEqual(0.03);
 
-    // Character floor rings & contact shadow must sit cleanly above floor rugs (>= 0.018) with depthWrite: false
+    // Character floor rings & contact shadow must sit cleanly above floor rugs (<= 0.014)
+    // in strict vertical order: rug <= 0.014 < contact-shadow < selectionRing < syncPulseRing
+    const maxRugY = 0.014;
     const claraRig = buildArticulatedHuman('flicker-check-clara', 'permanent', 'clara');
+    const procRig = new ProceduralRigAdapter('flicker-check-proc-clara', 'permanent', 'clara');
+    const mockModel = new THREE.Group();
+    const bodyMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.4, 1.68, 0.3),
+      new THREE.MeshStandardMaterial(),
+    );
+    bodyMesh.position.y = 0.84;
+    mockModel.add(bodyMesh);
+    const flagshipRig = new GlbSkinnedRigAdapter(
+      'flicker-check-flagship-clara',
+      'permanent',
+      FLAGSHIP_CHARACTER_CONFIGS.clara!,
+      mockModel,
+    );
+
+    const procShadow = procRig.root.getObjectByName('contact-shadow') as THREE.Mesh;
+    const flagshipShadow = flagshipRig.root.getObjectByName('contact-shadow') as THREE.Mesh;
+    const flagshipSelectionRing = flagshipRig.root.getObjectByName('selection-ring') as THREE.Mesh;
+    const flagshipSyncPulseRing = flagshipRig.root.getObjectByName('sync-pulse-ring') as THREE.Mesh;
+
+    expect(CONTACT_SHADOW_Y).toBeGreaterThanOrEqual(0.018);
+    expect(CONTACT_SHADOW_Y).toBeGreaterThan(maxRugY);
+
+    for (const shadow of [procShadow, flagshipShadow]) {
+      expect(shadow).toBeInstanceOf(THREE.Mesh);
+      expect(shadow.position.y).toBeGreaterThanOrEqual(0.018);
+      expect(shadow.position.y).toBeGreaterThan(maxRugY);
+      expect(shadow.renderOrder).toBe(1);
+      const shadowMat = shadow.material as THREE.MeshBasicMaterial;
+      expect(shadowMat.depthWrite).toBe(false);
+      expect(shadowMat.polygonOffset).toBe(true);
+    }
+
     expect(claraRig.selectionRing.position.y).toBeGreaterThanOrEqual(0.02);
+    expect(claraRig.selectionRing.position.y).toBeGreaterThan(procShadow.position.y);
     expect((claraRig.selectionRing.material as THREE.Material).depthWrite).toBe(false);
     expect(claraRig.syncPulseRing?.position.y).toBeGreaterThanOrEqual(0.024);
+    expect(claraRig.syncPulseRing!.position.y).toBeGreaterThan(claraRig.selectionRing.position.y);
     expect((claraRig.syncPulseRing?.material as THREE.Material).depthWrite).toBe(false);
 
+    expect(flagshipSelectionRing).toBeInstanceOf(THREE.Mesh);
+    expect(flagshipSelectionRing.position.y).toBeGreaterThanOrEqual(0.02);
+    expect(flagshipSelectionRing.position.y).toBeGreaterThan(flagshipShadow.position.y);
+    expect(flagshipSelectionRing.renderOrder).toBe(2);
+    const flagshipSelMat = flagshipSelectionRing.material as THREE.MeshBasicMaterial;
+    expect(flagshipSelMat.depthWrite).toBe(false);
+    expect(flagshipSelMat.polygonOffset).toBe(true);
+
+    expect(flagshipSyncPulseRing).toBeInstanceOf(THREE.Mesh);
+    expect(flagshipSyncPulseRing.position.y).toBeGreaterThanOrEqual(0.024);
+    expect(flagshipSyncPulseRing.position.y).toBeGreaterThan(flagshipSelectionRing.position.y);
+    expect(flagshipSyncPulseRing.renderOrder).toBe(3);
+    const flagshipPulseMat = flagshipSyncPulseRing.material as THREE.MeshBasicMaterial;
+    expect(flagshipPulseMat.depthWrite).toBe(false);
+    expect(flagshipPulseMat.polygonOffset).toBe(true);
+
+    flagshipRig.dispose();
+    procRig.dispose();
     claraRig.dispose();
     built.dispose();
     screenTextures.dispose();

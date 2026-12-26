@@ -975,7 +975,7 @@ export const PERMANENT_STATIONS_3D: Record<
     dev_dispatch: { x: 1.95, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
     pr_review: { x: 1.95, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
     qa_ci: { x: 1.95, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
-    gate_audit: { x: 0.65, z: 4.4, facingY: 0.8, pose: 'present_discuss' },
+    gate_audit: { x: 0.65, z: 4.4, facingY: 2.78, pose: 'present_discuss' },
     deploy_release: { x: 1.95, z: 4.58, facingY: Math.PI, pose: 'sit_type' },
   },
   // Performance (疯狂性能专家) — Mid-right Performance Monitoring Workstation (seated at perf-chair facing desk/wall -Z; stands to present during gate_audit)
@@ -1006,12 +1006,12 @@ export const PERMANENT_STATIONS_3D: Record<
  */
 export const CLARA_PATROL_3D: Record<string, CharacterStation3D> = {
   yEfP99g5IZw: { x: -4.2, z: -2.1, facingY: -2.2, pose: 'patrol' },
-  bJ12_be9kYk: { x: -1.45, z: 0.35, facingY: -1.55, pose: 'patrol' },
+  bJ12_be9kYk: { x: -1.45, z: 0.35, facingY: -0.3, pose: 'patrol' },
   KLtMgzvhtP8: { x: 0.25, z: 2.45, facingY: -1.8, pose: 'patrol' },
   Up1trh_F8Hw: { x: 3.85, z: 4.85, facingY: -1.55, pose: 'patrol' },
   '5lVbOYZ1IK4': { x: 4.35, z: 3.15, facingY: 0.81, pose: 'patrol' },
-  '6q03Q_Kh-H4': { x: 4.25, z: 0.85, facingY: 1.3, pose: 'patrol' },
-  Z5RnqIOqgY4: { x: 7.45, z: 2.35, facingY: 1.55, pose: 'patrol' },
+  '6q03Q_Kh-H4': { x: 4.25, z: 0.85, facingY: 2.24, pose: 'patrol' },
+  Z5RnqIOqgY4: { x: 7.45, z: 2.35, facingY: 0.62, pose: 'patrol' },
 };
 
 /**
