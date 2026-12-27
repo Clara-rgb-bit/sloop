@@ -9,11 +9,14 @@
 import {
   ROSTER_OWNER_LOOKUP,
   isForbiddenPrototypeKey,
+  normalizeCanonicalRoleId,
   type RosterWorkflowOwner,
 } from './loopRoster';
 import {
   STAGE_METADATA,
   type PrePrWorkflowStageId,
+  type QueuedTaskItem,
+  type QueuedTaskPriority,
   type WorkflowCiStatus,
   type WorkflowCommitSummary,
   type WorkflowLifecyclePhase,
@@ -22,6 +25,131 @@ import {
 } from './workflowContracts';
 
 export { isForbiddenPrototypeKey };
+
+export const MAX_QUEUED_TASKS = 12;
+export const MAX_QUEUED_TASK_TITLE_LENGTH = 120;
+export const MAX_QUEUED_TASK_ID_LENGTH = 48;
+export const MAX_QUEUED_TASK_ROLE_LENGTH = 32;
+export const MAX_QUEUED_TASK_STATUS_LENGTH = 24;
+
+const VALID_QUEUED_TASK_PRIORITIES: ReadonlySet<string> = new Set<QueuedTaskPriority>([
+  'P0',
+  'P1',
+  'P2',
+  'P3',
+]);
+
+const CANONICAL_QUEUED_TASK_STATUSES: ReadonlySet<string> = new Set([
+  'queued',
+  'scheduled',
+  'blocked',
+  'next',
+]);
+
+export function sanitizeQueuedTaskText(
+  value: unknown,
+  maxLength: number,
+): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  let stripped = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      stripped += ' ';
+    } else if (code !== 0x3c && code !== 0x3e && code !== 0x60) {
+      stripped += value[i];
+    }
+  }
+  const withoutSensitive = stripped
+    .replace(/https?:\/\/(?:www\.)?github\.com\/\S+/gi, ' ')
+    .replace(/\b(?:www\.)?github\.com\/\S+/gi, ' ')
+    .replace(/\bClara-rgb-bit\/sloop\b/gi, ' ')
+    .replace(/\b(?:tasks|intakes)\/[a-zA-Z0-9._:/-]+/gi, ' ')
+    .replace(/\([\s·\-:：,，;；]*\)/g, ' ')
+    .replace(/（[\s·\-:：,，;；]*）/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s·\-:：,，;；]+|[\s·\-:：,，;；]+$/g, '')
+    .trim();
+
+  if (!withoutSensitive) return undefined;
+  return withoutSensitive.length > maxLength
+    ? `${withoutSensitive.slice(0, maxLength - 1).trimEnd()}…`
+    : withoutSensitive;
+}
+
+export function normalizeQueuedTaskPriority(value: unknown): QueuedTaskPriority {
+  if (typeof value === 'string') {
+    const upper = value.trim().toUpperCase();
+    if (VALID_QUEUED_TASK_PRIORITIES.has(upper)) {
+      return upper as QueuedTaskPriority;
+    }
+  }
+  return 'P2';
+}
+
+export function normalizeQueuedTaskRole(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  const canonical = normalizeCanonicalRoleId(trimmed);
+  if (canonical) {
+    return canonical;
+  }
+  const cleaned = sanitizeQueuedTaskText(
+    trimmed.replace(/保安/g, '前台'),
+    MAX_QUEUED_TASK_ROLE_LENGTH,
+  );
+  if (!cleaned || isForbiddenPrototypeKey(cleaned)) return undefined;
+  return cleaned;
+}
+
+export function normalizeQueuedTaskStatus(value: unknown): string {
+  const cleaned = sanitizeQueuedTaskText(value, MAX_QUEUED_TASK_STATUS_LENGTH);
+  if (!cleaned) return 'queued';
+  const lower = cleaned.toLowerCase();
+  if (CANONICAL_QUEUED_TASK_STATUSES.has(lower)) {
+    return lower;
+  }
+  return cleaned;
+}
+
+export function normalizeQueuedTasks(raw: unknown): QueuedTaskItem[] {
+  if (!Array.isArray(raw)) return [];
+  const items: QueuedTaskItem[] = [];
+  for (const entry of raw) {
+    if (items.length >= MAX_QUEUED_TASKS) break;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const obj = entry as Record<string, unknown>;
+    const rawTitle = Object.hasOwn(obj, 'title') ? obj.title : undefined;
+    const title = sanitizeQueuedTaskText(rawTitle, MAX_QUEUED_TASK_TITLE_LENGTH);
+    if (!title) continue;
+
+    const rawId = Object.hasOwn(obj, 'id') ? obj.id : undefined;
+    const id = sanitizeQueuedTaskText(rawId, MAX_QUEUED_TASK_ID_LENGTH);
+
+    const rawRole = Object.hasOwn(obj, 'role')
+      ? obj.role
+      : Object.hasOwn(obj, 'owner')
+        ? obj.owner
+        : undefined;
+    const role = normalizeQueuedTaskRole(rawRole);
+
+    const rawPriority = Object.hasOwn(obj, 'priority') ? obj.priority : undefined;
+    const priority = normalizeQueuedTaskPriority(rawPriority);
+
+    const rawStatus = Object.hasOwn(obj, 'status') ? obj.status : undefined;
+    const status = normalizeQueuedTaskStatus(rawStatus);
+
+    items.push({
+      ...(id ? { id } : {}),
+      title,
+      ...(role ? { role } : {}),
+      priority,
+      status,
+    });
+  }
+  return items;
+}
 
 export const TRUSTED_GITHUB_REPO = 'Clara-rgb-bit/sloop';
 const TRUSTED_REPO_FULL_NAME_LOWER = TRUSTED_GITHUB_REPO.toLowerCase();
@@ -279,6 +407,7 @@ export interface DerivedCoreWorkflowPayload {
   ciStatus: SharedCiStatus;
   source: 'live_github';
   recentCommit: SharedWorkflowCommit | null;
+  queuedTasks: QueuedTaskItem[];
 }
 
 export type CoreWorkflowDerivationResult =
@@ -390,6 +519,7 @@ export function deriveCoreWorkflowFromGitHub({
           ciStatus: 'idle',
           source: 'live_github',
           recentCommit,
+          queuedTasks: [],
         },
       };
     }
@@ -417,6 +547,7 @@ export function deriveCoreWorkflowFromGitHub({
           ciStatus: 'running',
           source: 'live_github',
           recentCommit,
+          queuedTasks: [],
         },
       };
     }
@@ -444,6 +575,7 @@ export function deriveCoreWorkflowFromGitHub({
           ciStatus: 'failing',
           source: 'live_github',
           recentCommit,
+          queuedTasks: [],
         },
       };
     }
@@ -469,6 +601,7 @@ export function deriveCoreWorkflowFromGitHub({
         ciStatus: branchRun?.conclusion === 'success' ? 'passing' : 'idle',
         source: 'live_github',
         recentCommit,
+        queuedTasks: [],
       },
     };
   }
@@ -497,6 +630,7 @@ export function deriveCoreWorkflowFromGitHub({
         ciStatus: 'running',
         source: 'live_github',
         recentCommit,
+        queuedTasks: [],
       },
     };
   }
@@ -567,6 +701,7 @@ export function deriveCoreWorkflowFromGitHub({
           ciStatus: isRunning ? 'running' : 'passing',
           source: 'live_github',
           recentCommit,
+          queuedTasks: [],
         },
       };
     }

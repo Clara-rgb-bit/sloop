@@ -305,6 +305,7 @@ export interface BuildCharacters3DParams {
   officeModeOverride: OfficeModeOverride;
   isActiveHandoff: boolean;
   claraLlmActivity?: ClaraLlmActivityState;
+  claraQueuedTaskCount?: number;
 }
 
 export function buildCharacters3D({
@@ -331,6 +332,7 @@ export function buildCharacters3D({
   officeModeOverride,
   isActiveHandoff,
   claraLlmActivity,
+  claraQueuedTaskCount = 0,
 }: BuildCharacters3DParams): Office3DCharacterInput[] {
   const list: Office3DCharacterInput[] = [];
 
@@ -429,6 +431,10 @@ export function buildCharacters3D({
       if (formattedRoleBubble.isWorking) {
         bubble = formattedRoleBubble.text;
         isWorkingRole = true;
+      }
+      if (isClara && claraQueuedTaskCount > 0) {
+        const queueHint = `排期中 ${claraQueuedTaskCount} 项`;
+        bubble = isWorkingRole ? `${bubble} · ${queueHint}` : queueHint;
       }
     }
 

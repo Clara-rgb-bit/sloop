@@ -2,6 +2,7 @@ import {
   isForbiddenPrototypeKey,
   isTrustedPullRequest,
   isTrustedWorkflowRun,
+  normalizeQueuedTasks,
 } from '../../../shared/workflowEngine';
 import {
   DEFAULT_SIGNAL_TTL_MINUTES,
@@ -20,6 +21,7 @@ import {
   type EdgeGatewaySecurity,
   type EdgeGatewayTelemetry,
   type EdgeGatewayWcag,
+  type EdgeQueuedTaskItem,
   type EdgeRoleTaskState,
   type EdgeWorkflowHandoffEvent,
   type ExtractedRawHandoffInput,
@@ -337,8 +339,16 @@ function tryParseSignalObject(rawJson: string): ExtractedRawSignal | null {
 
     const updatedAt = parseIsoTimestamp(obj.updatedAt);
     const gateway = parseRawGateway(obj.gateway, updatedAt);
+    const rawQueuedTasks = Object.hasOwn(obj, 'queuedTasks')
+      ? obj.queuedTasks
+      : Object.hasOwn(obj, 'scheduledQueue')
+        ? obj.scheduledQueue
+        : undefined;
+    const queuedTasks = Array.isArray(rawQueuedTasks)
+      ? normalizeQueuedTasks(rawQueuedTasks)
+      : undefined;
 
-    if (!stage && !roles && !handoff && !gateway) {
+    if (!stage && !roles && !handoff && !gateway && queuedTasks === undefined) {
       return null;
     }
 
@@ -357,6 +367,7 @@ function tryParseSignalObject(rawJson: string): ExtractedRawSignal | null {
       ...(roles ? { roles } : {}),
       ...(handoff ? { handoff } : {}),
       ...(gateway ? { gateway } : {}),
+      ...(queuedTasks !== undefined ? { queuedTasks } : {}),
     };
   } catch {
     return null;
@@ -546,6 +557,9 @@ export function resolveSignalFromIssueAndComments(
   let lastHandoffMs = Number.NEGATIVE_INFINITY;
   let mergedGateway: EdgeGatewayTelemetry | null = null;
   let lastGatewayMs = Number.NEGATIVE_INFINITY;
+  let latestQueuedTasks: EdgeQueuedTaskItem[] | undefined;
+  let lastQueuedTasksMs = Number.NEGATIVE_INFINITY;
+  let queuedTasksExpiresMs = Number.NEGATIVE_INFINITY;
   let latestMetaIso: string | undefined = bodyBoundedTimestamp?.iso;
   let latestMetaMs: number = bodyBoundedTimestamp?.ms ?? Number.NaN;
 
@@ -603,6 +617,11 @@ export function resolveSignalFromIssueAndComments(
     if (sig.gateway && effectiveMs >= lastGatewayMs) {
       mergedGateway = mergeGatewayTelemetry(mergedGateway, sig.gateway, effectiveIso);
       lastGatewayMs = effectiveMs;
+    }
+    if (sig.queuedTasks !== undefined && effectiveMs >= lastQueuedTasksMs) {
+      latestQueuedTasks = sig.queuedTasks;
+      lastQueuedTasksMs = effectiveMs;
+      queuedTasksExpiresMs = effectiveMs + sigTtl * 60_000;
     }
     if (Number.isNaN(latestMetaMs) || effectiveMs >= latestMetaMs) {
       latestMetaIso = effectiveIso;
@@ -715,7 +734,16 @@ export function resolveSignalFromIssueAndComments(
 
   const freshRoles = pruneExpiredRoles(mergedRoles, nowMs);
   const hasRoles = Object.keys(freshRoles).length > 0;
-  const hasExtended = hasRoles || Boolean(mergedGateway) || Boolean(lastHandoff);
+  const freshQueuedTasks =
+    latestQueuedTasks &&
+    latestQueuedTasks.length > 0 &&
+    nowMs <= queuedTasksExpiresMs &&
+    nowMs - lastQueuedTasksMs >= -MAX_CLOCK_SKEW_MS
+      ? latestQueuedTasks
+      : undefined;
+  const hasQueuedTasks = Boolean(freshQueuedTasks && freshQueuedTasks.length > 0);
+  const hasExtended =
+    hasRoles || Boolean(mergedGateway) || Boolean(lastHandoff) || hasQueuedTasks;
 
   const validStage =
     chosenStageSignal?.stage && PRE_PR_STAGE_ALLOWLIST.has(chosenStageSignal.stage)
@@ -754,6 +782,7 @@ export function resolveSignalFromIssueAndComments(
     ...(hasRoles ? { roles: freshRoles } : {}),
     ...(lastHandoff ? { lastHandoff } : {}),
     ...(mergedGateway ? { gateway: mergedGateway } : {}),
+    ...(freshQueuedTasks ? { queuedTasks: freshQueuedTasks } : {}),
   };
 }
 
@@ -947,11 +976,32 @@ export function validateWritePayload(
     }
   }
 
-  if (!stage && !roles && !handoff && !gateway) {
+  let queuedTasks: EdgeQueuedTaskItem[] | undefined;
+  const hasQueuedTasksField =
+    Object.hasOwn(obj, 'queuedTasks') &&
+    obj.queuedTasks !== undefined &&
+    obj.queuedTasks !== null;
+  const hasScheduledQueueField =
+    Object.hasOwn(obj, 'scheduledQueue') &&
+    obj.scheduledQueue !== undefined &&
+    obj.scheduledQueue !== null;
+  if (hasQueuedTasksField || hasScheduledQueueField) {
+    const rawQueue = hasQueuedTasksField ? obj.queuedTasks : obj.scheduledQueue;
+    if (!Array.isArray(rawQueue)) {
+      return {
+        ok: false,
+        error:
+          "Invalid 'queuedTasks' (or 'scheduledQueue'). Expected an array of queued task objects.",
+      };
+    }
+    queuedTasks = normalizeQueuedTasks(rawQueue);
+  }
+
+  if (!stage && !roles && !handoff && !gateway && queuedTasks === undefined) {
     return {
       ok: false,
       error:
-        "Payload must specify 'stage', 'roles'/'roleId', 'handoff', or 'gateway'.",
+        "Payload must specify 'stage', 'roles'/'roleId', 'handoff', 'gateway', or 'queuedTasks'.",
     };
   }
 
@@ -966,6 +1016,7 @@ export function validateWritePayload(
       ...(roles ? { roles } : {}),
       ...(handoff ? { handoff } : {}),
       ...(gateway ? { gateway } : {}),
+      ...(queuedTasks !== undefined ? { queuedTasks } : {}),
     },
   };
 }

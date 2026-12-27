@@ -2,6 +2,8 @@ import type {
   CanonicalRoleId,
   GatewayCheckStatus,
   PrePrWorkflowStageId,
+  QueuedTaskItem,
+  QueuedTaskPriority,
   RoleTaskStage,
   RoleTaskState,
   WorkflowCiStatus,
@@ -54,6 +56,8 @@ export type EdgeGatewayWcag = WorkflowGatewayWcag;
 export type EdgeGatewaySecurity = WorkflowGatewaySecurity;
 export type EdgeGatewayLoopStatus = WorkflowGatewayLoopStatus;
 export type EdgeGatewayTelemetry = WorkflowGatewayTelemetry;
+export type EdgeQueuedTaskPriority = QueuedTaskPriority;
+export type EdgeQueuedTaskItem = QueuedTaskItem;
 export type EdgeWorkflowStatePayload = WorkflowStatePayload;
 
 export interface RawGitHubPull {
@@ -136,6 +140,7 @@ export interface ParsedWorkflowSignal {
   roles?: Record<string, EdgeRoleTaskState>;
   lastHandoff?: EdgeWorkflowHandoffEvent | null;
   gateway?: EdgeGatewayTelemetry | null;
+  queuedTasks?: EdgeQueuedTaskItem[];
 }
 
 export interface ExtractedRawRoleInput {
@@ -172,6 +177,7 @@ export interface ExtractedRawSignal {
   roles?: Record<string, ExtractedRawRoleInput>;
   handoff?: ExtractedRawHandoffInput;
   gateway?: EdgeGatewayTelemetry;
+  queuedTasks?: EdgeQueuedTaskItem[];
 }
 
 export interface ValidatedWritePayload {
@@ -183,6 +189,7 @@ export interface ValidatedWritePayload {
   roles?: Record<string, ExtractedRawRoleInput>;
   handoff?: ExtractedRawHandoffInput;
   gateway?: EdgeGatewayTelemetry;
+  queuedTasks?: EdgeQueuedTaskItem[];
 }
 
 export const GITHUB_REPO = 'Clara-rgb-bit/sloop';

@@ -1,6 +1,8 @@
 import type {
   CanonicalRoleId,
   GatewayCheckStatus,
+  QueuedTaskItem,
+  QueuedTaskPriority,
   RoleTaskStage,
   RoleTaskState,
   WorkflowCiStatus,
@@ -20,6 +22,8 @@ import type {
 export type {
   CanonicalRoleId,
   GatewayCheckStatus,
+  QueuedTaskItem,
+  QueuedTaskPriority,
   RoleTaskStage,
   RoleTaskState,
   WorkflowCiStatus,
@@ -73,6 +77,7 @@ export interface WorkflowStateSnapshot {
   roles?: Record<string, RoleTaskState>;
   lastHandoff?: WorkflowHandoffEvent | null;
   gateway?: WorkflowGatewayTelemetry | null;
+  queuedTasks?: QueuedTaskItem[];
 }
 
 export interface ResolvedWorkflowState extends WorkflowStateSnapshot {
