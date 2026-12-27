@@ -83,6 +83,46 @@ const ROLE_STAGE_ENUM = [
 
 const GATEWAY_STATUS_ENUM = ['pass', 'warn', 'fail', 'pending'] as const;
 
+const QUEUED_TASK_PRIORITY_ENUM = ['P0', 'P1', 'P2', 'P3'] as const;
+
+const QUEUED_TASK_ITEM_SCHEMA = {
+  type: 'object',
+  properties: {
+    id: {
+      type: 'string',
+      maxLength: 48,
+      description:
+        'Optional short identifier (max 48 chars; raw GitHub URLs, repo slugs, and internal session tags are stripped).',
+    },
+    title: {
+      type: 'string',
+      maxLength: 120,
+      description:
+        'Required concise task title (max 120 chars; raw GitHub URLs, repo slugs, and internal session tags are stripped).',
+    },
+    role: {
+      type: 'string',
+      description: `Optional target canonical role ID (${CANONICAL_ROLE_ENUM.join(', ')}) or clean display name (use 前台, never 保安).`,
+    },
+    owner: {
+      type: 'string',
+      description: "Optional input alias for 'role'.",
+    },
+    priority: {
+      type: 'string',
+      enum: [...QUEUED_TASK_PRIORITY_ENUM],
+      description: 'Optional priority (P0–P3, default P2).',
+    },
+    status: {
+      type: 'string',
+      maxLength: 24,
+      description:
+        'Optional short queue status (e.g. queued, scheduled, blocked, next; default queued).',
+    },
+  },
+  required: ['title'],
+} as const;
+
 const TASK_ISSUE_MUTABLE_LABELS = [
   'stitch-in-progress',
   'stitch-blocked',
@@ -137,7 +177,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'push_workflow_signal',
     description:
-      'Push a live workflow signal to Clara-rgb-bit/sloop (backed by POST /api/workflow/signal). Supports pre-PR stage updates (intake_translate, pm_analysis, dev_dispatch, idle), per-role task states, atomic handoffs, and gateway telemetry.',
+      'Push a live workflow signal to Clara-rgb-bit/sloop (backed by POST /api/workflow/signal). Supports pre-PR stage updates (intake_translate, pm_analysis, dev_dispatch, idle), per-role task states, atomic handoffs, gateway telemetry, and Clara scheduled/queued tasks (queuedTasks / scheduledQueue).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -243,6 +283,20 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
             },
           },
         },
+        queuedTasks: {
+          type: 'array',
+          maxItems: 12,
+          description:
+            'Optional ordered list of Clara scheduled/queued upcoming tasks (max 12 items; pass [] to clear).',
+          items: QUEUED_TASK_ITEM_SCHEMA,
+        },
+        scheduledQueue: {
+          type: 'array',
+          maxItems: 12,
+          description:
+            "Optional input alias for 'queuedTasks' (normalized to 'queuedTasks', max 12 items).",
+          items: QUEUED_TASK_ITEM_SCHEMA,
+        },
       },
     },
   },
@@ -302,7 +356,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'get_workflow_status',
     description:
-      'Read the current live /api/workflow state for Clara-rgb-bit/sloop, including overall stage, active owners, per-role task states, last handoff, and gateway telemetry.',
+      'Read the current live /api/workflow state for Clara-rgb-bit/sloop, including overall stage, active owners, per-role task states, last handoff, gateway telemetry, and Clara queuedTasks.',
     inputSchema: {
       type: 'object',
       properties: {},

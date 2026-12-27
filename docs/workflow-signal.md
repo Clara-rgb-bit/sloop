@@ -244,9 +244,9 @@ curl -X POST https://sloop-4tt.pages.dev/api/workflow/signal \
 
 | Tool Name | Purpose | Underlying Endpoint |
 | --- | --- | --- |
-| `push_workflow_signal` | Push pre-PR `stage` (`intake_translate`, `pm_analysis`, `dev_dispatch`, `idle`), `task`, `summary`, `ttlMinutes`, `requestedBy`, `roles`, `handoff`, and/or `gateway` telemetry. | `POST /api/workflow/signal` |
+| `push_workflow_signal` | Push pre-PR `stage` (`intake_translate`, `pm_analysis`, `dev_dispatch`, `idle`), `task`, `summary`, `ttlMinutes`, `requestedBy`, `roles`, `handoff`, `gateway` telemetry, and/or `queuedTasks` (alias `scheduledQueue`, max 12 items). | `POST /api/workflow/signal` |
 | `handoff_role` | Atomically hand off a task from `from` role to `to` role (`taskId`, `taskTitle`, `statusText`, `prNumber`, `ttlMinutes`, plus optional `stage`/`summary`). | `POST /api/workflow/signal` |
-| `get_workflow_status` | Read live `/api/workflow` state (overall stage, active owners, per-role task states, last handoff, and gateway telemetry). | `GET /api/workflow` |
+| `get_workflow_status` | Read live `/api/workflow` state (overall stage, active owners, per-role task states, last handoff, gateway telemetry, and Clara `queuedTasks`). | `GET /api/workflow` |
 | `update_task_issue` | Update lifecycle labels (`stitch-in-progress`, `stitch-blocked` only) and/or post a progress comment on an open, trusted `stitch-task` Issue. | GitHub Issues API |
 
 ### Example `tools/call` Request

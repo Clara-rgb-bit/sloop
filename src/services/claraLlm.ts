@@ -6,6 +6,7 @@ import {
   normalizeCanonicalRoleId,
   type CanonicalRoleId,
 } from '../../shared/loopRoster';
+import { normalizeQueuedTasks } from '../../shared/workflowEngine';
 import {
   SHOW_GITHUB_UI,
   sanitizeDemoCopy,
@@ -282,6 +283,20 @@ export function buildClaraSystemPrompt(
     return `- [${task.priority}] ${clean(task.title)}（负责人：${ownerName}，阶段：${task.stage}，进度：${task.progress}%）`;
   });
 
+  const normalizedQueuedTasks = normalizeQueuedTasks(workflow.queuedTasks);
+  const queuedTaskLines = normalizedQueuedTasks.map((item, idx) => {
+    const canonicalRole = item.role ? normalizeCanonicalRoleId(item.role) : undefined;
+    const roleLabel = canonicalRole
+      ? ROSTER_ROLE_DISPLAY_NAMES[canonicalRole]
+      : item.role
+        ? clean(item.role)
+        : undefined;
+    const meta: string[] = [];
+    if (roleLabel) meta.push(`目标角色：${roleLabel}`);
+    if (item.status) meta.push(`状态：${clean(item.status)}`);
+    return `  ${idx + 1}. [${item.priority}] ${clean(item.title)}${meta.length > 0 ? `（${meta.join('，')}）` : ''}`;
+  });
+
   const gateway = workflow.gateway;
   const wcagLabel =
     gateway?.wcag?.complianceRate !== undefined
@@ -325,6 +340,9 @@ export function buildClaraSystemPrompt(
     ...(activeSprintLines.length > 0
       ? ['- 活跃冲刺任务（节选）：', ...activeSprintLines]
       : ['- 活跃冲刺任务：暂无']),
+    ...(queuedTaskLines.length > 0
+      ? [`- Clara 排期任务队列（共 ${queuedTaskLines.length} 项）：`, ...queuedTaskLines]
+      : ['- Clara 排期任务队列：当前暂无排期任务']),
   ];
 
   return sections.join('\n');

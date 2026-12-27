@@ -1,6 +1,7 @@
 import {
   deriveCoreWorkflowFromGitHub,
   isTrustedWorkflowRun,
+  normalizeQueuedTasks,
   normalizeWorkflowRunConclusion,
   normalizeWorkflowRunStatus,
   type SharedPullRequestInput,
@@ -82,6 +83,8 @@ export type {
   EdgeGatewaySecurity,
   EdgeGatewayLoopStatus,
   EdgeGatewayTelemetry,
+  EdgeQueuedTaskPriority,
+  EdgeQueuedTaskItem,
   EdgeWorkflowStatePayload,
   ParsedWorkflowSignal,
 } from './_workflow/types';
@@ -609,6 +612,7 @@ function buildPrePrSignalPayload(
     ...(roles && Object.keys(roles).length > 0 ? { roles } : {}),
     ...(signal.lastHandoff ? { lastHandoff: signal.lastHandoff } : {}),
     ...(effectiveGateway ? { gateway: effectiveGateway } : {}),
+    queuedTasks: signal.queuedTasks ?? [],
   };
 }
 
@@ -653,6 +657,7 @@ function attachExtendedTelemetry(
     ...(Object.keys(roles).length > 0 ? { roles } : {}),
     ...(prePrSignal?.lastHandoff ? { lastHandoff: prePrSignal.lastHandoff } : {}),
     ...(effectiveGateway ? { gateway: effectiveGateway } : {}),
+    queuedTasks: prePrSignal?.queuedTasks ?? [],
   };
 }
 
@@ -776,6 +781,7 @@ function deriveEdgeWorkflowFromGitHub(
     Object.keys(resolvedRoles).length > 0 ||
     prePrSignal?.gateway ||
     prePrSignal?.lastHandoff ||
+    (prePrSignal?.queuedTasks && prePrSignal.queuedTasks.length > 0) ||
     fallbackGateway
   ) {
     const activeRoleStates = Object.values(resolvedRoles).filter(
@@ -883,6 +889,7 @@ function enrichFallbackSnapshot(
         : 'passing',
     source,
     recentCommit: null,
+    queuedTasks: normalizeQueuedTasks(raw.queuedTasks ?? raw.scheduledQueue),
   };
 }
 
@@ -1288,7 +1295,8 @@ export async function onRequestPost(
     payload.stage === 'idle' &&
     !payload.roles &&
     !payload.handoff &&
-    !payload.gateway;
+    !payload.gateway &&
+    payload.queuedTasks === undefined;
   const shouldPrefetchClosedGateway =
     !isPureIdleClose && !hasFullGatewayMetrics(payload.gateway);
 
@@ -1552,6 +1560,11 @@ export async function onRequestPost(
       ? undefined
       : (payload.stage ?? existingParsed?.stage);
 
+  const effectiveQueuedTasks =
+    payload.queuedTasks !== undefined
+      ? payload.queuedTasks
+      : existingParsed?.queuedTasks;
+
   const signalRecord: Record<string, unknown> = {
     ...(effectiveStage ? { stage: effectiveStage } : {}),
     ...(payload.summary
@@ -1574,6 +1587,9 @@ export async function onRequestPost(
     ...(Object.keys(mergedRoles).length > 0 ? { roles: mergedRoles } : {}),
     ...(handoffEvent ? { handoff: handoffEvent } : {}),
     ...(mergedGateway ? { gateway: mergedGateway } : {}),
+    ...(effectiveQueuedTasks && effectiveQueuedTasks.length > 0
+      ? { queuedTasks: effectiveQueuedTasks }
+      : {}),
   };
   const fallbackTitleSegment = effectiveStage
     ? STAGE_METADATA[effectiveStage].label
@@ -1581,7 +1597,9 @@ export async function onRequestPost(
       ? `${ROLE_DISPLAY_NAMES[handoffEvent.from]} → ${ROLE_DISPLAY_NAMES[handoffEvent.to]}`
       : mergedGateway
         ? 'Gateway Telemetry Sync'
-        : 'Role Task Sync';
+        : effectiveQueuedTasks && effectiveQueuedTasks.length > 0
+          ? 'Clara Scheduled Queue Sync'
+          : 'Role Task Sync';
   const issueTitle = `${WORKFLOW_SIGNAL_TITLE_PREFIX} ${payload.task || payload.summary || fallbackTitleSegment}`;
   const issueBody = buildSignalIssueBody(signalRecord);
 

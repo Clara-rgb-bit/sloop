@@ -114,6 +114,7 @@ export const DEFAULT_EDGE_WORKFLOW_STATE: EdgeWorkflowStatePayload = {
   ciStatus: 'passing',
   source: 'default_fallback',
   recentCommit: null,
+  queuedTasks: [],
 };
 
 function clampTtlMinutes(value: unknown): number {

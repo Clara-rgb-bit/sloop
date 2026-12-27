@@ -9,6 +9,7 @@ import {
 import { STAGE_METADATA } from '../../shared/workflowContracts';
 import {
   deriveCoreWorkflowFromGitHub,
+  normalizeQueuedTasks,
   type SharedPrePrStageId,
 } from '../../shared/workflowEngine';
 import type {
@@ -256,6 +257,7 @@ export const DEFAULT_WORKFLOW_STATE: WorkflowStateSnapshot = {
   ciStatus: 'passing',
   source: 'default_fallback',
   recentCommit: null,
+  queuedTasks: [],
 };
 
 export function isValidWorkflowStageId(value: unknown): value is WorkflowStageId {
@@ -375,6 +377,7 @@ function parseWorkflowSnapshot(raw: unknown): WorkflowStateSnapshot | null {
     roles: parseRolesMap(obj.roles),
     lastHandoff: parseLastHandoff(obj.lastHandoff),
     gateway: parseGatewayTelemetry(obj.gateway),
+    queuedTasks: normalizeQueuedTasks(obj.queuedTasks ?? obj.scheduledQueue),
   };
 }
 
@@ -802,9 +805,11 @@ export function deriveLiveWorkflowState({
       }
     : fallbackState.recentCommit ?? null;
 
+  const normalizedQueuedTasks = normalizeQueuedTasks(fallbackState.queuedTasks);
   const sharedSyncedFields = {
     ...(fallbackState.lastHandoff ? { lastHandoff: fallbackState.lastHandoff } : {}),
     ...(fallbackState.gateway ? { gateway: fallbackState.gateway } : {}),
+    queuedTasks: normalizedQueuedTasks,
   };
 
   if (githubSource === 'live') {
@@ -917,6 +922,7 @@ export function deriveLiveWorkflowState({
     lastSyncedAt: fallbackState.lastSyncedAt ?? fallbackState.updatedAt,
     ciStatus: fallbackState.ciStatus ?? 'passing',
     recentCommit,
+    queuedTasks: normalizedQueuedTasks,
     mode:
       fallbackState.source === 'live_github' ? 'live_github' : 'workflow_state',
   };

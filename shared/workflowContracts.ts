@@ -144,6 +144,16 @@ export interface WorkflowGatewayTelemetry {
   updatedAt: string;
 }
 
+export type QueuedTaskPriority = 'P0' | 'P1' | 'P2' | 'P3';
+
+export interface QueuedTaskItem {
+  id?: string;
+  title: string;
+  role?: string;
+  priority: QueuedTaskPriority;
+  status: string;
+}
+
 export interface WorkflowStatePayload {
   requirementId: string;
   requirementTitle: string;
@@ -166,6 +176,7 @@ export interface WorkflowStatePayload {
   roles?: Record<string, RoleTaskState>;
   lastHandoff?: WorkflowHandoffEvent | null;
   gateway?: WorkflowGatewayTelemetry | null;
+  queuedTasks?: QueuedTaskItem[];
 }
 
 export interface WorkflowStageMetadata {

@@ -43,8 +43,10 @@ import {
 } from 'lucide-react';
 import {
   formatRoleOverheadBubble,
+  getRoleDisplayName,
   resolveRoleStateForCharacter,
 } from '../services/workflowState';
+import { normalizeQueuedTasks } from '../../shared/workflowEngine';
 import {
   CLARA_DEPARTMENT_RESPONSES,
   CLARA_LOOP_ID,
@@ -1340,6 +1342,27 @@ export function VirtualOfficeStage({
     [soundEnabled],
   );
 
+  const claraQueuedTasks = useMemo(
+    () =>
+      normalizeQueuedTasks(workflow.queuedTasks).map((item) => {
+        const cleanTitle = SHOW_GITHUB_UI
+          ? item.title
+          : sanitizeDemoIdentity(item.title) || item.title;
+        const roleLabel = item.role
+          ? SHOW_GITHUB_UI
+            ? getRoleDisplayName(item.role)
+            : sanitizeDemoIdentity(getRoleDisplayName(item.role)) ||
+              getRoleDisplayName(item.role)
+          : undefined;
+        return {
+          ...item,
+          title: cleanTitle,
+          roleLabel,
+        };
+      }),
+    [workflow.queuedTasks],
+  );
+
   // Build 3D character descriptors for Three.js WebGL scene
   const characters3D = useMemo<Office3DCharacterInput[]>(
     () =>
@@ -1367,6 +1390,7 @@ export function VirtualOfficeStage({
         officeModeOverride,
         isActiveHandoff,
         claraLlmActivity,
+        claraQueuedTaskCount: claraQueuedTasks.length,
       }),
     [
       loopById,
@@ -1393,6 +1417,7 @@ export function VirtualOfficeStage({
       officeModeOverride,
       isActiveHandoff,
       claraLlmActivity,
+      claraQueuedTasks.length,
     ],
   );
 
@@ -2725,6 +2750,65 @@ export function VirtualOfficeStage({
               </div>
             </div>
 
+            {focusedDetail.id === CLARA_LOOP_ID && (
+              <section
+                className="clara-queued-tasks"
+                data-testid="clara-queued-tasks-section"
+                aria-label="排期任务队列"
+              >
+                <div className="clara-queued-tasks-header">
+                  <span className="clara-queued-tasks-title">排期任务队列</span>
+                  <span
+                    className="clara-queued-tasks-count mono-value"
+                    data-testid="clara-queued-tasks-count"
+                  >
+                    {claraQueuedTasks.length}
+                  </span>
+                </div>
+                {claraQueuedTasks.length === 0 ? (
+                  <p
+                    className="clara-queued-tasks-empty"
+                    data-testid="clara-queued-tasks-empty"
+                  >
+                    当前暂无排期任务
+                  </p>
+                ) : (
+                  <ol
+                    className="clara-queued-tasks-list"
+                    data-testid="clara-queued-tasks-list"
+                  >
+                    {claraQueuedTasks.map((item, idx) => (
+                      <li
+                        key={item.id ?? `qt-${idx}-${item.title}`}
+                        className="clara-queued-task-item"
+                        data-testid="clara-queued-task-item"
+                      >
+                        <span className="clara-queued-task-index mono-value">
+                          #{idx + 1}
+                        </span>
+                        <span
+                          className={`clara-queued-task-priority mono-value priority-${item.priority.toLowerCase()}`}
+                        >
+                          {item.priority}
+                        </span>
+                        <span
+                          className="clara-queued-task-title"
+                          title={item.title}
+                        >
+                          {item.title}
+                        </span>
+                        {item.roleLabel && (
+                          <span className="clara-queued-task-role">
+                            {item.roleLabel}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+            )}
+
             <p className="office-drawer-desc">{focusedDetail.description}</p>
 
             <div className="office-drawer-metrics">
@@ -2997,15 +3081,23 @@ export function VirtualOfficeStage({
               customHandoffExchange && !isBreakMode
                 ? activeBeatBubbles[loop.id]
                 : undefined;
+            const claraQueueHint2D =
+              isClara && !isBreakMode && !isReleaseBeat && claraQueuedTasks.length > 0
+                ? `排期中 ${claraQueuedTasks.length} 项`
+                : null;
             const resolvedBubble2D = isClaraLlmActive2D
               ? claraLlmActivity.bubbleText || 'Clara 正在思考…'
               : customBeatBubble2D
                 ? customBeatBubble2D.text
                 : formatted2D.isWorking
-                  ? formatted2D.text
-                  : isClara
-                    ? claraMotion.bubble
-                    : undefined;
+                  ? claraQueueHint2D
+                    ? `${formatted2D.text} · ${claraQueueHint2D}`
+                    : formatted2D.text
+                  : claraQueueHint2D
+                    ? claraQueueHint2D
+                    : isClara
+                      ? claraMotion.bubble
+                      : undefined;
 
             return (
               <CharacterSprite
