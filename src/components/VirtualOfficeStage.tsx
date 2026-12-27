@@ -2023,7 +2023,7 @@ export function VirtualOfficeStage({
           <span
             className="office-req-chip mono-value"
             data-testid="workflow-requirement-chip"
-            title={workflow.activeTaskSummary}
+            title={sanitizeDemoIdentity(workflow.activeTaskSummary)}
           >
             {workflow.requirementId}
             {workflow.signalMeta?.requestedBy
@@ -2034,9 +2034,9 @@ export function VirtualOfficeStage({
             <span
               className="office-req-title"
               data-testid="workflow-requirement-title"
-              title={workflow.requirementTitle}
+              title={sanitizeDemoIdentity(workflow.requirementTitle)}
             >
-              {workflow.requirementTitle}
+              {sanitizeDemoIdentity(workflow.requirementTitle)}
             </span>
           )}
           <span
@@ -2049,9 +2049,9 @@ export function VirtualOfficeStage({
           <span
             className="office-broadcast-text"
             data-testid="workflow-broadcast"
-            title={workflow.broadcast}
+            title={sanitizeDemoIdentity(workflow.broadcast)}
           >
-            {workflow.broadcast}
+            {sanitizeDemoIdentity(workflow.broadcast)}
           </span>
         </div>
 

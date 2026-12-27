@@ -273,10 +273,11 @@ function mapPullRequestToTask(
       : getStageProgress(stage);
 
   const displayAuthor = sanitizeDemoIdentity(pr.author);
+  const displayTitle = sanitizeDemoIdentity(pr.title);
 
   return {
     id: `PR-${pr.number}`,
-    title: pr.title,
+    title: displayTitle,
     description: SHOW_GITHUB_UI
       ? `来自 GitHub 实时 Pull Request #${pr.number}（作者 @${displayAuthor}，分支 ${pr.branch}，当前状态 ${pr.state}）。`
       : `来自实时 Pull Request #${pr.number}（作者 @${displayAuthor}，分支 ${pr.branch}，当前状态 ${pr.state}）。`,
@@ -299,7 +300,7 @@ function mapPullRequestToTask(
       codingStatus,
       branch: pr.branch,
       prNumber: pr.number,
-      prTitle: pr.title,
+      prTitle: displayTitle,
       prUrl: pr.url,
       prStatus,
       checks,
@@ -319,18 +320,19 @@ function mapWorkflowSignalToTask(
 
   return {
     id: workflow.requirementId,
-    title: workflow.requirementTitle,
-    description: workflow.broadcast,
+    title: sanitizeDemoIdentity(workflow.requirementTitle),
+    description: sanitizeDemoIdentity(workflow.broadcast),
     stage,
     priority: 'P0',
     altitude: 'HIGH',
     loopId: primaryRole,
-    insightSummary:
+    insightSummary: sanitizeDemoIdentity(
       workflow.signalMeta?.summary ??
-      workflow.activeTaskSummary ??
-      `${workflow.requirementId} · ${workflow.requirementTitle}`,
+        workflow.activeTaskSummary ??
+        `${workflow.requirementId} · ${workflow.requirementTitle}`,
+    ),
     solutionProposal: workflow.signalMeta?.requestedBy
-      ? `由 @${workflow.signalMeta.requestedBy} 发起，当前负责部门：${workflow.activeDepartment}。`
+      ? `由 @${sanitizeDemoIdentity(workflow.signalMeta.requestedBy)} 发起，当前负责部门：${workflow.activeDepartment}。`
       : `当前负责部门：${workflow.activeDepartment}。`,
     progress: getStageProgress(stage),
     updatedAt: formatRelativeTime(workflow.updatedAt),

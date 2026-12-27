@@ -18,7 +18,7 @@ import {
   isRoleStateFresh,
   ROLE_ID_TO_LOOP_ID,
 } from '../services/workflowState';
-import { SHOW_GITHUB_UI } from '../config/features';
+import { SHOW_GITHUB_UI, sanitizeDemoIdentity } from '../config/features';
 import type { GitHubDataSource } from '../types/github';
 import type {
   KanbanStage,
@@ -277,7 +277,9 @@ export function ActiveSprintCard({
             </div>
           </div>
 
-          <div className="sprint-task-title">{task.title}</div>
+          <div className="sprint-task-title">
+            {sanitizeDemoIdentity(task.title)}
+          </div>
 
           <div className="sprint-task-bottom">
             <div className="mini-progress-track" aria-hidden="true">
@@ -459,7 +461,11 @@ export function ActiveSprintCard({
                     loopId: isSelected ? 'ALL' : targetLoopId,
                   });
                 }}
-                title={role.statusText || role.taskTitle || `${getRoleDisplayName(role.roleId)} ${role.stageLabel}`}
+                title={sanitizeDemoIdentity(
+                  role.statusText ||
+                    role.taskTitle ||
+                    `${getRoleDisplayName(role.roleId)} ${role.stageLabel}`,
+                )}
               >
                 <span className="sprint-role-sync-name">
                   {getRoleDisplayName(role.roleId)}
