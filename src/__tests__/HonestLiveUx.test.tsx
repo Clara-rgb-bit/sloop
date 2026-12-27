@@ -120,31 +120,24 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
     window.localStorage.clear();
   });
 
-  it('renders GitHub review link and auto-merge badge (no fake merge button) in live mode LivePrStreamCard & TaskDetailDrawer', async () => {
+  it('renders honest read-only auto-merge badge (no fake merge button, no external GitHub link when hidden) in live mode LivePrStreamCard & TaskDetailDrawer', async () => {
     stubLiveGitHubFetch();
     const user = userEvent.setup();
     render(<App />);
 
-    // Wait for live GitHub PR #108 to load
+    // Wait for live PR #108 to load
     await waitFor(() => {
-      expect(screen.getByTestId('pr-github-review-link')).toBeInTheDocument();
+      expect(screen.getByTestId('pr-auto-merge-badge')).toBeInTheDocument();
     });
 
-    // LivePrStreamCard shows external GitHub review link + auto-merge badge, never fake merge button
-    const reviewLink = screen.getByTestId('pr-github-review-link');
-    expect(reviewLink).toHaveTextContent('在 GitHub 审查 PR');
-    expect(reviewLink).toHaveAttribute(
-      'href',
-      'https://github.com/Clara-rgb-bit/sloop/pull/108',
-    );
-    expect(reviewLink).toHaveAttribute('target', '_blank');
-    expect(reviewLink).toHaveAttribute('rel', 'noopener noreferrer');
+    // LivePrStreamCard shows auto-merge badge, never fake merge button, and hides external GitHub link when SHOW_GITHUB_UI is false
+    expect(screen.queryByTestId('pr-github-review-link')).not.toBeInTheDocument();
     expect(screen.getByTestId('pr-auto-merge-badge')).toHaveTextContent(
-      'CI 通过后 auto-merge.yml 自动合入',
+      'CI 通过后自动合入',
     );
     expect(screen.queryByTestId('pr-merge-btn')).not.toBeInTheDocument();
 
-    // Open TaskDetailDrawer for the live GitHub PR task
+    // Open TaskDetailDrawer for the live PR task
     await user.click(
       screen.getByRole('button', {
         name: /feat\(ux\): honest read-only live UX/,
@@ -152,29 +145,26 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
     );
 
     const drawer = screen.getByRole('dialog');
-    // Stage is read-only (no interactive <select> mutating live GitHub PRs)
+    // Stage is read-only (no interactive <select> mutating live PRs)
     expect(
       within(drawer).getByTestId('drawer-stage-readonly'),
     ).toBeInTheDocument();
     expect(within(drawer).queryByRole('combobox')).not.toBeInTheDocument();
 
-    // External GitHub review link + auto-merge notice inside drawer
-    const drawerLink = within(drawer).getByTestId('drawer-github-review-link');
-    expect(drawerLink).toHaveAttribute(
-      'href',
-      'https://github.com/Clara-rgb-bit/sloop/pull/108',
-    );
-    expect(drawerLink).toHaveAttribute('rel', 'noopener noreferrer');
+    // Auto-merge notice inside drawer without external GitHub link or fake merge button
+    expect(
+      within(drawer).queryByTestId('drawer-github-review-link'),
+    ).not.toBeInTheDocument();
     expect(
       within(drawer).getByTestId('drawer-auto-merge-badge'),
-    ).toHaveTextContent('auto-merge.yml');
+    ).toHaveTextContent('CI 通过后自动合入');
     expect(
       within(drawer).queryByRole('button', { name: /审查并合并 PR/ }),
     ).not.toBeInTheDocument();
 
-    // Footer accurately states GitHub / Clara live data and localStorage only for local drafts
+    // Footer accurately states Clara live data and localStorage only for local drafts
     expect(screen.getByTestId('showcase-footer-status')).toHaveTextContent(
-      '实时遥测来自 GitHub & Clara',
+      '实时遥测来自 Clara 工作流引擎',
     );
     expect(screen.getByTestId('showcase-footer-status')).toHaveTextContent(
       '仅本地草稿持久化至 localStorage',
@@ -190,7 +180,7 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByTestId('pr-github-review-link')).toBeInTheDocument();
+      expect(screen.getByTestId('pr-auto-merge-badge')).toBeInTheDocument();
     });
 
     // Open CreateTaskModal
@@ -198,7 +188,7 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
     const modal = screen.getByRole('dialog');
     expect(
       within(modal).getByTestId('create-modal-draft-badge'),
-    ).toHaveTextContent('本地草稿（未同步 GitHub）');
+    ).toHaveTextContent('本地草稿');
 
     await user.type(
       within(modal).getByLabelText(/任务标题/),
@@ -210,12 +200,12 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
     );
     await user.click(within(modal).getByRole('button', { name: '创建任务' }));
 
-    // Draft appears in the dedicated local drafts section separated from live GitHub PRs
+    // Draft appears in the dedicated local drafts section separated from live PRs
     const draftSection = screen.getByTestId('sprint-local-drafts-section');
-    expect(draftSection).toHaveTextContent('本地草稿（未同步 GitHub）');
+    expect(draftSection).toHaveTextContent('本地草稿');
     expect(draftSection.closest('[role="list"]')).toBeNull();
     const draftList = screen.getByRole('list', {
-      name: /本地草稿（未同步 GitHub）/,
+      name: /本地草稿/,
     });
     expect(within(draftList).getByText('补充 PR 验收门禁说明')).toBeInTheDocument();
 
@@ -399,7 +389,7 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getByTestId('pr-github-review-link')).toBeInTheDocument();
+      expect(screen.getByTestId('pr-auto-merge-badge')).toBeInTheDocument();
     });
 
     // GitHub-derived live task must NOT expose Edit or Delete buttons

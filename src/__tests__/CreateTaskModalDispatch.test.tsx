@@ -36,6 +36,7 @@ describe('CreateTaskModal authenticated real-dispatch UX', () => {
     render(
       <CreateTaskModal
         isOpen
+        enableGitHubDispatch
         loops={SEED_LOOPS}
         onClose={onClose}
         onCreate={onCreate}
@@ -66,6 +67,7 @@ describe('CreateTaskModal authenticated real-dispatch UX', () => {
     render(
       <CreateTaskModal
         isOpen
+        enableGitHubDispatch
         loops={SEED_LOOPS}
         onClose={vi.fn()}
         onCreate={vi.fn()}
@@ -127,6 +129,7 @@ describe('CreateTaskModal authenticated real-dispatch UX', () => {
     render(
       <CreateTaskModal
         isOpen
+        enableGitHubDispatch
         loops={SEED_LOOPS}
         onClose={vi.fn()}
         onCreate={onCreate}
@@ -195,6 +198,7 @@ describe('CreateTaskModal authenticated real-dispatch UX', () => {
       const { unmount } = render(
         <CreateTaskModal
           isOpen
+          enableGitHubDispatch
           loops={SEED_LOOPS}
           onClose={onClose}
           onCreate={onCreate}

@@ -127,23 +127,24 @@ describe('GitHub Live Data & Quick Links UI Integration', () => {
     clearGitHubCache();
   });
 
-  it('renders live GitHub PRs, Actions CI runs, latest commit, and GitHub 实时同步 badge on success', async () => {
+  it('renders live PRs, CI runs, latest commit, and 实时同步 badge on success without exposing GitHub links when SHOW_GITHUB_UI is false', async () => {
     vi.stubGlobal('fetch', createLiveFetchMock());
 
     render(<App />);
 
     await waitFor(() => {
       expect(screen.getByTestId('github-data-source-badge')).toHaveTextContent(
-        'GitHub 实时同步',
+        '实时同步',
       );
     });
 
-    // Latest commit strip
+    // Latest commit strip renders live commit info without external GitHub link
     const commitStrip = screen.getByTestId('github-latest-commit');
     expect(commitStrip).toHaveTextContent('deadbee');
     expect(commitStrip).toHaveTextContent(
       'feat(live): sync real GitHub telemetry on dashboard',
     );
+    expect(within(commitStrip).queryByRole('link')).not.toBeInTheDocument();
 
     // Live PR stream list inside LivePrStreamCard
     const prList = screen.getByTestId('github-live-pr-list');
@@ -152,21 +153,14 @@ describe('GitHub Live Data & Quick Links UI Integration', () => {
     expect(prList).toHaveTextContent('stitch/live-github-pr-88');
     expect(prList).toHaveTextContent('#87');
     expect(prList).toHaveTextContent('MERGED');
+    expect(within(prList).queryByRole('link')).not.toBeInTheDocument();
 
-    const prLink = within(prList).getByRole('link', {
-      name: /在 GitHub 打开 PR #88/,
-    });
-    expect(prLink).toHaveAttribute(
-      'href',
-      'https://github.com/Clara-rgb-bit/sloop/pull/88',
-    );
-    expect(prLink).toHaveAttribute('rel', 'noopener noreferrer');
-
-    // GitHub Actions CI telemetry inside SecurityGatewayCard
+    // CI telemetry inside SecurityGatewayCard
     const ciTelemetry = screen.getByTestId('github-ci-telemetry');
     expect(ciTelemetry).toHaveTextContent('CI');
     expect(ciTelemetry).toHaveTextContent('Auto Merge');
     expect(ciTelemetry).toHaveTextContent('LIVE');
+    expect(within(ciTelemetry).queryByRole('link')).not.toBeInTheDocument();
   });
 
   it('shows 本地演示模式 badge on HTTP 403 rate limit and allows manual refresh recovery', async () => {
@@ -192,36 +186,34 @@ describe('GitHub Live Data & Quick Links UI Integration', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('github-data-source-badge')).toHaveTextContent(
-        'GitHub 实时同步',
+        '实时同步',
       );
     });
     expect(recoveredFetch).toHaveBeenCalledTimes(4);
     expect(screen.getByTestId('github-live-pr-list')).toHaveTextContent('#88');
   });
 
-  it('renders only the GitHub quick external link with rel="noopener noreferrer" in TopNavbar', async () => {
+  it('hides the GitHub quick external link in TopNavbar while preserving QUICK_LINKS config when SHOW_GITHUB_UI is false', async () => {
     vi.stubGlobal('fetch', createLiveFetchMock());
 
     render(<App />);
 
     await waitFor(() => {
       expect(screen.getByTestId('github-data-source-badge')).toHaveTextContent(
-        'GitHub 实时同步',
+        '实时同步',
       );
     });
 
+    // Underlying QUICK_LINKS data stays intact for 1-line reversible restoration
     expect(QUICK_LINKS).toHaveLength(1);
     expect(QUICK_LINKS[0].id).toBe('quick-link-github-repo');
 
-    // Verify only GitHub quick link renders in TopNavbar
-    const navQuickGroup = screen.getByRole('group', { name: '常用入口链接' });
-    const links = within(navQuickGroup).getAllByRole('link');
-    expect(links).toHaveLength(1);
-    const anchor = within(navQuickGroup).getByRole('link', {
-      name: QUICK_LINKS[0].label,
-    });
-    expect(anchor).toHaveAttribute('href', QUICK_LINKS[0].url);
-    expect(anchor).toHaveAttribute('target', '_blank');
-    expect(anchor).toHaveAttribute('rel', 'noopener noreferrer');
+    // TopNavbar omits the GitHub quick-links group cleanly when SHOW_GITHUB_UI is false
+    expect(
+      screen.queryByRole('group', { name: '常用入口链接' }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('link', { name: QUICK_LINKS[0].label }),
+    ).not.toBeInTheDocument();
   });
 });

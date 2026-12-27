@@ -18,6 +18,7 @@ import {
   isRoleStateFresh,
   ROLE_ID_TO_LOOP_ID,
 } from '../services/workflowState';
+import { SHOW_GITHUB_UI } from '../config/features';
 import type { GitHubDataSource } from '../types/github';
 import type {
   KanbanStage,
@@ -248,7 +249,7 @@ export function ActiveSprintCard({
                   className="local-draft-badge"
                   data-testid={`local-draft-badge-${task.id}`}
                 >
-                  本地草稿（未同步 GitHub）
+                  {SHOW_GITHUB_UI ? '本地草稿（未同步 GitHub）' : '本地草稿'}
                 </span>
               )}
               {loop && (
@@ -296,7 +297,11 @@ export function ActiveSprintCard({
               className={`pr-preview-chip draft-copy-chip${draftCopyStatus === 'failed' ? ' is-copy-failed' : ''}`}
               data-testid={`copy-draft-template-${task.id}`}
               onClick={() => void handleCopyDraftTemplate(task)}
-              title="复制 GitHub Issue / Clara 派发模板"
+              title={
+                SHOW_GITHUB_UI
+                  ? '复制 GitHub Issue / Clara 派发模板'
+                  : '复制 Clara 任务派发模板'
+              }
             >
               {draftCopyStatus === 'copied' ? (
                 <Check size={12} aria-hidden="true" />
@@ -399,7 +404,9 @@ export function ActiveSprintCard({
             <span className="eyebrow-dot violet" aria-hidden="true" />
             <span>
               {isLive
-                ? 'LIVE SPRINT · GITHUB 实时任务流'
+                ? SHOW_GITHUB_UI
+                  ? 'LIVE SPRINT · GITHUB 实时任务流'
+                  : 'LIVE SPRINT · 实时任务流'
                 : 'ACTIVE SPRINT · 离线演示任务流'}
             </span>
           </div>
@@ -573,7 +580,9 @@ export function ActiveSprintCard({
                 pendingResetConfirm
                   ? '再次点击以确认重置'
                   : isLive
-                    ? '清空本地新增任务并重新同步 GitHub 实时数据'
+                    ? SHOW_GITHUB_UI
+                      ? '清空本地新增任务并重新同步 GitHub 实时数据'
+                      : '清空本地新增任务并重新同步实时数据'
                     : `重置为初始 ${loopMap.size}-Loop 演示数据`
               }
             >
@@ -659,11 +668,14 @@ export function ActiveSprintCard({
                   data-testid="sprint-local-drafts-section"
                 >
                   <span className="local-draft-badge">
-                    本地草稿（未同步 GitHub） · {localDraftTasks.length}
+                    {SHOW_GITHUB_UI ? '本地草稿（未同步 GitHub）' : '本地草稿'} ·{' '}
+                    {localDraftTasks.length}
                   </span>
                   <span className="sprint-local-drafts-hint">
                     {isLive
-                      ? '仅保存在浏览器 localStorage，与实时 GitHub PR 分离显示'
+                      ? SHOW_GITHUB_UI
+                        ? '仅保存在浏览器 localStorage，与实时 GitHub PR 分离显示'
+                        : '仅保存在浏览器 localStorage，与实时 PR 任务分离显示'
                       : '仅保存在浏览器 localStorage，切换实时/演示模式均保留'}
                   </span>
                 </div>

@@ -209,7 +209,7 @@ describe('AI Office · Dark Interactive Bento Showcase (8 Loops)', () => {
     ).not.toBeInTheDocument();
 
     const draftList = screen.getByRole('list', {
-      name: /本地草稿（未同步 GitHub）/,
+      name: /本地草稿/,
     });
     expect(
       within(draftList).getByText('接入暗黑 Bento 实时遥测告警推送'),

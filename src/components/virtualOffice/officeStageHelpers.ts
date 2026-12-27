@@ -1,4 +1,5 @@
 import { PERMANENT_LOOP_IDS } from '../../../shared/loopRoster';
+import { SHOW_GITHUB_UI, sanitizeDemoCopy } from '../../config/features';
 import { formatRelativeTime } from '../../services/github';
 import {
   formatRoleOverheadBubble,
@@ -53,7 +54,7 @@ export const BREAK_CHAT_INTERVAL_MS = 4600;
 export function getDriveModeLabel(mode: ResolvedWorkflowState['mode']): string {
   switch (mode) {
     case 'live_github':
-      return 'GitHub 实时驱动';
+      return SHOW_GITHUB_UI ? 'GitHub 实时驱动' : '实时状态驱动';
     case 'task_driven':
       return '新任务自动驱动';
     case 'replay':
@@ -793,7 +794,7 @@ export function buildFocusedCharacterDetail({
       : isClara
         ? claraBubble
         : character.stageBubbles[stage],
-    description: loop.responsibility,
+    description: sanitizeDemoCopy(loop.responsibility),
     progress,
     stageLabel,
     isIdle,

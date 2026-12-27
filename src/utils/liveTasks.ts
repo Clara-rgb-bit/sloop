@@ -1,3 +1,4 @@
+import { SHOW_GITHUB_UI, sanitizeDemoIdentity } from '../config/features';
 import { formatRelativeTime } from '../services/github';
 import type {
   GitHubCommitSummary,
@@ -165,7 +166,7 @@ function buildChecksForPull(
 
   return [
     {
-      name: 'GitHub Actions',
+      name: SHOW_GITHUB_UI ? 'GitHub Actions' : '自动流水线',
       status: pr.state === 'MERGED' ? 'passed' : pr.isDraft ? 'pending' : 'running',
       duration: formatRelativeTime(pr.updatedAt),
     },
@@ -271,17 +272,21 @@ function mapPullRequestToTask(
       ? matchedRole.progress
       : getStageProgress(stage);
 
+  const displayAuthor = sanitizeDemoIdentity(pr.author);
+
   return {
     id: `PR-${pr.number}`,
     title: pr.title,
-    description: `来自 GitHub 实时 Pull Request #${pr.number}（作者 @${pr.author}，分支 ${pr.branch}，当前状态 ${pr.state}）。`,
+    description: SHOW_GITHUB_UI
+      ? `来自 GitHub 实时 Pull Request #${pr.number}（作者 @${displayAuthor}，分支 ${pr.branch}，当前状态 ${pr.state}）。`
+      : `来自实时 Pull Request #${pr.number}（作者 @${displayAuthor}，分支 ${pr.branch}，当前状态 ${pr.state}）。`,
     stage,
     priority: inferPriorityFromText(combinedText),
     altitude: inferAltitudeFromText(combinedText),
     loopId: resolvedLoopId,
     insightSummary: matchedRole
-      ? `${getRoleDisplayName(matchedRole.roleId)} · ${matchedRole.stageLabel} (${matchedRole.progress}%) · GitHub PR #${pr.number}`
-      : `GitHub 实时 PR #${pr.number} · 分支 ${pr.branch} · 由 @${pr.author} 维护。`,
+      ? `${getRoleDisplayName(matchedRole.roleId)} · ${matchedRole.stageLabel} (${matchedRole.progress}%) · ${SHOW_GITHUB_UI ? 'GitHub ' : ''}PR #${pr.number}`
+      : `${SHOW_GITHUB_UI ? 'GitHub ' : ''}实时 PR #${pr.number} · 分支 ${pr.branch} · 由 @${displayAuthor} 维护。`,
     solutionProposal:
       pr.state === 'MERGED'
         ? `PR #${pr.number} 已合入主分支，相关变更已纳入当前交付闭环。`
@@ -339,13 +344,19 @@ function mapWorkflowRunToTask(run: GitHubWorkflowRun): KanbanTask {
 
   return {
     id: `RUN-${run.id}`,
-    title: `Actions: ${run.name} (${run.branch})`,
-    description: `GitHub Actions 工作流「${run.name}」在分支 ${run.branch} 上执行，当前结论：${run.conclusion}。`,
+    title: SHOW_GITHUB_UI
+      ? `Actions: ${run.name} (${run.branch})`
+      : `流水线: ${run.name} (${run.branch})`,
+    description: SHOW_GITHUB_UI
+      ? `GitHub Actions 工作流「${run.name}」在分支 ${run.branch} 上执行，当前结论：${run.conclusion}。`
+      : `自动流水线「${run.name}」在分支 ${run.branch} 上执行，当前结论：${run.conclusion}。`,
     stage,
     priority: run.conclusion === 'failure' ? 'P0' : 'P1',
     altitude: 'LOW',
     loopId: run.conclusion === 'failure' ? 'KLtMgzvhtP8' : 'bJ12_be9kYk',
-    insightSummary: `实时 Actions 遥测 · Run #${run.id} · 状态 ${run.status} (${run.conclusion})。`,
+    insightSummary: SHOW_GITHUB_UI
+      ? `实时 Actions 遥测 · Run #${run.id} · 状态 ${run.status} (${run.conclusion})。`
+      : `实时流水线遥测 · Run #${run.id} · 状态 ${run.status} (${run.conclusion})。`,
     progress: getStageProgress(stage),
     updatedAt: formatRelativeTime(run.updatedAt),
     pipeline: {
@@ -370,15 +381,16 @@ function mapWorkflowRunToTask(run: GitHubWorkflowRun): KanbanTask {
 }
 
 function mapCommitToTask(commit: GitHubCommitSummary): KanbanTask {
+  const displayAuthor = sanitizeDemoIdentity(commit.author);
   return {
     id: `COMMIT-${commit.shortSha}`,
-    title: commit.message,
-    description: `主分支最新提交 ${commit.shortSha}（作者 @${commit.author}）。`,
+    title: sanitizeDemoIdentity(commit.message),
+    description: `主分支最新提交 ${commit.shortSha}（作者 @${displayAuthor}）。`,
     stage: 'done',
     priority: inferPriorityFromText(commit.message),
     altitude: inferAltitudeFromText(commit.message),
     loopId: inferLoopIdFromText(commit.message),
-    insightSummary: `GitHub 实时提交 ${commit.shortSha} · @${commit.author}。`,
+    insightSummary: `${SHOW_GITHUB_UI ? 'GitHub ' : ''}实时提交 ${commit.shortSha} · @${displayAuthor}。`,
     progress: 100,
     updatedAt: formatRelativeTime(commit.date),
   };

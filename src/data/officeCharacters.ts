@@ -1,3 +1,4 @@
+import { SHOW_GITHUB_UI } from '../config/features';
 import type { HumanPosture, HumanRoleKey } from '../components/HumanCharacter3D';
 import type {
   CharacterCoordinate,
@@ -122,7 +123,9 @@ export const WORKFLOW_STAGES: WorkflowStageDefinition[] = [
     shortLabel: '测试 CI',
     handoffLabel: '测试主管 ↔ 测试工程师',
     focusAreaLabel: '测试与 CI 联调工位',
-    defaultBroadcast: '测试主管与测试工程师联动执行回归测试与实时 GitHub CI 验证',
+    defaultBroadcast: SHOW_GITHUB_UI
+      ? '测试主管与测试工程师联动执行回归测试与实时 GitHub CI 验证'
+      : '测试主管与测试工程师联动执行回归测试与实时 CI 验证',
     activeRoles: ['KLtMgzvhtP8', 'bJ12_be9kYk'],
     collaboratorPresence: 'active',
     activeTempIds: ['temp-test-engineer'],
@@ -323,7 +326,9 @@ export const CLARA_STAGE_TARGET_LOOP: Record<WorkflowStageId, string | null> = {
 export const CLARA_COORDINATION_DUTIES: string[] = [
   '阶段 1 需求接单转译与圆桌交接',
   '主动轮询巡检各工位 PR / CI / 门禁 / 部署进度',
-  '同步 GitHub 与工作流实时状态，驱动阶段与动画切换',
+  SHOW_GITHUB_UI
+    ? '同步 GitHub 与工作流实时状态，驱动阶段与动画切换'
+    : '同步实时工作流状态，驱动阶段与动画切换',
   '跨工位杂活统筹、进度提醒与阻塞跟进',
 ];
 
@@ -332,7 +337,9 @@ export const CLARA_PATROL_STATUS_BY_STAGE: Record<WorkflowStageId, string> = {
   pm_analysis: 'Clara 巡检同步 · 会议室跟进拆解与杂活统筹',
   dev_dispatch: 'Clara 巡检同步 · 巡检研发工位与协作者派发进度',
   pr_review: 'Clara 巡检同步 · 轮询 PR 审查进度并驱动交接动画',
-  qa_ci: 'Clara 巡检同步 · 实时拉取 GitHub CI 并同步工位状态',
+  qa_ci: SHOW_GITHUB_UI
+    ? 'Clara 巡检同步 · 实时拉取 GitHub CI 并同步工位状态'
+    : 'Clara 巡检同步 · 实时拉取 CI 状态并同步工位进度',
   gate_audit: 'Clara 巡检同步 · 巡检三大门禁终端并汇总放行结论',
   deploy_release: 'Clara 巡检同步 · 核验 Pages 部署并广播交付完成',
 };

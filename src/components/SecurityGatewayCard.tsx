@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
+import { SHOW_GITHUB_UI } from '../config/features';
 import {
   formatRelativeTime,
   selectFeaturedWorkflowRuns,
@@ -210,7 +211,9 @@ export function SecurityGatewayCard({
         <div className="gateway-ci-header">
           <span className="gateway-loops-heading">
             <Activity size={12} className="text-cyan" aria-hidden="true" />
-            <span>GitHub Actions 遥测</span>
+            <span>
+              {SHOW_GITHUB_UI ? 'GitHub Actions 遥测' : '自动流水线遥测'}
+            </span>
           </span>
           <span className="gateway-source-tag mono-value">
             {githubLoading
@@ -221,7 +224,13 @@ export function SecurityGatewayCard({
           </span>
         </div>
 
-        <div className="gateway-ci-list" role="list" aria-label="GitHub Actions 运行记录">
+        <div
+          className="gateway-ci-list"
+          role="list"
+          aria-label={
+            SHOW_GITHUB_UI ? 'GitHub Actions 运行记录' : '自动流水线运行记录'
+          }
+        >
           {featuredRuns.map((run) => {
             const meta = CONCLUSION_META[run.conclusion];
             const safeRunUrl = isSafeHttpUrl(run.url);
@@ -244,7 +253,7 @@ export function SecurityGatewayCard({
                   <span className={`ci-run-conclusion tone-${meta.tone} mono-value`}>
                     {meta.label}
                   </span>
-                  {safeRunUrl && (
+                  {SHOW_GITHUB_UI && safeRunUrl && (
                     <a
                       href={run.url}
                       target="_blank"
