@@ -932,6 +932,7 @@ export const WALK_TIMESCALE_MAX = 1.85;
 const _glbAdditiveEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 const _glbCharDeltaQuat = new THREE.Quaternion();
 const _glbLocalDeltaQuat = new THREE.Quaternion();
+const _glbFootScratch = new THREE.Vector3();
 
 interface GlbBoneAdditiveBasis {
   bone: THREE.Object3D;
@@ -1031,6 +1032,12 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   private readonly leftLegBasis: GlbBoneAdditiveBasis | null;
   private readonly rightLegBasis: GlbBoneAdditiveBasis | null;
   private readonly thighLengthM: number;
+  private readonly leftFootNode: THREE.Object3D | null;
+  private readonly rightFootNode: THREE.Object3D | null;
+  private readonly leftToeNode: THREE.Object3D | null;
+  private readonly rightToeNode: THREE.Object3D | null;
+  private readonly standingFootMinY: number;
+  private readonly standingToeMinY: number;
   private readonly additiveBases: GlbBoneAdditiveBasis[];
   private readonly coffeeMug: THREE.Mesh | null;
   private readonly standingHeightM: number;
@@ -1041,6 +1048,8 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   private _sitWeight = 0;
   private lastSeatDeltaY = 0;
   private lastSeatedTalkingSec = -Infinity;
+  private seatTransitionRemainingSec = 0;
+  private seatTransitionDurationSec = 0;
 
   private readonly selectionRing: THREE.Mesh;
   private readonly syncPulseRing: THREE.Mesh | null;
@@ -1173,6 +1182,28 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       }
     }
     this.thighLengthM = measuredThighLen;
+
+    // Cache bind-pose grounded foot & toe bone Y heights for zero-alloc seat-transition floor guarding
+    this.leftFootNode = boneLookup.get('mixamorigLeftFoot') ?? null;
+    this.rightFootNode = boneLookup.get('mixamorigRightFoot') ?? null;
+    this.leftToeNode = boneLookup.get('mixamorigLeftToeBase') ?? null;
+    this.rightToeNode = boneLookup.get('mixamorigRightToeBase') ?? null;
+    let standFootY = Infinity;
+    if (this.leftFootNode) {
+      standFootY = Math.min(standFootY, this.leftFootNode.getWorldPosition(_glbFootScratch).y);
+    }
+    if (this.rightFootNode) {
+      standFootY = Math.min(standFootY, this.rightFootNode.getWorldPosition(_glbFootScratch).y);
+    }
+    this.standingFootMinY = Number.isFinite(standFootY) ? standFootY : 0.08;
+    let standToeY = Infinity;
+    if (this.leftToeNode) {
+      standToeY = Math.min(standToeY, this.leftToeNode.getWorldPosition(_glbFootScratch).y);
+    }
+    if (this.rightToeNode) {
+      standToeY = Math.min(standToeY, this.rightToeNode.getWorldPosition(_glbFootScratch).y);
+    }
+    this.standingToeMinY = Number.isFinite(standToeY) ? standToeY : 0.03;
 
     // Handheld coffee mug props are intentionally disabled so characters use natural empty-handed poses.
     this.coffeeMug = null;
@@ -1356,6 +1387,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     }
     const nextAction = this.actions.get(resolvedClip);
 
+    if (isStaticSnap) {
+      this.seatTransitionRemainingSec = 0;
+      this.seatTransitionDurationSec = 0;
+    } else if (this.seatTransitionRemainingSec > 0) {
+      this.seatTransitionRemainingSec = Math.max(0, this.seatTransitionRemainingSec - clampedDt);
+    }
+
     if (nextAction && resolvedClip !== this.activeClipName) {
       const prevAction = this.activeClipName ? this.actions.get(this.activeClipName) : undefined;
       if (isStaticSnap) {
@@ -1371,6 +1409,13 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
         nextAction.play();
       } else {
         const crossfadeSec = computeClipCrossfadeSec(this.activeClipName, resolvedClip);
+        if (
+          this.activeClipName &&
+          isSeatedAnimClip(this.activeClipName) !== isSeatedAnimClip(resolvedClip)
+        ) {
+          this.seatTransitionDurationSec = crossfadeSec + 0.08;
+          this.seatTransitionRemainingSec = this.seatTransitionDurationSec;
+        }
         nextAction.reset();
         nextAction.setEffectiveWeight(1);
         nextAction.play();
@@ -1424,6 +1469,61 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       applyCharSpaceAdditiveDelta(this.rightUpLegBasis, -kneeLiftRad, 0, 0);
       applyCharSpaceAdditiveDelta(this.leftLegBasis, kneeLiftRad, 0, 0);
       applyCharSpaceAdditiveDelta(this.rightLegBasis, kneeLiftRad, 0, 0);
+    }
+
+    // 3a-ii. Zero-alloc seat-transition floor-grounding guard: during Sitting_* <-> Walk/Idle
+    // crossfades, leg quaternions slerp toward straight faster than hipsOffsetY linearly
+    // interpolates, which would briefly push feet beneath y = 0. Lift modelScene.position.y
+    // by the exact ankle/toe deficit whenever a seat transition is active.
+    if (this.seatTransitionRemainingSec > 0 && (this.leftFootNode || this.rightFootNode)) {
+      this.root.updateMatrixWorld(false);
+      this.modelScene.updateMatrixWorld(true);
+      const rootWorldY = this.root.matrixWorld.elements[13];
+      let curFootMinY = Infinity;
+      if (this.leftFootNode) {
+        curFootMinY = Math.min(
+          curFootMinY,
+          this.leftFootNode.getWorldPosition(_glbFootScratch).y - rootWorldY,
+        );
+      }
+      if (this.rightFootNode) {
+        curFootMinY = Math.min(
+          curFootMinY,
+          this.rightFootNode.getWorldPosition(_glbFootScratch).y - rootWorldY,
+        );
+      }
+      let curToeMinY = Infinity;
+      if (this.leftToeNode) {
+        curToeMinY = Math.min(
+          curToeMinY,
+          this.leftToeNode.getWorldPosition(_glbFootScratch).y - rootWorldY,
+        );
+      }
+      if (this.rightToeNode) {
+        curToeMinY = Math.min(
+          curToeMinY,
+          this.rightToeNode.getWorldPosition(_glbFootScratch).y - rootWorldY,
+        );
+      }
+      // Include a 22 mm sole-pitch margin with smooth ramp-in (first 0.045 s) and ramp-out (final 0.12 s)
+      // so stand-up from lower chairs never pops on frame 1 while pitched shoes stay above y = 0.
+      const elapsedTrans = Math.max(
+        0,
+        this.seatTransitionDurationSec - this.seatTransitionRemainingSec + clampedDt,
+      );
+      const rampIn = Math.min(1, Math.max(0, (elapsedTrans - 0.02) / 0.03));
+      const rampOut = Math.min(1, this.seatTransitionRemainingSec / 0.12);
+      const margin = 0.022 * rampIn * rampOut;
+      const footDeficit = Number.isFinite(curFootMinY)
+        ? this.standingFootMinY + margin - curFootMinY
+        : 0;
+      const toeDeficit = Number.isFinite(curToeMinY)
+        ? this.standingToeMinY + margin - curToeMinY
+        : 0;
+      const liftY = Math.max(0, Math.min(0.28, Math.max(footDeficit, toeDeficit)));
+      if (liftY > 1e-4) {
+        this.modelScene.position.y += liftY;
+      }
     }
 
     // 3b. Zero-alloc character-space additive micro-habits (head glance/nod/roll, micro-stretch, passerby wave)

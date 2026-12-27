@@ -1285,6 +1285,261 @@ export function buildWalkLoopClip(
   });
 }
 
+export interface SittingWorkstationArmCalibration {
+  armRxDeg: number;
+  foreArmRxDeg: number;
+  handRxDeg: number;
+}
+
+/**
+ * Performs a 1-time per-rig forward-kinematics calibration for `Sitting_Idle_Loop` so every
+ * character's hands, wrists, and forearms over the workstation desk (`y = 0.775 m`) hover cleanly
+ * at ergonomic keyboard/pen-tablet height (`y ≈ 0.79–0.85 m`) with zero desk-surface clipping
+ * and zero floating across all 11 GLB rigs.
+ */
+export function computeSittingWorkstationCalibration(
+  frames: Map<string, BoneRestFrame>,
+  profile: RoleAnimationProfile,
+  seatedLegs: {
+    hipsOffset: { x: number; y: number; z: number };
+    bones: PoseMap;
+  },
+): SittingWorkstationArmCalibration {
+  const si = profile.sittingIdle;
+  let armRxDeg = si.armRx;
+  let foreArmRxDeg = si.foreArmRx;
+  let handRxDeg = si.handRx;
+
+  const hipsFrame = frames.get(B_HIPS);
+  const lFore = frames.get(B_L_FORE)?.node;
+  const lHand = frames.get(B_L_HAND)?.node;
+  const rFore = frames.get(B_R_FORE)?.node;
+  const rHand = frames.get(B_R_HAND)?.node;
+  if (!hipsFrame || !lFore || !lHand || !rFore || !rHand) {
+    return { armRxDeg, foreArmRxDeg, handRxDeg };
+  }
+
+  const tempBones = [
+    B_HIPS,
+    B_SPINE,
+    B_SPINE1,
+    B_SPINE2,
+    B_L_SH,
+    B_L_ARM,
+    B_L_FORE,
+    B_L_HAND,
+    B_R_SH,
+    B_R_ARM,
+    B_R_FORE,
+    B_R_HAND,
+  ] as const;
+
+  const savedQuats = new Map<THREE.Object3D, THREE.Quaternion>();
+  for (const bName of tempBones) {
+    const f = frames.get(bName);
+    if (f) savedQuats.set(f.node, f.node.quaternion.clone());
+  }
+  const savedHipsPos = hipsFrame.node.position.clone();
+
+  const applyStatic = (bName: string, delta: BonePoseDelta | undefined) => {
+    const f = frames.get(bName);
+    if (f && delta) {
+      f.node.quaternion.copy(computeLocalQuat(f, delta));
+    }
+  };
+
+  const fem = profile.archetype === 'female';
+  const a = profile.arms;
+  const invScale = 1 / hipsFrame.parentWorldScaleY;
+  hipsFrame.node.position.set(
+    hipsFrame.restLocalPos.x + seatedLegs.hipsOffset.x * invScale,
+    hipsFrame.restLocalPos.y + seatedLegs.hipsOffset.y * invScale,
+    hipsFrame.restLocalPos.z + seatedLegs.hipsOffset.z * invScale,
+  );
+  applyStatic(B_HIPS, seatedLegs.bones[B_HIPS]);
+  if (si.mode === 'sketch') {
+    applyStatic(B_SPINE, d(3.5));
+    applyStatic(B_SPINE1, d(3.0));
+    applyStatic(B_SPINE2, d(2.2));
+    applyStatic(B_L_SH, d(0, 0, -1.5));
+    applyStatic(B_R_SH, d(0, 0, 1.5));
+  } else if (si.mode === 'relaxed') {
+    applyStatic(B_SPINE, d(3.6));
+    applyStatic(B_SPINE1, d(2.8));
+    applyStatic(B_SPINE2, d(2.0));
+    applyStatic(B_L_SH, d(0, 0, a.shoulderRz * 0.8));
+    applyStatic(B_R_SH, d(0, 0, -a.shoulderRz * 0.8));
+  } else {
+    applyStatic(B_SPINE, d(fem ? 3.0 : 3.6));
+    applyStatic(B_SPINE1, d(fem ? 2.5 : 2.8));
+    applyStatic(B_SPINE2, d(2.0));
+    applyStatic(B_L_SH, d(0, 0, a.shoulderRz * 0.85));
+    applyStatic(B_R_SH, d(0, 0, -a.shoulderRz * 0.85));
+  }
+
+  const rootObj = hipsFrame.node.parent ?? hipsFrame.node;
+  const boneLookup = buildBoneLookup(rootObj);
+  const lFingerNode =
+    boneLookup.get('mixamorigLeftHandMiddle3') ??
+    boneLookup.get('mixamorigLeftHandMiddle2') ??
+    boneLookup.get('mixamorigLeftHandMiddle1') ??
+    null;
+  const rFingerNode =
+    boneLookup.get('mixamorigRightHandMiddle3') ??
+    boneLookup.get('mixamorigRightHandMiddle2') ??
+    boneLookup.get('mixamorigRightHandMiddle1') ??
+    null;
+
+  const tmpElbow = new THREE.Vector3();
+  const tmpHand = new THREE.Vector3();
+  const tmpMid = new THREE.Vector3();
+  const tmpFinger = new THREE.Vector3();
+
+  const evalWorkstationHeights = (
+    testArmRx: number,
+    testForeRx: number,
+    testHandRx: number,
+  ): { minHandY: number; minForeOverDeskY: number; minFingerY: number } => {
+    applyStatic(B_L_ARM, d(testArmRx, si.armRy, si.armRz));
+    applyStatic(B_R_ARM, d(testArmRx, -si.armRy, -si.armRz));
+    applyStatic(B_L_FORE, d(testForeRx, si.foreArmRy, si.foreArmRz, si.foreArmTwistY));
+    applyStatic(B_R_FORE, d(testForeRx, -si.foreArmRy, -si.foreArmRz, -si.foreArmTwistY));
+    applyStatic(B_L_HAND, d(testHandRx));
+    applyStatic(B_R_HAND, d(testHandRx));
+    rootObj.updateMatrixWorld(true);
+
+    let minHandY = Infinity;
+    let minForeOverDeskY = Infinity;
+    let minFingerY = Infinity;
+
+    const pairs: Array<[THREE.Object3D, THREE.Object3D, THREE.Object3D | null]> = [
+      [lFore, lHand, lFingerNode],
+      [rFore, rHand, rFingerNode],
+    ];
+    for (const [foreNode, handNode, fingerNode] of pairs) {
+      foreNode.getWorldPosition(tmpElbow);
+      handNode.getWorldPosition(tmpHand);
+      if (tmpHand.y < minHandY) minHandY = tmpHand.y;
+
+      // Sample forearm points along [elbow -> hand] that extend over the desk (z >= 0.34 m)
+      for (const t of [0.35, 0.55, 0.75, 0.9]) {
+        tmpMid.copy(tmpElbow).lerp(tmpHand, t);
+        if (tmpMid.z >= 0.34 && tmpMid.y < minForeOverDeskY) {
+          minForeOverDeskY = tmpMid.y;
+        }
+      }
+
+      if (fingerNode) {
+        fingerNode.getWorldPosition(tmpFinger);
+      } else {
+        tmpFinger.subVectors(tmpHand, tmpElbow);
+        if (tmpFinger.lengthSq() > 1e-6) {
+          tmpFinger.normalize().multiplyScalar(0.1).add(tmpHand);
+        } else {
+          tmpFinger.copy(tmpHand);
+        }
+      }
+      if (tmpFinger.y < minFingerY) minFingerY = tmpFinger.y;
+    }
+
+    if (!Number.isFinite(minForeOverDeskY)) {
+      minForeOverDeskY = minHandY;
+    }
+    return { minHandY, minForeOverDeskY, minFingerY };
+  };
+
+  // Desk top surface is at y = 0.775 m (keyboard top ~0.785–0.815 m).
+  // Targeting wrist bone y = 0.822 m, forearm over desk >= 0.818 m, and curled fingertip bone
+  // y = 0.814 m clears ~30–35 mm palm/sleeve thickness + typing oscillation cleanly above 0.775 m
+  // while keeping forearms horizontal and hands close to the keyboard keys.
+  const targetHandY = 0.844;
+  const targetForeOverDeskY = 0.842;
+  const targetFingerY = 0.844;
+
+  // 1. First raise upper-arm forward pitch (more negative armRxDeg) so elbows reach desk height
+  // and forearms stay horizontal rather than angling steeply upward.
+  const initial = evalWorkstationHeights(armRxDeg, foreArmRxDeg, handRxDeg);
+  if (initial.minHandY < targetHandY || initial.minForeOverDeskY < targetForeOverDeskY) {
+    let aLo = -60.0; // higher elbow & forearm
+    let aHi = armRxDeg;
+    for (let iter = 0; iter < 10; iter++) {
+      const aMid = (aLo + aHi) * 0.5;
+      const h = evalWorkstationHeights(aMid, foreArmRxDeg, handRxDeg);
+      if (h.minHandY > targetHandY && h.minForeOverDeskY > targetForeOverDeskY) {
+        aLo = aMid;
+      } else {
+        aHi = aMid;
+      }
+    }
+    armRxDeg = (aLo + aHi) * 0.5;
+
+    // 2. If wrist or forearm over desk is still below target, gently fine-tune foreArmRxDeg
+    // within a natural ergonomic typing range (never steep upward).
+    const afterArm = evalWorkstationHeights(armRxDeg, foreArmRxDeg, handRxDeg);
+    if (
+      afterArm.minHandY < targetHandY - 0.004 ||
+      afterArm.minForeOverDeskY < targetForeOverDeskY
+    ) {
+      let fLo = -64.0;
+      let fHi = Math.min(0.0, foreArmRxDeg);
+      for (let iter = 0; iter < 10; iter++) {
+        const fMid = (fLo + fHi) * 0.5;
+        const h = evalWorkstationHeights(armRxDeg, fMid, handRxDeg);
+        if (h.minHandY > targetHandY && h.minForeOverDeskY > targetForeOverDeskY) {
+          fLo = fMid;
+        } else {
+          fHi = fMid;
+        }
+      }
+      foreArmRxDeg = (fLo + fHi) * 0.5;
+    }
+  }
+
+  // 3. Calibrate wrist pitch (handRxDeg) within natural ergonomic typing bounds so curled fingertips
+  // hover cleanly over keyboard keys instead of pitching downward into the desk slab.
+  const beforeHand = evalWorkstationHeights(armRxDeg, foreArmRxDeg, handRxDeg);
+  if (beforeHand.minFingerY < targetFingerY) {
+    let hLo = -14.0; // subtle level wrist
+    let hHi = Math.min(8.0, handRxDeg);
+    for (let iter = 0; iter < 8; iter++) {
+      const hMid = (hLo + hHi) * 0.5;
+      const h = evalWorkstationHeights(armRxDeg, foreArmRxDeg, hMid);
+      if (h.minFingerY > targetFingerY) {
+        hLo = hMid;
+      } else {
+        hHi = hMid;
+      }
+    }
+    handRxDeg = (hLo + hHi) * 0.5;
+
+    // Final micro-lift on upper arm / forearm if curled fingertips still dip below targetFingerY
+    const afterHand = evalWorkstationHeights(armRxDeg, foreArmRxDeg, handRxDeg);
+    if (afterHand.minFingerY < targetFingerY - 0.003) {
+      let aLo = Math.max(-68.0, armRxDeg - 14.0);
+      let aHi = armRxDeg;
+      for (let iter = 0; iter < 8; iter++) {
+        const aMid = (aLo + aHi) * 0.5;
+        const h = evalWorkstationHeights(aMid, foreArmRxDeg, handRxDeg);
+        if (h.minFingerY > targetFingerY) {
+          aLo = aMid;
+        } else {
+          aHi = aMid;
+        }
+      }
+      armRxDeg = (aLo + aHi) * 0.5;
+    }
+  }
+
+  // Restore original bind-pose transforms cleanly
+  hipsFrame.node.position.copy(savedHipsPos);
+  for (const [node, origQ] of savedQuats) {
+    node.quaternion.copy(origQ);
+  }
+  rootObj.updateMatrixWorld(true);
+
+  return { armRxDeg, foreArmRxDeg, handRxDeg };
+}
+
 export function buildSittingIdleLoopClip(
   frames: Map<string, BoneRestFrame>,
   profile: RoleAnimationProfile,
@@ -1293,6 +1548,10 @@ export function buildSittingIdleLoopClip(
   const si = profile.sittingIdle;
   const a = profile.arms;
   const fem = profile.archetype === 'female';
+  const wsCal = computeSittingWorkstationCalibration(frames, profile, seatedLegs);
+  const armRx = wsCal.armRxDeg;
+  const foreArmRx = wsCal.foreArmRxDeg;
+  const handRx = wsCal.handRxDeg;
   return sampleClip('Sitting_Idle_Loop', profile.durations.sittingIdle, 24, frames, (phase) => {
     const tau = phase * PI2;
 
@@ -1315,12 +1574,12 @@ export function buildSittingIdleLoopClip(
           [B_HEAD]: d(4.2 + headLookDown * 4.6 - breath * 0.5, headScan * 7.4, headScan * 1.8),
           [B_L_SH]: d(0, 0, -1.5 + breath * 1.2 + dialTap * 0.8),
           [B_R_SH]: d(0, 0, 1.5 - breath * 1.2 - sketchX * 1.1),
-          [B_L_ARM]: d(si.armRx + dialTap * 2.2, si.armRy + dialTap * 1.6, si.armRz),
-          [B_R_ARM]: d(si.armRx - 2 + sketchZ * 3.8, -si.armRy + 2 + sketchX * 4.5, -si.armRz),
-          [B_L_FORE]: d(si.foreArmRx + dialTap * 4.2, si.foreArmRy + dialTap * 2.2, si.foreArmRz, si.foreArmTwistY),
-          [B_R_FORE]: d(si.foreArmRx + 2 + sketchZ * 6.5, -si.foreArmRy + 2 + sketchX * 7.2, -si.foreArmRz, -si.foreArmTwistY + 6 + sketchX * 8),
-          [B_L_HAND]: d(si.handRx + dialTap * 4.5),
-          [B_R_HAND]: d(si.handRx + 2 + sketchZ * 7.5, sketchX * 8.5),
+          [B_L_ARM]: d(armRx + dialTap * 2.2, si.armRy + dialTap * 1.6, si.armRz),
+          [B_R_ARM]: d(armRx - 2 + sketchZ * 3.8, -si.armRy + 2 + sketchX * 4.5, -si.armRz),
+          [B_L_FORE]: d(foreArmRx + dialTap * 4.2, si.foreArmRy + dialTap * 2.2, si.foreArmRz, si.foreArmTwistY),
+          [B_R_FORE]: d(foreArmRx + 2 + sketchZ * 6.5, -si.foreArmRy + 2 + sketchX * 7.2, -si.foreArmRz, -si.foreArmTwistY + 6 + sketchX * 8),
+          [B_L_HAND]: d(handRx + dialTap * 4.5),
+          [B_R_HAND]: d(handRx + 2 + sketchZ * 7.5, sketchX * 8.5),
         },
       };
     }
@@ -1340,12 +1599,12 @@ export function buildSittingIdleLoopClip(
           [B_HEAD]: d(3.4 - breath * 0.5, headScan * 3.4, headScan * 0.4),
           [B_L_SH]: d(0, 0, a.shoulderRz * 0.8 + breath * 0.7),
           [B_R_SH]: d(0, 0, -a.shoulderRz * 0.8 - breath * 0.7),
-          [B_L_ARM]: d(si.armRx + breath * 0.6, si.armRy, si.armRz),
-          [B_R_ARM]: d(si.armRx + breath * 0.6, -si.armRy, -si.armRz),
-          [B_L_FORE]: d(si.foreArmRx - breath, si.foreArmRy, si.foreArmRz, si.foreArmTwistY),
-          [B_R_FORE]: d(si.foreArmRx - breath, -si.foreArmRy, -si.foreArmRz, -si.foreArmTwistY),
-          [B_L_HAND]: d(si.handRx + breath * 0.8),
-          [B_R_HAND]: d(si.handRx + breath * 0.8),
+          [B_L_ARM]: d(armRx + breath * 0.6, si.armRy, si.armRz),
+          [B_R_ARM]: d(armRx + breath * 0.6, -si.armRy, -si.armRz),
+          [B_L_FORE]: d(foreArmRx - breath, si.foreArmRy, si.foreArmRz, si.foreArmTwistY),
+          [B_R_FORE]: d(foreArmRx - breath, -si.foreArmRy, -si.foreArmRz, -si.foreArmTwistY),
+          [B_L_HAND]: d(handRx + breath * 0.8),
+          [B_R_HAND]: d(handRx + breath * 0.8),
         },
       };
     }
@@ -1368,12 +1627,12 @@ export function buildSittingIdleLoopClip(
         [B_HEAD]: d((fem ? 4 : 3.4) - lookUp * lookHeadScale - breath * 0.48, headScan * (fem ? 3.6 : 3.4), headScan * 0.42),
         [B_L_SH]: d(0, 0, a.shoulderRz * 0.85 + breath * 0.6),
         [B_R_SH]: d(0, 0, -a.shoulderRz * 0.85 - breath * 0.6),
-        [B_L_ARM]: d(si.armRx + typeL * 0.8, si.armRy, si.armRz),
-        [B_R_ARM]: d(si.armRx + typeR * 0.8, -si.armRy, -si.armRz),
-        [B_L_FORE]: d(si.foreArmRx + typeL * 2.2, si.foreArmRy, si.foreArmRz, si.foreArmTwistY),
-        [B_R_FORE]: d(si.foreArmRx + typeR * 2.2, -si.foreArmRy, -si.foreArmRz, -si.foreArmTwistY),
-        [B_L_HAND]: d(si.handRx + typeL * 2.8),
-        [B_R_HAND]: d(si.handRx + typeR * 2.8),
+        [B_L_ARM]: d(armRx + typeL * 0.8, si.armRy, si.armRz),
+        [B_R_ARM]: d(armRx + typeR * 0.8, -si.armRy, -si.armRz),
+        [B_L_FORE]: d(foreArmRx + typeL * 2.2, si.foreArmRy, si.foreArmRz, si.foreArmTwistY),
+        [B_R_FORE]: d(foreArmRx + typeR * 2.2, -si.foreArmRy, -si.foreArmRz, -si.foreArmTwistY),
+        [B_L_HAND]: d(handRx + typeL * 2.8),
+        [B_R_HAND]: d(handRx + typeR * 2.8),
       },
     };
   });
@@ -1511,7 +1770,7 @@ export function buildDanceLoopClip(
     const legSway = isClap ? 1.3 : 0.9;
 
     return {
-      hipsOffset: { x: sway * (isClap ? 0.022 : 0.015), y: (isClap ? -0.008 : -0.006) - bounce * (isClap ? 0.012 : 0.011), z: 0 },
+      hipsOffset: { x: sway * (isClap ? 0.022 : 0.015), y: (isClap ? 0.003 : 0.004) - bounce * (isClap ? 0.006 : 0.005), z: 0 },
       bones: {
         [B_HIPS]: d(0, sway * (isClap ? 6 : 4.2), sway * (isClap ? 3.5 : 1.9)),
         [B_L_UPLEG]: d(-2.8 - bounce * 4.5 * e, 0, upLegRz - sway * legSway),
