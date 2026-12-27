@@ -112,6 +112,7 @@ export interface Office3DCanvasProps {
   focusedCharacterId?: string | null;
   cameraResetNonce?: number;
   hasRightDrawerOpen?: boolean;
+  wideRightDrawer?: boolean;
   hasHandoffPill?: boolean;
   reducedMotion?: boolean;
   isPaused?: boolean;
@@ -151,6 +152,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
   focusedCharacterId = null,
   cameraResetNonce = 0,
   hasRightDrawerOpen = false,
+  wideRightDrawer = false,
   hasHandoffPill = false,
   reducedMotion = false,
   isPaused = false,
@@ -269,6 +271,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     lifecyclePhase,
     focusedCharacterId,
     hasRightDrawerOpen,
+    wideRightDrawer,
     hasHandoffPill,
     reducedMotion,
     isPaused,
@@ -287,6 +290,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     lifecyclePhase,
     focusedCharacterId,
     hasRightDrawerOpen,
+    wideRightDrawer,
     hasHandoffPill,
     reducedMotion,
     isPaused,
@@ -398,7 +402,11 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         : charInput?.station ?? null;
 
       if (focusPoint) {
-        const { position, target } = computeCharacterFocusCamera(focusPoint, aspect);
+        const { position, target } = computeCharacterFocusCamera(
+          focusPoint,
+          aspect,
+          wideRightDrawer,
+        );
         cameraGoalRef.current.pos.set(position.x, position.y, position.z);
         cameraGoalRef.current.target.set(target.x, target.y, target.z);
         cameraGoalRef.current.active = true;
@@ -418,7 +426,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       setActivePreset('overview');
       schedulePausedRenderRef.current?.();
     }
-  }, [focusedCharacterId]);
+  }, [focusedCharacterId, wideRightDrawer]);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -1667,6 +1675,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             Boolean(curProps.hasRightDrawerOpen),
             layoutScratch,
             keepOutRectsBuf.length > 0 ? keepOutRectsBuf : undefined,
+            Boolean(curProps.wideRightDrawer),
           );
           laidOutMapBuf.clear();
           for (let i = 0; i < laidOut.length; i++) {

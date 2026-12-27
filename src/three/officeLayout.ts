@@ -178,11 +178,12 @@ export const CAMERA_PRESETS: CameraPreset[] = [
 export function computeCharacterFocusCamera(
   station: { x: number; z: number; facingY?: number },
   aspect = 16 / 9,
+  wideDrawer = false,
 ): { position: Vec3Tuple; target: Vec3Tuple } {
   const isCompact = aspect < 1.05;
   // Subtle right shift of OrbitControls target places the character slightly left-of-center
   // on desktop so the right-hand frosted detail drawer never obscures them.
-  const drawerShiftX = isCompact ? 0 : 0.65;
+  const drawerShiftX = isCompact ? 0 : wideDrawer ? 1.35 : 0.65;
   const target: Vec3Tuple = {
     x: Math.max(-9.8, Math.min(9.8, station.x + drawerShiftX)),
     y: 1.15,
