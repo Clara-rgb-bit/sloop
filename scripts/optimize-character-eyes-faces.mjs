@@ -55,9 +55,10 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [66, 38, 26],
     irisInner: [126, 82, 52],
     lashColor: [24, 16, 14],
-    irisRadius: 0.50,
-    cleanupRx: 0.025,
-    cleanupRy: 0.016,
+    irisRadius: 0.55,
+    cleanupRx: 0.022,
+    cleanupRyUp: 0.0095,
+    cleanupRyDown: 0.0125,
   },
   {
     file: 'pm.glb',
@@ -69,10 +70,11 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [48, 32, 24],
     irisInner: [96, 66, 48],
     lashColor: [20, 16, 15],
-    irisRadius: 0.46,
+    irisRadius: 0.53,
     glassesTint: true,
-    cleanupRx: 0.021,
-    cleanupRy: 0.013,
+    cleanupRx: 0.019,
+    cleanupRyUp: 0.0085,
+    cleanupRyDown: 0.0105,
   },
   {
     file: 'dev-lead.glb',
@@ -84,9 +86,10 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [44, 30, 24],
     irisInner: [90, 62, 48],
     lashColor: [18, 15, 15],
-    irisRadius: 0.46,
-    cleanupRx: 0.023,
-    cleanupRy: 0.014,
+    irisRadius: 0.53,
+    cleanupRx: 0.020,
+    cleanupRyUp: 0.0085,
+    cleanupRyDown: 0.011,
   },
   {
     file: 'qa-lead.glb',
@@ -98,9 +101,10 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [58, 38, 26],
     irisInner: [112, 76, 52],
     lashColor: [26, 18, 14],
-    irisRadius: 0.46,
-    cleanupRx: 0.025,
-    cleanupRy: 0.015,
+    irisRadius: 0.53,
+    cleanupRx: 0.021,
+    cleanupRyUp: 0.009,
+    cleanupRyDown: 0.0115,
   },
   {
     file: 'artist.glb',
@@ -112,9 +116,10 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [62, 36, 26],
     irisInner: [120, 78, 54],
     lashColor: [22, 16, 14],
-    irisRadius: 0.50,
-    cleanupRx: 0.025,
-    cleanupRy: 0.016,
+    irisRadius: 0.55,
+    cleanupRx: 0.022,
+    cleanupRyUp: 0.010,
+    cleanupRyDown: 0.013,
   },
   {
     file: 'a11y.glb',
@@ -126,9 +131,10 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [48, 34, 28],
     irisInner: [96, 70, 54],
     lashColor: [20, 16, 16],
-    irisRadius: 0.46,
-    cleanupRx: 0.026,
-    cleanupRy: 0.016,
+    irisRadius: 0.53,
+    cleanupRx: 0.022,
+    cleanupRyUp: 0.009,
+    cleanupRyDown: 0.012,
   },
   {
     file: 'perf.glb',
@@ -140,9 +146,14 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [64, 38, 26],
     irisInner: [122, 80, 52],
     lashColor: [22, 16, 14],
-    irisRadius: 0.50,
-    cleanupRx: 0.032,
-    cleanupRy: 0.019,
+    irisRadius: 0.55,
+    cleanupRx: 0.025,
+    cleanupRyUp: 0.0105,
+    cleanupRyDown: 0.0135,
+    // Cover perf's leftover dark horizontal wing past her viewer-right (+X) outer eye corner (y-eyeY up to +0.017)
+    cleanupOuterExtra: { cx: 0.050, cyOffset: 0.007, rx: 0.022, ryUp: 0.011, ryDown: 0.014, dzExtra: 0.020 },
+    // Smooth the original AI mesh's steep downward-pointing 3D ridge normals (ny ~ -0.96) on +X outer eye corner
+    smoothSocketNormals: { cx: 0.044, cyOffset: 0.003, rx: 0.024, ry: 0.016, minZOffset: -0.022 },
   },
   {
     file: 'receptionist.glb',
@@ -154,9 +165,10 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [74, 44, 28],
     irisInner: [136, 90, 56],
     lashColor: [28, 18, 14],
-    irisRadius: 0.50,
-    cleanupRx: 0.027,
-    cleanupRy: 0.017,
+    irisRadius: 0.55,
+    cleanupRx: 0.023,
+    cleanupRyUp: 0.010,
+    cleanupRyDown: 0.013,
   },
   {
     file: 'dev-eng.glb',
@@ -168,9 +180,10 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [48, 32, 24],
     irisInner: [96, 66, 48],
     lashColor: [20, 16, 15],
-    irisRadius: 0.46,
-    cleanupRx: 0.023,
-    cleanupRy: 0.014,
+    irisRadius: 0.53,
+    cleanupRx: 0.020,
+    cleanupRyUp: 0.0085,
+    cleanupRyDown: 0.011,
   },
   {
     file: 'qa-eng.glb',
@@ -182,9 +195,10 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [50, 34, 26],
     irisInner: [100, 70, 50],
     lashColor: [20, 16, 15],
-    irisRadius: 0.48,
-    cleanupRx: 0.025,
-    cleanupRy: 0.016,
+    irisRadius: 0.53,
+    cleanupRx: 0.022,
+    cleanupRyUp: 0.0095,
+    cleanupRyDown: 0.012,
   },
   {
     file: 'ops.glb',
@@ -196,9 +210,10 @@ export const CHARACTER_EYE_SPECS = [
     irisColor: [52, 36, 30],
     irisInner: [102, 74, 58],
     lashColor: [22, 18, 18],
-    irisRadius: 0.47,
-    cleanupRx: 0.026,
-    cleanupRy: 0.016,
+    irisRadius: 0.53,
+    cleanupRx: 0.021,
+    cleanupRyUp: 0.0085,
+    cleanupRyDown: 0.0115,
   },
 ];
 
@@ -296,11 +311,14 @@ function buildAlmondSurfaceConformingEyes({
         baseZ = zR;
       }
 
-      // Smooth cornea crown at center (+1.1mm), tucking smoothly into socket (-0.35mm) at almond edge!
+      // Smooth cornea crown at center (+1.25mm), keeping the curved upper eyelash cleanly proud
+      // of the orbital surface so it never clips behind brow skin, while softly tapering the perimeter
+      // flush into the socket for organic eyelid blending.
       const edgeFactor = Math.max(uAbs, Math.abs(vLocal));
-      const rSq = Math.min(1, uSym * uSym * 0.8 + vLocal * vLocal * 0.8);
-      const tuck = edgeFactor > 0.78 ? -0.00055 * ((edgeFactor - 0.78) / 0.22) : 0;
-      const corneaLift = 0.0002 + 0.00105 * (1 - rSq) + tuck;
+      const rSq = Math.min(1, uSym * uSym * 0.78 + vLocal * vLocal * 0.78);
+      const edgeFade = edgeFactor > 0.82 ? (edgeFactor - 0.82) / 0.18 : 0;
+      const upperArchBoost = vLocal < -0.25 ? 0.00028 * (1 - uAbs * uAbs * 0.6) : 0;
+      const corneaLift = 0.00032 + 0.00095 * (1 - rSq) + upperArchBoost - 0.00028 * edgeFade;
       symGridZ[r * (cols + 1) + c] = baseZ + corneaLift;
     }
   }
@@ -495,6 +513,11 @@ async function processCharacter(io, spec, sourceDir, outDir, tmpDir) {
     }
   }
 
+  const cleanupRyUp = spec.cleanupRyUp ?? spec.eyeH * 0.68;
+  const cleanupRyDown = spec.cleanupRyDown ?? spec.eyeH * 0.88;
+  const extra = spec.cleanupOuterExtra ?? null;
+  const minCleanZ = fallbackZ - 0.025 - (extra?.dzExtra ?? 0);
+
   for (let t = 0; t < origIdxArr.length; t += 3) {
     const i0 = origIdxArr[t];
     const i1 = origIdxArr[t + 1];
@@ -502,14 +525,23 @@ async function processCharacter(io, spec, sourceDir, outDir, tmpDir) {
     const cx = (worldPositions[i0 * 3] + worldPositions[i1 * 3] + worldPositions[i2 * 3]) / 3;
     const cy = (worldPositions[i0 * 3 + 1] + worldPositions[i1 * 3 + 1] + worldPositions[i2 * 3 + 1]) / 3;
     const cz = (worldPositions[i0 * 3 + 2] + worldPositions[i1 * 3 + 2] + worldPositions[i2 * 3 + 2]) / 3;
-    if (cz < fallbackZ - 0.025) continue;
+    if (cz < minCleanZ) continue;
 
+    const ry = cy >= eyeY ? cleanupRyUp : cleanupRyDown;
     const dxL = (cx - spec.eyeHalfX) / spec.cleanupRx;
     const dxR = (cx + spec.eyeHalfX) / spec.cleanupRx;
-    const dyE = (cy - eyeY) / spec.cleanupRy;
-    const d2 = Math.min(dxL * dxL + dyE * dyE, dxR * dxR + dyE * dyE);
-    if (d2 < 1.35) {
-      const alpha = d2 < 0.70 ? 1.0 : Math.max(0, 1.0 - (d2 - 0.70) / 0.65);
+    const dyE = (cy - eyeY) / ry;
+    let d2 = cz >= fallbackZ - 0.025 ? Math.min(dxL * dxL + dyE * dyE, dxR * dxR + dyE * dyE) : 99;
+
+    if (extra) {
+      const exRy = cy >= eyeY + extra.cyOffset ? extra.ryUp : extra.ryDown;
+      const exDx = (cx - extra.cx) / extra.rx;
+      const exDy = (cy - (eyeY + extra.cyOffset)) / exRy;
+      d2 = Math.min(d2, exDx * exDx + exDy * exDy);
+    }
+
+    if (d2 < 1.15) {
+      const alpha = d2 < 0.65 ? 1.0 : Math.max(0, 1.0 - (d2 - 0.65) / 0.50);
       uvAcc.getElement(i0, u0);
       uvAcc.getElement(i1, u1);
       uvAcc.getElement(i2, u2);
@@ -579,6 +611,32 @@ async function processCharacter(io, spec, sourceDir, outDir, tmpDir) {
 
   const newNorm = new Float32Array(totalVerts * 3);
   newNorm.set(normAcc.getArray(), 0);
+  if (spec.smoothSocketNormals) {
+    const s = spec.smoothSocketNormals;
+    const worldNormMat = new THREE.Matrix3().getNormalMatrix(meshWorldMatrix);
+    const invNormMat = new THREE.Matrix3().getNormalMatrix(meshWorldMatrix.clone().invert());
+    const wn = new THREE.Vector3();
+    const targetN = new THREE.Vector3();
+    for (let i = 0; i < origVertCount; i++) {
+      const wx = worldPositions[i * 3];
+      const wy = worldPositions[i * 3 + 1];
+      const wz = worldPositions[i * 3 + 2];
+      if (wz < fallbackZ + s.minZOffset) continue;
+      const dx = (wx - s.cx) / s.rx;
+      const dy = (wy - (eyeY + s.cyOffset)) / s.ry;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= 1.25) continue;
+      wn.set(newNorm[i * 3], newNorm[i * 3 + 1], newNorm[i * 3 + 2]).applyMatrix3(worldNormMat).normalize();
+      if (wn.y < -0.10 || wn.z < 0.65) {
+        const blend = d2 < 0.65 ? 0.92 : 0.92 * Math.max(0, 1 - (d2 - 0.65) / 0.60);
+        targetN.set(Math.min(0.45, Math.max(0.05, wx * 5.0)), 0.04, 1.0).normalize();
+        wn.lerp(targetN, blend).normalize().applyMatrix3(invNormMat).normalize();
+        newNorm[i * 3] = wn.x;
+        newNorm[i * 3 + 1] = wn.y;
+        newNorm[i * 3 + 2] = wn.z;
+      }
+    }
+  }
   newNorm.set(eyeGeo.normals, origVertCount * 3);
 
   const newUv = new Float32Array(totalVerts * 2);
