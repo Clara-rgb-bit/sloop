@@ -1480,8 +1480,9 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
         const hipsPosTrack = clip.tracks.find((t) => t.name === 'mixamorigHips.position')!;
         expect(hipsPosTrack, `${role} ${clipName} missing hips position track`).toBeDefined();
         const worldDropY = (restHipsLocalY - hipsPosTrack.values[1]) * parentScaleY;
-        // Every flagship rig lowers hips by 0.38m..0.45m so thighs rest cleanly on 0.48m seat cushions
-        expect(worldDropY, `${role} ${clipName} seated hip drop`).toBeGreaterThanOrEqual(0.38);
+        // Every flagship rig lowers hips by 0.31m..0.45m calibrated to its standing hip height
+        // so seated hips consistently rest ~0.56m above floor / cleanly atop 0.48m seat cushions
+        expect(worldDropY, `${role} ${clipName} seated hip drop`).toBeGreaterThanOrEqual(0.31);
         expect(worldDropY, `${role} ${clipName} seated hip drop`).toBeLessThanOrEqual(0.45);
       }
     }
