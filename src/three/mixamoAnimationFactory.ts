@@ -1048,6 +1048,84 @@ export function buildProfileSeatedLegs(profile: RoleAnimationProfile): {
   };
 }
 
+/**
+ * Builds a graceful crossed-legs ("两腿叠加") lower-body seated pose for female characters
+ * during lounge/break sitting: right leg supports neatly near centerline while the left thigh
+ * lifts cleanly over the right thigh with the left shin tucked alongside — zero thigh-to-thigh,
+ * calf-to-calf, floor, or sofa-edge clipping.
+ */
+export function buildFemaleCrossedSeatedLegs(profile: RoleAnimationProfile): {
+  hipsOffset: { x: number; y: number; z: number };
+  bones: PoseMap;
+} {
+  const sl = profile.seatedLegs;
+  return {
+    hipsOffset: { x: 0, y: sl.hipsOffsetY, z: sl.hipsOffsetZ },
+    bones: {
+      [B_HIPS]: d(sl.hipsRx - 0.8, -2.5, -1.2),
+      // Supporting right leg angled slightly inward toward centerline, shin tucked slightly back
+      [B_R_UPLEG]: d(sl.upLegRx + 2.5, 5.5, 1.5),
+      [B_R_LEG]: d(sl.legRx + 10.0, 0, -2.0),
+      [B_R_FOOT]: d(sl.footRx - 4.0),
+      [B_R_TOE]: d(),
+      // Crossed left leg lifted cleanly over the right thigh & hanging gracefully forward of right shin
+      [B_L_UPLEG]: d(sl.upLegRx - 15.0, -13.0, -3.0),
+      [B_L_LEG]: d(sl.legRx - 14.0, 4.0, 2.0),
+      [B_L_FOOT]: d(18.0, 0, 1.5),
+      [B_L_TOE]: d(5.0),
+    },
+  };
+}
+
+/**
+ * Builds a calm lounge `Sitting_Crossed_Loop` clip for female characters with graceful
+ * crossed legs and per-rig FK-calibrated hands resting naturally on the upper lap/thighs.
+ */
+export function buildSittingCrossedLoopClip(
+  frames: Map<string, BoneRestFrame>,
+  crossedLegs: {
+    hipsOffset: { x: number; y: number; z: number };
+    bones: PoseMap;
+  },
+  duration = 5.0,
+  sampleCount = 24,
+): THREE.AnimationClip {
+  const cal = computeSittingRelaxedCalibration(frames, crossedLegs);
+  // Gently tuck forearms slightly inward and lower wrists slightly so hands rest gracefully
+  // over the crossed upper thigh/lap without hovering high above the lap.
+  const foreRx = cal.foreArmRxDeg + 5.5;
+  const foreRy = cal.foreArmRyDeg - 6.0;
+  const handRx = cal.handRxDeg - 4.0;
+
+  return sampleClip('Sitting_Crossed_Loop', duration, sampleCount, frames, (phase) => {
+    const tau = phase * PI2;
+    const breath = sin(tau);
+    const gentleLook = sin(tau);
+
+    return {
+      hipsOffset: crossedLegs.hipsOffset,
+      bones: {
+        ...crossedLegs.bones,
+        // Poised, subtly relaxed lounge torso counterbalancing the crossed-leg hip tilt
+        [B_SPINE]: d(-1.5 - breath * 0.45, 1.4, 0.8),
+        [B_SPINE1]: d(-1.2 - breath * 0.55, 1.1, 0.4),
+        [B_SPINE2]: d(-0.8 - breath * 0.6),
+        [B_NECK]: d(1.2 + breath * 0.35, gentleLook * 3, gentleLook * 0.6),
+        [B_HEAD]: d(1.5 - breath * 0.4, gentleLook * 4.2, gentleLook * 0.9),
+        [B_L_SH]: d(0, 0, -1.8 + breath * 0.6),
+        [B_R_SH]: d(0, 0, 1.8 - breath * 0.6),
+        // Per-rig FK-calibrated arms resting naturally over the crossed upper thigh/lap
+        [B_L_ARM]: d(cal.armRxDeg + breath * 0.45, cal.armRyDeg, cal.leftArmRzDeg + breath * 0.35),
+        [B_R_ARM]: d(cal.armRxDeg + breath * 0.45, -cal.armRyDeg, cal.rightArmRzDeg - breath * 0.35),
+        [B_L_FORE]: d(foreRx + breath * 0.5, foreRy, cal.leftForeArmRzDeg, cal.foreArmTwistDeg),
+        [B_R_FORE]: d(foreRx + breath * 0.5, -foreRy, cal.rightForeArmRzDeg, -cal.foreArmTwistDeg),
+        [B_L_HAND]: d(handRx, 0, cal.handRzDeg),
+        [B_R_HAND]: d(handRx, 0, -cal.handRzDeg),
+      },
+    };
+  });
+}
+
 export function buildIdleLoopClip(
   frames: Map<string, BoneRestFrame>,
   profile: RoleAnimationProfile,
@@ -1494,6 +1572,10 @@ export function buildRoleCustomClips(
     'Sitting_Relaxed_Loop',
     buildSittingRelaxedLoopClip(frames, seatedLegs, 4.6, 24, relaxedCalibration),
   );
+  if (profile.archetype === 'female') {
+    const crossedLegs = buildFemaleCrossedSeatedLegs(profile);
+    clips.set('Sitting_Crossed_Loop', buildSittingCrossedLoopClip(frames, crossedLegs));
+  }
   clips.set('Sitting_Stretch_Loop', buildSittingStretchLoopClip(frames, seatedLegs));
   clips.set('Interact', buildInteractClip(frames, profile));
   clips.set('Dance_Loop', buildDanceLoopClip(frames, profile));

@@ -37,10 +37,13 @@ import {
   type PasserbyAgentSnapshot,
 } from '../three/socialMicroHabits';
 import {
+  computeClipCrossfadeSec,
   FLAGSHIP_CHARACTER_CONFIGS,
   GlbSkinnedRigAdapter,
   resolveNonSoloPose,
+  SEATED_POSTURE_CROSSFADE_SEC,
   selectOfficeAnimClip,
+  shouldPreferCrossedLegs,
   type OfficeAnimClipName,
 } from '../three/rigAdapter';
 import type { HumanRoleKey } from '../components/HumanCharacter3D';
@@ -1473,6 +1476,332 @@ describe('Batch 4 — Solo-Gesturing Hardening, Wall-Aware Line of Sight & 11-GL
             }
           }
         }
+      }
+      mixer.stopAllAction();
+    }
+  }, 30_000);
+});
+
+describe('Female Seated Privacy Protection — Options 2 & 4 (Modesty Shorts, Double-Sided Skirts, Knees-Together & Crossed-Legs)', () => {
+  it('verifies all 4 skirted female GLBs have opaque doubleSided skirts + skinned dark modesty shorts strictly inset inside the skirt, while male GLBs stay single-sided', async () => {
+    const { NodeIO } = await import('@gltf-transform/core');
+    const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+    const dracoSpecifier = 'draco3dgltf';
+    const pathSpecifier = 'node:path';
+    const [draco3d, pathMod] = (await Promise.all([
+      import(/* @vite-ignore */ dracoSpecifier),
+      import(/* @vite-ignore */ pathSpecifier),
+    ])) as [
+      { createDecoderModule(): Promise<unknown> },
+      { resolve(...paths: string[]): string },
+    ];
+    const io = new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({
+        'draco3d.decoder': await draco3d.createDecoderModule(),
+      });
+    const cwd = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.() ?? '.';
+
+    const skirtedFemales = ['clara.glb', 'artist.glb', 'receptionist.glb', 'perf.glb'] as const;
+    const allowedJointNames = new Set([
+      'mixamorigHips',
+      'mixamorigLeftUpLeg',
+      'mixamorigRightUpLeg',
+    ]);
+
+    for (const file of skirtedFemales) {
+      const doc = await io.read(pathMod.resolve(cwd, 'public/models/characters', file));
+      const root = doc.getRoot();
+      const materials = root.listMaterials();
+      expect(materials.length, `${file} should have main + modesty shorts materials`).toBeGreaterThanOrEqual(2);
+
+      // Every material on skirted female GLBs must be opaque & double-sided
+      for (const mat of materials) {
+        expect(mat.getDoubleSided(), `${file} ${mat.getName()} must be doubleSided`).toBe(true);
+        expect(mat.getAlphaMode(), `${file} ${mat.getName()} must be OPAQUE`).toBe('OPAQUE');
+      }
+
+      const shortsMat = materials.find((m) => m.getName() === 'modesty_shorts_pbr');
+      expect(shortsMat, `${file} missing modesty_shorts_pbr material`).toBeDefined();
+      const [r, g, b, a] = shortsMat!.getBaseColorFactor();
+      expect(Math.max(r, g, b), `${file} modesty shorts must be dark`).toBeLessThanOrEqual(0.15);
+      expect(a).toBe(1);
+
+      const meshNode = root.listNodes().find((n) => n.getMesh())!;
+      const prims = meshNode.getMesh()!.listPrimitives();
+      const shortsPrim = prims.find((p) => p.getMaterial()?.getName() === 'modesty_shorts_pbr');
+      expect(shortsPrim, `${file} missing modesty_shorts_pbr primitive`).toBeDefined();
+
+      // Verify clean skinning exclusively to Hips / LeftUpLeg / RightUpLeg
+      const jointsList = meshNode.getSkin()!.listJoints();
+      const jArr = shortsPrim!.getAttribute('JOINTS_0')!.getArray()!;
+      const wArr = shortsPrim!.getAttribute('WEIGHTS_0')!.getArray()!;
+      const vCount = shortsPrim!.getAttribute('POSITION')!.getCount();
+      expect(vCount).toBeGreaterThan(100);
+      for (let i = 0; i < vCount; i++) {
+        let sum = 0;
+        for (let k = 0; k < 4; k++) {
+          const w = wArr[i * 4 + k];
+          sum += w;
+          if (w > 1e-4) {
+            const jName = jointsList[jArr[i * 4 + k]].getName().replace(/:/g, '');
+            expect(
+              allowedJointNames.has(jName),
+              `${file} modesty shorts vertex ${i} bound to unexpected joint ${jName}`,
+            ).toBe(true);
+          }
+        }
+        expect(sum).toBeCloseTo(1, 2);
+      }
+    }
+
+    // Male trousered GLBs remain strictly single-sided
+    for (const file of ['dev-lead.glb', 'dev-eng.glb', 'pm.glb', 'qa-lead.glb', 'qa-eng.glb', 'ops.glb', 'a11y.glb']) {
+      const doc = await io.read(pathMod.resolve(cwd, 'public/models/characters', file));
+      for (const mat of doc.getRoot().listMaterials()) {
+        expect(mat.getDoubleSided(), `${file} should remain doubleSided=false`).toBe(false);
+      }
+    }
+  }, 20_000);
+
+  it('routes female lounge seating to Sitting_Crossed_Loop when preferCrossedLegs=true with smooth crossfade while excluding males and workstation chairs', () => {
+    expect(selectOfficeAnimClip('idle', 'female', 0, true, false, true, true)).toBe(
+      'Sitting_Crossed_Loop',
+    );
+    expect(selectOfficeAnimClip('chat_listen', 'female', 0, true, true, true, true)).toBe(
+      'Sitting_Crossed_Loop',
+    );
+    expect(selectOfficeAnimClip('chat_talk', 'female', 0, true, false, true, true)).toBe(
+      'Sitting_Crossed_Loop',
+    );
+    // Active conversation partner talking still uses Sitting_Talking_Loop
+    expect(selectOfficeAnimClip('chat_talk', 'female', 0, true, true, true, true)).toBe(
+      'Sitting_Talking_Loop',
+    );
+    // Workstation chair never crosses legs
+    expect(selectOfficeAnimClip('sit_type', 'female', 0, true, false, false, true)).toBe(
+      'Sitting_Idle_Loop',
+    );
+    // Male lounge seating stays Sitting_Relaxed_Loop even if preferCrossedLegs=true
+    expect(selectOfficeAnimClip('idle', 'male', 0, true, false, true, true)).toBe(
+      'Sitting_Relaxed_Loop',
+    );
+    // Smooth crossfade between Sitting_Relaxed_Loop and Sitting_Crossed_Loop
+    expect(computeClipCrossfadeSec('Sitting_Relaxed_Loop', 'Sitting_Crossed_Loop')).toBe(
+      SEATED_POSTURE_CROSSFADE_SEC,
+    );
+    expect(computeClipCrossfadeSec('Sitting_Crossed_Loop', 'Sitting_Relaxed_Loop')).toBe(
+      SEATED_POSTURE_CROSSFADE_SEC,
+    );
+    // Deterministic periodic selector returns both true and false over time
+    let sawTrue = false;
+    let sawFalse = false;
+    for (let t = 0; t < 400; t += 22) {
+      if (shouldPreferCrossedLegs('nOMWV1Hacco', t)) sawTrue = true;
+      else sawFalse = true;
+    }
+    expect(sawTrue).toBe(true);
+    expect(sawFalse).toBe(true);
+  });
+
+  it('verifies all 4 female GLBs keep knees neatly pressed together in standard seated poses and clear thigh/shin/hand/furniture bounds in Sitting_Crossed_Loop', async () => {
+    const { NodeIO } = await import('@gltf-transform/core');
+    const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+    const { MeshoptDecoder } = await import('meshoptimizer');
+    const dracoSpecifier = 'draco3dgltf';
+    const pathSpecifier = 'node:path';
+    const [draco3d, pathMod] = (await Promise.all([
+      import(/* @vite-ignore */ dracoSpecifier),
+      import(/* @vite-ignore */ pathSpecifier),
+    ])) as [
+      { createDecoderModule(): Promise<unknown> },
+      { resolve(...paths: string[]): string },
+    ];
+    await MeshoptDecoder.ready;
+    const io = new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({
+        'draco3d.decoder': await draco3d.createDecoderModule(),
+        'meshopt.decoder': MeshoptDecoder,
+      });
+    const cwd = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.() ?? '.';
+
+    type GltfNode = ReturnType<ReturnType<Awaited<ReturnType<typeof io.read>>['getRoot']>['listNodes']>[number];
+    const loadGlb = async (relPath: string): Promise<{ scene: THREE.Group; rawBox: THREE.Box3 }> => {
+      const doc = await io.read(pathMod.resolve(cwd, relPath));
+      const root = doc.getRoot();
+      const nodeMap = new Map<GltfNode, THREE.Object3D>();
+      const boneNodes = new Set<GltfNode>();
+      for (const skin of root.listSkins()) {
+        for (const j of skin.listJoints()) boneNodes.add(j);
+      }
+      const makeNode = (node: GltfNode): THREE.Object3D => {
+        const existing = nodeMap.get(node);
+        if (existing) return existing;
+        const obj = boneNodes.has(node) ? new THREE.Bone() : new THREE.Group();
+        obj.name = node.getName();
+        obj.position.fromArray(node.getTranslation());
+        obj.quaternion.fromArray(node.getRotation());
+        obj.scale.fromArray(node.getScale());
+        nodeMap.set(node, obj);
+        for (const child of node.listChildren()) obj.add(makeNode(child));
+        return obj;
+      };
+      const scene = new THREE.Group();
+      for (const s of root.listScenes()) {
+        for (const n of s.listChildren()) scene.add(makeNode(n));
+      }
+      scene.updateMatrixWorld(true);
+      const rawBox = new THREE.Box3();
+      const v = new THREE.Vector3();
+      for (const node of root.listNodes()) {
+        const mesh = node.getMesh();
+        if (!mesh) continue;
+        const parentObj = nodeMap.get(node);
+        if (!parentObj) continue;
+        for (const prim of mesh.listPrimitives()) {
+          const posAcc = prim.getAttribute('POSITION');
+          if (!posAcc) continue;
+          const arr = posAcc.getArray() as Float32Array;
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(arr), 3));
+          const idx = prim.getIndices();
+          if (idx) geo.setIndex(new THREE.BufferAttribute(new Uint32Array(idx.getArray()), 1));
+          parentObj.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial()));
+          for (let i = 0; i < arr.length; i += 3) {
+            v.set(arr[i], arr[i + 1], arr[i + 2]).applyMatrix4(parentObj.matrixWorld);
+            rawBox.expandByPoint(v);
+          }
+        }
+      }
+      scene.updateMatrixWorld(true);
+      return { scene, rawBox };
+    };
+
+    const segDist = (a0: THREE.Vector3, a1: THREE.Vector3, b0: THREE.Vector3, b1: THREE.Vector3) => {
+      let minD = Infinity;
+      for (let i = 0; i <= 10; i++) {
+        const p = a0.clone().lerp(a1, i / 10);
+        for (let j = 0; j <= 10; j++) {
+          const q = b0.clone().lerp(b1, j / 10);
+          const d = p.distanceTo(q);
+          if (d < minD) minD = d;
+        }
+      }
+      return minD;
+    };
+
+    const sofaLoaded = await loadGlb('public/models/furniture/glam-velvet-sofa.glb');
+    const sofaAABB = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa')!;
+    const sofaPlacement = computeAnalyticGlbPlacement(sofaLoaded.rawBox, sofaAABB, {
+      groundY: 0,
+      rotationY: Math.PI / 2,
+      maxHeight: 0.86,
+      padding: 0.04,
+    });
+    const sofaWorld = new THREE.Group();
+    sofaWorld.applyMatrix4(sofaPlacement.matrix);
+    sofaWorld.add(sofaLoaded.scene);
+    sofaWorld.updateMatrixWorld(true);
+
+    const chairLoaded = await loadGlb('public/models/furniture/sheen-chair.glb');
+    const chairPlacement = computeAnalyticGlbPlacement(
+      chairLoaded.rawBox,
+      { minX: -6.75 - 0.36, maxX: -6.75 + 0.36, minZ: 1.0 - 0.36, maxZ: 1.0 + 0.36 },
+      { groundY: 0, rotationY: -Math.PI / 2, maxHeight: 0.92, targetHeight: 0.86, padding: 0.01 },
+    );
+    const chairWorld = new THREE.Group();
+    chairWorld.applyMatrix4(chairPlacement.matrix);
+    chairWorld.add(chairLoaded.scene);
+    chairWorld.updateMatrixWorld(true);
+
+    const rc = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    const raycastTopY = (obj: THREE.Object3D, x: number, z: number): number | null => {
+      rc.set(new THREE.Vector3(x, 2.0, z), down);
+      const hits = rc.intersectObject(obj, true);
+      return hits.length > 0 ? hits[0].point.y : null;
+    };
+
+    const loungeZone = SOCIAL_BREAK_ZONES.find((z) => z.id === 'lounge_coffee')!;
+    const focal = loungeZone.focalCenter!;
+
+    for (const role of ['clara', 'artist', 'perf', 'sec'] as const) {
+      const cfg = FLAGSHIP_CHARACTER_CONFIGS[role]!;
+      const { scene: model, rawBox } = await loadGlb(`public/${cfg.modelPath}`);
+      const heightScale = cfg.targetHeightM / (rawBox.max.y - rawBox.min.y);
+      const baseModelY = -rawBox.min.y * heightScale;
+      model.scale.setScalar(heightScale);
+      model.position.y = baseModelY;
+      model.updateMatrixWorld(true);
+
+      const lookup = buildBoneLookup(model);
+      const clips = buildRoleCustomClips(role, model);
+      const mixer = new THREE.AnimationMixer(model);
+      const gp = (name: string) => lookup.get(name)!.getWorldPosition(new THREE.Vector3());
+
+      // 1. Knees-together check in Sitting_Idle_Loop & Sitting_Relaxed_Loop
+      for (const clipName of ['Sitting_Idle_Loop', 'Sitting_Relaxed_Loop'] as const) {
+        mixer.stopAllAction();
+        mixer.clipAction(clips.get(clipName)!).play();
+        mixer.setTime(0);
+        model.updateMatrixWorld(true);
+        const lKnee = gp('mixamorigLeftLeg');
+        const rKnee = gp('mixamorigRightLeg');
+        const lFoot = gp('mixamorigLeftFoot');
+        const rFoot = gp('mixamorigRightFoot');
+        const kneeDx = lKnee.x - rKnee.x;
+        const footDx = lFoot.x - rFoot.x;
+        expect(kneeDx, `${role} ${clipName} knees neatly together`).toBeGreaterThanOrEqual(0.092);
+        expect(kneeDx, `${role} ${clipName} knees not splayed apart`).toBeLessThanOrEqual(0.112);
+        expect(footDx, `${role} ${clipName} feet clear of self-clipping`).toBeGreaterThanOrEqual(0.07);
+      }
+
+      // 2. Sitting_Crossed_Loop leg-over-leg clearance & lounge furniture clearance
+      const crossedClip = clips.get('Sitting_Crossed_Loop')!;
+      expect(crossedClip, `${role} missing Sitting_Crossed_Loop`).toBeDefined();
+      mixer.stopAllAction();
+      mixer.clipAction(crossedClip).play();
+      mixer.setTime(0);
+      model.updateMatrixWorld(true);
+      const lHip = gp('mixamorigLeftUpLeg');
+      const rHip = gp('mixamorigRightUpLeg');
+      const lKnee = gp('mixamorigLeftLeg');
+      const rKnee = gp('mixamorigRightLeg');
+      const lFoot = gp('mixamorigLeftFoot');
+      const rFoot = gp('mixamorigRightFoot');
+      expect(lKnee.y - rKnee.y, `${role} crossed L knee elevated over R knee`).toBeGreaterThanOrEqual(0.10);
+      expect(lKnee.x, `${role} crossed L knee crosses over R knee X`).toBeLessThan(rKnee.x);
+      expect(segDist(lHip, lKnee, rHip, rKnee), `${role} crossed thigh separation`).toBeGreaterThanOrEqual(0.075);
+      expect(segDist(lKnee, lFoot, rKnee, rFoot), `${role} crossed shin separation`).toBeGreaterThanOrEqual(0.05);
+
+      // Verify Sitting_Crossed_Loop clears sofa & accent chair on all 3 lounge slots
+      const root = new THREE.Group();
+      root.add(model);
+      for (let slotIdx = 0; slotIdx < loungeZone.slots.length; slotIdx += 1) {
+        const slot = loungeZone.slots[slotIdx];
+        const facingY = computeFacingAngle(slot, focal);
+        const seatY = resolveSeatSurfaceY(slot, true);
+        const seatDeltaY = Math.max(-0.08, Math.min(0.06, seatY - OFFICE_CHAIR_SEAT_Y));
+        const furnObj = slotIdx === 2 ? chairWorld : sofaWorld;
+        root.position.set(slot.x, 0, slot.z);
+        root.rotation.y = facingY;
+        model.position.y = baseModelY + seatDeltaY;
+        mixer.setTime(0);
+        root.updateMatrixWorld(true);
+
+        const hips = gp('mixamorigHips');
+        const lCalf = gp('mixamorigLeftLeg').lerp(gp('mixamorigLeftFoot'), 0.5);
+        const rCalf = gp('mixamorigRightLeg').lerp(gp('mixamorigRightFoot'), 0.5);
+        const lFt = gp('mixamorigLeftFoot');
+        const rFt = gp('mixamorigRightFoot');
+        const hipsTopY = raycastTopY(furnObj, hips.x, hips.z);
+        expect(hipsTopY, `${role} crossed slot=${slotIdx} hips over cushion`).not.toBeNull();
+        expect(hips.y - hipsTopY!, `${role} crossed slot=${slotIdx} hips above cushion`).toBeGreaterThanOrEqual(0.055);
+        expect(raycastTopY(furnObj, lCalf.x, lCalf.z), `${role} crossed slot=${slotIdx} L calf clear`).toBeNull();
+        expect(raycastTopY(furnObj, rCalf.x, rCalf.z), `${role} crossed slot=${slotIdx} R calf clear`).toBeNull();
+        expect(raycastTopY(furnObj, lFt.x, lFt.z), `${role} crossed slot=${slotIdx} L foot clear`).toBeNull();
+        expect(raycastTopY(furnObj, rFt.x, rFt.z), `${role} crossed slot=${slotIdx} R foot clear`).toBeNull();
       }
       mixer.stopAllAction();
     }
