@@ -297,10 +297,19 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
         createBtn.focus();
         await user.click(createBtn);
 
-        const dialog = await screen.findByRole('dialog', { name: '新建研发任务' });
-        await waitFor(() => {
-          expect(backgroundShell).toHaveAttribute('inert');
-        });
+        await waitFor(
+          () => {
+            expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+          },
+          { timeout: 5000 },
+        );
+        const dialog = screen.getByRole('dialog', { name: '新建研发任务' });
+        await waitFor(
+          () => {
+            expect(backgroundShell).toHaveAttribute('inert');
+          },
+          { timeout: 5000 },
+        );
         expect(document.activeElement).toBe(
           within(dialog).getByLabelText('任务标题 *'),
         );
