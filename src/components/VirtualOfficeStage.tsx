@@ -62,7 +62,12 @@ import type {
 import { SHOW_GITHUB_UI, sanitizeDemoIdentity } from '../config/features';
 import { formatRelativeTime } from '../services/github';
 import { isSafeHttpUrl } from '../utils/storage';
-import type { LoopAgent } from '../types/stitch';
+import type { KanbanTask, LoopAgent } from '../types/stitch';
+import type {
+  ClaraDispatchIntent,
+  ClaraLlmActivityState,
+} from '../services/claraLlm';
+import { getStageProgress } from '../utils/metrics';
 import {
   resolveGateTerminalPills,
   type DerivedLoopTelemetry,
@@ -109,6 +114,7 @@ import {
   resolveHandoffDialogueExchange,
   SENDER_BUBBLE_DURATION_MS,
   type ActiveSpeechBubble,
+  type HandoffDialogueExchange,
 } from '../three/handoffDialogue';
 import { isWebGLAvailable } from '../three/webglSupport';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
@@ -125,6 +131,7 @@ import {
   saveMotionPausePreference,
 } from '../utils/motionPreference';
 import { CharacterAvatarBadge } from './CharacterAvatarBadge';
+import { LazyClaraLlmPilotPanel } from './ClaraLlmPilotLoader';
 import { ErrorBoundary } from './ErrorBoundary';
 import type { HumanPosture } from './HumanCharacter3D';
 import {
@@ -317,6 +324,7 @@ export interface MobileHeroTelemetryMeta {
 
 export interface VirtualOfficeStageProps {
   loops: LoopAgent[];
+  tasks?: readonly KanbanTask[];
   selectedLoopId: string | 'ALL';
   selectedCollaboratorId: string | null;
   workflow: ResolvedWorkflowState;
@@ -345,6 +353,8 @@ export interface VirtualOfficeStageProps {
   onOpenInspectedTask?: () => void;
   inspectedTaskId?: string | null;
   onInspectPrHandoff?: () => void;
+  onCreateLocalDraft?: (task: KanbanTask) => void;
+  onTaskDispatched?: () => void;
   isMobileViewport?: boolean;
   mobileTelemetryDrawerOpen?: boolean;
   onCloseMobileTelemetryDrawer?: () => void;
@@ -700,6 +710,7 @@ function TempCollaboratorSprite({
 
 export function VirtualOfficeStage({
   loops,
+  tasks = [],
   selectedLoopId,
   selectedCollaboratorId,
   workflow,
@@ -728,6 +739,8 @@ export function VirtualOfficeStage({
   onOpenInspectedTask,
   inspectedTaskId = null,
   onInspectPrHandoff,
+  onCreateLocalDraft,
+  onTaskDispatched,
   isMobileViewport = false,
   mobileTelemetryDrawerOpen = false,
   onCloseMobileTelemetryDrawer,
@@ -1176,35 +1189,45 @@ export function VirtualOfficeStage({
   const [activeBeatBubbles, setActiveBeatBubbles] = useState<
     Record<string, ActiveSpeechBubble>
   >({});
+  const [claraLlmActivity, setClaraLlmActivity] = useState<ClaraLlmActivityState>(
+    { status: 'idle' },
+  );
+  const [customHandoffExchange, setCustomHandoffExchange] =
+    useState<HandoffDialogueExchange | null>(null);
+
+  const effectiveHandoffExchange = customHandoffExchange ?? handoffExchange;
 
   useEffect(() => {
-    if (!handoffExchange) {
+    if (!effectiveHandoffExchange) {
       setActiveBeatBubbles((prev) => (Object.keys(prev).length === 0 ? prev : {}));
       return;
     }
 
     // Beat 1 (0ms): Sender speaks concise Chinese handoff/dispatch line
-    setActiveBeatBubbles(evaluateHandoffExchange(handoffExchange, 0).activeBubbles);
+    setActiveBeatBubbles(evaluateHandoffExchange(effectiveHandoffExchange, 0).activeBubbles);
 
     // Beat 2 (RECEIVER_BEAT_DELAY_MS): Receiver pops up concise acknowledgment ("收到...")
     const receiverTimer = window.setTimeout(() => {
       setActiveBeatBubbles(
-        evaluateHandoffExchange(handoffExchange, RECEIVER_BEAT_DELAY_MS).activeBubbles,
+        evaluateHandoffExchange(effectiveHandoffExchange, RECEIVER_BEAT_DELAY_MS).activeBubbles,
       );
     }, RECEIVER_BEAT_DELAY_MS);
 
     // Sender finishes slightly after receiver responds
     const senderDismissTimer = window.setTimeout(() => {
       setActiveBeatBubbles(
-        evaluateHandoffExchange(handoffExchange, SENDER_BUBBLE_DURATION_MS).activeBubbles,
+        evaluateHandoffExchange(effectiveHandoffExchange, SENDER_BUBBLE_DURATION_MS).activeBubbles,
       );
     }, SENDER_BUBBLE_DURATION_MS);
 
     // Final auto-dismiss: both bubbles cleared cleanly (no lingering/stuck bubbles)
     const completeTimer = window.setTimeout(() => {
       setActiveBeatBubbles(
-        evaluateHandoffExchange(handoffExchange, EXCHANGE_TOTAL_DURATION_MS).activeBubbles,
+        evaluateHandoffExchange(effectiveHandoffExchange, EXCHANGE_TOTAL_DURATION_MS).activeBubbles,
       );
+      if (customHandoffExchange && effectiveHandoffExchange.key === customHandoffExchange.key) {
+        setCustomHandoffExchange(null);
+      }
     }, EXCHANGE_TOTAL_DURATION_MS);
 
     return () => {
@@ -1212,7 +1235,87 @@ export function VirtualOfficeStage({
       window.clearTimeout(senderDismissTimer);
       window.clearTimeout(completeTimer);
     };
-  }, [handoffExchange]);
+  }, [effectiveHandoffExchange, customHandoffExchange]);
+
+  const handleConfirmClaraDispatch = useCallback(
+    async (intent: ClaraDispatchIntent) => {
+      const compactTitle =
+        intent.title.length > 16 ? `${intent.title.slice(0, 15)}…` : intent.title;
+      setCustomHandoffExchange({
+        key: `clara-llm-dispatch-${Date.now()}-${intent.targetCharacterId}`,
+        senderId: CLARA_LOOP_ID,
+        receiverId: intent.targetCharacterId,
+        senderLine: `派发：${compactTitle}`,
+        receiverLine: '收到，马上跟进处理',
+      });
+      playBubblePop(soundEnabled);
+
+      const localDraftId = `DRAFT-LLM-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+      const draftTask: KanbanTask = {
+        id: localDraftId,
+        title: intent.title,
+        description: intent.summary,
+        stage: 'discovery',
+        priority: intent.priority,
+        altitude: 'MEDIUM',
+        loopId: intent.targetLoopId,
+        insightSummary: `由 Clara 大模型试点派发给 ${intent.targetRoleName}（本地草稿）`,
+        progress: getStageProgress('discovery'),
+        updatedAt: '刚刚',
+        isLocalDraft: true,
+      };
+      onCreateLocalDraft?.(draftTask);
+      setStageAnnouncement(
+        `Clara 已向 ${intent.targetRoleName} 派发任务「${intent.title}」并触发 3D 交接动画`,
+      );
+
+      if (SHOW_GITHUB_UI) {
+        let dispatchToken = '';
+        try {
+          dispatchToken =
+            window.sessionStorage?.getItem('sloop_dispatch_token_v1')?.trim() ?? '';
+        } catch {
+          dispatchToken = '';
+        }
+        if (dispatchToken) {
+          try {
+            const response = await fetch('/api/workflow/dispatch', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${dispatchToken}`,
+              },
+              body: JSON.stringify({
+                title: intent.title,
+                description: intent.summary,
+                priority: intent.priority,
+                altitude: 'MEDIUM',
+                loopId: intent.targetLoopId,
+                targetRole: intent.targetRoleName,
+              }),
+            });
+            if (response.status === 201) {
+              onTaskDispatched?.();
+              return {
+                localDraftId,
+                remoteDispatched: true,
+                note: `已触发 3D 交接并同步派发（草稿 ${localDraftId}）`,
+              };
+            }
+          } catch {
+            // Fall back cleanly to local draft + 3D handoff
+          }
+        }
+      }
+
+      return {
+        localDraftId,
+        remoteDispatched: false,
+        note: `已触发 3D 交接并记录本地草稿 ${localDraftId}`,
+      };
+    },
+    [onCreateLocalDraft, onTaskDispatched, soundEnabled],
+  );
 
   useEffect(() => {
     const syncNightMode = () => {
@@ -1263,6 +1366,7 @@ export function VirtualOfficeStage({
         selectedCollaboratorId,
         officeModeOverride,
         isActiveHandoff,
+        claraLlmActivity,
       }),
     [
       loopById,
@@ -1288,6 +1392,7 @@ export function VirtualOfficeStage({
       selectedCollaboratorId,
       officeModeOverride,
       isActiveHandoff,
+      claraLlmActivity,
     ],
   );
 
@@ -2631,6 +2736,19 @@ export function VirtualOfficeStage({
               ))}
             </div>
 
+            {focusedDetail.id === CLARA_LOOP_ID && (
+              <ErrorBoundary fallback={null}>
+                <Suspense fallback={null}>
+                  <LazyClaraLlmPilotPanel
+                    workflow={workflow}
+                    tasks={tasks}
+                    onLlmActivityChange={setClaraLlmActivity}
+                    onConfirmDispatch={handleConfirmClaraDispatch}
+                  />
+                </Suspense>
+              </ErrorBoundary>
+            )}
+
             <div className="office-drawer-actions">
               {onOpenInspectedTask && inspectedTaskId && (
                 <button
@@ -2873,6 +2991,22 @@ export function VirtualOfficeStage({
               mobile2DPositions?.get(`perm:${loop.id}`) ??
               (isClara ? claraMotion.position : ambientPosOverride);
 
+            const isClaraLlmActive2D =
+              isClara && claraLlmActivity.status !== 'idle';
+            const customBeatBubble2D =
+              customHandoffExchange && !isBreakMode
+                ? activeBeatBubbles[loop.id]
+                : undefined;
+            const resolvedBubble2D = isClaraLlmActive2D
+              ? claraLlmActivity.bubbleText || 'Clara 正在思考…'
+              : customBeatBubble2D
+                ? customBeatBubble2D.text
+                : formatted2D.isWorking
+                  ? formatted2D.text
+                  : isClara
+                    ? claraMotion.bubble
+                    : undefined;
+
             return (
               <CharacterSprite
                 key={loop.id}
@@ -2882,16 +3016,14 @@ export function VirtualOfficeStage({
                 isSelected={selectedLoopId === loop.id}
                 isStageActive={isStageActive}
                 isClaraCoordinator={isClara}
-                isSyncPulsing={claraSyncPulse}
+                isSyncPulsing={claraSyncPulse || isClaraLlmActive2D}
                 positionOverride={resolvedPosOverride}
-                bubbleOverride={
-                  formatted2D.isWorking
-                    ? formatted2D.text
-                    : isClara
-                      ? claraMotion.bubble
-                      : undefined
+                bubbleOverride={resolvedBubble2D}
+                isWorkingRole={
+                  formatted2D.isWorking ||
+                  Boolean(customBeatBubble2D) ||
+                  isClaraLlmActive2D
                 }
-                isWorkingRole={formatted2D.isWorking}
                 claraMode={isClara ? claraMotion.mode : undefined}
                 claraTargetLoopId={
                   isClara ? claraMotion.targetLoopId : undefined

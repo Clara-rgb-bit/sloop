@@ -68,6 +68,8 @@ interface OrchestrationHubCardProps {
   onClearLoopFilter: () => void;
   onOpenTaskDetail?: (task: KanbanTask) => void;
   onJumpToPrStream?: () => void;
+  onCreateLocalDraft?: (task: KanbanTask) => void;
+  onTaskDispatched?: () => void;
 }
 
 export const OrchestrationHubCard = memo(function OrchestrationHubCard({
@@ -93,6 +95,8 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
   onClearLoopFilter,
   onOpenTaskDetail,
   onJumpToPrStream,
+  onCreateLocalDraft,
+  onTaskDispatched,
 }: OrchestrationHubCardProps) {
   const [selectedCollaboratorId, setSelectedCollaboratorId] = useState<
     string | null
@@ -358,6 +362,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
   const SyncVirtualOfficeStage = getSyncVirtualOfficeStage();
   const virtualOfficeStageProps = {
     loops,
+    tasks,
     selectedLoopId,
     selectedCollaboratorId,
     workflow,
@@ -386,6 +391,8 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
     onOpenInspectedTask: handleOpenInspectedTask,
     inspectedTaskId: activeInspectedTask?.id ?? null,
     onInspectPrHandoff: onJumpToPrStream,
+    onCreateLocalDraft,
+    onTaskDispatched,
     isMobileViewport,
     mobileTelemetryDrawerOpen,
     onCloseMobileTelemetryDrawer: handleCloseMobileTelemetryDrawer,

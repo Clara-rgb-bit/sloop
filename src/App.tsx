@@ -977,6 +977,8 @@ export function App() {
               onClearLoopFilter={handleClearLoopFilter}
               onOpenTaskDetail={handleSelectTaskRow}
               onJumpToPrStream={handleJumpToPrStream}
+              onCreateLocalDraft={handleCreateTask}
+              onTaskDispatched={handleTaskDispatched}
             />
           </ErrorBoundary>
 
