@@ -372,12 +372,19 @@ export function layoutProjectedOverlays(
   hasRightDrawerOpen = false,
   scratch?: LayoutOverlayScratch,
   keepOutRects?: ReadonlyArray<OverlayRect>,
+  wideRightDrawer = false,
 ): ProjectedOverlayItem[] {
   const isCompact = width < 560;
   const topSafe = isCompact ? 76 : 56;
   const bottomSafe = isCompact ? (hasRightDrawerOpen ? 236 : 56) : 62;
   const leftSafe = isCompact ? 10 : 12;
-  const rightSafe = !isCompact && hasRightDrawerOpen ? 316 : isCompact ? 10 : 12;
+  const rightSafe = !isCompact && hasRightDrawerOpen
+    ? wideRightDrawer
+      ? 456
+      : 316
+    : isCompact
+      ? 10
+      : 12;
 
   const sorted = scratch ? scratch.sorted : [];
   sorted.length = 0;

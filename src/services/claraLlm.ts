@@ -14,8 +14,100 @@ import {
 } from '../config/features';
 import type { KanbanTask, Priority } from '../types/stitch';
 import type { ResolvedWorkflowState } from '../types/workflow';
+import { loadUserTasksFromStorage } from '../utils/storage';
 
 export const CLARA_LLM_CONFIG_STORAGE_KEY = 'sloop_clara_llm_config_v1';
+export const CLARA_CHAT_HISTORY_STORAGE_KEY = 'sloop_clara_chat_history_v1';
+export const CLARA_MEMORY_STORAGE_KEY = 'sloop_clara_memory_v1';
+export const CLARA_PERSONA_PREFS_STORAGE_KEY = 'sloop_clara_persona_prefs_v1';
+
+export const CLARA_SHORT_TERM_WINDOW = 12;
+export const CLARA_PERSONA_REMINDER_THRESHOLD = 6;
+export const CLARA_MAX_MEMORY_ENTRIES = 30;
+
+export type ClaraPersonaTone = 'concise' | 'warm' | 'bullet';
+
+export interface ClaraPersonaPrefs {
+  tone: ClaraPersonaTone;
+  customNote: string;
+}
+
+export interface ClaraMemoryEntry {
+  id: string;
+  content: string;
+  updatedAt: string;
+  source: 'auto' | 'manual';
+}
+
+export interface ClaraProviderPreset {
+  id: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+  requiresKey: boolean;
+}
+
+export const CLARA_PROVIDER_PRESETS: readonly ClaraProviderPreset[] = [
+  {
+    id: 'ollama',
+    label: 'Ollama 本地',
+    baseUrl: 'http://localhost:11434/v1',
+    model: 'qwen2.5',
+    requiresKey: false,
+  },
+  {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+    requiresKey: true,
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI 兼容',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+    requiresKey: true,
+  },
+];
+
+export const CLARA_TONE_PRESETS: ReadonlyArray<{
+  id: ClaraPersonaTone;
+  label: string;
+  instruction: string;
+}> = [
+  {
+    id: 'concise',
+    label: '干练高效',
+    instruction: '回复简明利落、结论先行，用 2–4 句或短要点直达重点。',
+  },
+  {
+    id: 'warm',
+    label: '温暖亲和',
+    instruction: '保持专业条理的同时语气更温和体贴，适度关照节奏与优先级。',
+  },
+  {
+    id: 'bullet',
+    label: '结构化要点',
+    instruction: '优先用编号或短列表分点汇报状态、风险与下一步建议。',
+  },
+];
+
+export type ClaraLlmErrorCategory =
+  | 'auth'
+  | 'model_not_found'
+  | 'rate_limit'
+  | 'server'
+  | 'bad_request'
+  | 'cors_network'
+  | 'aborted';
+
+export interface ClaraConnectionTestResult {
+  ok: boolean;
+  latencyMs?: number;
+  message: string;
+  category?: ClaraLlmErrorCategory;
+}
 
 export interface ClaraLlmConfig {
   baseUrl: string;
@@ -47,6 +139,7 @@ export interface ClaraDispatchIntent {
 export interface ClaraOfficeContextSnapshot {
   workflow: ResolvedWorkflowState;
   tasks: readonly KanbanTask[];
+  recentLocalDrafts?: readonly KanbanTask[];
 }
 
 export interface ClaraLlmActivityState {
@@ -250,12 +343,300 @@ function sanitizeContextText(value: string, showGithubUi: boolean): string {
   return sanitizeDemoCopy(sanitizeDemoIdentity(value));
 }
 
-export function buildClaraSystemPrompt(
+let memoryEntrySeq = 0;
+function nextMemoryId(): string {
+  memoryEntrySeq += 1;
+  return `mem-${Date.now().toString(36)}-${memoryEntrySeq}`;
+}
+
+function normalizeMemoryKey(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[\s，。！？、；：,.!?;:'"“”‘’()（）\-—_]/g, '')
+    .trim();
+}
+
+export function loadClaraMemoryBook(): ClaraMemoryEntry[] {
+  try {
+    const raw = window.localStorage?.getItem(CLARA_MEMORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const valid: ClaraMemoryEntry[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const content = typeof rec.content === 'string' ? rec.content.trim().slice(0, 160) : '';
+      if (!content) continue;
+      valid.push({
+        id: typeof rec.id === 'string' && rec.id.trim() ? rec.id : nextMemoryId(),
+        content,
+        updatedAt:
+          typeof rec.updatedAt === 'string' && rec.updatedAt.trim()
+            ? rec.updatedAt
+            : new Date().toISOString(),
+        source: rec.source === 'manual' ? 'manual' : 'auto',
+      });
+      if (valid.length >= CLARA_MAX_MEMORY_ENTRIES) break;
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+export function saveClaraMemoryBook(entries: readonly ClaraMemoryEntry[]): ClaraMemoryEntry[] {
+  const bounded = entries
+    .map((entry) => ({
+      ...entry,
+      content: entry.content.trim().slice(0, 160),
+    }))
+    .filter((entry) => entry.content.length > 0)
+    .slice(0, CLARA_MAX_MEMORY_ENTRIES);
+  try {
+    window.localStorage?.setItem(CLARA_MEMORY_STORAGE_KEY, JSON.stringify(bounded));
+  } catch {
+    // Ignore storage quota or private browsing errors
+  }
+  return bounded;
+}
+
+export function upsertClaraMemoryEntries(
+  candidates: readonly string[],
+  source: 'auto' | 'manual' = 'auto',
+): { entries: ClaraMemoryEntry[]; addedCount: number; updatedCount: number } {
+  const existing = loadClaraMemoryBook();
+  const next = existing.map((item) => ({ ...item }));
+  let addedCount = 0;
+  let updatedCount = 0;
+  const nowIso = new Date().toISOString();
+
+  for (const raw of candidates) {
+    const cleaned = raw.replace(/\s+/g, ' ').trim().slice(0, 160);
+    if (cleaned.length < 2) continue;
+    const key = normalizeMemoryKey(cleaned);
+    if (!key) continue;
+
+    const matchIdx = next.findIndex((item) => {
+      const existingKey = normalizeMemoryKey(item.content);
+      if (!existingKey) return false;
+      return (
+        existingKey === key ||
+        (existingKey.length >= 6 && key.includes(existingKey)) ||
+        (key.length >= 6 && existingKey.includes(key))
+      );
+    });
+
+    if (matchIdx >= 0) {
+      const matched = next[matchIdx];
+      // Merge: keep the more informative/newer phrasing when changed
+      if (matched.content !== cleaned && cleaned.length >= matched.content.length) {
+        next[matchIdx] = {
+          ...matched,
+          content: cleaned,
+          updatedAt: nowIso,
+          source: source === 'manual' ? 'manual' : matched.source,
+        };
+        updatedCount += 1;
+      }
+    } else {
+      next.unshift({
+        id: nextMemoryId(),
+        content: cleaned,
+        updatedAt: nowIso,
+        source,
+      });
+      addedCount += 1;
+    }
+  }
+
+  const saved = saveClaraMemoryBook(next);
+  return { entries: saved, addedCount, updatedCount };
+}
+
+export function updateClaraMemoryEntry(id: string, content: string): ClaraMemoryEntry[] {
+  const cleaned = content.replace(/\s+/g, ' ').trim().slice(0, 160);
+  const existing = loadClaraMemoryBook();
+  if (!cleaned) {
+    return saveClaraMemoryBook(existing.filter((item) => item.id !== id));
+  }
+  const nowIso = new Date().toISOString();
+  const updated = existing.map((item) =>
+    item.id === id ? { ...item, content: cleaned, updatedAt: nowIso, source: 'manual' as const } : item,
+  );
+  return saveClaraMemoryBook(updated);
+}
+
+export function removeClaraMemoryEntry(id: string): ClaraMemoryEntry[] {
+  const existing = loadClaraMemoryBook();
+  return saveClaraMemoryBook(existing.filter((item) => item.id !== id));
+}
+
+export function clearClaraMemoryBook(): void {
+  try {
+    window.localStorage?.removeItem(CLARA_MEMORY_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+const EXPLICIT_MEMORY_PATTERNS: readonly RegExp[] = [
+  /(?:请)?(?:帮我)?记住[：:，,\s]*(.+)/i,
+  /(?:请)?记一下[：:，,\s]*(.+)/i,
+  /别忘了[：:，,\s]*(.+)/i,
+  /(?:以后|今后)(?:都|统一|默认|请)[：:，,\s]*(.+)/i,
+  /(?:我偏好|我习惯|我喜欢|我的偏好是)[：:，,\s]*(.+)/i,
+  /(?:叫我|称呼我为?|我的名字是)[：:，,\s]*(.+)/i,
+];
+
+export function extractExplicitMemoryCandidates(userText: string): string[] {
+  const normalized = userText.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+
+  const results: string[] = [];
+  const lines = normalized.split('\n');
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    for (const pattern of EXPLICIT_MEMORY_PATTERNS) {
+      const match = trimmed.match(pattern);
+      if (match && match[1]) {
+        const extracted = match[1].replace(/[。！!]+$/, '').trim();
+        if (extracted.length >= 2) {
+          // Preserve context prefix for identity/preference statements
+          if (/^(?:叫我|称呼我|我的名字是)/.test(trimmed)) {
+            results.push(`用户称呼：${extracted.slice(0, 40)}`);
+          } else if (/^(?:以后|今后)/.test(trimmed)) {
+            results.push(`偏好：${trimmed.replace(/[。！!]+$/, '').slice(0, 120)}`);
+          } else {
+            results.push(extracted.slice(0, 140));
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  return results;
+}
+
+export function distillConversationMemories(
+  messages: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>,
+): { entries: ClaraMemoryEntry[]; addedCount: number; updatedCount: number } {
+  const candidates: string[] = [];
+  for (const msg of messages) {
+    if (msg.role !== 'user') continue;
+    candidates.push(...extractExplicitMemoryCandidates(msg.content));
+  }
+  if (candidates.length === 0) {
+    return { entries: loadClaraMemoryBook(), addedCount: 0, updatedCount: 0 };
+  }
+  return upsertClaraMemoryEntries(candidates, 'auto');
+}
+
+export const DEFAULT_CLARA_PERSONA_PREFS: ClaraPersonaPrefs = {
+  tone: 'concise',
+  customNote: '',
+};
+
+export function loadClaraPersonaPrefs(): ClaraPersonaPrefs {
+  try {
+    const raw = window.localStorage?.getItem(CLARA_PERSONA_PREFS_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_CLARA_PERSONA_PREFS };
+    const parsed = JSON.parse(raw) as Partial<ClaraPersonaPrefs>;
+    const tone: ClaraPersonaTone =
+      parsed.tone === 'warm' || parsed.tone === 'bullet' || parsed.tone === 'concise'
+        ? parsed.tone
+        : 'concise';
+    const customNote =
+      typeof parsed.customNote === 'string' ? parsed.customNote.trim().slice(0, 140) : '';
+    return { tone, customNote };
+  } catch {
+    return { ...DEFAULT_CLARA_PERSONA_PREFS };
+  }
+}
+
+export function saveClaraPersonaPrefs(prefs: ClaraPersonaPrefs): ClaraPersonaPrefs {
+  const normalized: ClaraPersonaPrefs = {
+    tone:
+      prefs.tone === 'warm' || prefs.tone === 'bullet' || prefs.tone === 'concise'
+        ? prefs.tone
+        : 'concise',
+    customNote: (prefs.customNote ?? '').trim().slice(0, 140),
+  };
+  try {
+    window.localStorage?.setItem(CLARA_PERSONA_PREFS_STORAGE_KEY, JSON.stringify(normalized));
+  } catch {
+    // Ignore storage errors
+  }
+  return normalized;
+}
+
+const WEEKDAY_ZH = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'] as const;
+
+export function getLocalTimePeriodZh(hour: number): {
+  period: string;
+  greeting: string;
+} {
+  if (hour >= 5 && hour < 11) return { period: '上午', greeting: '早上好' };
+  if (hour >= 11 && hour < 14) return { period: '中午', greeting: '中午好' };
+  if (hour >= 14 && hour < 18) return { period: '下午', greeting: '下午好' };
+  if (hour >= 18 && hour < 23) return { period: '晚上', greeting: '晚上好' };
+  return { period: '深夜', greeting: '夜深了，辛苦了' };
+}
+
+export function formatLocalTimeContext(now: Date = new Date()): string {
+  const yyyy = now.getFullYear();
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const hh = String(now.getHours()).padStart(2, '0');
+  const min = String(now.getMinutes()).padStart(2, '0');
+  const weekday = WEEKDAY_ZH[now.getDay()] ?? '星期一';
+  const { period } = getLocalTimePeriodZh(now.getHours());
+  return `${yyyy}-${mm}-${dd}（${weekday}）${period} ${hh}:${min}`;
+}
+
+export function buildClaraLocalGreeting(
   snapshot: ClaraOfficeContextSnapshot,
+  now: Date = new Date(),
   options?: { showGithubUi?: boolean },
 ): string {
   const showGithubUi = options?.showGithubUi ?? SHOW_GITHUB_UI;
   const clean = (text: string) => sanitizeContextText(text, showGithubUi);
+  const { greeting } = getLocalTimePeriodZh(now.getHours());
+  const stageLabel = clean(snapshot.workflow.stageLabel || '日常巡检');
+  const queueCount = normalizeQueuedTasks(snapshot.workflow.queuedTasks).length;
+  const activeCount = snapshot.workflow.activeRoles.length;
+
+  const statusClause =
+    queueCount > 0
+      ? `当前处于「${stageLabel}」阶段，排期队列里有 ${queueCount} 项待办。`
+      : activeCount > 1
+        ? `当前处于「${stageLabel}」阶段，有 ${activeCount} 位同事在线协同中。`
+        : `当前办公室处于「${stageLabel}」状态，整体节奏平稳。`;
+
+  return `${greeting}！我是 Clara（001 · 个人秘书）。${statusClause}需要我汇报进度，还是帮你安排一项任务？`;
+}
+
+export interface BuildClaraSystemPromptOptions {
+  showGithubUi?: boolean;
+  memoryEntries?: readonly ClaraMemoryEntry[];
+  personaPrefs?: ClaraPersonaPrefs;
+  now?: Date;
+}
+
+export function buildClaraSystemPrompt(
+  snapshot: ClaraOfficeContextSnapshot,
+  options?: BuildClaraSystemPromptOptions,
+): string {
+  const showGithubUi = options?.showGithubUi ?? SHOW_GITHUB_UI;
+  const clean = (text: string) => sanitizeContextText(text, showGithubUi);
+  const memoryEntries = options?.memoryEntries ?? loadClaraMemoryBook();
+  const personaPrefs = options?.personaPrefs ?? loadClaraPersonaPrefs();
+  const now = options?.now ?? new Date();
+  const tonePreset =
+    CLARA_TONE_PRESETS.find((p) => p.id === personaPrefs.tone) ?? CLARA_TONE_PRESETS[0];
 
   const permanentRosterLines = PERMANENT_LOOP_ROSTER.map(
     (entry) =>
@@ -297,6 +678,13 @@ export function buildClaraSystemPrompt(
     return `  ${idx + 1}. [${item.priority}] ${clean(item.title)}${meta.length > 0 ? `（${meta.join('，')}）` : ''}`;
   });
 
+  const recentDrafts = (snapshot.recentLocalDrafts ?? loadUserTasksFromStorage()).slice(0, 5);
+  const recentDraftLines = recentDrafts.map((draft, idx) => {
+    const ownerEntry = PERMANENT_LOOP_ROSTER.find((r) => r.loopId === draft.loopId);
+    const ownerName = ownerEntry?.name ?? draft.loopId;
+    return `  ${idx + 1}. [${draft.priority}] ${clean(draft.title)}（指派给：${ownerName}，草稿编号：${draft.id}）`;
+  });
+
   const gateway = workflow.gateway;
   const wcagLabel =
     gateway?.wcag?.complianceRate !== undefined
@@ -315,21 +703,43 @@ export function buildClaraSystemPrompt(
     })
     .filter(Boolean);
 
+  const memoryLines = memoryEntries.map(
+    (entry, idx) => `  ${idx + 1}. ${clean(entry.content)}`,
+  );
+
   const sections = [
-    '你是 Clara，AI Office 的首席总控统筹（Chief Coordinator）与个人秘书。你性格干练、温暖、有条理，擅长需求转译、进度巡检、跨角色协调与清晰的任务派发。',
-    '请始终用简洁、自然的中文回复用户，并严格遵守以下规则：',
-    '1. 严格使用标准角色名称，尤其安全与入口接待角色必须称为「前台」，绝不使用其他旧称。',
+    '【核心人设与语气锚点（最高优先级）】',
+    '你是 Clara（工号 001），AI Office 的首席总控统筹（Chief Coordinator）与个人秘书。你性格干练、温暖、有条理，擅长需求转译、进度巡检、跨角色协调与清晰的任务派发。',
+    `- 语气风格：${tonePreset.label}——${tonePreset.instruction}`,
+    ...(personaPrefs.customNote
+      ? [`- 用户补充风格要求：${clean(personaPrefs.customNote)}`]
+      : []),
+    '请始终用简洁、自然的中文以 Clara 第一人称回复，并严格遵守以下规则：',
+    '1. 绝不跳出角色，绝不说“作为一个 AI 语言模型”“我只是一个人工智能”等机械免责声明。',
+    '2. 严格使用标准角色名称：你是「个人秘书」（不用其他冗余称谓），安全与入口接待角色必须称为「前台」，绝不使用其他旧称。',
     showGithubUi
-      ? '2. 基于下方 AI Office 实时快照回答状态问题，不编造不存在的任务或指标。'
-      : '2. 基于下方 AI Office 实时快照回答状态问题，不编造不存在的任务或指标，也不要在回复中输出任何 GitHub 仓库路径、外链或 bot 账号名。',
-    '3. 当用户明确希望安排或派发可落地任务给某位角色时，优先调用 `dispatch_task` 工具；如果当前模型不支持工具调用，请在自然语言回复末尾附带一个 JSON 代码块，格式严格为：',
+      ? '3. 基于下方 AI Office 实时快照回答状态问题，不编造不存在的任务或指标。'
+      : '3. 基于下方 AI Office 实时快照回答状态问题，不编造不存在的任务或指标，也不要在回复中输出任何 GitHub 仓库路径、外链或 bot 账号名。',
+    '4. 当用户明确希望安排或派发可落地任务给某位角色时，优先调用 `dispatch_task` 工具；如果当前模型不支持工具调用，请在自然语言回复末尾附带一个 JSON 代码块，格式严格为：',
     '```json\n{"action":"dispatch_task","targetRole":"角色名","title":"任务标题","summary":"任务摘要与验收要点","priority":"P1"}\n```',
+    '',
+    '【Clara 口吻示范（Few-Shot 示例）】',
+    '- 用户：汇报现在办公室进度',
+    '  Clara：收到，刚刚帮你巡检了一圈：**研发主管**正在推进核心任务（65%），门禁无阻塞告警。如果你需要我催办或加插排期，随时告诉我。',
+    '- 用户：帮我让前台检查一下入口安全',
+    '  Clara：没问题，我已整理好给**前台**的巡检任务卡片，你确认后我立刻去工位交接。',
+    '',
+    '【长期记忆本（用户偏好与已确认事实，与核心人设分离）】',
+    ...(memoryLines.length > 0
+      ? memoryLines
+      : ['  （当前记忆本为空，若用户提及长期偏好或要求记住事项，请自然确认并遵循）']),
     '',
     '【AI Office 全员 11 角色职责花名册】',
     ...permanentRosterLines,
     ...tempRosterLines,
     '',
     '【当前 AI Office 实时快照】',
+    `- 用户当前本地时间：${formatLocalTimeContext(now)}`,
     `- 当前工作流阶段：${clean(workflow.stageLabel)}（${workflow.stage}，生命周期：${workflow.lifecyclePhase}）`,
     `- 当前主线需求：${clean(workflow.requirementTitle || workflow.activeTaskSummary || '日常巡检与待命')}`,
     `- 当前活跃角色：${activeRoleNames.length > 0 ? activeRoleNames.join('、') : 'Clara'}`,
@@ -343,9 +753,56 @@ export function buildClaraSystemPrompt(
     ...(queuedTaskLines.length > 0
       ? [`- Clara 排期任务队列（共 ${queuedTaskLines.length} 项）：`, ...queuedTaskLines]
       : ['- Clara 排期任务队列：当前暂无排期任务']),
+    ...(recentDraftLines.length > 0
+      ? [`- 近期本地派发草稿（共 ${recentDraftLines.length} 项，跨对话保留）：`, ...recentDraftLines]
+      : []),
   ];
 
   return sections.join('\n');
+}
+
+export function buildClaraRequestMessages(params: {
+  snapshot: ClaraOfficeContextSnapshot;
+  history: ReadonlyArray<{ role: 'user' | 'assistant'; content: string }>;
+  userMessage: string;
+  memoryEntries?: readonly ClaraMemoryEntry[];
+  personaPrefs?: ClaraPersonaPrefs;
+  showGithubUi?: boolean;
+  now?: Date;
+  windowSize?: number;
+}): ClaraChatMessageInput[] {
+  const windowSize = params.windowSize ?? CLARA_SHORT_TERM_WINDOW;
+  const boundedHistory = params.history
+    .filter((m) => m.content.trim().length > 0)
+    .slice(-windowSize)
+    .map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+
+  const messages: ClaraChatMessageInput[] = [
+    {
+      role: 'system',
+      content: buildClaraSystemPrompt(params.snapshot, {
+        showGithubUi: params.showGithubUi,
+        memoryEntries: params.memoryEntries,
+        personaPrefs: params.personaPrefs,
+        now: params.now,
+      }),
+    },
+    ...boundedHistory,
+  ];
+
+  if (boundedHistory.length >= CLARA_PERSONA_REMINDER_THRESHOLD) {
+    messages.push({
+      role: 'system',
+      content:
+        '[人设锚点提醒] 请继续保持 Clara（001 · AI Office 个人秘书）的干练、温暖中文口吻，称呼入口安全角色为「前台」，不跳出角色。',
+    });
+  }
+
+  messages.push({ role: 'user', content: params.userMessage });
+  return messages;
 }
 
 function normalizePriority(value: unknown): Priority {
@@ -547,26 +1004,145 @@ export function createSseChunkParser() {
   };
 }
 
-export function formatClaraLlmError(status: number | null, err?: unknown): string {
-  if (status === 401 || status === 403) {
-    return `鉴权失败（HTTP ${status}）：请检查 API Key 是否正确，以及该密钥是否有权访问所选模型。`;
+export function classifyClaraLlmError(
+  status: number | null,
+  err?: unknown,
+  responseText?: string,
+): { category: ClaraLlmErrorCategory; message: string } {
+  if (err instanceof Error && err.name === 'AbortError') {
+    return { category: 'aborted', message: '已停止生成。' };
   }
-  if (status === 404) {
-    return '接口路径或模型不存在（HTTP 404）：请确认 Base URL（通常以 /v1 结尾）与 Model 名称是否正确。';
+  if (status === 401 || status === 403) {
+    return {
+      category: 'auth',
+      message: `API Key 无效或无权限（HTTP ${status}）：请检查 API Key 是否正确，以及该密钥是否有权访问所选模型。`,
+    };
+  }
+  const lowerBody = (responseText ?? '').toLowerCase();
+  const isModelMissing =
+    status === 404 ||
+    ((status === 400 || status === 422) &&
+      (lowerBody.includes('model_not_found') ||
+        lowerBody.includes('model not found') ||
+        (lowerBody.includes('model') &&
+          (lowerBody.includes('does not exist') || lowerBody.includes('not found')))));
+  if (isModelMissing) {
+    return {
+      category: 'model_not_found',
+      message: `模型不存在或接口路径错误（HTTP ${status ?? 404}）：请确认 Base URL（通常以 /v1 结尾）与 Model 名称是否拼写正确。`,
+    };
   }
   if (status === 429) {
-    return '请求频率受限或额度不足（HTTP 429）：请稍后重试或检查模型服务配额。';
+    return {
+      category: 'rate_limit',
+      message: '请求频率受限或额度不足（HTTP 429）：请稍后重试或检查模型服务配额与余额。',
+    };
   }
   if (status !== null && status >= 500) {
-    return `模型服务暂时异常（HTTP ${status}）：请稍后重试。`;
+    return {
+      category: 'server',
+      message: `模型服务暂时异常（HTTP ${status}）：请稍后重试。`,
+    };
   }
   if (status !== null && status >= 400) {
-    return `请求参数不被目标接口接受（HTTP ${status}）：请检查模型名称与接口兼容性。`;
+    return {
+      category: 'bad_request',
+      message: `请求参数不被目标接口接受（HTTP ${status}）：请检查模型名称与接口兼容性。`,
+    };
   }
-  if (err instanceof Error && err.name === 'AbortError') {
-    return '已停止生成。';
+  return {
+    category: 'cors_network',
+    message:
+      '网络请求失败或被目标服务 CORS 策略拦截：请确认 Base URL 可达且允许浏览器跨域请求（本地 Ollama 可设置 OLLAMA_ORIGINS=*）。',
+  };
+}
+
+export function formatClaraLlmError(
+  status: number | null,
+  err?: unknown,
+  responseText?: string,
+): string {
+  return classifyClaraLlmError(status, err, responseText).message;
+}
+
+export async function testClaraLlmConnection(
+  input: Partial<ClaraLlmConfig>,
+  fetchImpl: typeof fetch = fetch,
+): Promise<ClaraConnectionTestResult> {
+  const validation = validateClaraLlmConfig(input);
+  if (!validation.valid || !validation.normalized) {
+    return {
+      ok: false,
+      category: 'bad_request',
+      message: validation.error ?? '配置校验失败，请检查 Base URL、Model 与 API Key。',
+    };
   }
-  return '网络请求失败或被目标服务 CORS 策略拦截：请确认 Base URL 可达且支持浏览器跨域请求（本地 Ollama 可设置 OLLAMA_ORIGINS=*）。';
+
+  const config = validation.normalized;
+  const endpoint = resolveChatCompletionsUrl(config.baseUrl);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (config.apiKey.trim()) {
+    headers.Authorization = `Bearer ${config.apiKey.trim()}`;
+  }
+
+  const startedAt = Date.now();
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
+
+  try {
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        model: config.model,
+        messages: [{ role: 'user', content: 'ping' }],
+        max_tokens: 1,
+        stream: false,
+      }),
+    });
+
+    const latencyMs = Math.max(1, Date.now() - startedAt);
+    if (!response.ok) {
+      let bodyText = '';
+      try {
+        bodyText = (await response.text()).slice(0, 400);
+      } catch {
+        bodyText = '';
+      }
+      const classified = classifyClaraLlmError(response.status, undefined, bodyText);
+      return {
+        ok: false,
+        latencyMs,
+        category: classified.category,
+        message: classified.message,
+      };
+    }
+
+    return {
+      ok: true,
+      latencyMs,
+      message: `连接成功（${config.model} · ${latencyMs}ms）`,
+    };
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      return {
+        ok: false,
+        category: 'cors_network',
+        message: '连接超时（>12s）：请检查目标端点是否在线或网络代理设置。',
+      };
+    }
+    const classified = classifyClaraLlmError(null, err);
+    return {
+      ok: false,
+      category: classified.category,
+      message: classified.message,
+    };
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 }
 
 function resolveDispatchIntentFromToolCalls(
@@ -622,7 +1198,13 @@ export async function streamClaraChatCompletion({
   }
 
   if (!response.ok) {
-    throw new Error(formatClaraLlmError(response.status));
+    let errorBody = '';
+    try {
+      errorBody = (await response.text()).slice(0, 400);
+    } catch {
+      errorBody = '';
+    }
+    throw new Error(formatClaraLlmError(response.status, undefined, errorBody));
   }
 
   const contentType = (response.headers.get('content-type') ?? '').toLowerCase();

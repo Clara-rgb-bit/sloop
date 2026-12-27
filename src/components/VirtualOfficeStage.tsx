@@ -70,6 +70,10 @@ import type {
   ClaraDispatchIntent,
   ClaraLlmActivityState,
 } from '../services/claraLlm';
+import {
+  getClaraLlmActivity,
+  subscribeClaraLlmActivity,
+} from '../services/claraActivityBus';
 import { getStageProgress } from '../utils/metrics';
 import {
   resolveGateTerminalPills,
@@ -1193,10 +1197,35 @@ export function VirtualOfficeStage({
     Record<string, ActiveSpeechBubble>
   >({});
   const [claraLlmActivity, setClaraLlmActivity] = useState<ClaraLlmActivityState>(
-    { status: 'idle' },
+    () => getClaraLlmActivity(),
   );
   const [customHandoffExchange, setCustomHandoffExchange] =
     useState<HandoffDialogueExchange | null>(null);
+
+  useEffect(() => subscribeClaraLlmActivity(setClaraLlmActivity), []);
+
+  const hasSavedClaraLlmConfig = useCallback((): boolean => {
+    try {
+      const raw = window.localStorage?.getItem('sloop_clara_llm_config_v1');
+      if (!raw) return false;
+      const parsed = JSON.parse(raw) as { baseUrl?: unknown; model?: unknown };
+      return (
+        typeof parsed.baseUrl === 'string' &&
+        parsed.baseUrl.trim().length > 0 &&
+        typeof parsed.model === 'string' &&
+        parsed.model.trim().length > 0
+      );
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const [claraDrawerTab, setClaraDrawerTab] = useState<'chat' | 'details'>(() =>
+    hasSavedClaraLlmConfig() ? 'chat' : 'details',
+  );
+  const [claraOpenSettingsInitially, setClaraOpenSettingsInitially] =
+    useState<boolean>(false);
+  const prevDrawerFocusedIdRef = useRef<string | null>(null);
 
   const effectiveHandoffExchange = customHandoffExchange ?? handoffExchange;
 
@@ -1586,6 +1615,19 @@ export function VirtualOfficeStage({
     initialFocusRef: drawerCloseBtnRef,
     mode: 'non-modal',
   });
+
+  const isClaraDrawerOpen = focusedDetail?.id === CLARA_LOOP_ID;
+  const isClaraChatTabOpen = Boolean(isClaraDrawerOpen && claraDrawerTab === 'chat');
+
+  useEffect(() => {
+    const nextId = focusedDetail?.id ?? null;
+    const prevId = prevDrawerFocusedIdRef.current;
+    prevDrawerFocusedIdRef.current = nextId;
+    if (nextId === CLARA_LOOP_ID && prevId !== CLARA_LOOP_ID) {
+      setClaraDrawerTab(hasSavedClaraLlmConfig() ? 'chat' : 'details');
+      setClaraOpenSettingsInitially(false);
+    }
+  }, [focusedDetail?.id, hasSavedClaraLlmConfig]);
 
   useOverlayFocus({
     isOpen: showShortcutsHelp,
@@ -2576,6 +2618,7 @@ export function VirtualOfficeStage({
                   focusedCharacterId={focusedCharacterId}
                   cameraResetNonce={cameraResetNonce}
                   hasRightDrawerOpen={Boolean(focusedDetail)}
+                  wideRightDrawer={isClaraChatTabOpen}
                   hasHandoffPill={Boolean(handoffArc && arcMid && !isPrArcStage)}
                   reducedMotion={prefersReducedMotion}
                   isPaused={isMotionPaused}
@@ -2646,7 +2689,7 @@ export function VirtualOfficeStage({
         {focusedDetail && (
           <aside
             ref={drawerRef}
-            className={`office-3d-detail-drawer accent-${focusedDetail.accent}`}
+            className={`office-3d-detail-drawer accent-${focusedDetail.accent}${isClaraChatTabOpen ? ' is-clara-chat' : ''}`}
             data-testid="office-character-drawer"
             role="region"
             aria-labelledby="office-drawer-title"
@@ -2680,180 +2723,254 @@ export function VirtualOfficeStage({
               </button>
             </div>
 
-            <div className="office-drawer-station-row">
-              <span className={`node-status-dot accent-${focusedDetail.accent}`} />
-              <span className="office-drawer-station">{focusedDetail.stationLabel}</span>
-            </div>
-
-            {/* Single Continuous Real-Time Task Progress Card (Deterministic, Zero Fake Timers) */}
-            <div className="office-drawer-progress-card">
-              <div className="office-drawer-progress-top">
-                <span
-                  className={`office-drawer-stage-pill${focusedDetail.isIdle ? ' is-idle' : ''}`}
-                  data-testid="drawer-stage-label"
-                >
-                  {focusedDetail.stageLabel}
-                </span>
-                <span
-                  className="office-drawer-progress-pct mono-value"
-                  data-testid="drawer-progress-pct"
-                >
-                  {focusedDetail.progress}%
-                </span>
-              </div>
-
+            {isClaraDrawerOpen && (
               <div
-                className="office-drawer-progress-track"
-                role="progressbar"
-                data-testid="drawer-progress-bar"
-                aria-label={`${focusedDetail.name} 当前任务推进进度`}
-                aria-valuenow={focusedDetail.progress}
-                aria-valuemin={0}
-                aria-valuemax={100}
+                className="office-drawer-tabs"
+                role="tablist"
+                aria-label="Clara 视图切换"
+                data-testid="clara-drawer-tablist"
               >
-                <div
-                  className={`office-drawer-progress-fill accent-${focusedDetail.accent}`}
-                  style={{ width: `${focusedDetail.progress}%` }}
-                />
-              </div>
-
-              <div
-                className="office-drawer-task-info"
-                data-testid="drawer-task-info"
-                title={focusedDetail.taskLabel}
-              >
-                {focusedDetail.taskLabel}
-              </div>
-
-              {focusedDetail.handoffFromName && (
-                <div
-                  className="office-drawer-handoff-badge"
-                  data-testid="drawer-handoff-from"
-                >
-                  <ArrowRightLeft size={11} aria-hidden="true" />
-                  <span>交接自 {focusedDetail.handoffFromName}</span>
-                </div>
-              )}
-
-              <p
-                className="office-drawer-status-summary"
-                data-testid="drawer-status-summary"
-              >
-                {focusedDetail.statusSummary}
-              </p>
-
-              <div
-                className="office-drawer-updated-time"
-                data-testid="drawer-updated-time"
-              >
-                <Clock size={11} aria-hidden="true" />
-                <span>最近更新 · {focusedDetail.updatedTime}</span>
-              </div>
-            </div>
-
-            {focusedDetail.id === CLARA_LOOP_ID && (
-              <section
-                className="clara-queued-tasks"
-                data-testid="clara-queued-tasks-section"
-                aria-label="排期任务队列"
-              >
-                <div className="clara-queued-tasks-header">
-                  <span className="clara-queued-tasks-title">排期任务队列</span>
-                  <span
-                    className="clara-queued-tasks-count mono-value"
-                    data-testid="clara-queued-tasks-count"
-                  >
-                    {claraQueuedTasks.length}
-                  </span>
-                </div>
-                {claraQueuedTasks.length === 0 ? (
-                  <p
-                    className="clara-queued-tasks-empty"
-                    data-testid="clara-queued-tasks-empty"
-                  >
-                    当前暂无排期任务
-                  </p>
-                ) : (
-                  <ol
-                    className="clara-queued-tasks-list"
-                    data-testid="clara-queued-tasks-list"
-                  >
-                    {claraQueuedTasks.map((item, idx) => (
-                      <li
-                        key={item.id ?? `qt-${idx}-${item.title}`}
-                        className="clara-queued-task-item"
-                        data-testid="clara-queued-task-item"
-                      >
-                        <span className="clara-queued-task-index mono-value">
-                          #{idx + 1}
-                        </span>
-                        <span
-                          className={`clara-queued-task-priority mono-value priority-${item.priority.toLowerCase()}`}
-                        >
-                          {item.priority}
-                        </span>
-                        <span
-                          className="clara-queued-task-title"
-                          title={item.title}
-                        >
-                          {item.title}
-                        </span>
-                        {item.roleLabel && (
-                          <span className="clara-queued-task-role">
-                            {item.roleLabel}
-                          </span>
-                        )}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </section>
-            )}
-
-            <p className="office-drawer-desc">{focusedDetail.description}</p>
-
-            <div className="office-drawer-metrics">
-              {focusedDetail.metrics.map((m) => (
-                <div key={m.label} className="office-drawer-metric">
-                  <span className="office-drawer-metric-label">{m.label}</span>
-                  <span className="office-drawer-metric-val mono-value">{m.value}</span>
-                </div>
-              ))}
-            </div>
-
-            {focusedDetail.id === CLARA_LOOP_ID && (
-              <ErrorBoundary fallback={null}>
-                <Suspense fallback={null}>
-                  <LazyClaraLlmPilotPanel
-                    workflow={workflow}
-                    tasks={tasks}
-                    onLlmActivityChange={setClaraLlmActivity}
-                    onConfirmDispatch={handleConfirmClaraDispatch}
-                  />
-                </Suspense>
-              </ErrorBoundary>
-            )}
-
-            <div className="office-drawer-actions">
-              {onOpenInspectedTask && inspectedTaskId && (
                 <button
                   type="button"
-                  className="office-drawer-primary-btn"
-                  onClick={onOpenInspectedTask}
+                  role="tab"
+                  id="clara-tab-chat"
+                  aria-controls="clara-tabpanel-chat"
+                  aria-selected={claraDrawerTab === 'chat'}
+                  className={`office-drawer-tab${claraDrawerTab === 'chat' ? ' is-active' : ''}`}
+                  data-testid="clara-drawer-tab-chat"
+                  onClick={() => {
+                    setClaraDrawerTab('chat');
+                    setClaraOpenSettingsInitially(false);
+                  }}
                 >
-                  <span>查看 {inspectedTaskId} 详情</span>
-                  <ArrowUpRight size={12} aria-hidden="true" />
+                  对话
                 </button>
-              )}
-              <button
-                type="button"
-                className="office-drawer-reset-btn"
-                onClick={onClearSelection}
+                <button
+                  type="button"
+                  role="tab"
+                  id="clara-tab-details"
+                  aria-controls="clara-tabpanel-details"
+                  aria-selected={claraDrawerTab === 'details'}
+                  className={`office-drawer-tab${claraDrawerTab === 'details' ? ' is-active' : ''}`}
+                  data-testid="clara-drawer-tab-details"
+                  onClick={() => setClaraDrawerTab('details')}
+                >
+                  详情
+                </button>
+              </div>
+            )}
+
+            {isClaraChatTabOpen ? (
+              <div
+                id="clara-tabpanel-chat"
+                role="tabpanel"
+                aria-labelledby="clara-tab-chat"
+                className="office-drawer-clara-chat-panel"
               >
-                <RotateCcw size={11} aria-hidden="true" />
-                <span>复位全景</span>
-              </button>
-            </div>
+                <ErrorBoundary fallback={null}>
+                  <Suspense fallback={null}>
+                    <LazyClaraLlmPilotPanel
+                      workflow={workflow}
+                      tasks={tasks}
+                      onLlmActivityChange={setClaraLlmActivity}
+                      onConfirmDispatch={handleConfirmClaraDispatch}
+                      openSettingsInitially={claraOpenSettingsInitially}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+              </div>
+            ) : (
+              <div
+                id={isClaraDrawerOpen ? 'clara-tabpanel-details' : undefined}
+                role={isClaraDrawerOpen ? 'tabpanel' : undefined}
+                aria-labelledby={isClaraDrawerOpen ? 'clara-tab-details' : undefined}
+                className="office-drawer-details-panel"
+              >
+                <div className="office-drawer-station-row">
+                  <span className={`node-status-dot accent-${focusedDetail.accent}`} />
+                  <span className="office-drawer-station">{focusedDetail.stationLabel}</span>
+                </div>
+
+                {/* Single Continuous Real-Time Task Progress Card (Deterministic, Zero Fake Timers) */}
+                <div className="office-drawer-progress-card">
+                  <div className="office-drawer-progress-top">
+                    <span
+                      className={`office-drawer-stage-pill${focusedDetail.isIdle ? ' is-idle' : ''}`}
+                      data-testid="drawer-stage-label"
+                    >
+                      {focusedDetail.stageLabel}
+                    </span>
+                    <span
+                      className="office-drawer-progress-pct mono-value"
+                      data-testid="drawer-progress-pct"
+                    >
+                      {focusedDetail.progress}%
+                    </span>
+                  </div>
+
+                  <div
+                    className="office-drawer-progress-track"
+                    role="progressbar"
+                    data-testid="drawer-progress-bar"
+                    aria-label={`${focusedDetail.name} 当前任务推进进度`}
+                    aria-valuenow={focusedDetail.progress}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
+                    <div
+                      className={`office-drawer-progress-fill accent-${focusedDetail.accent}`}
+                      style={{ width: `${focusedDetail.progress}%` }}
+                    />
+                  </div>
+
+                  <div
+                    className="office-drawer-task-info"
+                    data-testid="drawer-task-info"
+                    title={focusedDetail.taskLabel}
+                  >
+                    {focusedDetail.taskLabel}
+                  </div>
+
+                  {focusedDetail.handoffFromName && (
+                    <div
+                      className="office-drawer-handoff-badge"
+                      data-testid="drawer-handoff-from"
+                    >
+                      <ArrowRightLeft size={11} aria-hidden="true" />
+                      <span>交接自 {focusedDetail.handoffFromName}</span>
+                    </div>
+                  )}
+
+                  <p
+                    className="office-drawer-status-summary"
+                    data-testid="drawer-status-summary"
+                  >
+                    {focusedDetail.statusSummary}
+                  </p>
+
+                  <div
+                    className="office-drawer-updated-time"
+                    data-testid="drawer-updated-time"
+                  >
+                    <Clock size={11} aria-hidden="true" />
+                    <span>最近更新 · {focusedDetail.updatedTime}</span>
+                  </div>
+                </div>
+
+                {isClaraDrawerOpen && (
+                  <section
+                    className="clara-queued-tasks"
+                    data-testid="clara-queued-tasks-section"
+                    aria-label="排期任务队列"
+                  >
+                    <div className="clara-queued-tasks-header">
+                      <span className="clara-queued-tasks-title">排期任务队列</span>
+                      <span
+                        className="clara-queued-tasks-count mono-value"
+                        data-testid="clara-queued-tasks-count"
+                      >
+                        {claraQueuedTasks.length}
+                      </span>
+                    </div>
+                    {claraQueuedTasks.length === 0 ? (
+                      <p
+                        className="clara-queued-tasks-empty"
+                        data-testid="clara-queued-tasks-empty"
+                      >
+                        当前暂无排期任务
+                      </p>
+                    ) : (
+                      <ol
+                        className="clara-queued-tasks-list"
+                        data-testid="clara-queued-tasks-list"
+                      >
+                        {claraQueuedTasks.map((item, idx) => (
+                          <li
+                            key={item.id ?? `qt-${idx}-${item.title}`}
+                            className="clara-queued-task-item"
+                            data-testid="clara-queued-task-item"
+                          >
+                            <span className="clara-queued-task-index mono-value">
+                              #{idx + 1}
+                            </span>
+                            <span
+                              className={`clara-queued-task-priority mono-value priority-${item.priority.toLowerCase()}`}
+                            >
+                              {item.priority}
+                            </span>
+                            <span
+                              className="clara-queued-task-title"
+                              title={item.title}
+                            >
+                              {item.title}
+                            </span>
+                            {item.roleLabel && (
+                              <span className="clara-queued-task-role">
+                                {item.roleLabel}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                  </section>
+                )}
+
+                <p className="office-drawer-desc">{focusedDetail.description}</p>
+
+                <div className="office-drawer-metrics">
+                  {focusedDetail.metrics.map((m) => (
+                    <div key={m.label} className="office-drawer-metric">
+                      <span className="office-drawer-metric-label">{m.label}</span>
+                      <span className="office-drawer-metric-val mono-value">{m.value}</span>
+                    </div>
+                  ))}
+                </div>
+
+                {isClaraDrawerOpen && !hasSavedClaraLlmConfig() && (
+                  <div
+                    className="clara-details-byok-prompt"
+                    data-testid="clara-details-byok-prompt"
+                  >
+                    <span className="clara-details-byok-text">
+                      接入本机或兼容模型后即可与 Clara 对话
+                    </span>
+                    <button
+                      type="button"
+                      className="clara-llm-configure-pill"
+                      data-testid="clara-details-configure-btn"
+                      onClick={() => {
+                        setClaraOpenSettingsInitially(true);
+                        setClaraDrawerTab('chat');
+                      }}
+                    >
+                      配置本地模型
+                    </button>
+                  </div>
+                )}
+
+                <div className="office-drawer-actions">
+                  {onOpenInspectedTask && inspectedTaskId && (
+                    <button
+                      type="button"
+                      className="office-drawer-primary-btn"
+                      onClick={onOpenInspectedTask}
+                    >
+                      <span>查看 {inspectedTaskId} 详情</span>
+                      <ArrowUpRight size={12} aria-hidden="true" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="office-drawer-reset-btn"
+                    onClick={onClearSelection}
+                  >
+                    <RotateCcw size={11} aria-hidden="true" />
+                    <span>复位全景</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </aside>
         )}
 
