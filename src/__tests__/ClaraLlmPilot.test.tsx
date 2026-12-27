@@ -205,6 +205,7 @@ describe('Clara BYOK LLM service — system prompt & 11-role context neutrality'
       expect(prompt).toContain(role);
     }
     expect(prompt).not.toContain('保安');
+    expect(prompt).toContain('首席总控统筹（Chief Coordinator）与个人秘书');
 
     // Live office snapshot context
     expect(prompt).toContain('派发与协同开发');

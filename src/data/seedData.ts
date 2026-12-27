@@ -22,7 +22,7 @@ export const ROLE_GROUPS: {
     label: '统筹',
     englishLabel: 'Coordinator',
     description:
-      '个人贴身秘书与全局统筹中枢，主动巡检各工位 PR/CI/门禁/部署进度、同步实时状态并驱动阶段切换与杂活统筹',
+      '个人秘书与全局统筹中枢，主动巡检各工位 PR/CI/门禁/部署进度、同步实时状态并驱动阶段切换与杂活统筹',
   },
   {
     id: 'management',
