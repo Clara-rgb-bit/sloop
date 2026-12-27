@@ -11,7 +11,7 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react';
-import { SHOW_GITHUB_UI } from '../config/features';
+import { SHOW_GITHUB_UI, sanitizeDemoIdentity } from '../config/features';
 import { formatRelativeTime } from '../services/github';
 import {
   getRoleDisplayName,
@@ -106,7 +106,7 @@ export function LivePrStreamCard({
       {
         type: 'context' as const,
         lineNumber: 1,
-        content: `PR: #${pipeline?.prNumber ?? '-'} · ${pipeline?.prTitle ?? activePrTask?.title ?? ''}`,
+        content: `PR: #${pipeline?.prNumber ?? '-'} · ${sanitizeDemoIdentity(pipeline?.prTitle ?? activePrTask?.title ?? '')}`,
       },
       {
         type: 'context' as const,
@@ -242,8 +242,15 @@ export function LivePrStreamCard({
           className="pr-tabpanel-body"
         >
           <div className="pr-meta-strip">
-            <span className="pr-meta-title" title={pipeline.prTitle}>
-              {pipeline.prTitle ?? activePrTask.title}
+            <span
+              className="pr-meta-title"
+              title={
+                pipeline.prTitle
+                  ? sanitizeDemoIdentity(pipeline.prTitle)
+                  : undefined
+              }
+            >
+              {sanitizeDemoIdentity(pipeline.prTitle ?? activePrTask.title)}
             </span>
             <code className="pr-branch-tag">{pipeline.branch}</code>
           </div>
@@ -512,8 +519,11 @@ export function LivePrStreamCard({
                     <span className={`gh-pr-state ${stateClass} mono-value`}>
                       {pr.state}
                     </span>
-                    <span className="github-pr-title" title={pr.title}>
-                      {pr.title}
+                    <span
+                      className="github-pr-title"
+                      title={sanitizeDemoIdentity(pr.title)}
+                    >
+                      {sanitizeDemoIdentity(pr.title)}
                     </span>
                     {prRoles[0] && (
                       <span

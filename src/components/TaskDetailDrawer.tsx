@@ -26,7 +26,11 @@ import {
 } from '../data/officeCharacters';
 import { AUTONOMY_META, KANBAN_STAGES } from '../data/seedData';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
-import { SHOW_GITHUB_UI, sanitizeDemoCopy } from '../config/features';
+import {
+  SHOW_GITHUB_UI,
+  sanitizeDemoCopy,
+  sanitizeDemoIdentity,
+} from '../config/features';
 import type { GitHubDataSource } from '../types/github';
 import type {
   CICheckStatus,
@@ -233,7 +237,7 @@ export function TaskDetailDrawer({
               )}
             </div>
             <h2 id="drawer-task-title" className="panel-title">
-              {task.title}
+              {sanitizeDemoIdentity(task.title)}
             </h2>
           </div>
           <button
@@ -338,10 +342,12 @@ export function TaskDetailDrawer({
           <div className="detail-section">
             <h3 className="detail-label">任务说明与洞察背景</h3>
             <div className="detail-box">
-              <p className="detail-paragraph">{task.description}</p>
+              <p className="detail-paragraph">
+                {sanitizeDemoIdentity(task.description)}
+              </p>
               <p className="detail-insight-line">
                 <strong>Loop 洞察摘要：</strong>
-                {task.insightSummary}
+                {sanitizeDemoIdentity(task.insightSummary)}
               </p>
             </div>
           </div>
@@ -350,7 +356,9 @@ export function TaskDetailDrawer({
             <div className="detail-section">
               <h3 className="detail-label">技术方案评估</h3>
               <div className="detail-box">
-                <p className="detail-paragraph">{task.solutionProposal}</p>
+                <p className="detail-paragraph">
+                  {sanitizeDemoIdentity(task.solutionProposal)}
+                </p>
               </div>
             </div>
           )}
@@ -417,7 +425,7 @@ export function TaskDetailDrawer({
 
                 {task.pipeline.prTitle && (
                   <div className="detail-muted-text">
-                    {task.pipeline.prTitle}
+                    {sanitizeDemoIdentity(task.pipeline.prTitle)}
                   </div>
                 )}
 

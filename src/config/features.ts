@@ -16,8 +16,9 @@
 export const SHOW_GITHUB_UI = false;
 
 /**
- * Masks implementation repo slugs and owner handles in user-facing UI when
- * `SHOW_GITHUB_UI` is disabled. Returns input unchanged when `SHOW_GITHUB_UI` is `true`.
+ * Masks implementation repo slugs, owner handles, and GitHub bot logins in
+ * user-facing UI when `SHOW_GITHUB_UI` is disabled. Returns input unchanged
+ * when `SHOW_GITHUB_UI` is `true`.
  */
 export function sanitizeDemoIdentity(value: string): string {
   if (SHOW_GITHUB_UI) return value;
@@ -25,6 +26,11 @@ export function sanitizeDemoIdentity(value: string): string {
     .replace(/https?:\/\/github\.com\/\S+/gi, '')
     .replace(/Clara-rgb-bit\/sloop/gi, 'AI Office')
     .replace(/Clara-rgb-bit/gi, 'Clara')
+    .replace(/(?:app\/)?google-labs-stitch(?:\[bot\])?/gi, 'AI Office')
+    .replace(/(?:app\/)?github-actions(?:\[bot\])?/gi, '自动流水线')
+    .replace(/(?:app\/)?dependabot(?:\[bot\])?/gi, '依赖助手')
+    .replace(/(?:app\/)?([a-z0-9][a-z0-9-]*)\[bot\]/gi, '$1')
+    .replace(/\[bot\]/gi, '')
     .trim();
 }
 

@@ -1,5 +1,9 @@
 import { PERMANENT_LOOP_IDS } from '../../../shared/loopRoster';
-import { SHOW_GITHUB_UI, sanitizeDemoCopy } from '../../config/features';
+import {
+  SHOW_GITHUB_UI,
+  sanitizeDemoCopy,
+  sanitizeDemoIdentity,
+} from '../../config/features';
 import { formatRelativeTime } from '../../services/github';
 import {
   formatRoleOverheadBubble,
@@ -717,9 +721,9 @@ export function buildFocusedCharacterDetail({
       progress,
       stageLabel,
       isIdle,
-      taskLabel,
+      taskLabel: sanitizeDemoIdentity(taskLabel),
       handoffFromName,
-      statusSummary,
+      statusSummary: sanitizeDemoIdentity(statusSummary),
       updatedTime,
       prNumber: roleState?.prNumber ?? null,
       metrics: isWorking
@@ -798,9 +802,9 @@ export function buildFocusedCharacterDetail({
     progress,
     stageLabel,
     isIdle,
-    taskLabel,
+    taskLabel: sanitizeDemoIdentity(taskLabel),
     handoffFromName,
-    statusSummary,
+    statusSummary: sanitizeDemoIdentity(statusSummary),
     updatedTime,
     prNumber: roleState?.prNumber ?? null,
     metrics: (loopTelemetryById?.get(loop.id)?.metrics ?? loop.metrics).slice(0, 3),
