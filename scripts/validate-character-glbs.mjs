@@ -42,6 +42,16 @@ const MAX_CHARACTER_TRIANGLES = 45_000;
 const MAX_FURNITURE_TRIANGLES = 15_000;
 const MIN_SKIN_JOINTS = 44; // Supports both standard 52-joint and 4-finger 44–46-joint Mixamo rigs
 
+// Explicit per-asset allowlist for skirted female character GLBs whose skirt/body
+// and fitted dark modesty shorts materials are intentionally opaque + doubleSided=true
+// to protect seated privacy from low-angle camera views. Male trousered GLBs remain strict.
+const CHARACTER_DOUBLE_SIDED_ALLOWLIST = {
+  'clara.glb': new Set(['clara_pbr', 'modesty_shorts_pbr']),
+  'artist.glb': new Set(['artist_pbr', 'modesty_shorts_pbr']),
+  'receptionist.glb': new Set(['receptionist_pbr', 'modesty_shorts_pbr']),
+  'perf.glb': new Set(['PerfPBRMaterial', 'modesty_shorts_pbr']),
+};
+
 // Explicit per-asset allowlist for existing furniture GLB doubleSided=true materials.
 // Any other furniture file or new doubleSided material fails CI validation.
 const FURNITURE_DOUBLE_SIDED_ALLOWLIST = {
@@ -396,12 +406,16 @@ function validateCharacterFile(fileName) {
     }
   }
 
+  const allowedDoubleSided = CHARACTER_DOUBLE_SIDED_ALLOWLIST[fileName] ?? new Set();
   const doubleSidedMaterials = materials
     .map((mat, idx) => (mat?.doubleSided === true ? mat.name || `material[${idx}]` : null))
     .filter(Boolean);
-  if (doubleSidedMaterials.length > 0) {
+  const disallowedDoubleSided = doubleSidedMaterials.filter(
+    (name) => !allowedDoubleSided.has(name),
+  );
+  if (disallowedDoubleSided.length > 0) {
     errors.push(
-      `unexpected doubleSided=true on material(s): ${doubleSidedMaterials.join(', ')}`,
+      `unexpected doubleSided=true on material(s): ${disallowedDoubleSided.join(', ')}`,
     );
   }
 

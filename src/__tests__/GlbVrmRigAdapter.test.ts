@@ -1827,9 +1827,13 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     for (const role of roles) {
       const { scene } = createMockMixamoCharacter();
       const clips = buildRoleCustomClips(role, scene);
+      const expectedClipNames =
+        ROLE_ANIMATION_PROFILES[role].archetype === 'female'
+          ? ([...requiredClipNames, 'Sitting_Crossed_Loop'] as const)
+          : requiredClipNames;
 
-      expect(clips.size).toBe(requiredClipNames.length);
-      for (const clipName of requiredClipNames) {
+      expect(clips.size).toBe(expectedClipNames.length);
+      for (const clipName of expectedClipNames) {
         const clip = clips.get(clipName);
         expect(clip, `${role} missing ${clipName}`).toBeInstanceOf(THREE.AnimationClip);
         expect(clip!.name).toBe(clipName);

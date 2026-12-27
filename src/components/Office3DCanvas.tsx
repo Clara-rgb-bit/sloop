@@ -11,6 +11,7 @@ import {
   loadFlagshipCharacterRigAdapter,
   PlaceholderRigAdapter,
   resolveNonSoloPose,
+  shouldPreferCrossedLegs,
   type CharacterRigAdapter,
   type RigPoseUpdateOptions,
 } from '../three/rigAdapter';
@@ -766,6 +767,11 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           seatSurfaceY,
           hasConversationPartner: hasPartner,
           isLoungeSeat: isSeated && isLoungeSeatPosition(liveSim.nav),
+          preferCrossedLegs:
+            isSeated &&
+            isLoungeSeatPosition(liveSim.nav) &&
+            !propsRef.current.reducedMotion &&
+            shouldPreferCrossedLegs(liveSim.input.id, elapsedSec),
         },
       );
     };
@@ -1245,6 +1251,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       stretchBoost: 0,
       hasConversationPartner: true,
       isLoungeSeat: false,
+      preferCrossedLegs: false,
     };
     const passerbyTracker = new PasserbyReactivityTracker();
     const caughtSlackingTracker = new CaughtSlackingTracker();
@@ -1530,6 +1537,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             poseOptsScratch.stretchBoost = microHabitScratch.stretchBoost;
             poseOptsScratch.hasConversationPartner = isCaughtSlacking ? false : hasPartner;
             poseOptsScratch.isLoungeSeat = isLoungeNow;
+            poseOptsScratch.preferCrossedLegs =
+              isLoungeNow && !isReduced && shouldPreferCrossedLegs(sim.input.id, animTime);
 
             sim.rig.updatePose(
               pose,

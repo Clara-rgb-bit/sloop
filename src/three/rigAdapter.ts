@@ -36,6 +36,11 @@ export interface RigPoseUpdateOptions {
    * switching seated idle/listening to calm `Sitting_Relaxed_Loop` instead of workstation typing.
    */
   isLoungeSeat?: boolean;
+  /**
+   * True when a female character on a lounge seat should occasionally adopt the graceful
+   * crossed-legs (`Sitting_Crossed_Loop`) variation alongside `Sitting_Relaxed_Loop`.
+   */
+  preferCrossedLegs?: boolean;
 }
 
 /**
@@ -313,6 +318,7 @@ export type OfficeAnimClipName =
   | 'Sitting_Enter'
   | 'Sitting_Idle_Loop'
   | 'Sitting_Relaxed_Loop'
+  | 'Sitting_Crossed_Loop'
   | 'Sitting_Talking_Loop'
   | 'Sitting_Stretch_Loop'
   | 'Sitting_Exit'
@@ -338,6 +344,27 @@ export function resolveNonSoloPose(
 }
 
 /**
+ * Deterministically decides whether a female character currently resting on a lounge seat
+ * should adopt the graceful crossed-legs (`Sitting_Crossed_Loop`) posture during the current
+ * ~22 s posture window (~36% of lounge sitting windows, staggered per character so multiple
+ * seated female colleagues look organic and varied).
+ */
+export function shouldPreferCrossedLegs(
+  characterId: string,
+  elapsedSec: number,
+): boolean {
+  let hash = 2166136261;
+  for (let i = 0; i < characterId.length; i++) {
+    hash ^= characterId.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const phaseOffset = ((hash >>> 0) % 22);
+  const windowIdx = Math.floor((Math.max(0, elapsedSec) + phaseOffset) / 22);
+  const bucket = ((hash ^ Math.imul(windowIdx + 1, 2654435761)) >>> 0) % 100;
+  return bucket < 36;
+}
+
+/**
  * Maps a `CharacterPoseType` + gender + movement state to the appropriate Quaternius UAL clip.
  * Female characters use `Walk_Formal_Loop` (graceful stride), while male characters use `Walk_Loop`.
  * When `hasConversationPartner` is explicitly `false`, talking/gesturing/celebrating clips are
@@ -351,17 +378,20 @@ export function selectOfficeAnimClip(
   isSeated = false,
   hasConversationPartner = true,
   isLoungeSeat = false,
+  preferCrossedLegs = false,
 ): OfficeAnimClipName {
   if (speedMps > 0.08 || pose === 'walk') {
     return gender === 'female' ? 'Walk_Formal_Loop' : 'Walk_Loop';
   }
   const seatedIdleClip: OfficeAnimClipName = isLoungeSeat
-    ? 'Sitting_Relaxed_Loop'
+    ? gender === 'female' && preferCrossedLegs
+      ? 'Sitting_Crossed_Loop'
+      : 'Sitting_Relaxed_Loop'
     : 'Sitting_Idle_Loop';
   const effectivePose = resolveNonSoloPose(pose, hasConversationPartner);
   switch (effectivePose) {
     case 'sit_type':
-      return isLoungeSeat ? 'Sitting_Relaxed_Loop' : 'Sitting_Idle_Loop';
+      return seatedIdleClip;
     case 'present_discuss':
     case 'chat_talk':
       return isSeated ? 'Sitting_Talking_Loop' : 'Idle_Talking_Loop';
@@ -813,11 +843,13 @@ export class PlaceholderRigAdapter implements CharacterRigAdapter {
 export const DEFAULT_CROSSFADE_SEC = 0.3;
 export const WALK_TRANSITION_CROSSFADE_SEC = 0.28;
 export const SEAT_TRANSITION_CROSSFADE_SEC = 0.42;
+export const SEATED_POSTURE_CROSSFADE_SEC = 0.55;
 
 function isSeatedAnimClip(clip: OfficeAnimClipName | null): boolean {
   return (
     clip === 'Sitting_Idle_Loop' ||
     clip === 'Sitting_Relaxed_Loop' ||
+    clip === 'Sitting_Crossed_Loop' ||
     clip === 'Sitting_Talking_Loop' ||
     clip === 'Sitting_Stretch_Loop' ||
     clip === 'Sitting_Enter' ||
@@ -859,6 +891,13 @@ export function computeClipCrossfadeSec(
 ): number {
   if (fromClip && isSeatedAnimClip(fromClip) !== isSeatedAnimClip(toClip)) {
     return SEAT_TRANSITION_CROSSFADE_SEC;
+  }
+  if (
+    fromClip &&
+    (fromClip === 'Sitting_Crossed_Loop' || toClip === 'Sitting_Crossed_Loop') &&
+    fromClip !== toClip
+  ) {
+    return SEATED_POSTURE_CROSSFADE_SEC;
   }
   if (isWalkAnimClip(fromClip) || isWalkAnimClip(toClip)) {
     return WALK_TRANSITION_CROSSFADE_SEC;
@@ -1027,6 +1066,25 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
 
     // Softly curl finger joints so hands look natural and relaxed instead of splayed
     applyRelaxedFingerCurl(modelScene, 0.25);
+
+    // Runtime privacy safety net: ensure opaque skirt/garment materials on female GLBs render double-sided
+    if (config.gender === 'female') {
+      modelScene.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (
+            (mat instanceof THREE.MeshStandardMaterial ||
+              mat instanceof THREE.MeshPhysicalMaterial) &&
+            !mat.transparent &&
+            mat.side !== THREE.DoubleSide
+          ) {
+            mat.side = THREE.DoubleSide;
+            mat.needsUpdate = true;
+          }
+        }
+      });
+    }
 
     // Attach headWorldAnchor cleanly above mixamorigHead so 60fps nameplates & bubbles track smoothly
     this.headWorldAnchor = new THREE.Object3D();
@@ -1218,6 +1276,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     // 1. Select & crossFade animation clip cleanly (or snap directly under reducedMotion / dt === 0)
     const hasConversationPartner = opts?.hasConversationPartner !== false;
     const isLoungeSeat = Boolean(opts?.isLoungeSeat);
+    const preferCrossedLegs = Boolean(opts?.preferCrossedLegs);
     const desiredClip = selectOfficeAnimClip(
       pose,
       this.gender,
@@ -1225,12 +1284,16 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       isSeated,
       hasConversationPartner,
       isLoungeSeat,
+      preferCrossedLegs,
     );
     const resolvedClip: OfficeAnimClipName = this.actions.has(desiredClip)
       ? desiredClip
-      : desiredClip === 'Sitting_Relaxed_Loop' && this.actions.has('Sitting_Idle_Loop')
-        ? 'Sitting_Idle_Loop'
-        : 'Idle_Loop';
+      : desiredClip === 'Sitting_Crossed_Loop' && this.actions.has('Sitting_Relaxed_Loop')
+        ? 'Sitting_Relaxed_Loop'
+        : (desiredClip === 'Sitting_Relaxed_Loop' || desiredClip === 'Sitting_Crossed_Loop') &&
+            this.actions.has('Sitting_Idle_Loop')
+          ? 'Sitting_Idle_Loop'
+          : 'Idle_Loop';
     const nextAction = this.actions.get(resolvedClip);
 
     if (nextAction && resolvedClip !== this.activeClipName) {
