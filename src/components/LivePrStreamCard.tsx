@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -11,6 +11,7 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react';
+import { formatCiFailureSingleLine } from '../../shared/ciFailureSummary';
 import { SHOW_GITHUB_UI, sanitizeDemoIdentity } from '../config/features';
 import { formatRelativeTime } from '../services/github';
 import {
@@ -52,6 +53,9 @@ export function LivePrStreamCard({
   onInspectTask,
 }: LivePrStreamCardProps) {
   const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const [expandedFailureKey, setExpandedFailureKey] = useState<string | null>(
+    null,
+  );
   const pipeline = activePrTask?.pipeline;
   const activeTabId = activePrTask ? `pr-tab-${activePrTask.id}` : undefined;
 
@@ -328,14 +332,48 @@ export function LivePrStreamCard({
           {/* Checks Mini Bar */}
           <div className="pr-checks-strip">
             {pipeline.checks.map((check) => {
+              if (check.status === 'failed') {
+                const failureKey = `${activePrTask.id}:${check.name}`;
+                const isExpanded = expandedFailureKey === failureKey;
+                const failureSnippet = formatCiFailureSingleLine(
+                  check.name,
+                  check.failureSummary,
+                );
+                return (
+                  <button
+                    key={check.name}
+                    type="button"
+                    className={`check-pill check-failed check-failed-expandable${isExpanded ? ' is-expanded' : ''}`}
+                    data-testid="pr-ci-failure-pill"
+                    aria-expanded={isExpanded}
+                    title={failureSnippet}
+                    onClick={() =>
+                      setExpandedFailureKey((prev) =>
+                        prev === failureKey ? null : failureKey,
+                      )
+                    }
+                  >
+                    <XCircle
+                      size={11}
+                      className="check-pill-icon"
+                      aria-hidden="true"
+                    />
+                    <span
+                      className="check-pill-failure-text mono-value"
+                      data-testid="pr-ci-failure-snippet"
+                    >
+                      {failureSnippet}
+                    </span>
+                    <span className="sr-only">：失败，点击展开或收起详情</span>
+                  </button>
+                );
+              }
               const checkStatusLabel =
                 check.status === 'passed'
                   ? '已通过'
                   : check.status === 'running'
                     ? '运行中'
-                    : check.status === 'failed'
-                      ? '失败'
-                      : '等待中';
+                    : '等待中';
               return (
                 <span
                   key={check.name}
@@ -352,13 +390,6 @@ export function LivePrStreamCard({
                     <Loader2
                       size={11}
                       className="check-pill-icon spin-icon"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {check.status === 'failed' && (
-                    <XCircle
-                      size={11}
-                      className="check-pill-icon"
                       aria-hidden="true"
                     />
                   )}

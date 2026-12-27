@@ -1,4 +1,10 @@
 import {
+  MAX_CI_FAILURE_NAME_LENGTH,
+  MAX_CI_FAILURE_SUMMARY_LENGTH,
+  sanitizeCiFailureText,
+  type CiFailureSummary,
+} from '../../shared/ciFailureSummary';
+import {
   isTrustedPullRequest,
   isTrustedWorkflowRun,
 } from '../../shared/workflowEngine';
@@ -24,6 +30,8 @@ export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=20`
 export const GITHUB_ACTIONS_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
 export const GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=1`;
 export const MAX_SNAPSHOT_PULLS = 15;
+export const MAX_FAILURE_ENRICHMENT_REQUESTS = 4;
+export const MAX_FAILED_RUNS_TO_ENRICH = 2;
 
 const USER_AGENT =
   'sloop-cloudflare-pages-proxy/1.0 (+https://github.com/Clara-rgb-bit/sloop)';
@@ -240,6 +248,278 @@ async function fetchGitHubResource<T>(
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function isFailedOrTimedOutConclusion(conclusion: unknown): boolean {
+  if (typeof conclusion !== 'string') return false;
+  const normalized = conclusion.trim().toLowerCase();
+  return normalized === 'failure' || normalized === 'timed_out';
+}
+
+function extractCheckRunOutputSummary(output: unknown): string {
+  if (!isRecord(output)) return '';
+  const title = sanitizeCiFailureText(
+    output.title,
+    MAX_CI_FAILURE_NAME_LENGTH,
+    1,
+  );
+  const summary = sanitizeCiFailureText(
+    output.summary,
+    MAX_CI_FAILURE_SUMMARY_LENGTH,
+    2,
+  );
+  const text = summary
+    ? ''
+    : sanitizeCiFailureText(output.text, MAX_CI_FAILURE_SUMMARY_LENGTH, 2);
+  const body = summary || text;
+
+  if (title && body) {
+    if (body.toLowerCase().startsWith(title.toLowerCase())) {
+      return body;
+    }
+    return sanitizeCiFailureText(
+      `${title}\n${body}`,
+      MAX_CI_FAILURE_SUMMARY_LENGTH,
+      2,
+    );
+  }
+  return body || title;
+}
+
+function extractAnnotationSummary(annotations: unknown): string {
+  if (!Array.isArray(annotations) || annotations.length === 0) return '';
+  const records = annotations.filter(isRecord);
+  const preferred =
+    records.find(
+      (item) =>
+        typeof item.annotation_level === 'string' &&
+        item.annotation_level.trim().toLowerCase() === 'failure',
+    ) ?? records[0];
+  if (!preferred) return '';
+
+  const message = sanitizeCiFailureText(
+    preferred.message,
+    MAX_CI_FAILURE_SUMMARY_LENGTH,
+    2,
+  );
+  const title = sanitizeCiFailureText(
+    preferred.title,
+    MAX_CI_FAILURE_NAME_LENGTH,
+    1,
+  );
+  const baseText = message || title;
+  if (!baseText) return '';
+
+  const rawPath =
+    typeof preferred.path === 'string' ? preferred.path.trim() : '';
+  const safePath = rawPath
+    ? sanitizeCiFailureText(rawPath, 64, 1)
+    : '';
+  const startLine =
+    typeof preferred.start_line === 'number' &&
+    Number.isFinite(preferred.start_line) &&
+    preferred.start_line > 0
+      ? preferred.start_line
+      : null;
+
+  if (
+    safePath &&
+    safePath !== '.github' &&
+    !baseText.toLowerCase().includes(safePath.toLowerCase())
+  ) {
+    const location = startLine ? `${safePath}:${startLine}` : safePath;
+    return sanitizeCiFailureText(
+      `${location} · ${baseText}`,
+      MAX_CI_FAILURE_SUMMARY_LENGTH,
+      2,
+    );
+  }
+  return baseText;
+}
+
+interface ExtractedFailedJobInfo {
+  jobId?: number;
+  jobName?: string;
+  stepName?: string;
+  conclusion: 'failure' | 'timed_out';
+}
+
+function extractFailedJobInfo(jobsData: unknown): ExtractedFailedJobInfo | null {
+  if (!isRecord(jobsData) || !Array.isArray(jobsData.jobs)) return null;
+  const failedJob = jobsData.jobs
+    .filter(isRecord)
+    .find((job) => isFailedOrTimedOutConclusion(job.conclusion));
+  if (!failedJob) return null;
+
+  const jobConclusion =
+    typeof failedJob.conclusion === 'string' &&
+    failedJob.conclusion.trim().toLowerCase() === 'timed_out'
+      ? 'timed_out'
+      : 'failure';
+  const jobId =
+    typeof failedJob.id === 'number' && Number.isFinite(failedJob.id)
+      ? failedJob.id
+      : undefined;
+  const jobName =
+    sanitizeCiFailureText(failedJob.name, MAX_CI_FAILURE_NAME_LENGTH, 1) ||
+    undefined;
+
+  let stepName: string | undefined;
+  if (Array.isArray(failedJob.steps)) {
+    const failedStep = failedJob.steps
+      .filter(isRecord)
+      .find((step) => isFailedOrTimedOutConclusion(step.conclusion));
+    if (failedStep) {
+      stepName =
+        sanitizeCiFailureText(
+          failedStep.name,
+          MAX_CI_FAILURE_NAME_LENGTH,
+          1,
+        ) || undefined;
+    }
+  }
+
+  return {
+    ...(jobId !== undefined ? { jobId } : {}),
+    ...(jobName ? { jobName } : {}),
+    ...(stepName ? { stepName } : {}),
+    conclusion: jobConclusion,
+  };
+}
+
+async function enrichFailedWorkflowRuns(
+  workflowRuns: Array<Record<string, unknown>>,
+  headers: Record<string, string>,
+): Promise<void> {
+  const failedRuns = workflowRuns.filter((run) =>
+    isFailedOrTimedOutConclusion(run.conclusion),
+  );
+  if (failedRuns.length === 0) return;
+
+  let remainingBudget = MAX_FAILURE_ENRICHMENT_REQUESTS;
+  const checkRunsCacheBySha = new Map<string, Array<Record<string, unknown>> | null>();
+
+  for (let i = 0; i < failedRuns.length; i += 1) {
+    const run = failedRuns[i];
+    if (i >= MAX_FAILED_RUNS_TO_ENRICH || remainingBudget <= 0) {
+      run.failure_summary = null;
+      continue;
+    }
+
+    let extracted: CiFailureSummary | null = null;
+    let fallbackCheckName: string | undefined;
+
+    const headSha =
+      typeof run.head_sha === 'string' ? run.head_sha.trim() : '';
+
+    if (headSha) {
+      let checkRuns = checkRunsCacheBySha.get(headSha);
+      if (checkRuns === undefined && remainingBudget > 0) {
+        remainingBudget -= 1;
+        const checkRunsUrl = `${GITHUB_API_BASE}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=20`;
+        const outcome = await fetchGitHubResource<{ check_runs?: unknown[] }>(
+          checkRunsUrl,
+          headers,
+        );
+        checkRuns =
+          outcome.ok && Array.isArray(outcome.data?.check_runs)
+            ? outcome.data.check_runs.filter(isRecord)
+            : null;
+        checkRunsCacheBySha.set(headSha, checkRuns);
+      }
+
+      const failedCheck = checkRuns?.find((check) =>
+        isFailedOrTimedOutConclusion(check.conclusion),
+      );
+      if (failedCheck) {
+        const checkName =
+          sanitizeCiFailureText(
+            failedCheck.name,
+            MAX_CI_FAILURE_NAME_LENGTH,
+            1,
+          ) || undefined;
+        fallbackCheckName = checkName;
+
+        const inlineSummary = extractCheckRunOutputSummary(failedCheck.output);
+        if (inlineSummary) {
+          extracted = {
+            ...(checkName ? { checkName } : {}),
+            summary: inlineSummary,
+            source: 'check_output',
+          };
+        } else if (
+          typeof failedCheck.id === 'number' &&
+          Number.isFinite(failedCheck.id) &&
+          remainingBudget > 0
+        ) {
+          remainingBudget -= 1;
+          const annotationsUrl = `${GITHUB_API_BASE}/check-runs/${failedCheck.id}/annotations?per_page=5`;
+          const annOutcome = await fetchGitHubResource<unknown[]>(
+            annotationsUrl,
+            headers,
+          );
+          const annSummary = annOutcome.ok
+            ? extractAnnotationSummary(annOutcome.data)
+            : '';
+          if (annSummary) {
+            extracted = {
+              ...(checkName ? { checkName } : {}),
+              summary: annSummary,
+              source: 'annotation',
+            };
+          }
+        }
+      }
+    }
+
+    if (
+      !extracted &&
+      typeof run.id === 'number' &&
+      Number.isFinite(run.id) &&
+      remainingBudget > 0
+    ) {
+      remainingBudget -= 1;
+      const jobsUrl = `${GITHUB_API_BASE}/actions/runs/${run.id}/jobs?per_page=20`;
+      const jobsOutcome = await fetchGitHubResource<{ jobs?: unknown[] }>(
+        jobsUrl,
+        headers,
+      );
+      const jobInfo = jobsOutcome.ok
+        ? extractFailedJobInfo(jobsOutcome.data)
+        : null;
+
+      if (jobInfo) {
+        let annSummary = '';
+        if (jobInfo.jobId !== undefined && remainingBudget > 0) {
+          remainingBudget -= 1;
+          const annotationsUrl = `${GITHUB_API_BASE}/check-runs/${jobInfo.jobId}/annotations?per_page=5`;
+          const annOutcome = await fetchGitHubResource<unknown[]>(
+            annotationsUrl,
+            headers,
+          );
+          annSummary = annOutcome.ok
+            ? extractAnnotationSummary(annOutcome.data)
+            : '';
+        }
+
+        const resolvedCheckName = jobInfo.jobName || fallbackCheckName;
+        const summary =
+          annSummary ||
+          (jobInfo.stepName
+            ? `步骤「${jobInfo.stepName}」执行${jobInfo.conclusion === 'timed_out' ? '超时' : '失败'}`
+            : `任务执行${jobInfo.conclusion === 'timed_out' ? '超时' : '失败'}`);
+
+        extracted = {
+          ...(resolvedCheckName ? { checkName: resolvedCheckName } : {}),
+          ...(jobInfo.stepName ? { stepName: jobInfo.stepName } : {}),
+          summary,
+          source: annSummary ? 'annotation' : 'workflow_job',
+        };
+      }
+    }
+
+    run.failure_summary = extracted;
+  }
 }
 
 function trimRepoPayload(raw: unknown): Record<string, unknown> {
@@ -461,6 +741,10 @@ async function fetchSnapshotFromUpstream(
               item !== null && isTrustedWorkflowRun(item, trustedPulls),
           )
       : [];
+
+  if (trimmedWorkflowRuns.length > 0) {
+    await enrichFailedWorkflowRuns(trimmedWorkflowRuns, headers);
+  }
   const trimmedCommits =
     commitsOutcome.ok && Array.isArray(commitsOutcome.data)
       ? commitsOutcome.data

@@ -1,3 +1,4 @@
+import { isValidCiFailureSummary } from '../../shared/ciFailureSummary';
 import { SHOW_GITHUB_UI } from '../config/features';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import { KANBAN_STAGES, SEED_TASKS, VALID_LOOP_IDS } from '../data/seedData';
@@ -69,7 +70,10 @@ function isValidCICheckItem(item: unknown): boolean {
     typeof item.name === 'string' &&
     typeof item.status === 'string' &&
     VALID_CI_CHECK_STATUSES.has(item.status) &&
-    typeof item.duration === 'string'
+    typeof item.duration === 'string' &&
+    (item.failureSummary === undefined ||
+      item.failureSummary === null ||
+      isValidCiFailureSummary(item.failureSummary))
   );
 }
 

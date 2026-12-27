@@ -4,6 +4,7 @@ import {
   GITHUB_API_BASE,
   GITHUB_COMMITS_URL,
   GITHUB_PULLS_URL,
+  MAX_FAILURE_ENRICHMENT_REQUESTS,
   MAX_SNAPSHOT_PULLS,
   onRequestGet,
   resetGitHubSnapshotCachesForTests,
@@ -746,5 +747,298 @@ describe('Cloudflare Pages Function: functions/api/github.ts', () => {
     expect(res.status).toBe(200);
     expect(putCompleted).toBe(true);
     expect(stored.has('https://sloop.pages.dev/api/github')).toBe(true);
+  });
+
+  it('extracts and sanitizes inline check-run output summary for failed runs without querying annotations or jobs', async () => {
+    vi.stubGlobal('caches', undefined);
+    const sha = 'abc123def4567890';
+    const checkRunsUrl = `${GITHUB_API_BASE}/commits/${sha}/check-runs?per_page=20`;
+    const calledUrls: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        calledUrls.push(url);
+        if (url === GITHUB_PULLS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 5001,
+                  name: 'CI',
+                  status: 'completed',
+                  conclusion: 'failure',
+                  head_branch: 'main',
+                  head_sha: sha,
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'push',
+                  actor: { login: 'Clara-rgb-bit' },
+                  updated_at: '2026-12-22T06:00:00Z',
+                },
+              ],
+            }),
+          );
+        }
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(
+            jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }),
+          );
+        }
+        if (url === GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === checkRunsUrl) {
+          return Promise.resolve(
+            jsonResponse({
+              check_runs: [
+                {
+                  id: 7001,
+                  name: 'Typecheck, Lint, Test & Build',
+                  status: 'completed',
+                  conclusion: 'failure',
+                  output: {
+                    title: 'TypeScript typecheck failed',
+                    summary:
+                      'TS2322 in Clara-rgb-bit/sloop at https://github.com/Clara-rgb-bit/sloop/actions/runs/5001 Authorization: Bearer super_secret_token_999 ghp_abcdef1234567890',
+                  },
+                },
+              ],
+            }),
+          );
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const res = await onRequestGet(createContext().context);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      actions: {
+        workflow_runs: Array<{
+          id: number;
+          failure_summary?: {
+            checkName?: string;
+            summary: string;
+            source?: string;
+          } | null;
+        }>;
+      };
+    };
+
+    const failure = body.actions.workflow_runs[0].failure_summary;
+    expect(failure).toBeTruthy();
+    expect(failure?.checkName).toBe('Typecheck, Lint, Test & Build');
+    expect(failure?.source).toBe('check_output');
+    expect(failure?.summary).toContain('TypeScript typecheck failed');
+    expect(failure?.summary).toContain('TS2322');
+    expect(failure?.summary).not.toContain('super_secret_token_999');
+    expect(failure?.summary).not.toContain('ghp_abcdef1234567890');
+    expect(failure?.summary).not.toContain('github.com');
+    expect(failure?.summary).not.toContain('Clara-rgb-bit/sloop');
+
+    // Only 1 extra fetch (check-runs); annotations and jobs were NOT called
+    expect(calledUrls.filter((u) => u.includes('/annotations'))).toHaveLength(0);
+    expect(calledUrls.filter((u) => u.includes('/jobs'))).toHaveLength(0);
+  });
+
+  it('falls back to annotations when inline output is empty, and to workflow jobs with failed step name on timed_out runs', async () => {
+    vi.stubGlobal('caches', undefined);
+    const shaFail = 'sha_fail_no_output';
+    const checkRunsFailUrl = `${GITHUB_API_BASE}/commits/${shaFail}/check-runs?per_page=20`;
+    const annotationsUrl = `${GITHUB_API_BASE}/check-runs/7101/annotations?per_page=5`;
+    const jobsUrl = `${GITHUB_API_BASE}/actions/runs/5003/jobs?per_page=20`;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(
+            jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }),
+          );
+        }
+        if (url === GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 5002,
+                  name: 'CI',
+                  status: 'completed',
+                  conclusion: 'failure',
+                  head_branch: 'feat/a',
+                  head_sha: shaFail,
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'push',
+                  actor: { login: 'Clara-rgb-bit' },
+                },
+                {
+                  id: 5003,
+                  name: 'Headless WebGL',
+                  status: 'completed',
+                  conclusion: 'timed_out',
+                  head_branch: 'feat/b',
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'push',
+                  actor: { login: 'Clara-rgb-bit' },
+                },
+              ],
+            }),
+          );
+        }
+        if (url === checkRunsFailUrl) {
+          return Promise.resolve(
+            jsonResponse({
+              check_runs: [
+                {
+                  id: 7101,
+                  name: 'Lint & Test',
+                  status: 'completed',
+                  conclusion: 'failure',
+                  output: { title: null, summary: '', text: null },
+                },
+              ],
+            }),
+          );
+        }
+        if (url === annotationsUrl) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                path: 'src/App.tsx',
+                start_line: 88,
+                annotation_level: 'failure',
+                message: 'Expected 1 argument, but got 2.',
+              },
+            ]),
+          );
+        }
+        if (url === jobsUrl) {
+          return Promise.resolve(
+            jsonResponse({
+              jobs: [
+                {
+                  id: 8201,
+                  name: 'Headless WebGL & Orbit Smoke Test',
+                  status: 'completed',
+                  conclusion: 'timed_out',
+                  steps: [
+                    {
+                      name: 'Run headless SwiftShader WebGL smoke suite',
+                      status: 'completed',
+                      conclusion: 'timed_out',
+                    },
+                  ],
+                },
+              ],
+            }),
+          );
+        }
+        if (url.includes('/check-runs/8201/annotations')) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        return Promise.resolve(jsonResponse({}, 404));
+      }),
+    );
+
+    const res = await onRequestGet(createContext().context);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      actions: {
+        workflow_runs: Array<{
+          id: number;
+          failure_summary?: {
+            checkName?: string;
+            stepName?: string;
+            summary: string;
+            source?: string;
+          } | null;
+        }>;
+      };
+    };
+
+    const run1Summary = body.actions.workflow_runs[0].failure_summary;
+    expect(run1Summary?.checkName).toBe('Lint & Test');
+    expect(run1Summary?.source).toBe('annotation');
+    expect(run1Summary?.summary).toContain('src/App.tsx:88');
+    expect(run1Summary?.summary).toContain('Expected 1 argument');
+
+    const run2Summary = body.actions.workflow_runs[1].failure_summary;
+    expect(run2Summary?.checkName).toBe('Headless WebGL & Orbit Smoke Test');
+    expect(run2Summary?.stepName).toBe(
+      'Run headless SwiftShader WebGL smoke suite',
+    );
+    expect(run2Summary?.source).toBe('workflow_job');
+    expect(run2Summary?.summary).toContain('执行超时');
+  });
+
+  it('caps extra failure-enrichment requests and falls back gracefully to null on rate-limit/API errors', async () => {
+    vi.stubGlobal('caches', undefined);
+    const extraUrls: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(
+            jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }),
+          );
+        }
+        if (url === GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: Array.from({ length: 5 }, (_, idx) => ({
+                id: 6000 + idx,
+                name: `CI-${idx}`,
+                status: 'completed',
+                conclusion: 'failure',
+                head_branch: `feat/fail-${idx}`,
+                head_sha: `sha_fail_${idx}`,
+                head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                event: 'push',
+                actor: { login: 'Clara-rgb-bit' },
+              })),
+            }),
+          );
+        }
+        extraUrls.push(url);
+        return Promise.resolve(
+          new Response(JSON.stringify({ message: 'rate limit exceeded' }), {
+            status: 429,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }),
+    );
+
+    const res = await onRequestGet(createContext().context);
+    expect(res.status).toBe(200);
+    expect(extraUrls.length).toBeLessThanOrEqual(
+      MAX_FAILURE_ENRICHMENT_REQUESTS,
+    );
+
+    const body = (await res.json()) as {
+      partial: boolean;
+      actions: {
+        workflow_runs: Array<{
+          id: number;
+          failure_summary?: unknown;
+        }>;
+      };
+    };
+    expect(body.partial).toBe(false);
+    expect(body.actions.workflow_runs).toHaveLength(5);
+    for (const run of body.actions.workflow_runs) {
+      expect(run.failure_summary).toBeNull();
+    }
   });
 });

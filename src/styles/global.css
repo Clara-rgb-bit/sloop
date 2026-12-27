@@ -1410,6 +1410,52 @@ textarea:focus-visible {
   color: var(--accent-amber-bright);
 }
 
+.check-pill.check-failed-expandable {
+  max-width: 100%;
+  min-width: 0;
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.28);
+  color: #fca5a5;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  line-height: 1.35;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.check-pill.check-failed-expandable:hover {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.44);
+}
+
+.check-pill.check-failed-expandable:focus-visible {
+  outline: 2px solid var(--accent-red-bright);
+  outline-offset: 2px;
+}
+
+.check-pill-failure-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.check-pill.check-failed-expandable.is-expanded {
+  align-items: flex-start;
+}
+
+.check-pill.check-failed-expandable.is-expanded .check-pill-icon {
+  margin-top: 2px;
+}
+
+.check-pill.check-failed-expandable.is-expanded .check-pill-failure-text {
+  white-space: normal;
+  word-break: break-word;
+  overflow: visible;
+}
+
 .pr-action-footer {
   display: flex;
   align-items: center;

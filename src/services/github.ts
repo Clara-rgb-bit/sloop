@@ -1,4 +1,8 @@
 import {
+  isValidCiFailureSummary,
+  normalizeCiFailureSummary,
+} from '../../shared/ciFailureSummary';
+import {
   isTrustedPullRequest,
   isTrustedWorkflowRun,
   normalizeWorkflowRunConclusion,
@@ -176,7 +180,10 @@ function isValidWorkflowRun(value: unknown): value is GitHubWorkflowRun {
     VALID_RUN_CONCLUSIONS.has(value.conclusion) &&
     typeof value.branch === 'string' &&
     typeof value.updatedAt === 'string' &&
-    typeof value.url === 'string'
+    typeof value.url === 'string' &&
+    (value.failureSummary === undefined ||
+      value.failureSummary === null ||
+      isValidCiFailureSummary(value.failureSummary))
   );
 }
 
@@ -313,6 +320,7 @@ interface RawGitHubWorkflowRun {
   actor?: { login?: unknown } | null;
   updated_at?: unknown;
   html_url?: unknown;
+  failure_summary?: unknown;
 }
 
 interface RawGitHubRepo {
@@ -396,6 +404,10 @@ function normalizeWorkflowRun(
     return null;
   }
   const status = typeof raw.status === 'string' ? raw.status : 'completed';
+  const failureSummary =
+    raw.failure_summary === null
+      ? null
+      : normalizeCiFailureSummary(raw.failure_summary);
   return {
     id: raw.id,
     name: raw.name,
@@ -410,6 +422,11 @@ function normalizeWorkflowRun(
         ? raw.updated_at
         : new Date().toISOString(),
     url: safeUrl(raw.html_url, `https://github.com/${GITHUB_REPO}/actions`),
+    ...(failureSummary !== null
+      ? { failureSummary }
+      : raw.failure_summary === null
+        ? { failureSummary: null }
+        : {}),
   };
 }
 

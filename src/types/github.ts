@@ -1,3 +1,7 @@
+import type { CiFailureSummary } from '../../shared/ciFailureSummary';
+
+export type { CiFailureSummary };
+
 export type GitHubPRState = 'OPEN' | 'MERGED' | 'CLOSED';
 
 export interface GitHubPullRequest {
@@ -29,6 +33,7 @@ export interface GitHubWorkflowRun {
   branch: string;
   updatedAt: string;
   url: string;
+  failureSummary?: CiFailureSummary | null;
 }
 
 export interface GitHubCommitSummary {
