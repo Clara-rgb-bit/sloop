@@ -495,13 +495,13 @@ export function buildSittingStretchLoopClip(
         [B_HEAD]: d(2 - 8 * stretchW, breath * 4.5 * stretchW, gentleRoll * 4),
         [B_L_SH]: d(-3 * stretchW, 0, -1.5 + 8.5 * stretchW + breath * 0.8),
         [B_R_SH]: d(-3 * stretchW, 0, 1.5 - 8.5 * stretchW - breath * 0.8),
-        // Arms sweep cleanly forward and upward from relaxed seated sides (no torso or backrest clipping)
-        [B_L_ARM]: d(-14 - 56 * stretchW, -6 - 8 * stretchW, -22 + 36 * stretchW),
-        [B_R_ARM]: d(-14 - 56 * stretchW, 6 + 8 * stretchW, 22 - 36 * stretchW),
-        [B_L_FORE]: d(-38 - 24 * stretchW, 0, -8 + 12 * stretchW, 56 - 24 * stretchW),
-        [B_R_FORE]: d(-38 - 24 * stretchW, 0, 8 - 12 * stretchW, -56 + 24 * stretchW),
-        [B_L_HAND]: d(4 - 10 * stretchW, 0, -3 + 5 * stretchW),
-        [B_R_HAND]: d(4 - 10 * stretchW, 0, 3 - 5 * stretchW),
+        // Arms sweep cleanly forward and upward from relaxed seated sides (no torso, thigh, or backrest clipping)
+        [B_L_ARM]: d(-18 - 52 * stretchW, -6 - 8 * stretchW, -20 + 34 * stretchW),
+        [B_R_ARM]: d(-18 - 52 * stretchW, 6 + 8 * stretchW, 20 - 34 * stretchW),
+        [B_L_FORE]: d(-44 - 20 * stretchW, 0, -8 + 12 * stretchW, 56 - 24 * stretchW),
+        [B_R_FORE]: d(-44 - 20 * stretchW, 0, 8 - 12 * stretchW, -56 + 24 * stretchW),
+        [B_L_HAND]: d(-6 - 8 * stretchW, 0, -3 + 5 * stretchW),
+        [B_R_HAND]: d(-6 - 8 * stretchW, 0, 3 - 5 * stretchW),
       },
     };
   });
@@ -522,17 +522,17 @@ export interface SittingRelaxedArmCalibration {
 }
 
 const DEFAULT_SITTING_RELAXED_CALIBRATION: SittingRelaxedArmCalibration = {
-  armRxDeg: -10.5,
-  armRyDeg: -4.0,
-  leftArmRzDeg: -27.5,
-  rightArmRzDeg: 27.5,
-  foreArmRxDeg: -16.0,
-  foreArmRyDeg: -18.0,
-  leftForeArmRzDeg: -11.0,
-  rightForeArmRzDeg: 11.0,
+  armRxDeg: -19.0,
+  armRyDeg: -5.0,
+  leftArmRzDeg: -24.5,
+  rightArmRzDeg: 24.5,
+  foreArmRxDeg: -42.0,
+  foreArmRyDeg: -16.0,
+  leftForeArmRzDeg: -10.0,
+  rightForeArmRzDeg: 10.0,
   foreArmTwistDeg: 96.0,
-  handRxDeg: 4.0,
-  handRzDeg: -2.5,
+  handRxDeg: -14.0,
+  handRzDeg: -2.0,
 };
 
 function clampNumber(v: number, min: number, max: number): number {
@@ -543,7 +543,8 @@ function clampNumber(v: number, min: number, max: number): number {
  * Measures each Mixamo rig's actual bind-pose A-pose upper-arm angle, forearm outward flare,
  * and shoulder-to-hip vertical geometry directly from `frames` so `Sitting_Relaxed_Loop`
  * drops every character's arms cleanly along their torso and rests both hands naturally on
- * their thighs/lap (zero mid-air floating, zero thigh/torso/sofa clipping).
+ * top of their thighs/lap (accounting for thigh/skirt mesh radius, forearm/sleeve thickness,
+ * and curled finger reach — zero mid-air floating, zero thigh/torso/sofa clipping).
  */
 export function computeSittingRelaxedCalibration(
   frames: Map<string, BoneRestFrame>,
@@ -559,6 +560,7 @@ export function computeSittingRelaxedCalibration(
   const rFore = frames.get(B_R_FORE)?.node;
   const rHand = frames.get(B_R_HAND)?.node;
   const lUpLeg = frames.get(B_L_UPLEG)?.node;
+  const rUpLeg = frames.get(B_R_UPLEG)?.node;
 
   if (!lArm || !lFore || !lHand || !rArm || !rFore || !rHand) {
     return DEFAULT_SITTING_RELAXED_CALIBRATION;
@@ -591,40 +593,52 @@ export function computeSittingRelaxedCalibration(
   const bindForeDegL = Math.atan2(foreVecL.x, -foreVecL.y) / DEG;
   const bindForeDegR = Math.atan2(-foreVecR.x, -foreVecR.y) / DEG;
 
-  // Drop upper arms close to sides (~4.5 deg outward clearance to avoid ribcage clipping)
-  const targetArmSideClearanceDeg = 4.5;
-  const leftArmRzDeg = -clampNumber(bindArmDegL - targetArmSideClearanceDeg, 18.0, 39.0);
-  const rightArmRzDeg = clampNumber(bindArmDegR - targetArmSideClearanceDeg, 18.0, 39.0);
+  // Drop upper arms comfortably along sides (~8.5 deg outward clearance avoids ribcage,
+  // blazer sleeve, utility-vest, and outer-hip/skirt clipping while keeping arms tucked).
+  const targetArmSideClearanceDeg = 8.5;
+  const leftArmRzDeg = -clampNumber(bindArmDegL - targetArmSideClearanceDeg, 14.0, 36.0);
+  const rightArmRzDeg = clampNumber(bindArmDegR - targetArmSideClearanceDeg, 14.0, 36.0);
 
-  // Compensate forearm bind-pose outward flare so forearms angle inward directly over mid-thigh
+  // Compensate forearm bind-pose outward flare so forearms track cleanly over the top of each thigh
   const foreFlareL = bindForeDegL - bindArmDegL;
   const foreFlareR = bindForeDegR - bindArmDegR;
-  const leftForeArmRzDeg = -clampNumber(foreFlareL + 8.5, 8.0, 24.0);
-  const rightForeArmRzDeg = clampNumber(foreFlareR + 8.5, 8.0, 24.0);
+  const leftForeArmRzDeg = -clampNumber(foreFlareL + 7.5, 6.0, 22.0);
+  const rightForeArmRzDeg = clampNumber(foreFlareR + 7.5, 6.0, 22.0);
 
-  // Inward yaw brings hands neatly centered over each thigh without crossing centerline
+  // Gentle inward yaw aligns each hand comfortably over its own thigh
   const shoulderHalfW = abs(pLA.x - pRA.x) * 0.5;
-  const foreArmRyDeg = -clampNumber(20.0 + (shoulderHalfW - 0.13) * 110.0, 16.0, 32.0);
-  const armRyDeg = -6.0;
-  let armRxDeg = -13.0;
-  let foreArmRxDeg = -14.0;
+  const foreArmRyDeg = -clampNumber(14.5 + (shoulderHalfW - 0.13) * 85.0, 12.0, 24.0);
+  const armRyDeg = -4.5;
+  let armRxDeg = -19.0;
+  let foreArmRxDeg = -38.0;
+  const foreArmTwistDeg = 96.0;
+  let handRxDeg = -10.0;
 
   // Exact 1-time FK calibration (runs once at clip-build time, restores all bone transforms):
-  // adjusts forearm flexion (and gently eases upper-arm forward pitch if needed) so the wrist
-  // rests flush on the top surface of the seated mid-thigh (~0.082 m above thigh bone centerline).
+  // adjusts forearm flexion, upper-arm forward pitch, and wrist pitch so the forearm, wrist,
+  // and curled fingers rest cleanly on top of the seated thigh mesh (clearing ~87-101 mm
+  // thigh/skirt radius + ~30-35 mm palm/sleeve thickness) with zero elbow twist distortion.
   const lLegNode = frames.get(B_L_LEG)?.node;
+  const rLegNode = frames.get(B_R_LEG)?.node;
   const hipsFrame = frames.get(B_HIPS);
   if (lUpLeg && lLegNode && hipsFrame) {
     const tempBones = [
       B_HIPS,
       B_L_UPLEG,
       B_L_LEG,
+      B_R_UPLEG,
+      B_R_LEG,
       B_SPINE,
       B_SPINE1,
       B_SPINE2,
       B_L_SH,
       B_L_ARM,
       B_L_FORE,
+      B_L_HAND,
+      B_R_SH,
+      B_R_ARM,
+      B_R_FORE,
+      B_R_HAND,
     ] as const;
 
     const savedQuats = new Map<THREE.Object3D, THREE.Quaternion>();
@@ -650,43 +664,129 @@ export function computeSittingRelaxedCalibration(
     applyStatic(B_HIPS, seatedLegs.bones[B_HIPS]);
     applyStatic(B_L_UPLEG, seatedLegs.bones[B_L_UPLEG]);
     applyStatic(B_L_LEG, seatedLegs.bones[B_L_LEG]);
+    applyStatic(B_R_UPLEG, seatedLegs.bones[B_R_UPLEG]);
+    applyStatic(B_R_LEG, seatedLegs.bones[B_R_LEG]);
     applyStatic(B_SPINE, d(-1.5));
     applyStatic(B_SPINE1, d(-1.2));
     applyStatic(B_SPINE2, d(-0.8));
     applyStatic(B_L_SH, d(0, 0, -1.8));
+    applyStatic(B_R_SH, d(0, 0, 1.8));
 
     const rootObj = hipsFrame.node.parent ?? hipsFrame.node;
+    const boneLookup = buildBoneLookup(rootObj);
+    const lFingerNode =
+      boneLookup.get('mixamorigLeftHandMiddle3') ??
+      boneLookup.get('mixamorigLeftHandMiddle2') ??
+      boneLookup.get('mixamorigLeftHandMiddle1') ??
+      null;
+    const rFingerNode =
+      boneLookup.get('mixamorigRightHandMiddle3') ??
+      boneLookup.get('mixamorigRightHandMiddle2') ??
+      boneLookup.get('mixamorigRightHandMiddle1') ??
+      null;
+
     const tmpHip = new THREE.Vector3();
     const tmpKnee = new THREE.Vector3();
+    const tmpElbow = new THREE.Vector3();
     const tmpHand = new THREE.Vector3();
+    const tmpMid = new THREE.Vector3();
+    const tmpFinger = new THREE.Vector3();
     const tmpAb = new THREE.Vector3();
     const tmpClosest = new THREE.Vector3();
 
-    const evalHandAboveThigh = (testArmRxDeg: number, testForeRxDeg: number): number => {
-      applyStatic(B_L_ARM, d(testArmRxDeg, armRyDeg, leftArmRzDeg));
-      applyStatic(B_L_FORE, d(testForeRxDeg, foreArmRyDeg, leftForeArmRzDeg, 96));
-      rootObj.updateMatrixWorld(true);
-      lUpLeg.getWorldPosition(tmpHip);
-      lLegNode.getWorldPosition(tmpKnee);
-      lHand.getWorldPosition(tmpHand);
-      tmpAb.subVectors(tmpKnee, tmpHip);
+    const pointAboveThigh = (
+      pt: THREE.Vector3,
+      hip: THREE.Vector3,
+      knee: THREE.Vector3,
+    ): number => {
+      tmpAb.subVectors(knee, hip);
       const lenSq = tmpAb.lengthSq();
       const t =
         lenSq > 1e-6
-          ? clampNumber(tmpHand.clone().sub(tmpHip).dot(tmpAb) / lenSq, 0, 1)
+          ? clampNumber(
+              ((pt.x - hip.x) * tmpAb.x + (pt.y - hip.y) * tmpAb.y + (pt.z - hip.z) * tmpAb.z) /
+                lenSq,
+              0,
+              1,
+            )
           : 0.5;
-      tmpClosest.copy(tmpHip).addScaledVector(tmpAb, t);
-      return tmpHand.y - tmpClosest.y;
+      tmpClosest.copy(hip).addScaledVector(tmpAb, t);
+      return pt.y - tmpClosest.y;
     };
 
-    const targetHandAboveThighM = 0.082;
-    // Lowering foreRx (more positive) lowers handY; raising foreRx (more negative) raises handY
-    let lo = -36.0; // higher hand
-    let hi = 14.0; // lower hand
-    for (let iter = 0; iter < 8; iter++) {
+    const evalSideClearance = (
+      hipNode: THREE.Object3D,
+      kneeNode: THREE.Object3D,
+      foreNode: THREE.Object3D,
+      handNode: THREE.Object3D,
+      fingerNode: THREE.Object3D | null,
+    ): { handDy: number; midDy: number; fingerDy: number } => {
+      hipNode.getWorldPosition(tmpHip);
+      kneeNode.getWorldPosition(tmpKnee);
+      foreNode.getWorldPosition(tmpElbow);
+      handNode.getWorldPosition(tmpHand);
+      tmpMid.copy(tmpElbow).lerp(tmpHand, 0.55);
+
+      const handDy = pointAboveThigh(tmpHand, tmpHip, tmpKnee);
+      const midDy = pointAboveThigh(tmpMid, tmpHip, tmpKnee);
+
+      if (fingerNode) {
+        fingerNode.getWorldPosition(tmpFinger);
+      } else {
+        // Synthetic palm/finger projection (+0.10 m along forearm direction) when finger bones absent
+        tmpFinger.subVectors(tmpHand, tmpElbow);
+        if (tmpFinger.lengthSq() > 1e-6) {
+          tmpFinger.normalize().multiplyScalar(0.1).add(tmpHand);
+        } else {
+          tmpFinger.copy(tmpHand);
+        }
+      }
+      const fingerDy = pointAboveThigh(tmpFinger, tmpHip, tmpKnee);
+      return { handDy, midDy, fingerDy };
+    };
+
+    const evalClearance = (
+      testArmRxDeg: number,
+      testForeRxDeg: number,
+      testHandRxDeg: number,
+    ): { minHandDy: number; minMidDy: number; minFingerDy: number } => {
+      applyStatic(B_L_ARM, d(testArmRxDeg, armRyDeg, leftArmRzDeg));
+      applyStatic(B_L_FORE, d(testForeRxDeg, foreArmRyDeg, leftForeArmRzDeg, foreArmTwistDeg));
+      applyStatic(B_L_HAND, d(testHandRxDeg, 0, -2.0));
+      applyStatic(B_R_ARM, d(testArmRxDeg, -armRyDeg, rightArmRzDeg));
+      applyStatic(B_R_FORE, d(testForeRxDeg, -foreArmRyDeg, rightForeArmRzDeg, -foreArmTwistDeg));
+      applyStatic(B_R_HAND, d(testHandRxDeg, 0, 2.0));
+      rootObj.updateMatrixWorld(true);
+
+      const left = evalSideClearance(lUpLeg, lLegNode, lFore, lHand, lFingerNode);
+      if (rUpLeg && rLegNode) {
+        const right = evalSideClearance(rUpLeg, rLegNode, rFore, rHand, rFingerNode);
+        return {
+          minHandDy: Math.min(left.handDy, right.handDy),
+          minMidDy: Math.min(left.midDy, right.midDy),
+          minFingerDy: Math.min(left.fingerDy, right.fingerDy),
+        };
+      }
+      return {
+        minHandDy: left.handDy,
+        minMidDy: left.midDy,
+        minFingerDy: left.fingerDy,
+      };
+    };
+
+    // Target wrist & fingertip height above thigh bone centerline: ~0.136 m / ~0.132 m clears
+    // 87-101 mm thigh/skirt mesh radius + ~30-35 mm wrist/palm/sleeve thickness so hands rest
+    // flush on top of thighs with zero clipping and zero floating across all 11 GLB rigs.
+    const targetHandAboveThighM = 0.136;
+    const targetFingerAboveThighM = 0.132;
+
+    // 1. Bisect foreArmRxDeg (more negative raises hand, more positive lowers hand)
+    let lo = -72.0; // higher hand
+    let hi = 8.0; // lower hand
+    for (let iter = 0; iter < 10; iter++) {
       const mid = (lo + hi) * 0.5;
-      const dY = evalHandAboveThigh(armRxDeg, mid);
-      if (dY > targetHandAboveThighM) {
+      const c = evalClearance(armRxDeg, mid, handRxDeg);
+      if (c.minHandDy > targetHandAboveThighM) {
         lo = mid;
       } else {
         hi = mid;
@@ -694,20 +794,69 @@ export function computeSittingRelaxedCalibration(
     }
     foreArmRxDeg = (lo + hi) * 0.5;
 
-    // If hand is still slightly high on long-torso rigs (e.g. pm/a11y), relax armRx slightly
-    if (evalHandAboveThigh(armRxDeg, foreArmRxDeg) > targetHandAboveThighM + 0.025) {
-      let aLo = -13.0;
-      let aHi = -4.0;
+    // 2. If wrist is still too high on long-torso rigs (e.g. pm/a11y), ease armRx slightly
+    const afterFore = evalClearance(armRxDeg, foreArmRxDeg, handRxDeg);
+    if (afterFore.minHandDy > targetHandAboveThighM + 0.018) {
+      let aLo = -19.0;
+      let aHi = -8.0;
       for (let iter = 0; iter < 6; iter++) {
         const aMid = (aLo + aHi) * 0.5;
-        const dY = evalHandAboveThigh(aMid, foreArmRxDeg);
-        if (dY > targetHandAboveThighM) {
+        const c = evalClearance(aMid, foreArmRxDeg, handRxDeg);
+        if (c.minHandDy > targetHandAboveThighM) {
           aLo = aMid;
         } else {
           aHi = aMid;
         }
       }
       armRxDeg = (aLo + aHi) * 0.5;
+    } else if (afterFore.minHandDy < targetHandAboveThighM - 0.008) {
+      // Short-torso / low-shoulder rigs (e.g. sec/qa-eng): bring upper arm slightly forward so elbow clears thigh
+      let aLo = -34.0;
+      let aHi = -19.0;
+      for (let iter = 0; iter < 6; iter++) {
+        const aMid = (aLo + aHi) * 0.5;
+        const c = evalClearance(aMid, foreArmRxDeg, handRxDeg);
+        if (c.minHandDy > targetHandAboveThighM) {
+          aLo = aMid;
+        } else {
+          aHi = aMid;
+        }
+      }
+      armRxDeg = (aLo + aHi) * 0.5;
+    }
+
+    // 3. Calibrate wrist pitch (handRxDeg) within a natural relaxed range so curled fingers lie
+    // gently along the top of the thigh rather than pitching downward into it.
+    if (lFingerNode || rFingerNode) {
+      let hLo = -26.0; // gentle upward wrist extension
+      let hHi = 2.0; // slight downward relaxation
+      for (let iter = 0; iter < 8; iter++) {
+        const hMid = (hLo + hHi) * 0.5;
+        const c = evalClearance(armRxDeg, foreArmRxDeg, hMid);
+        if (c.minFingerDy > targetFingerAboveThighM) {
+          hLo = hMid;
+        } else {
+          hHi = hMid;
+        }
+      }
+      handRxDeg = (hLo + hHi) * 0.5;
+
+      // If fingers still dip below target within the natural wrist range, raise forearm slightly
+      const afterHand = evalClearance(armRxDeg, foreArmRxDeg, handRxDeg);
+      if (afterHand.minFingerDy < targetFingerAboveThighM - 0.004) {
+        let fLo = Math.max(-76.0, foreArmRxDeg - 22.0);
+        let fHi = foreArmRxDeg;
+        for (let iter = 0; iter < 8; iter++) {
+          const fMid = (fLo + fHi) * 0.5;
+          const c = evalClearance(armRxDeg, fMid, handRxDeg);
+          if (c.minFingerDy > targetFingerAboveThighM) {
+            fLo = fMid;
+          } else {
+            fHi = fMid;
+          }
+        }
+        foreArmRxDeg = (fLo + fHi) * 0.5;
+      }
     }
 
     // Restore original bind-pose transforms cleanly
@@ -727,9 +876,9 @@ export function computeSittingRelaxedCalibration(
     foreArmRyDeg,
     leftForeArmRzDeg,
     rightForeArmRzDeg,
-    foreArmTwistDeg: 96.0,
-    handRxDeg: 4.0,
-    handRzDeg: -2.5,
+    foreArmTwistDeg,
+    handRxDeg,
+    handRzDeg: -2.0,
   };
 }
 
@@ -1159,15 +1308,24 @@ export function buildSittingTalkingLoopClip(
   frames: Map<string, BoneRestFrame>,
   profile: RoleAnimationProfile,
   seatedLegs: { hipsOffset: { x: number; y: number; z: number }; bones: PoseMap },
+  relaxedCalibration?: SittingRelaxedArmCalibration,
 ): THREE.AnimationClip {
   const fem = profile.archetype === 'female';
   const a = profile.arms;
   const ex = profile.expressive;
-  const armRx = ex.sitTalkArmRx ?? -14;
-  const armRz = ex.sitTalkArmRz ?? a.armRz - 3;
-  const foreRx = ex.sitTalkForeArmRx ?? (fem ? -28 : -26);
+  const cal = relaxedCalibration ?? computeSittingRelaxedCalibration(frames, seatedLegs);
+  const rawArmRx = ex.sitTalkArmRx ?? -14;
+  const rawArmRz = ex.sitTalkArmRz ?? a.armRz - 3;
+  const rawForeRx = ex.sitTalkForeArmRx ?? (fem ? -28 : -26);
+  // Keep resting hands cleanly above the calibrated thigh-surface baseline during non-gesturing beats,
+  // compensating for Sitting_Talking_Loop's +5.7° forward spine lean vs Sitting_Relaxed_Loop's -3.5° recline.
+  const armRx = Math.min(rawArmRx, cal.armRxDeg - 5);
+  const leftArmRz = Math.max(rawArmRz, cal.leftArmRzDeg + 1.5);
+  const rightArmRz = Math.min(-rawArmRz, cal.rightArmRzDeg - 1.5);
+  const foreRx = Math.min(rawForeRx, cal.foreArmRxDeg - 11);
   const foreRy = ex.sitTalkForeArmRy ?? -24;
   const foreRz = ex.sitTalkForeArmRz ?? (fem ? -14 : -11.5);
+  const baseHandRx = Math.min(-6, cal.handRxDeg - 4);
   const armLeftAmp = (fem ? 15 : 14.5) * ex.gestureScale;
   const armRightAmp = ex.sitTalkRightArmAmp ?? (fem ? 18 : 16) * ex.gestureScale;
   return sampleClip(
@@ -1196,12 +1354,12 @@ export function buildSittingTalkingLoopClip(
           [B_HEAD]: d(1.2 + nod * 2.8, sinT * 4.6, cosT * 2),
           [B_L_SH]: d(0, 0, a.shoulderRz * 0.8 + gLeft * 2.5),
           [B_R_SH]: d(0, 0, -a.shoulderRz * 0.8 - gRight * 2.8),
-          [B_L_ARM]: d(armRx - gLeft * armLeftAmp, (fem ? -6 : -5.5) - gLeft * (fem ? 8 : 6.5), armRz),
-          [B_R_ARM]: d(armRx - gRight * armRightAmp, (fem ? 6 : 5.5) + gRight * (fem ? 10 : 8.5), -armRz - gRight * (ex.sitTalkRightArmRzLift ?? 0)),
+          [B_L_ARM]: d(armRx - gLeft * armLeftAmp, (fem ? -6 : -5.5) - gLeft * (fem ? 8 : 6.5), leftArmRz),
+          [B_R_ARM]: d(armRx - gRight * armRightAmp, (fem ? 6 : 5.5) + gRight * (fem ? 10 : 8.5), rightArmRz - gRight * (ex.sitTalkRightArmRzLift ?? 0)),
           [B_L_FORE]: d(foreRx - gLeft * (ex.waveOsc ? 28 : fem ? 36 : 35), foreRy - gLeft * 9.5, foreRz, (fem ? 82 : 80) - gLeft * (fem ? 48 : 39)),
           [B_R_FORE]: d(foreRx - gRight * (fem ? 40 : 37), -foreRy + gRight * 11, -foreRz + waveOsc * 8, (fem ? -82 : -80) + gRight * (ex.waveOsc ? 58 : fem ? 52 : 43)),
-          [B_L_HAND]: d(-3 - gLeft * 6),
-          [B_R_HAND]: d(-3 - gRight * 7.5, 0, ex.waveOsc ? 4 + waveOsc * 10 : 0),
+          [B_L_HAND]: d(baseHandRx - gLeft * 6),
+          [B_R_HAND]: d(baseHandRx - gRight * 7.5, 0, ex.waveOsc ? 4 + waveOsc * 10 : 0),
         },
       };
     },
@@ -1322,12 +1480,20 @@ export function buildRoleCustomClips(
   const walkAlias: OfficeAnimClipName =
     profile.primaryWalkClip === 'Walk_Formal_Loop' ? 'Walk_Loop' : 'Walk_Formal_Loop';
 
+  const relaxedCalibration = computeSittingRelaxedCalibration(frames, seatedLegs);
+
   clips.set('Idle_Loop', buildIdleLoopClip(frames, profile));
   clips.set('Idle_Talking_Loop', buildIdleTalkingLoopClip(frames, profile));
   setClipWithAlias(clips, profile.primaryWalkClip, walkClip, walkAlias);
   clips.set('Sitting_Idle_Loop', buildSittingIdleLoopClip(frames, profile, seatedLegs));
-  clips.set('Sitting_Talking_Loop', buildSittingTalkingLoopClip(frames, profile, seatedLegs));
-  clips.set('Sitting_Relaxed_Loop', buildSittingRelaxedLoopClip(frames, seatedLegs));
+  clips.set(
+    'Sitting_Talking_Loop',
+    buildSittingTalkingLoopClip(frames, profile, seatedLegs, relaxedCalibration),
+  );
+  clips.set(
+    'Sitting_Relaxed_Loop',
+    buildSittingRelaxedLoopClip(frames, seatedLegs, 4.6, 24, relaxedCalibration),
+  );
   clips.set('Sitting_Stretch_Loop', buildSittingStretchLoopClip(frames, seatedLegs));
   clips.set('Interact', buildInteractClip(frames, profile));
   clips.set('Dance_Loop', buildDanceLoopClip(frames, profile));
