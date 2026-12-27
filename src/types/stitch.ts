@@ -1,3 +1,7 @@
+import type { CiFailureSummary } from '../../shared/ciFailureSummary';
+
+export type { CiFailureSummary };
+
 export type RoleGroup = 'coordinator' | 'management' | 'specialized';
 
 export type AutonomyLevel =
@@ -48,6 +52,7 @@ export interface CICheckItem {
   name: string;
   status: CICheckStatus;
   duration: string;
+  failureSummary?: CiFailureSummary | null;
 }
 
 export interface DiffLine {

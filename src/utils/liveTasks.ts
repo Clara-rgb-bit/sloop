@@ -159,6 +159,9 @@ function buildChecksForPull(
         name: run.name,
         status: mapRunConclusionToCheckStatus(run.conclusion),
         duration: formatRelativeTime(run.updatedAt),
+        ...(run.failureSummary !== undefined
+          ? { failureSummary: run.failureSummary }
+          : {}),
       });
     }
     if (items.length > 0) return items;
@@ -376,6 +379,9 @@ function mapWorkflowRunToTask(run: GitHubWorkflowRun): KanbanTask {
           name: run.name,
           status: checkStatus,
           duration: formatRelativeTime(run.updatedAt),
+          ...(run.failureSummary !== undefined
+            ? { failureSummary: run.failureSummary }
+            : {}),
         },
       ],
     },

@@ -8,6 +8,8 @@ import {
   GITHUB_REPO,
   getSharedGitHubSnapshot,
   matchesSnapshotIfNoneMatch,
+  MAX_FAILED_RUNS_TO_ENRICH,
+  MAX_FAILURE_ENRICHMENT_REQUESTS,
   MAX_SNAPSHOT_PULLS,
   resetGitHubSnapshotCachesForTests,
   type SnapshotEnv,
@@ -23,6 +25,8 @@ export {
   GITHUB_COMMITS_URL,
   GITHUB_PULLS_URL,
   GITHUB_REPO,
+  MAX_FAILED_RUNS_TO_ENRICH,
+  MAX_FAILURE_ENRICHMENT_REQUESTS,
   MAX_SNAPSHOT_PULLS,
   resetGitHubSnapshotCachesForTests,
 };

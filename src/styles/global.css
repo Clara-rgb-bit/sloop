@@ -1374,27 +1374,8 @@ textarea:focus-visible {
   color: var(--text-secondary);
 }
 
-.check-pill-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-}
-
 .check-pill-icon {
   flex-shrink: 0;
-}
-
-.check-pill.check-passed .check-pill-dot {
-  background: var(--accent-emerald-bright);
-}
-.check-pill.check-running .check-pill-dot {
-  background: var(--accent-cyan-bright);
-}
-.check-pill.check-failed .check-pill-dot {
-  background: var(--accent-red-bright);
-}
-.check-pill.check-pending .check-pill-dot {
-  background: var(--accent-amber-bright);
 }
 
 .check-pill.check-passed .check-pill-icon {
@@ -1408,6 +1389,52 @@ textarea:focus-visible {
 }
 .check-pill.check-pending .check-pill-icon {
   color: var(--accent-amber-bright);
+}
+
+.check-pill.check-failed-expandable {
+  max-width: 100%;
+  min-width: 0;
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.28);
+  color: #fca5a5;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  line-height: 1.35;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.check-pill.check-failed-expandable:hover {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.44);
+}
+
+.check-pill.check-failed-expandable:focus-visible {
+  outline: 2px solid var(--accent-red-bright);
+  outline-offset: 2px;
+}
+
+.check-pill-failure-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.check-pill.check-failed-expandable.is-expanded {
+  align-items: flex-start;
+}
+
+.check-pill.check-failed-expandable.is-expanded .check-pill-icon {
+  margin-top: 2px;
+}
+
+.check-pill.check-failed-expandable.is-expanded .check-pill-failure-text {
+  white-space: normal;
+  word-break: break-word;
+  overflow: visible;
 }
 
 .pr-action-footer {
@@ -2768,10 +2795,6 @@ textarea:focus-visible {
   color: var(--accent-cyan-bright);
 }
 
-.command-item-link {
-  text-decoration: none;
-}
-
 /* ==========================================================================
    Responsive Breakpoints
    ========================================================================== */
@@ -3467,117 +3490,6 @@ textarea:focus-visible {
   color: #f1f5f9;
 }
 
-.office-prop-memo-popover {
-  position: absolute;
-  left: 14px;
-  bottom: 58px;
-  z-index: 32;
-  width: min(304px, calc(100% - 28px));
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: rgba(11, 17, 32, 0.96);
-  border: 1px solid rgba(56, 189, 248, 0.42);
-  box-shadow: 0 16px 36px rgba(2, 6, 23, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  backdrop-filter: blur(12px);
-  color: #f1f5f9;
-}
-
-.office-prop-memo-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.office-prop-memo-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-
-.office-prop-memo-badge {
-  flex-shrink: 0;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(6, 182, 212, 0.18);
-  border: 1px solid rgba(6, 182, 212, 0.4);
-  color: #67e8f9;
-  font-size: 0.65rem;
-  font-weight: 600;
-}
-
-.office-prop-memo-title {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: #f8fafc;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.office-prop-memo-subtitle {
-  margin: 6px 0 0;
-  font-size: 0.68rem;
-  color: #94a3b8;
-}
-
-.office-prop-memo-body {
-  margin: 8px 0 0;
-  padding: 9px 10px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.82);
-  border: 1px solid rgba(148, 163, 184, 0.22);
-  font-size: 0.8rem;
-  line-height: 1.45;
-  color: #f8fafc;
-}
-
-.office-prop-memo-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.office-prop-memo-reroll {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid rgba(139, 92, 246, 0.45);
-  background: rgba(139, 92, 246, 0.16);
-  color: #ddd6fe;
-  font-size: 0.7rem;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.office-prop-memo-reroll:hover {
-  background: rgba(139, 92, 246, 0.28);
-  border-color: rgba(167, 139, 250, 0.72);
-}
-
-.office-prop-memo-reroll:focus-visible {
-  background: rgba(139, 92, 246, 0.28);
-  border-color: rgba(167, 139, 250, 0.72);
-  outline: 2px solid #38bdf8;
-  outline-offset: 2px;
-}
-
-.office-prop-memo-hint {
-  font-size: 0.65rem;
-  color: #94a3b8;
-}
-
-.office-3d-tag.is-caught-slacking .office-3d-bubble {
-  border-color: rgba(56, 189, 248, 0.72);
-  box-shadow: 0 8px 22px rgba(6, 182, 212, 0.24);
-}
-
 @media (max-width: 720px) {
   .office-live-controls {
     position: relative;
@@ -3677,8 +3589,7 @@ textarea:focus-visible {
 .office-drawer-primary-btn:focus-visible,
 .office-drawer-reset-btn:focus-visible,
 .lifecycle-phase-btn:focus-visible,
-.workflow-step-btn:focus-visible,
-.command-item-btn:focus-visible {
+.workflow-step-btn:focus-visible {
   outline: 2px solid var(--accent-cyan-bright);
   outline-offset: 2px;
 }
@@ -3686,121 +3597,6 @@ textarea:focus-visible {
 /* ============================================================================
  * Per-Role Task Sync, Continuous Progress Bar & Dashboard Integration
  * ============================================================================ */
-
-.office-3d-tag.is-working-role .office-3d-bubble {
-  border-color: rgba(56, 189, 248, 0.55);
-  background: rgba(10, 17, 32, 0.92);
-  color: #e0f2fe;
-}
-
-.office-drawer-progress-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: rgba(10, 16, 30, 0.72);
-  border: 1px solid rgba(148, 163, 184, 0.18);
-  margin: 6px 0 8px;
-}
-
-.office-drawer-progress-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.office-drawer-stage-pill {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 0.7rem;
-  font-weight: 600;
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.14);
-  border: 1px solid rgba(56, 189, 248, 0.32);
-}
-
-.office-drawer-stage-pill.is-idle {
-  color: #94a3b8;
-  background: rgba(148, 163, 184, 0.12);
-  border-color: rgba(148, 163, 184, 0.24);
-}
-
-.office-drawer-progress-pct {
-  font-size: 0.8rem;
-  font-weight: 700;
-  color: #f8fafc;
-}
-
-.office-drawer-progress-track {
-  width: 100%;
-  height: 7px;
-  border-radius: 999px;
-  background: rgba(30, 41, 59, 0.9);
-  overflow: hidden;
-  border: 1px solid rgba(148, 163, 184, 0.14);
-}
-
-.office-drawer-progress-fill {
-  height: 100%;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #06b6d4 0%, #38bdf8 55%, #818cf8 100%);
-  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.office-drawer-progress-fill.accent-emerald {
-  background: linear-gradient(90deg, #10b981 0%, #34d399 100%);
-}
-
-.office-drawer-progress-fill.accent-violet {
-  background: linear-gradient(90deg, #7c3aed 0%, #a78bfa 100%);
-}
-
-.office-drawer-progress-fill.accent-amber {
-  background: linear-gradient(90deg, #d97706 0%, #fbbf24 100%);
-}
-
-.office-drawer-task-info {
-  font-size: 0.76rem;
-  font-weight: 600;
-  color: #f1f5f9;
-  line-height: 1.35;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.office-drawer-handoff-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  align-self: flex-start;
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 0.68rem;
-  font-weight: 500;
-  color: #c4b5fd;
-  background: rgba(139, 92, 246, 0.16);
-  border: 1px solid rgba(139, 92, 246, 0.32);
-}
-
-.office-drawer-status-summary {
-  margin: 0;
-  font-size: 0.72rem;
-  color: #cbd5e1;
-  line-height: 1.4;
-}
-
-.office-drawer-updated-time {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.66rem;
-  color: #94a3b8;
-}
 
 /* ActiveSprintCard per-role sync strip */
 .sprint-active-roles-strip {

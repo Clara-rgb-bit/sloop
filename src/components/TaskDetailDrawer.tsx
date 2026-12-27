@@ -20,6 +20,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  CI_FAILURE_FALLBACK_SUMMARY,
+  formatCiFailureCopyText,
+  normalizeCiFailureSummary,
+  type CiFailureSummary,
+} from '../../shared/ciFailureSummary';
+import {
   CLARA_COORDINATION_DUTIES,
   CLARA_LOOP_ID,
   PERMANENT_OFFICE_CHARACTERS,
@@ -97,14 +103,26 @@ export function TaskDetailDrawer({
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>(
     'idle',
   );
+  const [ciCopyState, setCiCopyState] = useState<{
+    checkKey: string;
+    status: 'copied' | 'failed';
+  } | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const copyResetTimerRef = useRef<number | null>(null);
+  const ciCopyResetTimerRef = useRef<number | null>(null);
   const deleteConfirmTimerRef = useRef<number | null>(null);
 
   const clearCopyResetTimer = () => {
     if (copyResetTimerRef.current !== null) {
       window.clearTimeout(copyResetTimerRef.current);
       copyResetTimerRef.current = null;
+    }
+  };
+
+  const clearCiCopyResetTimer = () => {
+    if (ciCopyResetTimerRef.current !== null) {
+      window.clearTimeout(ciCopyResetTimerRef.current);
+      ciCopyResetTimerRef.current = null;
     }
   };
 
@@ -117,14 +135,17 @@ export function TaskDetailDrawer({
 
   useEffect(() => {
     clearCopyResetTimer();
+    clearCiCopyResetTimer();
     clearDeleteConfirmTimer();
     setCopyStatus('idle');
+    setCiCopyState(null);
     setConfirmingDelete(false);
   }, [task?.id]);
 
   useEffect(() => {
     return () => {
       clearCopyResetTimer();
+      clearCiCopyResetTimer();
       clearDeleteConfirmTimer();
     };
   }, []);
@@ -178,6 +199,32 @@ export function TaskDetailDrawer({
     copyResetTimerRef.current = window.setTimeout(() => {
       copyResetTimerRef.current = null;
       setCopyStatus('idle');
+    }, 2000);
+  };
+
+  const handleCopyCiFailure = async (
+    checkKey: string,
+    checkName: string,
+    failureSummary?: CiFailureSummary | null,
+  ) => {
+    const text = formatCiFailureCopyText(checkName, failureSummary);
+    let nextStatus: 'copied' | 'failed' = 'failed';
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        typeof navigator.clipboard?.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(text);
+        nextStatus = 'copied';
+      }
+    } catch {
+      nextStatus = 'failed';
+    }
+    setCiCopyState({ checkKey, status: nextStatus });
+    clearCiCopyResetTimer();
+    ciCopyResetTimerRef.current = window.setTimeout(() => {
+      ciCopyResetTimerRef.current = null;
+      setCiCopyState(null);
     }, 2000);
   };
 
@@ -434,24 +481,97 @@ export function TaskDetailDrawer({
                     CI 检查项 ({task.pipeline.checks.length})
                   </div>
                   <ul className="ci-list">
-                    {task.pipeline.checks.map((check) => (
-                      <li key={check.name} className="ci-item">
-                        <span className="ci-item-name mono-value">
-                          <CheckIcon status={check.status} />
-                          {check.name}
-                        </span>
-                        <span className="ci-item-right">
-                          <span className="ci-duration mono-value">
-                            {check.duration}
-                          </span>
-                          <span
-                            className={`ci-mini-badge ci-${check.status} mono-value`}
-                          >
-                            {check.status}
-                          </span>
-                        </span>
-                      </li>
-                    ))}
+                    {task.pipeline.checks.map((check) => {
+                      const isFailed = check.status === 'failed';
+                      const normalizedFailure = isFailed
+                        ? normalizeCiFailureSummary(check.failureSummary)
+                        : null;
+                      const checkKey = `${task.id}:${check.name}`;
+                      const checkCopyStatus =
+                        ciCopyState?.checkKey === checkKey
+                          ? ciCopyState.status
+                          : 'idle';
+                      return (
+                        <li
+                          key={check.name}
+                          className={`ci-item${isFailed ? ' is-failed' : ''}`}
+                        >
+                          <div className="ci-item-row">
+                            <span className="ci-item-name mono-value">
+                              <CheckIcon status={check.status} />
+                              {check.name}
+                            </span>
+                            <span className="ci-item-right">
+                              <span className="ci-duration mono-value">
+                                {check.duration}
+                              </span>
+                              <span
+                                className={`ci-mini-badge ci-${check.status} mono-value`}
+                              >
+                                {check.status}
+                              </span>
+                            </span>
+                          </div>
+                          {isFailed && (
+                            <div
+                              className="ci-failure-block"
+                              data-testid="drawer-ci-failure-summary"
+                            >
+                              <div className="ci-failure-header">
+                                <div className="ci-failure-meta">
+                                  <span className="ci-failure-title mono-value">
+                                    {normalizedFailure?.checkName || check.name}
+                                  </span>
+                                  {normalizedFailure?.stepName && (
+                                    <span className="ci-failure-step mono-value">
+                                      步骤: {normalizedFailure.stepName}
+                                    </span>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  className={`ci-failure-copy-btn${
+                                    checkCopyStatus === 'copied'
+                                      ? ' is-copied'
+                                      : checkCopyStatus === 'failed'
+                                        ? ' is-copy-failed'
+                                        : ''
+                                  }`}
+                                  data-testid="drawer-copy-ci-failure-btn"
+                                  aria-label={`复制 ${normalizedFailure?.checkName || check.name} 失败摘要`}
+                                  onClick={() =>
+                                    void handleCopyCiFailure(
+                                      checkKey,
+                                      check.name,
+                                      check.failureSummary,
+                                    )
+                                  }
+                                >
+                                  {checkCopyStatus === 'copied' ? (
+                                    <Check size={12} aria-hidden="true" />
+                                  ) : checkCopyStatus === 'failed' ? (
+                                    <AlertCircle size={12} aria-hidden="true" />
+                                  ) : (
+                                    <Copy size={12} aria-hidden="true" />
+                                  )}
+                                  <span>
+                                    {checkCopyStatus === 'copied'
+                                      ? '已复制'
+                                      : checkCopyStatus === 'failed'
+                                        ? '复制失败'
+                                        : '复制摘要'}
+                                  </span>
+                                </button>
+                              </div>
+                              <p className="ci-failure-text mono-value">
+                                {normalizedFailure?.summary ??
+                                  CI_FAILURE_FALLBACK_SUMMARY}
+                              </p>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               </div>
