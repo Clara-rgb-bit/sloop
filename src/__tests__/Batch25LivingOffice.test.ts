@@ -1757,7 +1757,7 @@ describe('Female Seated Privacy Protection — Options 2 & 4 (Modesty Shorts, Do
         expect(footDx, `${role} ${clipName} feet clear of self-clipping`).toBeGreaterThanOrEqual(0.07);
       }
 
-      // 2. Sitting_Crossed_Loop leg-over-leg clearance & lounge furniture clearance
+      // 2. Sitting_Crossed_Loop anatomically clean crossed-ankle posture & lounge furniture clearance
       const crossedClip = clips.get('Sitting_Crossed_Loop')!;
       expect(crossedClip, `${role} missing Sitting_Crossed_Loop`).toBeDefined();
       mixer.stopAllAction();
@@ -1770,9 +1770,14 @@ describe('Female Seated Privacy Protection — Options 2 & 4 (Modesty Shorts, Do
       const rKnee = gp('mixamorigRightLeg');
       const lFoot = gp('mixamorigLeftFoot');
       const rFoot = gp('mixamorigRightFoot');
-      expect(lKnee.y - rKnee.y, `${role} crossed L knee elevated over R knee`).toBeGreaterThanOrEqual(0.10);
-      expect(lKnee.x, `${role} crossed L knee crosses over R knee X`).toBeLessThan(rKnee.x);
-      expect(segDist(lHip, lKnee, rHip, rKnee), `${role} crossed thigh separation`).toBeGreaterThanOrEqual(0.075);
+      // Thighs stay parallel & neatly together (no extreme hip yaw/pitch shear that twists skirts)
+      expect(Math.abs(lKnee.y - rKnee.y), `${role} crossed thighs stay level`).toBeLessThanOrEqual(0.03);
+      expect(lKnee.x - rKnee.x, `${role} crossed knees neatly together`).toBeGreaterThanOrEqual(0.092);
+      expect(lKnee.x - rKnee.x, `${role} crossed knees not splayed`).toBeLessThanOrEqual(0.115);
+      // Left ankle crosses gracefully in front of right ankle with clean front/back Z separation
+      expect(lFoot.x, `${role} crossed L ankle crosses past R ankle X`).toBeLessThan(rFoot.x);
+      expect(lFoot.z - rFoot.z, `${role} crossed L ankle clears R ankle in Z`).toBeGreaterThanOrEqual(0.09);
+      expect(segDist(lHip, lKnee, rHip, rKnee), `${role} crossed thigh separation`).toBeGreaterThanOrEqual(0.085);
       expect(segDist(lKnee, lFoot, rKnee, rFoot), `${role} crossed shin separation`).toBeGreaterThanOrEqual(0.05);
 
       // Verify Sitting_Crossed_Loop clears sofa & accent chair on all 3 lounge slots
