@@ -951,7 +951,27 @@ const GLB_MICRO_HABIT_BONES = [
   'mixamorigRightShoulder',
   'mixamorigRightArm',
   'mixamorigRightForeArm',
+  'mixamorigLeftUpLeg',
+  'mixamorigRightUpLeg',
+  'mixamorigLeftLeg',
+  'mixamorigRightLeg',
 ] as const;
+
+/**
+ * Computes the compensatory hip-flexion / knee-flexion angle (radians) needed to keep seated
+ * feet planted cleanly on `y = 0` when sitting on a chair lower than `OFFICE_CHAIR_SEAT_Y`
+ * (e.g. `0.45 m` lounge accent or meeting chair where `seatDeltaY = -0.03 m`).
+ */
+export function computeLowerSeatKneeLiftRad(
+  seatDeltaY: number,
+  sitWeight: number,
+  thighLengthM = 0.42,
+): number {
+  const seatDrop = Math.max(0, -seatDeltaY * Math.max(0, Math.min(1, sitWeight)));
+  if (seatDrop <= 1e-4) return 0;
+  const safeThighLen = Math.max(0.25, thighLengthM);
+  return Math.asin(Math.min(0.35, seatDrop / safeThighLen));
+}
 
 function clampAngle(val: number, min: number, max: number): number {
   return val < min ? min : val > max ? max : val;
@@ -1006,6 +1026,11 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   private readonly rightShoulderBasis: GlbBoneAdditiveBasis | null;
   private readonly rightArmBasis: GlbBoneAdditiveBasis | null;
   private readonly rightForeArmBasis: GlbBoneAdditiveBasis | null;
+  private readonly leftUpLegBasis: GlbBoneAdditiveBasis | null;
+  private readonly rightUpLegBasis: GlbBoneAdditiveBasis | null;
+  private readonly leftLegBasis: GlbBoneAdditiveBasis | null;
+  private readonly rightLegBasis: GlbBoneAdditiveBasis | null;
+  private readonly thighLengthM: number;
   private readonly additiveBases: GlbBoneAdditiveBasis[];
   private readonly coffeeMug: THREE.Mesh | null;
   private readonly standingHeightM: number;
@@ -1130,7 +1155,24 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.rightShoulderBasis = makeBasis('mixamorigRightShoulder');
     this.rightArmBasis = makeBasis('mixamorigRightArm');
     this.rightForeArmBasis = makeBasis('mixamorigRightForeArm');
+    this.leftUpLegBasis = makeBasis('mixamorigLeftUpLeg');
+    this.rightUpLegBasis = makeBasis('mixamorigRightUpLeg');
+    this.leftLegBasis = makeBasis('mixamorigLeftLeg');
+    this.rightLegBasis = makeBasis('mixamorigRightLeg');
     this.additiveBases = additiveBases;
+
+    const lUpNode = boneLookup.get('mixamorigLeftUpLeg');
+    const lLegNode = boneLookup.get('mixamorigLeftLeg');
+    let measuredThighLen = 0.42;
+    if (lUpNode && lLegNode) {
+      const dist = lUpNode
+        .getWorldPosition(new THREE.Vector3())
+        .distanceTo(lLegNode.getWorldPosition(new THREE.Vector3()));
+      if (Number.isFinite(dist) && dist > 0.2 && dist < 0.7) {
+        measuredThighLen = dist;
+      }
+    }
+    this.thighLengthM = measuredThighLen;
 
     // Handheld coffee mug props are intentionally disabled so characters use natural empty-handed poses.
     this.coffeeMug = null;
@@ -1366,6 +1408,22 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       this.mixer.update(0);
     } else if (clampedDt > 0) {
       this.mixer.update(clampedDt);
+    }
+
+    // 3a. Zero-alloc lower-seat foot-grounding compensation: when seated on a chair lower than
+    // OFFICE_CHAIR_SEAT_Y (e.g. 0.45 m lounge accent or meeting chair, seatDeltaY = -0.03 m),
+    // lift thighs and counter-flex knees by the exact arcsin(seatDrop / thighLengthM) angle so
+    // pelvis stays flush on the lower cushion while shoes remain planted cleanly on y = 0.
+    const kneeLiftRad = computeLowerSeatKneeLiftRad(
+      this.lastSeatDeltaY,
+      this._sitWeight,
+      this.thighLengthM,
+    );
+    if (kneeLiftRad > 1e-4) {
+      applyCharSpaceAdditiveDelta(this.leftUpLegBasis, -kneeLiftRad, 0, 0);
+      applyCharSpaceAdditiveDelta(this.rightUpLegBasis, -kneeLiftRad, 0, 0);
+      applyCharSpaceAdditiveDelta(this.leftLegBasis, kneeLiftRad, 0, 0);
+      applyCharSpaceAdditiveDelta(this.rightLegBasis, kneeLiftRad, 0, 0);
     }
 
     // 3b. Zero-alloc character-space additive micro-habits (head glance/nod/roll, micro-stretch, passerby wave)

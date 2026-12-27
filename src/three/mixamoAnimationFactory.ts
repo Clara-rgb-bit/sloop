@@ -1009,7 +1009,7 @@ function evalStandingLegs(
   const softFootRx = (fem ? -3.0 : -1.8) - softKneeExtra * 0.4;
 
   return {
-    hipsOffset: { x: s.hipsOffsetX + sway * hipXShift, y: fem ? -0.003 : -0.002, z: 0 },
+    hipsOffset: { x: s.hipsOffsetX + sway * hipXShift, y: fem ? 0.005 : 0.006, z: 0 },
     bones: {
       [B_HIPS]: d(0, s.hipsRy + sway * hipYawSway, s.hipsRz + sway * hipRollSway),
       [pUp]: d(primaryUpRx, fem ? -2.5 : 1.4, s.primaryUpLegRz - sway * legRollSway),
@@ -1063,11 +1063,12 @@ export function buildFemaleCrossedSeatedLegs(profile: RoleAnimationProfile): {
       // Neutral level pelvis so skirt hems & inner modesty shorts stay completely undistorted
       [B_HIPS]: d(sl.hipsRx),
       // Parallel, knees-together thighs with gentle opposite axial twist so shins cross cleanly at the ankles
+      // and both the planted right sole and crossed left sole remain level above y = 0.
       [B_R_UPLEG]: d(sl.upLegRx + 1.0, -sl.upLegRy, -sl.upLegRz, 8.5),
       [B_R_LEG]: d(sl.legRx + 14.0),
-      [B_R_FOOT]: d(sl.footRx - 4.0),
+      [B_R_FOOT]: d(sl.footRx - 10.0),
       [B_R_TOE]: d(),
-      [B_L_UPLEG]: d(sl.upLegRx - 1.0, sl.upLegRy, sl.upLegRz, -8.5),
+      [B_L_UPLEG]: d(sl.upLegRx - 0.5, sl.upLegRy, sl.upLegRz, -8.5),
       [B_L_LEG]: d(sl.legRx - 2.0),
       [B_L_FOOT]: d(sl.footRx + 2.0),
       [B_L_TOE]: d(),
