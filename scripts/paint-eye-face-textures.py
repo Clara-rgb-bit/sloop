@@ -39,12 +39,13 @@ def paint_hd_eye_blocks(base_img, norm_img, mr_img, spec):
     has_glasses_tint = spec.get("glassesTint", False)
     aspect = spec.get("eyeAspect", 2.0)
 
-    # Golden-ratio iris radius in eye-height units (eyeH = 1.0, eyeW = aspect ~2.0):
-    # iris_r = 0.49 -> spans ~49% of width (25.5% sclera on each side) and ~98% of height
-    # with iris_cy = -0.06 so upper lash cleanly overlaps top ~14% of iris!
-    iris_r = spec.get("irisRadius", 0.50 if is_female else 0.46)
+    # Golden-ratio soulful iris proportions (eyeH = 1.0, eyeW = aspect ~2.0):
+    # Larger iris (0.52 female / 0.50 male) positioned slightly higher (iris_cy = -0.06)
+    # so the top ~24-27% of the iris is naturally tucked under the curved upper eyelash
+    # and upper-lid cast shadow (zero white sclera visible above the iris!).
+    iris_r = spec.get("irisRadius", 0.55 if is_female else 0.53)
     pupil_r = iris_r * 0.44
-    iris_cy = -0.06
+    iris_cy = spec.get("irisCy", -0.075 if is_female else -0.07)
 
     b_px = base_img.load()
     x0, y0, size = 900, 4, 120
@@ -60,19 +61,22 @@ def paint_hd_eye_blocks(base_img, norm_img, mr_img, spec):
             r = math.hypot(ix, iy)
             ang = math.atan2(iy, ix)
 
-            # Soft natural warm ivory sclera (never harsh neon white!) with subtle corner warmth
-            corner_pink = smoothstep(0.56, 0.98, abs(u))
-            sc_r = lerp(236.0, 214.0, corner_pink * 0.50)
-            sc_g = lerp(231.0, 184.0, corner_pink * 0.50)
-            sc_b = lerp(228.0, 180.0, corner_pink * 0.50)
+            # Warm natural off-white sclera (never harsh glowing white) with corner warmth & AO
+            corner_pink = smoothstep(0.48, 0.96, abs(u))
+            sc_r = lerp(218.0, 192.0, corner_pink * 0.58)
+            sc_g = lerp(212.0, 164.0, corner_pink * 0.58)
+            sc_b = lerp(207.0, 158.0, corner_pink * 0.58)
 
-            sc_ao = 1.0 - 0.14 * clamp(u * u * 0.85, 0.0, 1.0)
+            # Inner/outer corner + subtle lower-rim ambient occlusion on the sclera
+            corner_ao = 1.0 - 0.25 * clamp(u * u * 0.92, 0.0, 1.0)
+            lower_ao = 1.0 - 0.12 * smoothstep(0.32, 0.80, v)
+            sc_ao = corner_ao * lower_ao
             col_r, col_g, col_b = sc_r * sc_ao, sc_g * sc_ao, sc_b * sc_ao
 
             # Iris + Crisp Dark Limbal Ring + Radial Fibers + Warm Lower Crescent + Deep Pupil
             if r < iris_r + 0.045:
                 iris_mask = 1.0 - smoothstep(iris_r - 0.020, iris_r + 0.024, r)
-                limbal_t = smoothstep(iris_r * 0.72, iris_r * 0.98, r)
+                limbal_t = smoothstep(iris_r * 0.70, iris_r * 0.98, r)
 
                 fiber = (
                     0.5
@@ -80,7 +84,7 @@ def paint_hd_eye_blocks(base_img, norm_img, mr_img, spec):
                     + 0.14 * math.cos(ang * 38.0 - 0.7)
                     + 0.08 * math.sin(ang * 60.0)
                 )
-                # Warm lower-iris luminous crescent (signature of lively, expressive eyes!)
+                # Warm lower-iris luminous crescent (signature of lively, expressive eyes)
                 lower_glow = smoothstep(0.02, iris_r * 0.82, iy) * (1.0 - limbal_t * 0.55)
 
                 radial_t = clamp((r - pupil_r) / max(1e-4, iris_r - pupil_r), 0.0, 1.0)
@@ -94,56 +98,76 @@ def paint_hd_eye_blocks(base_img, norm_img, mr_img, spec):
                 ir_b = clamp(ir_b * mod, 0, 255)
 
                 # Rich dark limbal ring framing iris cleanly against sclera
-                limb_mult = 1.0 - 0.50 * limbal_t
+                limb_mult = 1.0 - 0.52 * limbal_t
                 ir_r *= limb_mult
                 ir_g *= limb_mult
                 ir_b *= limb_mult
 
                 # Deep centered pupil
                 pupil_t = 1.0 - smoothstep(pupil_r - 0.018, pupil_r + 0.018, r)
-                ir_r = lerp(ir_r, 15.0, pupil_t)
-                ir_g = lerp(ir_g, 12.0, pupil_t)
-                ir_b = lerp(ir_b, 17.0, pupil_t)
+                ir_r = lerp(ir_r, 14.0, pupil_t)
+                ir_g = lerp(ir_g, 11.0, pupil_t)
+                ir_b = lerp(ir_b, 16.0, pupil_t)
 
                 col_r = lerp(col_r, ir_r, iris_mask)
                 col_g = lerp(col_g, ir_g, iris_mask)
                 col_b = lerp(col_b, ir_b, iris_mask)
 
-            # Natural upper-eyelid ambient occlusion shadow across top 28% of eyeball
-            top_shadow = 1.0 - smoothstep(-0.92, -0.22, v)
-            sh_mult = 1.0 - (0.28 if is_female else 0.30) * top_shadow
+            # Soft upper-eyelid cast shadow over top 25-30% of visible sclera + iris
+            lash_bottom = (-0.56 if is_female else -0.62) - 0.14 * (u * u)
+            top_shadow = 1.0 - smoothstep(lash_bottom - 0.06, 0.08, v)
+            sh_strength = 0.42 if is_female else 0.44
+            sh_mult = 1.0 - sh_strength * (top_shadow ** 1.15)
             col_r *= sh_mult
-            col_g *= sh_mult
+            col_g *= sh_mult * 0.99
             col_b *= sh_mult * 1.02
 
             # Crisp Jewel-like Dual Specular Catchlights (10:30 primary key + 4:30 soft secondary)
-            d_key = math.hypot(ix + iris_r * 0.30, iy + iris_r * 0.24)
-            key_glint = 1.0 - smoothstep(0.042, 0.088, d_key)
-            d_fill = math.hypot(ix - iris_r * 0.34, iy - iris_r * 0.28)
-            fill_glint = (1.0 - smoothstep(0.022, 0.056, d_fill)) * 0.58
+            # Attenuate catchlights cleanly where the upper eyelash overlaps
+            lid_clear = smoothstep(lash_bottom - 0.04, lash_bottom + 0.10, v)
+            d_key = math.hypot(ix + iris_r * 0.28, iy + iris_r * 0.18)
+            key_glint = (1.0 - smoothstep(0.040, 0.082, d_key)) * lid_clear
+            d_fill = math.hypot(ix - iris_r * 0.32, iy - iris_r * 0.28)
+            fill_glint = (1.0 - smoothstep(0.022, 0.052, d_fill)) * 0.54 * lid_clear
 
-            glint = clamp(key_glint * 0.96 + fill_glint, 0.0, 0.98)
+            glint = clamp(key_glint * 0.94 + fill_glint, 0.0, 0.96)
             col_r = lerp(col_r, 255.0, glint)
             col_g = lerp(col_g, 254.0, glint)
             col_b = lerp(col_b, 252.0, glint)
 
             if has_glasses_tint:
-                col_r = lerp(col_r, 232.0, 0.05)
-                col_g = lerp(col_g, 238.0, 0.05)
-                col_b = lerp(col_b, 246.0, 0.07)
+                col_r = lerp(col_r, 228.0, 0.05)
+                col_g = lerp(col_g, 234.0, 0.05)
+                col_b = lerp(col_b, 242.0, 0.07)
 
-            # Defined, naturally tapered dark upper eyelash line along top edge (v near -1)
-            lash_edge = -0.62 if is_female else -0.68
-            lash_t = 1.0 - smoothstep(-0.94, lash_edge, v)
-            col_r = lerp(col_r, lash_rgb[0], lash_t * (0.96 if is_female else 0.90))
-            col_g = lerp(col_g, lash_rgb[1], lash_t * (0.96 if is_female else 0.90))
-            col_b = lerp(col_b, lash_rgb[2], lash_t * (0.96 if is_female else 0.90))
+            # Natural curved tapered upper eyelash line (graceful arch for female; clean subtle rim for male)
+            lash_top = -0.86
+            lash_body = (1.0 - smoothstep(lash_bottom - 0.09, lash_bottom + 0.05, v)) * smoothstep(
+                lash_top - 0.06, lash_top + 0.06, v
+            )
+            lash_strength = (0.95 if is_female else 0.84) * (1.0 - 0.18 * (u * u))
+            col_r = lerp(col_r, lash_rgb[0], lash_body * lash_strength)
+            col_g = lerp(col_g, lash_rgb[1], lash_body * lash_strength)
+            col_b = lerp(col_b, lash_rgb[2], lash_body * lash_strength)
 
-            # Soft warm lower-lid rim blending seamlessly into orbital skin
-            bot_t = smoothstep(0.70, 0.99, v)
-            col_r = lerp(col_r, skin_rgb[0] * 0.78, bot_t * 0.80)
-            col_g = lerp(col_g, skin_rgb[1] * 0.73, bot_t * 0.80)
-            col_b = lerp(col_b, skin_rgb[2] * 0.71, bot_t * 0.80)
+            # Soft skin-toned upper eyelid crease above the lash line so eyes blend organically into the face
+            upper_skin_t = 1.0 - smoothstep(-0.98, lash_top + 0.02, v)
+            crease_shade = 0.74 if is_female else 0.76
+            col_r = lerp(col_r, skin_rgb[0] * crease_shade, upper_skin_t * 0.92)
+            col_g = lerp(col_g, skin_rgb[1] * (crease_shade - 0.04), upper_skin_t * 0.92)
+            col_b = lerp(col_b, skin_rgb[2] * (crease_shade - 0.06), upper_skin_t * 0.92)
+
+            # Soft warm lower-lid rim & subtle orbital shadow blending seamlessly into lower socket skin
+            bot_t = smoothstep(0.68, 0.96, v)
+            col_r = lerp(col_r, skin_rgb[0] * 0.79, bot_t * 0.88)
+            col_g = lerp(col_g, skin_rgb[1] * 0.74, bot_t * 0.88)
+            col_b = lerp(col_b, skin_rgb[2] * 0.71, bot_t * 0.88)
+
+            # Soft inner/outer corner orbital skin blend so corners never look sharp or pasted-on
+            corner_blend = smoothstep(0.86, 1.0, abs(u))
+            col_r = lerp(col_r, skin_rgb[0] * 0.80, corner_blend * 0.65)
+            col_g = lerp(col_g, skin_rgb[1] * 0.75, corner_blend * 0.65)
+            col_b = lerp(col_b, skin_rgb[2] * 0.72, corner_blend * 0.65)
 
             if 0 <= px < base_img.width and 0 <= py < base_img.height:
                 b_px[px, py] = (
@@ -160,7 +184,9 @@ def paint_hd_eye_blocks(base_img, norm_img, mr_img, spec):
         for px in range(nx0 - 2, nx0 + nsize + 2):
             u = ((px - nx0 + 0.5) / nsize - 0.5) * 2.0
             v = ((py - ny0 + 0.5) / nsize - 0.5) * 2.0
-            in_cornea = 1.0 - smoothstep(0.62, 0.88, abs(v))
+            in_cornea = smoothstep(-0.62, -0.40, v) * (1.0 - smoothstep(0.58, 0.80, v)) * (
+                1.0 - smoothstep(0.75, 0.96, abs(u))
+            )
             nx = clamp(u * 0.28 * in_cornea, -0.5, 0.5)
             ny = clamp(-v * 0.28 * in_cornea, -0.5, 0.5)
             nz = math.sqrt(max(0.05, 1.0 - nx * nx - ny * ny))
@@ -170,7 +196,7 @@ def paint_hd_eye_blocks(base_img, norm_img, mr_img, spec):
                     int(clamp((ny * 0.5 + 0.5) * 255.0, 0, 255)),
                     int(clamp((nz * 0.5 + 0.5) * 255.0, 0, 255)),
                 )
-            rough_g = int(lerp(205.0, 20.0, in_cornea))
+            rough_g = int(lerp(208.0, 22.0, in_cornea))
             metal_b = int(lerp(0.0, 10.0, in_cornea))
             if 0 <= px < mr_img.width and 0 <= py < mr_img.height:
                 m_px[px, py] = (255, rough_g, metal_b)
@@ -190,14 +216,16 @@ def clean_eye_sockets_on_body(base_img, norm_img, mr_img, face_mask_tris, spec):
         alpha = int(clamp(tri[6], 0.0, 1.0) * 255)
         mdraw.polygon(pts, fill=alpha)
 
-    mask = mask.filter(ImageFilter.GaussianBlur(radius=3.0))
+    # Tighter feather radius (1.8px instead of 3.0px) so the mask never bleeds up into eyebrows
+    mask = mask.filter(ImageFilter.GaussianBlur(radius=1.8))
+    # Warmer, naturally shaded orbital eyelid tone (eliminates pale cheek-skin halos around sockets)
     socket_fill = Image.new(
         "RGB",
         (w, h),
         (
-            int(clamp(skin_rgb[0] * 0.94, 0, 255)),
-            int(clamp(skin_rgb[1] * 0.91, 0, 255)),
-            int(clamp(skin_rgb[2] * 0.90, 0, 255)),
+            int(clamp(skin_rgb[0] * 0.87, 0, 255)),
+            int(clamp(skin_rgb[1] * 0.82, 0, 255)),
+            int(clamp(skin_rgb[2] * 0.79, 0, 255)),
         ),
     )
     blended = Image.composite(socket_fill, base_img, mask)
