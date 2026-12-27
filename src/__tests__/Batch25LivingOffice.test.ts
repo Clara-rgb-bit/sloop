@@ -1110,49 +1110,127 @@ describe('Batch 4 — Solo-Gesturing Hardening, Wall-Aware Line of Sight & 11-GL
       const root = loadRealGlbRig(file);
       const clips = build(root);
       const relaxedClip = clips.get('Sitting_Relaxed_Loop')!;
+      const talkingClip = clips.get('Sitting_Talking_Loop')!;
+      const stretchClip = clips.get('Sitting_Stretch_Loop')!;
       expect(relaxedClip, `${role} missing Sitting_Relaxed_Loop`).toBeDefined();
+      expect(talkingClip, `${role} missing Sitting_Talking_Loop`).toBeDefined();
+      expect(stretchClip, `${role} missing Sitting_Stretch_Loop`).toBeDefined();
 
       const mixer = new THREE.AnimationMixer(root);
-      const action = mixer.clipAction(relaxedClip);
-      action.play();
       const lookup = buildBoneLookup(root);
 
-      for (const sampleTime of [0, relaxedClip.duration * 0.25, relaxedClip.duration * 0.5]) {
-        mixer.setTime(sampleTime);
-        root.updateMatrixWorld(true);
-
+      const readArmThighMetrics = () => {
         const lHip = lookup.get('mixamorigLeftUpLeg')!.getWorldPosition(new THREE.Vector3());
         const lKnee = lookup.get('mixamorigLeftLeg')!.getWorldPosition(new THREE.Vector3());
         const rHip = lookup.get('mixamorigRightUpLeg')!.getWorldPosition(new THREE.Vector3());
         const rKnee = lookup.get('mixamorigRightLeg')!.getWorldPosition(new THREE.Vector3());
+        const lElbow = lookup.get('mixamorigLeftForeArm')!.getWorldPosition(new THREE.Vector3());
+        const rElbow = lookup.get('mixamorigRightForeArm')!.getWorldPosition(new THREE.Vector3());
         const lHand = lookup.get('mixamorigLeftHand')!.getWorldPosition(new THREE.Vector3());
         const rHand = lookup.get('mixamorigRightHand')!.getWorldPosition(new THREE.Vector3());
+        const lMid = lElbow.clone().lerp(lHand, 0.55);
+        const rMid = rElbow.clone().lerp(rHand, 0.55);
+        const lTipNode =
+          lookup.get('mixamorigLeftHandMiddle3') ??
+          lookup.get('mixamorigLeftHandMiddle2') ??
+          lookup.get('mixamorigLeftHandMiddle1');
+        const rTipNode =
+          lookup.get('mixamorigRightHandMiddle3') ??
+          lookup.get('mixamorigRightHandMiddle2') ??
+          lookup.get('mixamorigRightHandMiddle1');
+        const lTip = lTipNode ? lTipNode.getWorldPosition(new THREE.Vector3()) : lHand.clone();
+        const rTip = rTipNode ? rTipNode.getWorldPosition(new THREE.Vector3()) : rHand.clone();
 
-        const lClosest = closestOnSegment(lHand, lHip, lKnee);
-        const rClosest = closestOnSegment(rHand, rHip, rKnee);
+        const lHandC = closestOnSegment(lHand, lHip, lKnee);
+        const rHandC = closestOnSegment(rHand, rHip, rKnee);
+        const lMidC = closestOnSegment(lMid, lHip, lKnee);
+        const rMidC = closestOnSegment(rMid, rHip, rKnee);
+        const lTipC = closestOnSegment(lTip, lHip, lKnee);
+        const rTipC = closestOnSegment(rTip, rHip, rKnee);
 
-        const lDist = lHand.distanceTo(lClosest.pt);
-        const rDist = rHand.distanceTo(rClosest.pt);
-        const lDy = lHand.y - lClosest.pt.y;
-        const rDy = rHand.y - rClosest.pt.y;
+        return {
+          lHand,
+          rHand,
+          lHandC,
+          rHandC,
+          lHandDist: lHand.distanceTo(lHandC.pt),
+          rHandDist: rHand.distanceTo(rHandC.pt),
+          lHandDy: lHand.y - lHandC.pt.y,
+          rHandDy: rHand.y - rHandC.pt.y,
+          lMidDy: lMid.y - lMidC.pt.y,
+          rMidDy: rMid.y - rMidC.pt.y,
+          lTipDy: lTip.y - lTipC.pt.y,
+          rTipDy: rTip.y - rTipC.pt.y,
+          lTipDist: lTip.distanceTo(lTipC.pt),
+          rTipDist: rTip.distanceTo(rTipC.pt),
+        };
+      };
 
-        // Hands rest cleanly on top of thighs: neither floating in mid-air nor clipping into thighs/torso
-        expect(lDist, `${role} t=${sampleTime} L hand-to-thigh dist`).toBeLessThanOrEqual(0.14);
-        expect(rDist, `${role} t=${sampleTime} R hand-to-thigh dist`).toBeLessThanOrEqual(0.14);
-        expect(lDy, `${role} t=${sampleTime} L hand above thigh`).toBeGreaterThanOrEqual(0.05);
-        expect(lDy, `${role} t=${sampleTime} L hand above thigh`).toBeLessThanOrEqual(0.125);
-        expect(rDy, `${role} t=${sampleTime} R hand above thigh`).toBeGreaterThanOrEqual(0.05);
-        expect(rDy, `${role} t=${sampleTime} R hand above thigh`).toBeLessThanOrEqual(0.125);
+      // 1. Sitting_Relaxed_Loop: hands, forearms, and fingertips rest cleanly on top of thighs
+      // (clearing ~87-101 mm thigh/skirt mesh radius + palm thickness without floating)
+      const relaxedAction = mixer.clipAction(relaxedClip);
+      relaxedAction.play();
+      for (const frac of [0, 0.25, 0.5, 0.75]) {
+        const sampleTime = relaxedClip.duration * frac;
+        mixer.setTime(sampleTime);
+        root.updateMatrixWorld(true);
+        const m = readArmThighMetrics();
+
+        expect(m.lHandDist, `${role} relaxed t=${sampleTime} L hand-to-thigh dist`).toBeLessThanOrEqual(0.23);
+        expect(m.rHandDist, `${role} relaxed t=${sampleTime} R hand-to-thigh dist`).toBeLessThanOrEqual(0.23);
+        expect(m.lHandDy, `${role} relaxed t=${sampleTime} L hand above thigh`).toBeGreaterThanOrEqual(0.115);
+        expect(m.lHandDy, `${role} relaxed t=${sampleTime} L hand above thigh`).toBeLessThanOrEqual(0.215);
+        expect(m.rHandDy, `${role} relaxed t=${sampleTime} R hand above thigh`).toBeGreaterThanOrEqual(0.115);
+        expect(m.rHandDy, `${role} relaxed t=${sampleTime} R hand above thigh`).toBeLessThanOrEqual(0.215);
+        // Forearm mid-point & fingertips stay cleanly above the thigh mesh surface (zero downward stabbing)
+        expect(m.lMidDy, `${role} relaxed t=${sampleTime} L mid-forearm above thigh`).toBeGreaterThanOrEqual(0.125);
+        expect(m.rMidDy, `${role} relaxed t=${sampleTime} R mid-forearm above thigh`).toBeGreaterThanOrEqual(0.125);
+        expect(m.lTipDy, `${role} relaxed t=${sampleTime} L fingertip above thigh`).toBeGreaterThanOrEqual(0.095);
+        expect(m.rTipDy, `${role} relaxed t=${sampleTime} R fingertip above thigh`).toBeGreaterThanOrEqual(0.095);
         // Hands stay laterally separated from centerline (no left/right hand overlap) and aligned over thighs
-        expect(lHand.x, `${role} t=${sampleTime} L hand X`).toBeGreaterThanOrEqual(0.045);
-        expect(rHand.x, `${role} t=${sampleTime} R hand X`).toBeLessThanOrEqual(-0.045);
-        expect(Math.abs(lHand.x - lClosest.pt.x), `${role} L hand lateral offset`).toBeLessThanOrEqual(0.09);
-        expect(Math.abs(rHand.x - rClosest.pt.x), `${role} R hand lateral offset`).toBeLessThanOrEqual(0.09);
+        expect(m.lHand.x, `${role} relaxed t=${sampleTime} L hand X`).toBeGreaterThanOrEqual(0.045);
+        expect(m.rHand.x, `${role} relaxed t=${sampleTime} R hand X`).toBeLessThanOrEqual(-0.045);
+        expect(Math.abs(m.lHand.x - m.lHandC.pt.x), `${role} L hand lateral offset`).toBeLessThanOrEqual(0.11);
+        expect(Math.abs(m.rHand.x - m.rHandC.pt.x), `${role} R hand lateral offset`).toBeLessThanOrEqual(0.11);
         // Hands sit along the thigh in front of the torso
-        expect(lClosest.t, `${role} L hand thigh progression`).toBeGreaterThanOrEqual(0.1);
-        expect(lClosest.t, `${role} L hand thigh progression`).toBeLessThanOrEqual(0.85);
-        expect(rClosest.t, `${role} R hand thigh progression`).toBeGreaterThanOrEqual(0.1);
-        expect(rClosest.t, `${role} R hand thigh progression`).toBeLessThanOrEqual(0.85);
+        expect(m.lHandC.t, `${role} L hand thigh progression`).toBeGreaterThanOrEqual(0.1);
+        expect(m.lHandC.t, `${role} L hand thigh progression`).toBeLessThanOrEqual(0.85);
+        expect(m.rHandC.t, `${role} R hand thigh progression`).toBeGreaterThanOrEqual(0.1);
+        expect(m.rHandC.t, `${role} R hand thigh progression`).toBeLessThanOrEqual(0.85);
+      }
+      mixer.stopAllAction();
+
+      // 2. Sitting_Talking_Loop: resting & gesturing hands/forearms/fingertips clear thighs across all phases
+      const talkingAction = mixer.clipAction(talkingClip);
+      talkingAction.play();
+      for (const frac of [0, 0.25, 0.5, 0.75]) {
+        const sampleTime = talkingClip.duration * frac;
+        mixer.setTime(sampleTime);
+        root.updateMatrixWorld(true);
+        const m = readArmThighMetrics();
+
+        expect(m.lHandDy, `${role} talking t=${sampleTime} L hand above thigh`).toBeGreaterThanOrEqual(0.11);
+        expect(m.rHandDy, `${role} talking t=${sampleTime} R hand above thigh`).toBeGreaterThanOrEqual(0.11);
+        expect(m.lMidDy, `${role} talking t=${sampleTime} L mid-forearm above thigh`).toBeGreaterThanOrEqual(0.12);
+        expect(m.rMidDy, `${role} talking t=${sampleTime} R mid-forearm above thigh`).toBeGreaterThanOrEqual(0.12);
+        expect(m.lTipDy, `${role} talking t=${sampleTime} L fingertip above thigh`).toBeGreaterThanOrEqual(0.095);
+        expect(m.rTipDy, `${role} talking t=${sampleTime} R fingertip above thigh`).toBeGreaterThanOrEqual(0.095);
+      }
+      mixer.stopAllAction();
+
+      // 3. Sitting_Stretch_Loop: arms sweep cleanly clear of thighs across the entire stretch cycle
+      const stretchAction = mixer.clipAction(stretchClip);
+      stretchAction.play();
+      for (const frac of [0, 0.25, 0.5, 0.75]) {
+        const sampleTime = stretchClip.duration * frac;
+        mixer.setTime(sampleTime);
+        root.updateMatrixWorld(true);
+        const m = readArmThighMetrics();
+
+        expect(m.lHandDist, `${role} stretch t=${sampleTime} L hand-to-thigh dist`).toBeGreaterThanOrEqual(0.14);
+        expect(m.rHandDist, `${role} stretch t=${sampleTime} R hand-to-thigh dist`).toBeGreaterThanOrEqual(0.14);
+        expect(m.lTipDist, `${role} stretch t=${sampleTime} L fingertip-to-thigh dist`).toBeGreaterThanOrEqual(0.14);
+        expect(m.rTipDist, `${role} stretch t=${sampleTime} R fingertip-to-thigh dist`).toBeGreaterThanOrEqual(0.14);
       }
       mixer.stopAllAction();
     }
