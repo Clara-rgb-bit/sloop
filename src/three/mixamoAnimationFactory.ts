@@ -51,6 +51,8 @@ export interface RoleStandingLegsConfig {
   /** Which leg bears primary weight in standing idle/talking/interact */
   weightLeg: 'left' | 'right';
   primaryUpLegRz: number;
+  /** Optional knee flexion override (degrees) for the weight-bearing leg (prevents bind-pose hyperextension) */
+  primaryLegRx?: number;
   primaryFootRz: number;
   softUpLegRz: number;
   softLegRx: number;
@@ -483,7 +485,7 @@ export function buildSittingStretchLoopClip(
     return {
       hipsOffset: {
         x: seatedLegs.hipsOffset.x,
-        y: seatedLegs.hipsOffset.y + stretchW * 0.008,
+        y: seatedLegs.hipsOffset.y,
         z: seatedLegs.hipsOffset.z,
       },
       bones: {
@@ -895,7 +897,7 @@ export function buildSittingRelaxedLoopClip(
     hipsOffset: { x: number; y: number; z: number };
     bones: PoseMap;
   },
-  duration = 4.6,
+  duration = 5.4,
   sampleCount = 24,
   calibrationOverride?: Partial<SittingRelaxedArmCalibration>,
 ): THREE.AnimationClip {
@@ -978,50 +980,45 @@ function evalRelaxedArms(
 function evalStandingLegs(
   profile: RoleAnimationProfile,
   sway: number,
-  breath = 0,
 ): {
   hipsOffset: { x: number; y: number; z: number };
   bones: PoseMap;
 } {
   const s = profile.standingLegs;
   const fem = profile.archetype === 'female';
-  if (profile.expressive.expressiveIdle) {
-    const rightBias = 0.5 + 0.5 * sway;
-    const leftKneeDeg = 1.5 + rightBias * 4.2;
-    const rightKneeDeg = 6.2 - rightBias * 4.2;
-    return {
-      hipsOffset: { x: s.hipsOffsetX + sway * 0.016, y: -0.004 + breath * 0.004, z: 0 },
-      bones: {
-        [B_HIPS]: d(0, s.hipsRy + sway * 3.6, s.hipsRz + sway * 2.1),
-        [B_L_UPLEG]: d(0.5 - rightBias * 2.8, 3, s.primaryUpLegRz - sway * 1.1),
-        [B_L_LEG]: d(leftKneeDeg),
-        [B_L_FOOT]: d(-leftKneeDeg * 0.5 - 0.8, 0, s.primaryFootRz),
-        [B_L_TOE]: d(),
-        [B_R_UPLEG]: d(-4 + rightBias * 2.8, -4, s.softUpLegRz - sway * 1.1),
-        [B_R_LEG]: d(rightKneeDeg),
-        [B_R_FOOT]: d(-rightKneeDeg * 0.45 - 0.5, 0, s.softFootRz),
-        [B_R_TOE]: d(),
-      },
-    };
-  }
-
   const isRight = s.weightLeg === 'right';
   const [pUp, pLeg, pFoot, pToe, sUp, sLeg, sFoot, sToe] = isRight
     ? [B_R_UPLEG, B_R_LEG, B_R_FOOT, B_R_TOE, B_L_UPLEG, B_L_LEG, B_L_FOOT, B_L_TOE]
     : [B_L_UPLEG, B_L_LEG, B_L_FOOT, B_L_TOE, B_R_UPLEG, B_R_LEG, B_R_FOOT, B_R_TOE];
-  const legSway = fem ? 0.5 : 0.35;
+
+  // Calm, grounded standing lower-body settle: keep thighs, knees, shins, and feet
+  // steady and unhurried during rest/idle (no restless knee pumping or foot fidgeting).
+  const hipXShift = fem ? 0.0018 : 0.0015;
+  const hipYawSway = 0.35;
+  const hipRollSway = 0.22;
+  const legRollSway = fem ? 0.16 : 0.14;
+  const primaryKneeDeg = s.primaryLegRx ?? (fem ? 2.8 : 2.4);
+  const softKneeDeg = s.softLegRx;
+  // Counter-pitch thigh & ankle slightly when primaryKneeDeg is elevated (e.g. artist bind-pose
+  // knee offset) so the foot stays flat on the floor and the knee never hyperextends.
+  const primaryKneeExtra = Math.max(0, primaryKneeDeg - 3.0);
+  const primaryUpRx = (fem ? 0.5 : 0.4) - primaryKneeExtra * 0.5;
+  const primaryFootRx = (fem ? -2.0 : -1.8) - primaryKneeExtra * 0.45;
+  const softKneeExtra = Math.max(0, softKneeDeg - 6.0);
+  const softUpRx = (fem ? -4.5 : -2.4) - softKneeExtra * 0.45;
+  const softFootRx = (fem ? -3.0 : -1.8) - softKneeExtra * 0.4;
 
   return {
-    hipsOffset: { x: s.hipsOffsetX + sway * (fem ? 0.005 : 0.004), y: fem ? -0.003 : -0.002, z: 0 },
+    hipsOffset: { x: s.hipsOffsetX + sway * hipXShift, y: fem ? -0.003 : -0.002, z: 0 },
     bones: {
-      [B_HIPS]: d(0, s.hipsRy + sway * (fem ? 1.2 : 0.75), s.hipsRz + sway * (fem ? 0.7 : 0.45)),
-      [pUp]: d(fem ? 0.5 : 0.4, fem ? -3.5 : 1.4, s.primaryUpLegRz - sway * legSway),
-      [pLeg]: d(fem ? 1.5 : 1.4),
-      [pFoot]: d(fem ? -2 : -1.8, 0, s.primaryFootRz),
+      [B_HIPS]: d(0, s.hipsRy + sway * hipYawSway, s.hipsRz + sway * hipRollSway),
+      [pUp]: d(primaryUpRx, fem ? -2.5 : 1.4, s.primaryUpLegRz - sway * legRollSway),
+      [pLeg]: d(primaryKneeDeg),
+      [pFoot]: d(primaryFootRx, 0, s.primaryFootRz),
       [pToe]: d(),
-      [sUp]: d(fem ? -4.5 : -2.4, fem ? 4.5 : -1.8, s.softUpLegRz - sway * legSway),
-      [sLeg]: d(s.softLegRx),
-      [sFoot]: d(fem ? -3 : -1.8, 0, s.softFootRz),
+      [sUp]: d(softUpRx, fem ? 3.2 : -1.8, s.softUpLegRz - sway * legRollSway),
+      [sLeg]: d(softKneeDeg),
+      [sFoot]: d(softFootRx, 0, s.softFootRz),
       [sToe]: d(),
     },
   };
@@ -1088,7 +1085,7 @@ export function buildSittingCrossedLoopClip(
     hipsOffset: { x: number; y: number; z: number };
     bones: PoseMap;
   },
-  duration = 5.0,
+  duration = 5.8,
   sampleCount = 24,
 ): THREE.AnimationClip {
   const cal = computeSittingRelaxedCalibration(frames, crossedLegs);
@@ -1146,15 +1143,15 @@ export function buildIdleLoopClip(
         const headTilt = sin(tau + 0.35);
         const rightThink = pow(max(0, sin(tau - 0.35)), 1.6);
         const leftDrift = pow(max(0, sin(tau - PI * 0.95)), 1.5);
-        const legs = evalStandingLegs(profile, weightShift, breath);
+        const legs = evalStandingLegs(profile, weightShift);
         const arms = evalRelaxedArms(profile, breath, rightThink, leftDrift);
         return {
           hipsOffset: legs.hipsOffset,
           bones: {
             ...legs.bones,
-            [B_SPINE]: d(-0.8 - breath * 1.1, -weightShift * 1.5 + rightThink * 1.6, -st.hipsRz - weightShift * 1.5),
-            [B_SPINE1]: d(-0.6 - breath * 1.3, -1.1 - weightShift * 1.2 + rightThink * 1.4),
-            [B_SPINE2]: d(-0.4 - breath * 1.5, -0.9 - weightShift + rightThink * 1.2),
+            [B_SPINE]: d(-0.8 - breath * 1.1, -weightShift * 0.5 + rightThink * 1.4, -st.hipsRz - weightShift * 0.25),
+            [B_SPINE1]: d(-0.6 - breath * 1.3, -0.8 - weightShift * 0.4 + rightThink * 1.2),
+            [B_SPINE2]: d(-0.4 - breath * 1.5, -0.6 - weightShift * 0.35 + rightThink * 1.0),
             [B_NECK]: d(1.2 + headNod * 2.2 + breath * 0.6, headYaw * 5.2, headTilt * 1.8),
             [B_HEAD]: d(0.8 + headNod * 3 - breath * 0.5, headYaw * 7.8, headTilt * 2.4),
             ...arms,
@@ -1208,7 +1205,7 @@ export function buildIdleTalkingLoopClip(
     const sinTau = sin(tau);
     const spineRx = fem ? 1.5 : 1.1;
 
-    const legs = evalStandingLegs(profile, sway * (fem ? 0.8 : 0.72), ex.expressiveIdle ? breath * 0.6 : 0);
+    const legs = evalStandingLegs(profile, sway * (fem ? 0.7 : 0.65));
 
     return {
       hipsOffset: legs.hipsOffset,
@@ -1569,7 +1566,7 @@ export function buildRoleCustomClips(
   );
   clips.set(
     'Sitting_Relaxed_Loop',
-    buildSittingRelaxedLoopClip(frames, seatedLegs, 4.6, 24, relaxedCalibration),
+    buildSittingRelaxedLoopClip(frames, seatedLegs, 5.4, 24, relaxedCalibration),
   );
   if (profile.archetype === 'female') {
     const crossedLegs = buildFemaleCrossedSeatedLegs(profile);

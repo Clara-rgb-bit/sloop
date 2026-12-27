@@ -38,6 +38,8 @@ import {
 } from '../three/socialMicroHabits';
 import {
   computeClipCrossfadeSec,
+  CROSSED_LEGS_TALK_COOLDOWN_SEC,
+  CROSSED_LEGS_WINDOW_SEC,
   FLAGSHIP_CHARACTER_CONFIGS,
   GlbSkinnedRigAdapter,
   resolveNonSoloPose,
@@ -1806,6 +1808,322 @@ describe('Female Seated Privacy Protection — Options 2 & 4 (Modesty Shorts, Do
         expect(raycastTopY(furnObj, rCalf.x, rCalf.z), `${role} crossed slot=${slotIdx} R calf clear`).toBeNull();
         expect(raycastTopY(furnObj, lFt.x, lFt.z), `${role} crossed slot=${slotIdx} L foot clear`).toBeNull();
         expect(raycastTopY(furnObj, rFt.x, rFt.z), `${role} crossed slot=${slotIdx} R foot clear`).toBeNull();
+      }
+      mixer.stopAllAction();
+    }
+  }, 30_000);
+});
+
+describe('Calm Resting/Idle Leg Micro-Motions & All-11-Character Anti-Distortion Audit', () => {
+  it('enforces unhurried lounge posture switching cadence and conversation-turn hysteresis', () => {
+    expect(CROSSED_LEGS_WINDOW_SEC).toBeGreaterThanOrEqual(45);
+    expect(SEATED_POSTURE_CROSSFADE_SEC).toBeGreaterThanOrEqual(0.8);
+    expect(CROSSED_LEGS_TALK_COOLDOWN_SEC).toBeGreaterThanOrEqual(15);
+
+    // Verify conversation-turn hysteresis in GlbSkinnedRigAdapter:
+    // While actively conversing on a lounge seat (chat_talk -> chat_listen within cooldown),
+    // a female character stays in Sitting_Relaxed_Loop instead of crossing/uncrossing every turn.
+    const { scene, clips } = createMinimalRigSceneForSoloTest();
+    const cfg = FLAGSHIP_CHARACTER_CONFIGS.clara!;
+    const adapter = new GlbSkinnedRigAdapter(
+      'hysteresis-clara',
+      'permanent',
+      cfg,
+      scene,
+      { scene: new THREE.Group(), clips: Array.from(clips.values()) },
+    );
+
+    // 1. Actively talking on lounge seat -> Sitting_Talking_Loop
+    adapter.updatePose('chat_talk', 0, 10.0, 0.033, false, false, {
+      isSeated: true,
+      hasConversationPartner: true,
+      isLoungeSeat: true,
+      preferCrossedLegs: true,
+    });
+    expect(adapter.getActiveClipName()).toBe('Sitting_Talking_Loop');
+
+    // 2. Partner's turn 8s later (within cooldown) -> stays Sitting_Relaxed_Loop (no restless leg crossing)
+    adapter.updatePose('chat_listen', 0, 18.0, 0.033, false, false, {
+      isSeated: true,
+      hasConversationPartner: true,
+      isLoungeSeat: true,
+      preferCrossedLegs: true,
+    });
+    expect(adapter.getActiveClipName()).toBe('Sitting_Relaxed_Loop');
+
+    // 3. Quietly settled beyond cooldown (> 20s after talking) -> allowed to cross ankles gently
+    adapter.updatePose('chat_listen', 0, 32.0, 0.033, false, false, {
+      isSeated: true,
+      hasConversationPartner: true,
+      isLoungeSeat: true,
+      preferCrossedLegs: true,
+    });
+    expect(adapter.getActiveClipName()).toBe('Sitting_Crossed_Loop');
+
+    adapter.dispose();
+  });
+
+  it('verifies calm leg rotation/translation bounds and anatomical anti-distortion limits across all 11 real GLB characters', async () => {
+    const { NodeIO } = await import('@gltf-transform/core');
+    const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+    const { MeshoptDecoder } = await import('meshoptimizer');
+    const dracoSpecifier = 'draco3dgltf';
+    const pathSpecifier = 'node:path';
+    const [draco3d, pathMod] = (await Promise.all([
+      import(/* @vite-ignore */ dracoSpecifier),
+      import(/* @vite-ignore */ pathSpecifier),
+    ])) as [
+      { createDecoderModule(): Promise<unknown> },
+      { resolve(...paths: string[]): string },
+    ];
+    await MeshoptDecoder.ready;
+    const io = new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({
+        'draco3d.decoder': await draco3d.createDecoderModule(),
+        'meshopt.decoder': MeshoptDecoder,
+      });
+    const cwd = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.() ?? '.';
+    const RAD2DEG = 180 / Math.PI;
+
+    const swingTwistAngles = (q: THREE.Quaternion, axis: THREE.Vector3) => {
+      const nq = q.clone().normalize();
+      if (nq.w < 0) nq.set(-nq.x, -nq.y, -nq.z, -nq.w);
+      const proj = nq.x * axis.x + nq.y * axis.y + nq.z * axis.z;
+      const twist = new THREE.Quaternion(axis.x * proj, axis.y * proj, axis.z * proj, nq.w);
+      if (twist.length() < 1e-6) {
+        return { twistDeg: 0, swingDeg: 2 * Math.acos(Math.min(1, Math.abs(nq.w))) * RAD2DEG };
+      }
+      twist.normalize();
+      const swing = nq.clone().multiply(twist.clone().invert());
+      return {
+        twistDeg: 2 * Math.atan2(proj, nq.w) * RAD2DEG,
+        swingDeg: 2 * Math.acos(Math.min(1, Math.abs(swing.w))) * RAD2DEG,
+      };
+    };
+
+    const legBoneSet = new Set([
+      'mixamorigHips',
+      'mixamorigLeftUpLeg',
+      'mixamorigLeftLeg',
+      'mixamorigLeftFoot',
+      'mixamorigLeftToeBase',
+      'mixamorigRightUpLeg',
+      'mixamorigRightLeg',
+      'mixamorigRightFoot',
+      'mixamorigRightToeBase',
+    ]);
+    const staticKneeFootSet = new Set([
+      'mixamorigLeftLeg',
+      'mixamorigLeftFoot',
+      'mixamorigLeftToeBase',
+      'mixamorigRightLeg',
+      'mixamorigRightFoot',
+      'mixamorigRightToeBase',
+    ]);
+    const jointLimits = [
+      { bone: 'mixamorigSpine', child: 'mixamorigSpine1', maxTwist: 25, maxSwing: 30 },
+      { bone: 'mixamorigSpine1', child: 'mixamorigSpine2', maxTwist: 25, maxSwing: 30 },
+      { bone: 'mixamorigSpine2', child: 'mixamorigNeck', maxTwist: 25, maxSwing: 30 },
+      { bone: 'mixamorigNeck', child: 'mixamorigHead', maxTwist: 35, maxSwing: 35 },
+      { bone: 'mixamorigLeftArm', child: 'mixamorigLeftForeArm', maxTwist: 65, maxSwing: 115 },
+      { bone: 'mixamorigRightArm', child: 'mixamorigRightForeArm', maxTwist: 65, maxSwing: 115 },
+      { bone: 'mixamorigLeftForeArm', child: 'mixamorigLeftHand', maxTwist: 112, maxSwing: 120 },
+      { bone: 'mixamorigRightForeArm', child: 'mixamorigRightHand', maxTwist: 112, maxSwing: 120 },
+      { bone: 'mixamorigLeftUpLeg', child: 'mixamorigLeftLeg', maxTwist: 25, maxSwing: 105 },
+      { bone: 'mixamorigRightUpLeg', child: 'mixamorigRightLeg', maxTwist: 25, maxSwing: 105 },
+      { bone: 'mixamorigLeftLeg', child: 'mixamorigLeftFoot', maxTwist: 15, maxSwing: 120 },
+      { bone: 'mixamorigRightLeg', child: 'mixamorigRightFoot', maxTwist: 15, maxSwing: 120 },
+      { bone: 'mixamorigLeftFoot', child: 'mixamorigLeftToeBase', maxTwist: 25, maxSwing: 55 },
+      { bone: 'mixamorigRightFoot', child: 'mixamorigRightToeBase', maxTwist: 25, maxSwing: 55 },
+    ] as const;
+
+    const roles = Object.keys(FLAGSHIP_CHARACTER_CONFIGS) as Array<
+      keyof typeof FLAGSHIP_CHARACTER_CONFIGS
+    >;
+    expect(roles).toHaveLength(11);
+
+    type GltfNode = ReturnType<
+      ReturnType<Awaited<ReturnType<typeof io.read>>['getRoot']>['listNodes']
+    >[number];
+
+    for (const role of roles) {
+      const cfg = FLAGSHIP_CHARACTER_CONFIGS[role]!;
+      const doc = await io.read(pathMod.resolve(cwd, 'public', cfg.modelPath));
+      const rootDoc = doc.getRoot();
+      const nodeMap = new Map<GltfNode, THREE.Object3D>();
+      const boneNodes = new Set<GltfNode>();
+      for (const skin of rootDoc.listSkins()) {
+        for (const j of skin.listJoints()) boneNodes.add(j);
+      }
+      const makeNode = (node: GltfNode): THREE.Object3D => {
+        const existing = nodeMap.get(node);
+        if (existing) return existing;
+        const obj = boneNodes.has(node) ? new THREE.Bone() : new THREE.Group();
+        obj.name = node.getName();
+        obj.position.fromArray(node.getTranslation());
+        obj.quaternion.fromArray(node.getRotation());
+        obj.scale.fromArray(node.getScale());
+        nodeMap.set(node, obj);
+        for (const child of node.listChildren()) obj.add(makeNode(child));
+        return obj;
+      };
+      const model = new THREE.Group();
+      for (const s of rootDoc.listScenes()) {
+        for (const n of s.listChildren()) model.add(makeNode(n));
+      }
+      model.updateMatrixWorld(true);
+
+      const rawBox = new THREE.Box3();
+      const v = new THREE.Vector3();
+      for (const node of rootDoc.listNodes()) {
+        const mesh = node.getMesh();
+        if (!mesh) continue;
+        const parentObj = nodeMap.get(node);
+        if (!parentObj) continue;
+        for (const prim of mesh.listPrimitives()) {
+          const posAcc = prim.getAttribute('POSITION');
+          if (!posAcc) continue;
+          const arr = posAcc.getArray() as Float32Array;
+          for (let i = 0; i < arr.length; i += 3) {
+            v.set(arr[i], arr[i + 1], arr[i + 2]).applyMatrix4(parentObj.matrixWorld);
+            rawBox.expandByPoint(v);
+          }
+        }
+      }
+      const heightScale = cfg.targetHeightM / (rawBox.max.y - rawBox.min.y);
+      model.scale.setScalar(heightScale);
+      model.position.y = -rawBox.min.y * heightScale;
+      model.updateMatrixWorld(true);
+
+      const lookup = buildBoneLookup(model);
+      const restLocalQuat = new Map<string, THREE.Quaternion>();
+      const restLocalAxis = new Map<string, THREE.Vector3>();
+      for (const { bone, child } of jointLimits) {
+        const bNode = lookup.get(bone);
+        const cNode = lookup.get(child);
+        if (!bNode || !cNode) continue;
+        restLocalQuat.set(bone, bNode.quaternion.clone().normalize());
+        const worldDir = cNode
+          .getWorldPosition(new THREE.Vector3())
+          .sub(bNode.getWorldPosition(new THREE.Vector3()))
+          .normalize();
+        const invWorldQ = bNode.getWorldQuaternion(new THREE.Quaternion()).invert();
+        restLocalAxis.set(bone, worldDir.applyQuaternion(invWorldQ).normalize());
+      }
+
+      const clips = buildRoleCustomClips(role, model);
+
+      // 1. Calm leg bounds in seated rest loops (0.0° leg rotation, 0.0mm hip translation)
+      const seatedRestClips: OfficeAnimClipName[] = [
+        'Sitting_Idle_Loop',
+        'Sitting_Relaxed_Loop',
+        'Sitting_Talking_Loop',
+        'Sitting_Stretch_Loop',
+        ...(cfg.gender === 'female' ? (['Sitting_Crossed_Loop'] as OfficeAnimClipName[]) : []),
+      ];
+      const qi = new THREE.Quaternion();
+      const qj = new THREE.Quaternion();
+      for (const cname of seatedRestClips) {
+        const clip = clips.get(cname)!;
+        for (const track of clip.tracks) {
+          const dotIdx = track.name.lastIndexOf('.');
+          const bName = track.name.slice(0, dotIdx).replace(/:/g, '');
+          const prop = track.name.slice(dotIdx + 1);
+          if (!legBoneSet.has(bName)) continue;
+          if (prop === 'quaternion') {
+            qi.set(track.values[0], track.values[1], track.values[2], track.values[3]);
+            for (let i = 4; i < track.values.length; i += 4) {
+              qj.set(track.values[i], track.values[i + 1], track.values[i + 2], track.values[i + 3]);
+              expect(
+                qi.angleTo(qj) * RAD2DEG,
+                `${role} ${cname} ${bName} must stay calm & still`,
+              ).toBeLessThanOrEqual(0.05);
+            }
+          } else if (prop === 'position' && bName === 'mixamorigHips') {
+            const p0 = new THREE.Vector3(track.values[0], track.values[1], track.values[2]);
+            const pi = new THREE.Vector3();
+            for (let i = 3; i < track.values.length; i += 3) {
+              pi.set(track.values[i], track.values[i + 1], track.values[i + 2]);
+              expect(
+                p0.distanceTo(pi),
+                `${role} ${cname} hips must not bob while seated`,
+              ).toBeLessThanOrEqual(1e-4);
+            }
+          }
+        }
+      }
+
+      // 2. Calm standing leg bounds in Idle_Loop & Idle_Talking_Loop
+      for (const cname of ['Idle_Loop', 'Idle_Talking_Loop'] as const) {
+        const clip = clips.get(cname)!;
+        for (const track of clip.tracks) {
+          const dotIdx = track.name.lastIndexOf('.');
+          const bName = track.name.slice(0, dotIdx).replace(/:/g, '');
+          const prop = track.name.slice(dotIdx + 1);
+          if (!legBoneSet.has(bName) || prop !== 'quaternion') continue;
+          let maxPairDeg = 0;
+          for (let i = 0; i < track.values.length; i += 4) {
+            qi.set(track.values[i], track.values[i + 1], track.values[i + 2], track.values[i + 3]);
+            for (let j = i + 4; j < track.values.length; j += 4) {
+              qj.set(track.values[j], track.values[j + 1], track.values[j + 2], track.values[j + 3]);
+              const ang = qi.angleTo(qj) * RAD2DEG;
+              if (ang > maxPairDeg) maxPairDeg = ang;
+            }
+          }
+          if (staticKneeFootSet.has(bName)) {
+            expect(maxPairDeg, `${role} ${cname} ${bName} knees/feet stay steady`).toBeLessThanOrEqual(0.05);
+          } else {
+            expect(maxPairDeg, `${role} ${cname} ${bName} calm hip/thigh sway`).toBeLessThanOrEqual(1.2);
+          }
+        }
+      }
+
+      // 3. Anatomical swing-twist, zero knee hyperextension & standing foot separation across all clips
+      const mixer = new THREE.AnimationMixer(model);
+      const gp = (n: string) => lookup.get(n)!.getWorldPosition(new THREE.Vector3());
+      const auditClips: OfficeAnimClipName[] = [
+        'Idle_Loop',
+        'Idle_Talking_Loop',
+        cfg.gender === 'female' ? 'Walk_Formal_Loop' : 'Walk_Loop',
+        ...seatedRestClips,
+      ];
+      for (const cname of auditClips) {
+        const clip = clips.get(cname)!;
+        mixer.stopAllAction();
+        mixer.clipAction(clip).play();
+        for (const frac of [0, 0.25, 0.5, 0.75]) {
+          mixer.setTime(clip.duration * frac);
+          model.updateMatrixWorld(true);
+
+          for (const { bone, maxTwist, maxSwing } of jointLimits) {
+            const bNode = lookup.get(bone);
+            const qRest = restLocalQuat.get(bone);
+            const axis = restLocalAxis.get(bone);
+            if (!bNode || !qRest || !axis) continue;
+            const qDelta = qRest.clone().invert().multiply(bNode.quaternion);
+            const { twistDeg, swingDeg } = swingTwistAngles(qDelta, axis);
+            expect(Math.abs(twistDeg), `${role} ${cname}@${frac} ${bone} twist`).toBeLessThanOrEqual(maxTwist);
+            expect(swingDeg, `${role} ${cname}@${frac} ${bone} swing`).toBeLessThanOrEqual(maxSwing);
+          }
+
+          for (const side of ['Left', 'Right'] as const) {
+            const thigh = gp(`mixamorig${side}Leg`).sub(gp(`mixamorig${side}UpLeg`)).normalize();
+            const shin = gp(`mixamorig${side}Foot`).sub(gp(`mixamorig${side}Leg`)).normalize();
+            const kneeBend = Math.acos(Math.max(-1, Math.min(1, thigh.dot(shin)))) * RAD2DEG;
+            const crossX = thigh.clone().cross(shin).x;
+            if (kneeBend > 4) {
+              expect(crossX, `${role} ${cname}@${frac} ${side} knee no hyperextension`).toBeGreaterThanOrEqual(-0.05);
+            }
+          }
+
+          if (cname !== 'Sitting_Crossed_Loop') {
+            expect(
+              gp('mixamorigLeftFoot').distanceTo(gp('mixamorigRightFoot')),
+              `${role} ${cname}@${frac} feet clear of self-clipping`,
+            ).toBeGreaterThanOrEqual(0.065);
+          }
+        }
       }
       mixer.stopAllAction();
     }
