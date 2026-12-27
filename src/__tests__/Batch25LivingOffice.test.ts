@@ -38,6 +38,7 @@ import {
 } from '../three/socialMicroHabits';
 import {
   computeClipCrossfadeSec,
+  computeLowerSeatKneeLiftRad,
   CROSSED_LEGS_TALK_COOLDOWN_SEC,
   CROSSED_LEGS_WINDOW_SEC,
   FLAGSHIP_CHARACTER_CONFIGS,
@@ -57,6 +58,7 @@ import {
 } from '../three/randomOfficeEvents';
 import {
   FURNITURE_AABBS,
+  LOUNGE_ACCENT_CHAIR_SEAT_Y,
   OFFICE_CHAIR_SEAT_Y,
   PERMANENT_STATIONS_3D,
   resolveSeatSurfaceY,
@@ -2128,4 +2130,261 @@ describe('Calm Resting/Idle Leg Micro-Motions & All-11-Character Anti-Distortion
       mixer.stopAllAction();
     }
   }, 30_000);
+
+  it('guarantees real-GLB skinned-mesh foot-to-floor clearance across all 11 characters in workstation, lounge sofa, lounge accent chair, crossed-ankle, standing, and walking poses', async () => {
+    // 1. Unit-verify pure lower-seat knee-lift helper
+    expect(computeLowerSeatKneeLiftRad(0, 1, 0.42)).toBe(0);
+    expect(computeLowerSeatKneeLiftRad(0.02, 1, 0.42)).toBe(0);
+    expect(computeLowerSeatKneeLiftRad(-0.03, 0, 0.42)).toBe(0);
+    expect(computeLowerSeatKneeLiftRad(-0.03, 1, 0.42)).toBeCloseTo(Math.asin(0.03 / 0.42), 5);
+
+    const { NodeIO } = await import('@gltf-transform/core');
+    const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+    const { MeshoptDecoder } = await import('meshoptimizer');
+    const dracoSpecifier = 'draco3dgltf';
+    const pathSpecifier = 'node:path';
+    const [draco3d, pathMod] = (await Promise.all([
+      import(/* @vite-ignore */ dracoSpecifier),
+      import(/* @vite-ignore */ pathSpecifier),
+    ])) as [
+      { createDecoderModule(): Promise<unknown> },
+      { resolve(...paths: string[]): string },
+    ];
+    await MeshoptDecoder.ready;
+    const io = new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({
+        'draco3d.decoder': await draco3d.createDecoderModule(),
+        'meshopt.decoder': MeshoptDecoder,
+      });
+    const cwd = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.() ?? '.';
+
+    type GltfNode = ReturnType<
+      ReturnType<Awaited<ReturnType<typeof io.read>>['getRoot']>['listNodes']
+    >[number];
+
+    interface SkinnedPrim {
+      posArr: Float32Array;
+      jointsArr: Uint16Array | Uint8Array | Float32Array;
+      weightsArr: Float32Array;
+      jointObjs: THREE.Object3D[];
+      invBindMats: THREE.Matrix4[];
+      jointNames: string[];
+    }
+
+    const loadSkinnedGlb = async (relPath: string) => {
+      const doc = await io.read(pathMod.resolve(cwd, relPath));
+      const rootDoc = doc.getRoot();
+      const nodeMap = new Map<GltfNode, THREE.Object3D>();
+      const boneNodes = new Set<GltfNode>();
+      for (const skin of rootDoc.listSkins()) {
+        for (const j of skin.listJoints()) boneNodes.add(j);
+      }
+      const makeNode = (node: GltfNode): THREE.Object3D => {
+        const existing = nodeMap.get(node);
+        if (existing) return existing;
+        const obj = boneNodes.has(node) ? new THREE.Bone() : new THREE.Group();
+        obj.name = node.getName();
+        obj.position.fromArray(node.getTranslation());
+        obj.quaternion.fromArray(node.getRotation());
+        obj.scale.fromArray(node.getScale());
+        nodeMap.set(node, obj);
+        for (const child of node.listChildren()) obj.add(makeNode(child));
+        return obj;
+      };
+      const model = new THREE.Group();
+      for (const s of rootDoc.listScenes()) {
+        for (const n of s.listChildren()) model.add(makeNode(n));
+      }
+      model.updateMatrixWorld(true);
+
+      const skinnedPrims: SkinnedPrim[] = [];
+      const rawBox = new THREE.Box3();
+      const v = new THREE.Vector3();
+      for (const node of rootDoc.listNodes()) {
+        const mesh = node.getMesh();
+        if (!mesh) continue;
+        const parentObj = nodeMap.get(node)!;
+        const skin = node.getSkin();
+        const jointObjs: THREE.Object3D[] = [];
+        const invBindMats: THREE.Matrix4[] = [];
+        const jointNames: string[] = [];
+        if (skin) {
+          const joints = skin.listJoints();
+          const ibmAcc = skin.getInverseBindMatrices();
+          const ibmArr = ibmAcc ? (ibmAcc.getArray() as Float32Array) : null;
+          for (let j = 0; j < joints.length; j++) {
+            jointObjs.push(nodeMap.get(joints[j])!);
+            jointNames.push(joints[j].getName().replace(/:/g, ''));
+            const m = new THREE.Matrix4();
+            if (ibmArr) m.fromArray(ibmArr, j * 16);
+            invBindMats.push(m);
+          }
+        }
+        for (const prim of mesh.listPrimitives()) {
+          const posAcc = prim.getAttribute('POSITION');
+          if (!posAcc) continue;
+          const posArr = new Float32Array(posAcc.getArray() as Float32Array);
+          for (let i = 0; i < posArr.length; i += 3) {
+            v.set(posArr[i], posArr[i + 1], posArr[i + 2]).applyMatrix4(parentObj.matrixWorld);
+            rawBox.expandByPoint(v);
+          }
+          const jAcc = prim.getAttribute('JOINTS_0');
+          const wAcc = prim.getAttribute('WEIGHTS_0');
+          if (skin && jAcc && wAcc) {
+            skinnedPrims.push({
+              posArr,
+              jointsArr: jAcc.getArray() as Uint16Array,
+              weightsArr: new Float32Array(wAcc.getArray() as Float32Array),
+              jointObjs,
+              invBindMats,
+              jointNames,
+            });
+          }
+        }
+      }
+
+      // Attach an invisible bounding box mesh matching rawBox so GlbSkinnedRigAdapter computes identical heightScale & baseModelY
+      const boundsMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(
+          rawBox.max.x - rawBox.min.x,
+          rawBox.max.y - rawBox.min.y,
+          rawBox.max.z - rawBox.min.z,
+        ),
+        new THREE.MeshBasicMaterial({ visible: false }),
+      );
+      rawBox.getCenter(boundsMesh.position);
+      model.add(boundsMesh);
+
+      const computeSkinnedMinY = () => {
+        let minY = Infinity;
+        let minLeftFootY = Infinity;
+        let minRightFootY = Infinity;
+        const p = new THREE.Vector3();
+        const skinned = new THREE.Vector3();
+        const tmp = new THREE.Vector3();
+        for (const sp of skinnedPrims) {
+          const mats = sp.jointObjs.map((obj, j) =>
+            new THREE.Matrix4().multiplyMatrices(obj.matrixWorld, sp.invBindMats[j]),
+          );
+          const vCount = sp.posArr.length / 3;
+          for (let i = 0; i < vCount; i++) {
+            p.set(sp.posArr[i * 3], sp.posArr[i * 3 + 1], sp.posArr[i * 3 + 2]);
+            skinned.set(0, 0, 0);
+            let maxW = -1;
+            let domJ = 0;
+            for (let k = 0; k < 4; k++) {
+              const w = sp.weightsArr[i * 4 + k];
+              if (w <= 0) continue;
+              const jIdx = sp.jointsArr[i * 4 + k];
+              if (w > maxW) {
+                maxW = w;
+                domJ = jIdx;
+              }
+              tmp.copy(p).applyMatrix4(mats[jIdx]);
+              skinned.addScaledVector(tmp, w);
+            }
+            if (skinned.y < minY) minY = skinned.y;
+            const jName = sp.jointNames[domJ] ?? '';
+            if (jName.includes('LeftFoot') || jName.includes('LeftToe')) {
+              if (skinned.y < minLeftFootY) minLeftFootY = skinned.y;
+            }
+            if (jName.includes('RightFoot') || jName.includes('RightToe')) {
+              if (skinned.y < minRightFootY) minRightFootY = skinned.y;
+            }
+          }
+        }
+        return { minY, minLeftFootY, minRightFootY };
+      };
+
+      return { model, computeSkinnedMinY };
+    };
+
+    const roles = Object.keys(FLAGSHIP_CHARACTER_CONFIGS) as Array<
+      keyof typeof FLAGSHIP_CHARACTER_CONFIGS
+    >;
+    expect(roles).toHaveLength(11);
+
+    for (const role of roles) {
+      const cfg = FLAGSHIP_CHARACTER_CONFIGS[role]!;
+      const { model, computeSkinnedMinY } = await loadSkinnedGlb(`public/${cfg.modelPath}`);
+      const adapter = new GlbSkinnedRigAdapter(`foot-ground-${role}`, 'permanent', cfg, model);
+
+      // A. Seated workstation (0.48 m) & lounge sofa (0.48 m) & lounge accent chair (0.45 m)
+      const seatedCases: Array<{
+        label: string;
+        pose: 'sit_type' | 'chat_listen' | 'chat_talk' | 'stretch';
+        isLoungeSeat: boolean;
+        seatSurfaceY: number;
+        preferCrossedLegs?: boolean;
+      }> = [
+        { label: 'workstation(0.48)', pose: 'sit_type', isLoungeSeat: false, seatSurfaceY: OFFICE_CHAIR_SEAT_Y },
+        { label: 'loungeSofaRelaxed(0.48)', pose: 'chat_listen', isLoungeSeat: true, seatSurfaceY: OFFICE_CHAIR_SEAT_Y },
+        { label: 'loungeSofaTalking(0.48)', pose: 'chat_talk', isLoungeSeat: true, seatSurfaceY: OFFICE_CHAIR_SEAT_Y },
+        { label: 'loungeSofaStretch(0.48)', pose: 'stretch', isLoungeSeat: true, seatSurfaceY: OFFICE_CHAIR_SEAT_Y },
+        { label: 'loungeChairRelaxed(0.45)', pose: 'chat_listen', isLoungeSeat: true, seatSurfaceY: LOUNGE_ACCENT_CHAIR_SEAT_Y },
+        { label: 'loungeChairTalking(0.45)', pose: 'chat_talk', isLoungeSeat: true, seatSurfaceY: LOUNGE_ACCENT_CHAIR_SEAT_Y },
+        { label: 'loungeChairStretch(0.45)', pose: 'stretch', isLoungeSeat: true, seatSurfaceY: LOUNGE_ACCENT_CHAIR_SEAT_Y },
+        ...(cfg.gender === 'female'
+          ? [
+              {
+                label: 'loungeSofaCrossed(0.48)',
+                pose: 'chat_listen' as const,
+                isLoungeSeat: true,
+                seatSurfaceY: OFFICE_CHAIR_SEAT_Y,
+                preferCrossedLegs: true,
+              },
+              {
+                label: 'loungeChairCrossed(0.45)',
+                pose: 'chat_listen' as const,
+                isLoungeSeat: true,
+                seatSurfaceY: LOUNGE_ACCENT_CHAIR_SEAT_Y,
+                preferCrossedLegs: true,
+              },
+            ]
+          : []),
+      ];
+
+      for (const sc of seatedCases) {
+        adapter.updatePose(sc.pose, 0, 1.0, 0.016, false, false, {
+          isSeated: true,
+          isLoungeSeat: sc.isLoungeSeat,
+          hasConversationPartner: true,
+          seatSurfaceY: sc.seatSurfaceY,
+          preferCrossedLegs: sc.preferCrossedLegs,
+          reducedMotion: true,
+        });
+        adapter.root.updateMatrixWorld(true);
+        const { minY, minLeftFootY, minRightFootY } = computeSkinnedMinY();
+        expect(minY, `${role} ${sc.label} footMinY >= -0.005 m`).toBeGreaterThanOrEqual(-0.005);
+        expect(minY, `${role} ${sc.label} planted foot <= 0.025 m`).toBeLessThanOrEqual(0.025);
+        if (sc.preferCrossedLegs) {
+          // Both planted right foot and suspended crossed left foot must clear y = 0
+          expect(minLeftFootY, `${role} ${sc.label} crossed L foot >= 0`).toBeGreaterThanOrEqual(0);
+          expect(minRightFootY, `${role} ${sc.label} planted R foot >= 0`).toBeGreaterThanOrEqual(0);
+        }
+      }
+
+      // B. Standing idle & walking regression checks
+      adapter.updatePose('idle', 0, 1.0, 0.016, false, false, {
+        isSeated: false,
+        reducedMotion: true,
+      });
+      adapter.root.updateMatrixWorld(true);
+      const idleRes = computeSkinnedMinY();
+      expect(idleRes.minY, `${role} standing Idle_Loop footMinY >= -0.005 m`).toBeGreaterThanOrEqual(-0.005);
+      expect(idleRes.minY, `${role} standing Idle_Loop footMinY <= 0.020 m`).toBeLessThanOrEqual(0.02);
+
+      // Walk cycle samples
+      adapter.updatePose('walk', 1.0, 0, 0.016, false, false, { isSeated: false });
+      for (let step = 0; step < 16; step++) {
+        adapter.updatePose('walk', 1.0, step * 0.08, 0.08, false, false, { isSeated: false });
+        adapter.root.updateMatrixWorld(true);
+        const walkRes = computeSkinnedMinY();
+        expect(walkRes.minY, `${role} Walk step=${step} footMinY >= -0.005 m`).toBeGreaterThanOrEqual(-0.005);
+      }
+
+      adapter.dispose();
+    }
+  }, 45_000);
 });
