@@ -243,7 +243,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(screen.getByTestId('pr-handoff-pill')).toHaveTextContent('PR #95');
     expect(screen.getByTestId('pr-handoff-pill')).toHaveTextContent('CI RUN');
     expect(screen.getByTestId('workflow-drive-mode')).toHaveTextContent(
-      'GitHub 实时驱动',
+      '实时状态驱动',
     );
     expect(
       screen.getByTestId('temp-collaborator-temp-test-engineer'),
@@ -533,7 +533,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     await user.click(screen.getByTestId('workflow-substep-trigger'));
     await user.click(screen.getByTestId('workflow-stage-qa_ci'));
     expect(claraSprite.getAttribute('data-x')).not.toBe(initialX);
-    expect(patrolIndicator).toHaveTextContent('GitHub CI');
+    expect(patrolIndicator).toHaveTextContent('实时拉取 CI 状态');
 
     // Transition to gate_audit sub-step inside 工作 phase: Clara patrols toward Quality Gates
     await user.click(screen.getByTestId('workflow-substep-trigger'));
@@ -1002,7 +1002,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.getByTestId('github-data-source-badge')).toHaveTextContent(
-        'GitHub 实时同步',
+        '实时同步',
       );
     });
 

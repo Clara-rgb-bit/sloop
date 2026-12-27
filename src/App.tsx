@@ -27,6 +27,10 @@ import { PerformanceRadarCard } from './components/PerformanceRadarCard';
 import { SecurityGatewayCard } from './components/SecurityGatewayCard';
 import { TopNavbar, type NavSectionId } from './components/TopNavbar';
 import { KANBAN_STAGES, SEED_LOOPS, SEED_TASKS } from './data/seedData';
+import {
+  SHOW_GITHUB_UI,
+  sanitizeDemoIdentity,
+} from './config/features';
 import { useGitHubLiveData } from './hooks/useGitHubLiveData';
 import { useIsMobileViewport } from './hooks/useIsMobileViewport';
 import { useWorkflowEngine } from './hooks/useWorkflowEngine';
@@ -202,13 +206,21 @@ export function App() {
   const isMobileViewport = useIsMobileViewport();
 
   const handleManualRefreshGitHub = useCallback(async () => {
-    setAnnouncement('正在拉取 Clara 最新工作流信号与 GitHub 实时数据...');
+    setAnnouncement(
+      SHOW_GITHUB_UI
+        ? '正在拉取 Clara 最新工作流信号与 GitHub 实时数据...'
+        : '正在拉取 Clara 最新工作流信号与实时数据...',
+    );
     const nextSource = await refreshGitHub(true);
     await refreshWorkflow();
     setAnnouncement(
       nextSource === 'live'
-        ? '已同步 Clara 推送的工作流信号与 GitHub 实时 PR、CI 状态'
-        : 'GitHub API 暂不可用，已优雅回退至本地演示模式',
+        ? SHOW_GITHUB_UI
+          ? '已同步 Clara 推送的工作流信号与 GitHub 实时 PR、CI 状态'
+          : '已同步 Clara 推送的工作流信号与实时 PR、CI 状态'
+        : SHOW_GITHUB_UI
+          ? 'GitHub API 暂不可用，已优雅回退至本地演示模式'
+          : '实时数据接口暂不可用，已优雅回退至本地演示模式',
     );
   }, [refreshGitHub, refreshWorkflow]);
 
@@ -377,7 +389,9 @@ export function App() {
           }),
         );
         setAnnouncement(
-          `已更新本地草稿「${targetDraft.title}」阶段至${stageLabel}（未同步 GitHub）`,
+          SHOW_GITHUB_UI
+            ? `已更新本地草稿「${targetDraft.title}」阶段至${stageLabel}（未同步 GitHub）`
+            : `已更新本地草稿「${targetDraft.title}」阶段至${stageLabel}`,
         );
         return;
       }
@@ -469,7 +483,9 @@ export function App() {
       setUserTasks((prev) => [normalizedDraft, ...prev]);
 
       if (githubSource === 'live') {
-        const message = `已保存本地草稿「${normalizedDraft.title}」（未同步 GitHub），可一键复制派发模板提交至 GitHub 或 Clara`;
+        const message = SHOW_GITHUB_UI
+          ? `已保存本地草稿「${normalizedDraft.title}」（未同步 GitHub），可一键复制派发模板提交至 GitHub 或 Clara`
+          : `已保存本地草稿「${normalizedDraft.title}」，可一键复制派发模板提交给 Clara`;
         setAnnouncement(message);
         showActionToast(
           {
@@ -505,7 +521,9 @@ export function App() {
 
   const handleTaskDispatched = useCallback(() => {
     setAnnouncement(
-      '任务已派发至 GitHub Issue（stitch-task），正在刷新 Clara 工作流与 GitHub 实时数据...',
+      SHOW_GITHUB_UI
+        ? '任务已派发至 GitHub Issue（stitch-task），正在刷新 Clara 工作流与 GitHub 实时数据...'
+        : '任务已派发，正在刷新 Clara 工作流与实时数据...',
     );
     void refreshGitHub(true).then(() => refreshWorkflow());
   }, [refreshGitHub, refreshWorkflow]);
@@ -605,7 +623,11 @@ export function App() {
       setFilters(INITIAL_FILTERS);
       setSelectedTaskId(null);
       setActivePrTaskId(null);
-      setAnnouncement('已清空本地草稿并恢复 Clara & GitHub 实时数据视图');
+      setAnnouncement(
+        SHOW_GITHUB_UI
+          ? '已清空本地草稿并恢复 Clara & GitHub 实时数据视图'
+          : '已清空本地草稿并恢复 Clara 实时数据视图',
+      );
       showActionToast({
         message: '已清空本地草稿并重置筛选条件',
         tone: 'warning',
@@ -791,13 +813,15 @@ export function App() {
                 <div className="hero-meta-row">
                   <div className="repo-context-pill">
                     <span className="mono-value text-cyan">
-                      {githubSnapshot.repo.fullName}
+                      {SHOW_GITHUB_UI ? githubSnapshot.repo.fullName : 'AI Office'}
                     </span>
                     <span className="pill-divider" aria-hidden="true">
                       ·
                     </span>
                     <span className="mono-value text-muted">
-                      {githubSnapshot.repo.defaultBranch} · {SEED_LOOPS.length}-Loop Bento v3
+                      {SHOW_GITHUB_UI
+                        ? `${githubSnapshot.repo.defaultBranch} · ${SEED_LOOPS.length}-Loop Bento v3`
+                        : `${SEED_LOOPS.length}-Loop Bento v3`}
                     </span>
                   </div>
 
@@ -813,11 +837,15 @@ export function App() {
                       }`}
                       title={
                         githubLoading
-                          ? '正在拉取 Clara 工作流信号与 GitHub 公开数据'
+                          ? SHOW_GITHUB_UI
+                            ? '正在拉取 Clara 工作流信号与 GitHub 公开数据'
+                            : '正在拉取 Clara 工作流信号与实时数据'
                           : githubSource === 'live'
                             ? '由各部门同步至 Clara 后更新推送（页面聚焦时自动校验，支持手动刷新）'
-                            : githubErrorMessage ??
-                              '未获取到实时接口数据，已自动回退至本地演示模式'
+                            : SHOW_GITHUB_UI
+                              ? githubErrorMessage ??
+                                '未获取到实时接口数据，已自动回退至本地演示模式'
+                              : '未获取到实时接口数据，已自动回退至本地演示模式'
                       }
                     >
                       {githubLoading ? (
@@ -831,9 +859,13 @@ export function App() {
                       )}
                       <span>
                         {githubLoading
-                          ? 'GitHub 同步中...'
+                          ? SHOW_GITHUB_UI
+                            ? 'GitHub 同步中...'
+                            : '同步中...'
                           : githubSource === 'live'
-                            ? 'GitHub 实时同步'
+                            ? SHOW_GITHUB_UI
+                              ? 'GitHub 实时同步'
+                              : '实时同步'
                             : githubFallbackReason === 'rate_limited'
                               ? '本地演示模式 · 已限流'
                               : '本地演示模式'}
@@ -846,8 +878,12 @@ export function App() {
                       className="sync-refresh-btn"
                       onClick={() => void handleManualRefreshGitHub()}
                       disabled={githubLoading}
-                      aria-label="刷新 GitHub 实时数据"
-                      title="立即拉取 Clara 推送的最新工作流信号与 GitHub 实时数据"
+                      aria-label={SHOW_GITHUB_UI ? '刷新 GitHub 实时数据' : '刷新实时数据'}
+                      title={
+                        SHOW_GITHUB_UI
+                          ? '立即拉取 Clara 推送的最新工作流信号与 GitHub 实时数据'
+                          : '立即拉取 Clara 推送的最新工作流信号与实时数据'
+                      }
                     >
                       <RefreshCw
                         size={12}
@@ -874,15 +910,15 @@ export function App() {
                     </span>
                     <span
                       className="latest-commit-msg"
-                      title={githubSnapshot.latestCommit.message}
+                      title={sanitizeDemoIdentity(githubSnapshot.latestCommit.message)}
                     >
-                      {githubSnapshot.latestCommit.message}
+                      {sanitizeDemoIdentity(githubSnapshot.latestCommit.message)}
                     </span>
                     <span className="latest-commit-meta">
-                      {githubSnapshot.latestCommit.author} ·{' '}
+                      {sanitizeDemoIdentity(githubSnapshot.latestCommit.author)} ·{' '}
                       {formatRelativeTime(githubSnapshot.latestCommit.date)}
                     </span>
-                    {isSafeHttpUrl(githubSnapshot.latestCommit.url) && (
+                    {SHOW_GITHUB_UI && isSafeHttpUrl(githubSnapshot.latestCommit.url) && (
                       <a
                         href={githubSnapshot.latestCommit.url}
                         target="_blank"
@@ -1041,7 +1077,9 @@ export function App() {
           <div className="showcase-footer-inner">
             <span data-testid="showcase-footer-status">
               {githubSource === 'live'
-                ? 'AI Office · Dark Interactive Bento Showcase · 实时遥测来自 GitHub & Clara，仅本地草稿持久化至 localStorage'
+                ? SHOW_GITHUB_UI
+                  ? 'AI Office · Dark Interactive Bento Showcase · 实时遥测来自 GitHub & Clara，仅本地草稿持久化至 localStorage'
+                  : 'AI Office · Dark Interactive Bento Showcase · 实时遥测来自 Clara 工作流引擎，仅本地草稿持久化至 localStorage'
                 : 'AI Office · Dark Interactive Bento Showcase · 离线演示数据自动持久化至 localStorage (v3)'}
             </span>
             <span className="mono-value">

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SHOW_GITHUB_UI } from '../config/features';
 
 export interface WallScreenRoleStatus {
   roleId: string;
@@ -528,7 +529,7 @@ function drawPerfWall(
   ctx.font = '600 15px ui-monospace, monospace';
   const pipeSummary =
     snapshot.totalCiPipelines > 0
-      ? `PIPELINES: ${snapshot.passingCiCount}/${snapshot.totalCiPipelines} PASSING   ·   ${snapshot.isSynced ? 'LIVE GITHUB SYNC' : 'LOCAL TELEMETRY'}`
+      ? `PIPELINES: ${snapshot.passingCiCount}/${snapshot.totalCiPipelines} PASSING   ·   ${snapshot.isSynced ? (SHOW_GITHUB_UI ? 'LIVE GITHUB SYNC' : 'LIVE CLOUD SYNC') : 'LOCAL TELEMETRY'}`
       : 'PIPELINES: STANDBY · AWAITING CI TELEMETRY';
   ctx.fillText(pipeSummary, 44, 230);
 
@@ -691,7 +692,7 @@ function drawQaMonitor(ctx: CanvasRenderingContext2D, w: number, h: number) {
   const suites = [
     '✓ VirtualOffice.test.tsx (10/10)',
     '✓ Office3DLayout.test.ts (0 clip)',
-    '✓ GitHubIntegration.test.tsx',
+    SHOW_GITHUB_UI ? '✓ GitHubIntegration.test.tsx' : '✓ LiveSyncSuite.test.tsx',
     '✓ App.test.tsx (WCAG & A11y)',
   ];
   ctx.font = '16px ui-monospace, monospace';

@@ -11,6 +11,7 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react';
+import { SHOW_GITHUB_UI } from '../config/features';
 import { formatRelativeTime } from '../services/github';
 import {
   getRoleDisplayName,
@@ -120,7 +121,10 @@ export function LivePrStreamCard({
       {
         type: 'context' as const,
         lineNumber: 4,
-        content: `Updated: ${activePrTask?.updatedAt ?? '刚刚'} · ${pipeline?.prUrl ?? ''}`,
+        content:
+          SHOW_GITHUB_UI && pipeline?.prUrl
+            ? `Updated: ${activePrTask?.updatedAt ?? '刚刚'} · ${pipeline.prUrl}`
+            : `Updated: ${activePrTask?.updatedAt ?? '刚刚'} · 状态同步正常`,
       },
     ],
   };
@@ -389,16 +393,24 @@ export function LivePrStreamCard({
                   <span
                     className="pr-auto-merge-badge mono-value"
                     data-testid="pr-auto-merge-badge"
-                    title="由 .github/workflows/auto-merge.yml 在 CI 通过后自动合入 main"
+                    title={
+                      SHOW_GITHUB_UI
+                        ? '由 .github/workflows/auto-merge.yml 在 CI 通过后自动合入 main'
+                        : 'CI 门禁全部通过后自动合入主分支'
+                    }
                   >
                     <ShieldCheck size={12} aria-hidden="true" />
                     <span>
-                      {isMerged
-                        ? '已由 auto-merge.yml 合入'
-                        : 'CI 通过后 auto-merge.yml 自动合入'}
+                      {SHOW_GITHUB_UI
+                        ? isMerged
+                          ? '已由 auto-merge.yml 合入'
+                          : 'CI 通过后 auto-merge.yml 自动合入'
+                        : isMerged
+                          ? '已自动合入主分支'
+                          : 'CI 通过后自动合入'}
                     </span>
                   </span>
-                  {isSafeHttpUrl(pipeline.prUrl) && (
+                  {SHOW_GITHUB_UI && isSafeHttpUrl(pipeline.prUrl) && (
                     <a
                       href={pipeline.prUrl}
                       target="_blank"
@@ -437,7 +449,9 @@ export function LivePrStreamCard({
         </div>
       ) : (
         <div className="empty-bento-state">
-          当前暂无关联的 GitHub PR 代码流。本地草稿仅保存在浏览器中，不会自动创建 PR 流水线；提交真实 GitHub PR 后将在此实时同步。
+          {SHOW_GITHUB_UI
+            ? '当前暂无关联的 GitHub PR 代码流。本地草稿仅保存在浏览器中，不会自动创建 PR 流水线；提交真实 GitHub PR 后将在此实时同步。'
+            : '当前暂无关联的 PR 代码流。本地草稿仅保存在浏览器中，不会自动创建 PR 流水线；提交真实 PR 后将在此实时同步。'}
         </div>
       )}
 
@@ -454,7 +468,9 @@ export function LivePrStreamCard({
                 className="text-cyan"
                 aria-hidden="true"
               />
-              <span>GitHub 仓库 PR 实时流</span>
+              <span>
+                {SHOW_GITHUB_UI ? 'GitHub 仓库 PR 实时流' : '实时 PR 代码流'}
+              </span>
             </span>
             <span className="github-pr-stream-badge mono-value">
               {githubLoading
@@ -468,7 +484,11 @@ export function LivePrStreamCard({
           <div
             className="github-pr-list"
             role="list"
-            aria-label="GitHub 仓库 Pull Requests 列表"
+            aria-label={
+              SHOW_GITHUB_UI
+                ? 'GitHub 仓库 Pull Requests 列表'
+                : '实时 Pull Requests 列表'
+            }
           >
             {githubPulls.slice(0, 5).map((pr) => {
               const safePrUrl = isSafeHttpUrl(pr.url);
@@ -503,7 +523,7 @@ export function LivePrStreamCard({
                         {getRoleDisplayName(prRoles[0].roleId)} · {prRoles[0].stageLabel}
                       </span>
                     )}
-                    {safePrUrl && (
+                    {SHOW_GITHUB_UI && safePrUrl && (
                       <a
                         href={pr.url}
                         target="_blank"

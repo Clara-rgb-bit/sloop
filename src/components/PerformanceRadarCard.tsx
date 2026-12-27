@@ -1,4 +1,5 @@
 import { Activity, TrendingUp } from 'lucide-react';
+import { SHOW_GITHUB_UI } from '../config/features';
 import type { OverviewMetricsData } from '../utils/metrics';
 import { BentoCard } from './BentoCard';
 
@@ -74,7 +75,9 @@ export function PerformanceRadarCard({
           data-testid="radar-trend-pill"
           title={
             metrics.isLiveMetrics
-              ? `基于 GitHub 实时 PR (${metrics.mergedPrCount}/${metrics.totalPrCount} 已合入) 与 CI 遥测计算`
+              ? SHOW_GITHUB_UI
+                ? `基于 GitHub 实时 PR (${metrics.mergedPrCount}/${metrics.totalPrCount} 已合入) 与 CI 遥测计算`
+                : `基于实时 PR (${metrics.mergedPrCount}/${metrics.totalPrCount} 已合入) 与 CI 遥测计算`
               : '基于当前任务流水线状态计算'
           }
         >

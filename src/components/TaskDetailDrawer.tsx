@@ -26,6 +26,7 @@ import {
 } from '../data/officeCharacters';
 import { AUTONOMY_META, KANBAN_STAGES } from '../data/seedData';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
+import { SHOW_GITHUB_UI, sanitizeDemoCopy } from '../config/features';
 import type { GitHubDataSource } from '../types/github';
 import type {
   CICheckStatus,
@@ -227,7 +228,7 @@ export function TaskDetailDrawer({
                   className="local-draft-badge"
                   data-testid="drawer-local-draft-badge"
                 >
-                  本地草稿（未同步 GitHub）
+                  {SHOW_GITHUB_UI ? '本地草稿（未同步 GitHub）' : '本地草稿'}
                 </span>
               )}
             </div>
@@ -261,7 +262,9 @@ export function TaskDetailDrawer({
                       : task.stage}
                   </span>
                   <span className="detail-muted-text">
-                    由 GitHub 与 Clara 实时同步，阶段变更请通过 GitHub PR / Actions 推进
+                    {SHOW_GITHUB_UI
+                      ? '由 GitHub 与 Clara 实时同步，阶段变更请通过 GitHub PR / Actions 推进'
+                      : '由 Clara 工作流引擎实时同步，阶段变更请通过研发流水线推进'}
                   </span>
                 </div>
               </>
@@ -311,7 +314,11 @@ export function TaskDetailDrawer({
                   {PERMANENT_OFFICE_CHARACTERS[loop.id].roleTitle}
                 </div>
               )}
-              {loop && <p className="detail-muted-text">{loop.responsibility}</p>}
+              {loop && (
+                <p className="detail-muted-text">
+                  {sanitizeDemoCopy(loop.responsibility)}
+                </p>
+              )}
               {loop?.id === CLARA_LOOP_ID && (
                 <ul
                   className="detail-clara-duties"
@@ -394,7 +401,7 @@ export function TaskDetailDrawer({
                         </span>
                       )}
                     </div>
-                    {hasSafePrUrl && (
+                    {SHOW_GITHUB_UI && hasSafePrUrl && (
                       <a
                         href={task.pipeline.prUrl}
                         target="_blank"
@@ -443,8 +450,12 @@ export function TaskDetailDrawer({
             ) : (
               <div className="detail-box detail-muted-text">
                 {isLocalDraft
-                  ? '本地草稿仅保存在浏览器 localStorage，不会自动创建分支、GitHub PR 或 CI 检查项；可复制派发模板提交至 GitHub Issue 或 Clara。'
-                  : '当前任务尚未关联 GitHub PR 或 CI 检查项。'}
+                  ? SHOW_GITHUB_UI
+                    ? '本地草稿仅保存在浏览器 localStorage，不会自动创建分支、GitHub PR 或 CI 检查项；可复制派发模板提交至 GitHub Issue 或 Clara。'
+                    : '本地草稿仅保存在浏览器 localStorage，不会自动创建分支、PR 或 CI 检查项；可复制派发模板提交给 Clara。'
+                  : SHOW_GITHUB_UI
+                    ? '当前任务尚未关联 GitHub PR 或 CI 检查项。'
+                    : '当前任务尚未关联 PR 或 CI 检查项。'}
               </div>
             )}
           </div>
@@ -524,16 +535,24 @@ export function TaskDetailDrawer({
               <span
                 className="pr-auto-merge-badge mono-value"
                 data-testid="drawer-auto-merge-badge"
-                title="由 .github/workflows/auto-merge.yml 在 CI 通过后自动合入 main"
+                title={
+                  SHOW_GITHUB_UI
+                    ? '由 .github/workflows/auto-merge.yml 在 CI 通过后自动合入 main'
+                    : 'CI 门禁全部通过后自动合入主分支'
+                }
               >
                 <ShieldCheck size={12} aria-hidden="true" />
                 <span>
-                  {isMerged
-                    ? '已由 auto-merge.yml 合入'
-                    : 'auto-merge.yml 自动合入'}
+                  {SHOW_GITHUB_UI
+                    ? isMerged
+                      ? '已由 auto-merge.yml 合入'
+                      : 'auto-merge.yml 自动合入'
+                    : isMerged
+                      ? '已自动合入'
+                      : 'CI 通过后自动合入'}
                 </span>
               </span>
-              {hasSafePrUrl && (
+              {SHOW_GITHUB_UI && hasSafePrUrl && (
                 <a
                   href={task.pipeline.prUrl}
                   target="_blank"

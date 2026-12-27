@@ -1,3 +1,4 @@
+import { SHOW_GITHUB_UI } from '../config/features';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import { KANBAN_STAGES, SEED_TASKS, VALID_LOOP_IDS } from '../data/seedData';
 
@@ -317,7 +318,9 @@ export function buildTaskDispatchTemplate(
     '### 需求说明与验收目标',
     task.description || '待补充具体业务背景与验收标准。',
     '',
-    '### 5 阶段验收检查（提交至 GitHub Issue / Clara 派发）',
+    SHOW_GITHUB_UI
+      ? '### 5 阶段验收检查（提交至 GitHub Issue / Clara 派发）'
+      : '### 5 阶段验收检查（提交至 Clara 派发）',
     '- [ ] 5 阶段流转（派活 → 分发 → 工作 → 上线 → 待机）状态一致',
     '- [ ] 3D 轨道拖拽与缩放无黑屏闪烁',
     '- [ ] 角色走廊寻路与导航无死锁',

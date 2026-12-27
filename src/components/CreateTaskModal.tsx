@@ -14,6 +14,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
+import { SHOW_GITHUB_UI } from '../config/features';
 import { KANBAN_STAGES, PRIORITY_OPTIONS } from '../data/seedData';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
 import type {
@@ -35,6 +36,7 @@ export interface CreateTaskModalProps {
   loops: LoopAgent[];
   editingTask?: KanbanTask | null;
   returnFocusTo?: HTMLElement | null;
+  enableGitHubDispatch?: boolean;
   onMountChange?: (mounted: boolean) => void;
   onClose: () => void;
   onCreate: (task: KanbanTask) => void;
@@ -80,6 +82,7 @@ export function CreateTaskModal({
   loops,
   editingTask = null,
   returnFocusTo = null,
+  enableGitHubDispatch = SHOW_GITHUB_UI,
   onMountChange,
   onClose,
   onCreate,
@@ -127,7 +130,7 @@ export function CreateTaskModal({
   const [dispatchSuccess, setDispatchSuccess] =
     useState<DispatchSuccessState | null>(null);
 
-  const isUnlocked = !isEditMode && Boolean(dispatchToken);
+  const isUnlocked = enableGitHubDispatch && !isEditMode && Boolean(dispatchToken);
 
   const clearCopyResetTimer = () => {
     if (copyResetTimerRef.current !== null) {
@@ -237,7 +240,9 @@ export function CreateTaskModal({
 
     const nextDescription =
       description.trim() ||
-      '本地草稿（未同步 GitHub），仅保存在当前浏览器 localStorage。可一键复制派发模板提交至 GitHub Issue 或 Clara。';
+      (SHOW_GITHUB_UI
+        ? '本地草稿（未同步 GitHub），仅保存在当前浏览器 localStorage。可一键复制派发模板提交至 GitHub Issue 或 Clara。'
+        : '本地草稿，仅保存在当前浏览器 localStorage。可一键复制派发模板提交给 Clara。');
 
     const newTask: KanbanTask = {
       id: createDraftId(),
@@ -247,11 +252,14 @@ export function CreateTaskModal({
       priority,
       altitude,
       loopId,
-      insightSummary:
-        '本地草稿（未同步 GitHub）· 待提交至 GitHub Issue 或 Clara 编排。',
+      insightSummary: SHOW_GITHUB_UI
+        ? '本地草稿（未同步 GitHub）· 待提交至 GitHub Issue 或 Clara 编排。'
+        : '本地草稿 · 待提交给 Clara 编排。',
       solutionProposal:
         stage !== 'discovery'
-          ? '本地草稿方案记录（未创建真实 GitHub PR 或 CI 流水线）。'
+          ? SHOW_GITHUB_UI
+            ? '本地草稿方案记录（未创建真实 GitHub PR 或 CI 流水线）。'
+            : '本地草稿方案记录（仅保存在本地演示工作区）。'
           : undefined,
       progress: getStageProgress(stage),
       updatedAt: '刚刚',
@@ -371,7 +379,9 @@ export function CreateTaskModal({
     if (editingTask && onUpdate) {
       const nextDescription =
         description.trim() ||
-        '本地草稿（未同步 GitHub），仅保存在当前浏览器 localStorage。可一键复制派发模板提交至 GitHub Issue 或 Clara。';
+        (SHOW_GITHUB_UI
+          ? '本地草稿（未同步 GitHub），仅保存在当前浏览器 localStorage。可一键复制派发模板提交至 GitHub Issue 或 Clara。'
+          : '本地草稿，仅保存在当前浏览器 localStorage。可一键复制派发模板提交给 Clara。');
       const updatedTask: KanbanTask = {
         ...editingTask,
         id: editingTask.id,
@@ -384,7 +394,9 @@ export function CreateTaskModal({
         solutionProposal:
           stage !== 'discovery'
             ? editingTask.solutionProposal ??
-              '本地草稿方案记录（未创建真实 GitHub PR 或 CI 流水线）。'
+              (SHOW_GITHUB_UI
+                ? '本地草稿方案记录（未创建真实 GitHub PR 或 CI 流水线）。'
+                : '本地草稿方案记录（仅保存在本地演示工作区）。')
             : editingTask.solutionProposal,
         progress: getStageProgress(stage),
         updatedAt: '刚刚',
@@ -650,17 +662,18 @@ export function CreateTaskModal({
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)}>
             <div className="panel-body">
-              {isEditMode ? (
+              {isEditMode || !enableGitHubDispatch ? (
                 <div
                   className="local-draft-notice"
                   data-testid="create-modal-draft-badge"
                 >
                   <span className="local-draft-badge">
-                    本地草稿（未同步 GitHub）
+                    {enableGitHubDispatch ? '本地草稿（未同步 GitHub）' : '本地草稿'}
                   </span>
                   <span className="local-draft-notice-text">
-                    草稿仅保存在本地浏览器，不会生成伪造 PR 链接或模拟
-                    CI。可复制模板直接创建 GitHub Issue 或派发给 Clara。
+                    {enableGitHubDispatch
+                      ? '草稿仅保存在本地浏览器，不会生成伪造 PR 链接或模拟 CI。可复制模板直接创建 GitHub Issue 或派发给 Clara。'
+                      : '草稿仅保存在本地浏览器，可一键复制派发模板提交给 Clara 编排。'}
                   </span>
                 </div>
               ) : (
@@ -990,7 +1003,9 @@ export function CreateTaskModal({
                     ? '已复制派发模板'
                     : copyStatus === 'failed'
                       ? '复制失败'
-                      : '复制 GitHub / Clara 模板'}
+                      : SHOW_GITHUB_UI
+                        ? '复制 GitHub / Clara 模板'
+                        : '复制 Clara 派发模板'}
                 </span>
               </button>
               <button

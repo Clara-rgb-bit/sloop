@@ -6,6 +6,7 @@ import {
   Network,
   X,
 } from 'lucide-react';
+import { SHOW_GITHUB_UI } from '../config/features';
 import { QUICK_LINKS, type QuickLinkIcon } from '../data/quickLinks';
 import type { GitHubDataSource } from '../types/github';
 import type { OverviewMetricsData } from '../utils/metrics';
@@ -120,8 +121,14 @@ export function TopNavbar({
     ? `CI ${ciPassRate}% · 实时`
     : `离线演示 · CI ${ciPassRate}%`;
   const statusTitle = isLive
-    ? `GitHub 实时遥测：CI 通过率 ${ciPassRate}%（${metrics?.passingCiCount ?? 0}/${metrics?.totalCiPipelines ?? 0}）· ${openPrCount} Open / ${mergedPrCount} Merged PR`
+    ? SHOW_GITHUB_UI
+      ? `GitHub 实时遥测：CI 通过率 ${ciPassRate}%（${metrics?.passingCiCount ?? 0}/${metrics?.totalCiPipelines ?? 0}）· ${openPrCount} Open / ${mergedPrCount} Merged PR`
+      : `实时遥测：CI 通过率 ${ciPassRate}%（${metrics?.passingCiCount ?? 0}/${metrics?.totalCiPipelines ?? 0}）· ${openPrCount} Open / ${mergedPrCount} Merged PR`
     : `离线演示模式：本地任务 CI 通过率 ${ciPassRate}%`;
+
+  const visibleQuickLinks = SHOW_GITHUB_UI
+    ? QUICK_LINKS
+    : QUICK_LINKS.filter((link) => link.icon !== 'github');
 
   return (
     <header className="top-navbar">
@@ -203,28 +210,30 @@ export function TopNavbar({
             </>
           )}
 
-          <div
-            className="navbar-quick-links"
-            role="group"
-            aria-label="常用入口链接"
-          >
-            {QUICK_LINKS.map((link) => (
-              <a
-                key={link.id}
-                href={link.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="quick-link-icon-btn"
-                aria-label={link.label}
-                title={`${link.label} — ${link.description}`}
-              >
-                <QuickLinkIconGlyph icon={link.icon} />
-                <span className="quick-link-short-label">
-                  {link.shortLabel}
-                </span>
-              </a>
-            ))}
-          </div>
+          {visibleQuickLinks.length > 0 && (
+            <div
+              className="navbar-quick-links"
+              role="group"
+              aria-label="常用入口链接"
+            >
+              {visibleQuickLinks.map((link) => (
+                <a
+                  key={link.id}
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="quick-link-icon-btn"
+                  aria-label={link.label}
+                  title={`${link.label} — ${link.description}`}
+                >
+                  <QuickLinkIconGlyph icon={link.icon} />
+                  <span className="quick-link-short-label">
+                    {link.shortLabel}
+                  </span>
+                </a>
+              ))}
+            </div>
+          )}
 
           <div
             className="online-status-pill"

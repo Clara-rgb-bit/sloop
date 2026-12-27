@@ -15,6 +15,7 @@ import {
 } from '../data/officeCharacters';
 import { AUTONOMY_META, ROLE_GROUPS } from '../data/seedData';
 import type { UseWorkflowEngineResult } from '../hooks/useWorkflowEngine';
+import { SHOW_GITHUB_UI, sanitizeDemoCopy } from '../config/features';
 import {
   formatRelativeTime,
   selectFeaturedWorkflowRuns,
@@ -246,7 +247,9 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
           prNumber,
           ciLabel: 'CI FAIL',
           ciTone: 'red' as const,
-          actionsSummary: 'GitHub Actions · FAIL',
+          actionsSummary: SHOW_GITHUB_UI
+            ? 'GitHub Actions · FAIL'
+            : '云端构建 · FAIL',
         };
       }
       if (hasRunning) {
@@ -254,14 +257,18 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
           prNumber,
           ciLabel: 'CI RUN',
           ciTone: 'cyan' as const,
-          actionsSummary: 'GitHub Actions · RUNNING',
+          actionsSummary: SHOW_GITHUB_UI
+            ? 'GitHub Actions · RUNNING'
+            : '云端构建 · RUNNING',
         };
       }
       return {
         prNumber,
         ciLabel: 'CI PASS',
         ciTone: 'emerald' as const,
-        actionsSummary: 'GitHub Actions · LIVE PASS',
+        actionsSummary: SHOW_GITHUB_UI
+          ? 'GitHub Actions · LIVE PASS'
+          : '云端构建 · LIVE PASS',
       };
     }
 
@@ -273,7 +280,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
         prNumber,
         ciLabel: 'CI FAIL',
         ciTone: 'red' as const,
-        actionsSummary: 'Actions · 告警',
+        actionsSummary: SHOW_GITHUB_UI ? 'Actions · 告警' : '自动流水线 · 告警',
       };
     }
     if (hasRunning) {
@@ -281,14 +288,14 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
         prNumber,
         ciLabel: 'CI RUN',
         ciTone: 'cyan' as const,
-        actionsSummary: 'Actions · 运行中',
+        actionsSummary: SHOW_GITHUB_UI ? 'Actions · 运行中' : '自动流水线 · 运行中',
       };
     }
     return {
       prNumber,
       ciLabel: 'CI PASS',
       ciTone: 'emerald' as const,
-      actionsSummary: 'Actions · 全绿通过',
+      actionsSummary: SHOW_GITHUB_UI ? 'Actions · 全绿通过' : '自动流水线 · 全绿通过',
     };
   }, [
     githubSource,
@@ -438,16 +445,24 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
             role="status"
             aria-label={
               githubLoading
-                ? 'GitHub 同步中'
+                ? SHOW_GITHUB_UI
+                  ? 'GitHub 同步中'
+                  : '实时同步中'
                 : githubSource === 'live'
-                  ? 'GitHub 实时同步在线'
+                  ? SHOW_GITHUB_UI
+                    ? 'GitHub 实时同步在线'
+                    : '实时同步在线'
                   : '本地演示模式'
             }
             title={
               githubLoading
-                ? 'GitHub 同步中...'
+                ? SHOW_GITHUB_UI
+                  ? 'GitHub 同步中...'
+                  : '实时同步中...'
                 : githubSource === 'live'
-                  ? 'GitHub 实时同步'
+                  ? SHOW_GITHUB_UI
+                    ? 'GitHub 实时同步'
+                    : '实时同步'
                   : '本地演示模式'
             }
           />
@@ -653,7 +668,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
             </div>
 
             <p className="loop-inspector-desc">
-              {inspectedLoop.responsibility}
+              {sanitizeDemoCopy(inspectedLoop.responsibility)}
             </p>
 
             <div className="loop-inspector-metrics">

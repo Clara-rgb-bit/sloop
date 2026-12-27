@@ -1,3 +1,4 @@
+import { SHOW_GITHUB_UI } from '../config/features';
 import { LOOP_ID_TO_ROLE_ID, isRoleStateFresh } from '../services/workflowState';
 import type {
   GitHubDataSource,
@@ -248,7 +249,7 @@ export function deriveLiveLoopTelemetry({
       healthScore = healthScoreFromCi(ci.rate, ci.hasFailure);
       metrics = [
         {
-          label: 'Actions 通过率',
+          label: SHOW_GITHUB_UI ? 'Actions 通过率' : '流水线通过率',
           value: ci.rate !== null ? `${ci.rate}% (${ci.passing}/${ci.total})` : '待同步',
         },
         {

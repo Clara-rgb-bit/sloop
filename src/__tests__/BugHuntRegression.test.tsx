@@ -50,6 +50,7 @@ describe('Proactive Bug Hunt & Visual Polish Regressions', () => {
     const { rerender } = render(
       <CreateTaskModal
         isOpen
+        enableGitHubDispatch
         loops={SEED_LOOPS}
         onClose={onClose}
         onCreate={onCreate}
@@ -69,6 +70,7 @@ describe('Proactive Bug Hunt & Visual Polish Regressions', () => {
     rerender(
       <CreateTaskModal
         isOpen={false}
+        enableGitHubDispatch
         loops={SEED_LOOPS}
         onClose={onClose}
         onCreate={onCreate}

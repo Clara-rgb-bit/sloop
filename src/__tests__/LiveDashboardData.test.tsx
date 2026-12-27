@@ -168,7 +168,7 @@ describe('Live GitHub & Workflow Dashboard Data + Task Title + Calm Cadence', ()
 
     await waitFor(() => {
       expect(screen.getByTestId('github-data-source-badge')).toHaveTextContent(
-        'GitHub 实时同步',
+        '实时同步',
       );
     });
 
@@ -201,7 +201,7 @@ describe('Live GitHub & Workflow Dashboard Data + Task Title + Calm Cadence', ()
     await user.click(within(dialog).getByRole('button', { name: '创建任务' }));
 
     const draftList = screen.getByRole('list', {
-      name: /本地草稿（未同步 GitHub）/,
+      name: /本地草稿/,
     });
     expect(within(draftList).getByText('本地自定义巡检任务')).toBeInTheDocument();
     expect(within(sprintList).getByTestId('sprint-task-PR-108')).toBeInTheDocument();
@@ -407,7 +407,7 @@ describe('Live GitHub & Workflow Dashboard Data + Task Title + Calm Cadence', ()
 
     await waitFor(() => {
       expect(screen.getByTestId('github-data-source-badge')).toHaveTextContent(
-        'GitHub 实时同步',
+        '实时同步',
       );
     });
 
