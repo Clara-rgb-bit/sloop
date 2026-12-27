@@ -15,6 +15,7 @@ export interface LoopMetric {
 
 export interface LoopAgent {
   id: string;
+  employeeCode?: string;
   name: string;
   shortName: string;
   roleGroup: RoleGroup;

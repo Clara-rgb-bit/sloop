@@ -82,7 +82,8 @@ describe('AI Office · Dark Interactive Bento Showcase (8 Loops)', () => {
     expect(qaLeadNode).toHaveAttribute('aria-pressed', 'true');
     const inspector = screen.getByTestId('loop-inspector');
     expect(inspector).toHaveTextContent('测试主管');
-    expect(inspector).toHaveTextContent('KLtMgzvhtP8');
+    expect(inspector).toHaveTextContent('004');
+    expect(inspector).not.toHaveTextContent('KLtMgzvhtP8');
     expect(inspector).toHaveTextContent('已合并测试执行职责');
 
     // Sprint list filtered to KLtMgzvhtP8 tasks

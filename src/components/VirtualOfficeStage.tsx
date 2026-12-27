@@ -46,6 +46,7 @@ import {
   getRoleDisplayName,
   resolveRoleStateForCharacter,
 } from '../services/workflowState';
+import { getRoleEmployeeCode } from '../../shared/loopRoster';
 import { normalizeQueuedTasks } from '../../shared/workflowEngine';
 import {
   CLARA_DEPARTMENT_RESPONSES,
@@ -602,7 +603,7 @@ function CharacterSprite({
         </span>
       </button>
       <span id={`office-character-desc-${loop.id}`} className="sr-only">
-        {`${loop.name} (${loop.id})，${character.roleTitle}，${character.stationLabel}，${bubbleText}，${taskCount} 项任务，点击查看详情`}
+        {`${loop.name} (${loop.employeeCode ?? getRoleEmployeeCode(loop.id) ?? ''})，${character.roleTitle}，${character.stationLabel}，${bubbleText}，${taskCount} 项任务，点击查看详情`}
       </span>
     </div>
   );
