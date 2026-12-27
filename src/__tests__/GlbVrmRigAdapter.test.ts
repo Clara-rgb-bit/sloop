@@ -788,7 +788,8 @@ describe('CharacterRigAdapter — Mixamo Retargeting, Walk Calibration & Fallbac
     const artistIdleClip = artistClips.get('Idle_Loop')!;
     expect(measureTrackAngularSpanRad(artistIdleClip, 'mixamorigHead.quaternion')).toBeGreaterThan(0.12);
     expect(measureTrackAngularSpanRad(artistIdleClip, 'mixamorigRightForeArm.quaternion')).toBeGreaterThan(0.25);
-    expect(measureTrackAngularSpanRad(artistIdleClip, 'mixamorigHips.quaternion')).toBeGreaterThan(0.06);
+    // Lower-body idle hips stay intentionally calm & grounded (no restless leg/hip fidgeting)
+    expect(measureTrackAngularSpanRad(artistIdleClip, 'mixamorigHips.quaternion')).toBeLessThan(0.03);
 
     const artistTalkClip = artistClips.get('Idle_Talking_Loop')!;
     expect(measureTrackAngularSpanRad(artistTalkClip, 'mixamorigRightForeArm.quaternion')).toBeGreaterThan(0.45);

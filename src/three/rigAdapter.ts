@@ -343,11 +343,14 @@ export function resolveNonSoloPose(
   return pose;
 }
 
+/** Unhurried lounge seated posture window (55 s) so female characters stay calmly settled. */
+export const CROSSED_LEGS_WINDOW_SEC = 55;
+
 /**
  * Deterministically decides whether a female character currently resting on a lounge seat
- * should adopt the graceful crossed-legs (`Sitting_Crossed_Loop`) posture during the current
- * ~22 s posture window (~36% of lounge sitting windows, staggered per character so multiple
- * seated female colleagues look organic and varied).
+ * should adopt the graceful crossed-ankle (`Sitting_Crossed_Loop`) posture during the current
+ * unhurried ~55 s posture window (~32% of lounge sitting windows, staggered per character so
+ * seated female colleagues transition only occasionally instead of shifting legs frequently).
  */
 export function shouldPreferCrossedLegs(
   characterId: string,
@@ -358,10 +361,10 @@ export function shouldPreferCrossedLegs(
     hash ^= characterId.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  const phaseOffset = ((hash >>> 0) % 22);
-  const windowIdx = Math.floor((Math.max(0, elapsedSec) + phaseOffset) / 22);
+  const phaseOffset = (hash >>> 0) % CROSSED_LEGS_WINDOW_SEC;
+  const windowIdx = Math.floor((Math.max(0, elapsedSec) + phaseOffset) / CROSSED_LEGS_WINDOW_SEC);
   const bucket = ((hash ^ Math.imul(windowIdx + 1, 2654435761)) >>> 0) % 100;
-  return bucket < 36;
+  return bucket < 32;
 }
 
 /**
@@ -843,7 +846,9 @@ export class PlaceholderRigAdapter implements CharacterRigAdapter {
 export const DEFAULT_CROSSFADE_SEC = 0.3;
 export const WALK_TRANSITION_CROSSFADE_SEC = 0.28;
 export const SEAT_TRANSITION_CROSSFADE_SEC = 0.42;
-export const SEATED_POSTURE_CROSSFADE_SEC = 0.55;
+export const SEATED_POSTURE_CROSSFADE_SEC = 0.9;
+/** Cooldown (seconds) after seated talking before allowing a transition into crossed ankles. */
+export const CROSSED_LEGS_TALK_COOLDOWN_SEC = 20;
 
 function isSeatedAnimClip(clip: OfficeAnimClipName | null): boolean {
   return (
@@ -1010,6 +1015,7 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
   private activeClipName: OfficeAnimClipName | null = null;
   private _sitWeight = 0;
   private lastSeatDeltaY = 0;
+  private lastSeatedTalkingSec = -Infinity;
 
   private readonly selectionRing: THREE.Mesh;
   private readonly syncPulseRing: THREE.Mesh | null;
@@ -1276,7 +1282,16 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     // 1. Select & crossFade animation clip cleanly (or snap directly under reducedMotion / dt === 0)
     const hasConversationPartner = opts?.hasConversationPartner !== false;
     const isLoungeSeat = Boolean(opts?.isLoungeSeat);
-    const preferCrossedLegs = Boolean(opts?.preferCrossedLegs);
+    const rawPreferCrossedLegs = Boolean(opts?.preferCrossedLegs);
+    if (!isSeated) {
+      this.lastSeatedTalkingSec = -Infinity;
+    }
+    // Suppress frequent ankle crossing/uncrossing between back-and-forth lounge conversation turns
+    const inTalkCooldown =
+      !isStaticSnap &&
+      Number.isFinite(this.lastSeatedTalkingSec) &&
+      elapsedSec - this.lastSeatedTalkingSec < CROSSED_LEGS_TALK_COOLDOWN_SEC;
+    const preferCrossedLegs = rawPreferCrossedLegs && !inTalkCooldown;
     const desiredClip = selectOfficeAnimClip(
       pose,
       this.gender,
@@ -1294,6 +1309,9 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
             this.actions.has('Sitting_Idle_Loop')
           ? 'Sitting_Idle_Loop'
           : 'Idle_Loop';
+    if (isSeated && resolvedClip === 'Sitting_Talking_Loop') {
+      this.lastSeatedTalkingSec = elapsedSec;
+    }
     const nextAction = this.actions.get(resolvedClip);
 
     if (nextAction && resolvedClip !== this.activeClipName) {

@@ -194,9 +194,8 @@ export function updateArticulatedHumanPose(
     headPitch = Math.sin(t * 0.9 + phase) * 0.03;
     headRoll = Math.sin(t * 0.48 + phase) * 0.045;
   } else if (pose === 'sit_type' || pose === 'sip_coffee') {
-    // Clean seated posture resting squarely on chair/sofa cushion, feet planted near y = 0
-    const breathe = Math.sin(t * 1.65 + phase) * 0.006;
-    pelvisY = seatedPelvisY + breathe;
+    // Clean seated posture resting squarely on chair/sofa cushion, feet planted near y = 0 (calm steady legs)
+    pelvisY = seatedPelvisY;
     pelvisZ = seatedPelvisZ;
     lHip = -1.52;
     rHip = -1.52;
@@ -288,7 +287,7 @@ export function updateArticulatedHumanPose(
     // Expressive conversational speaking with alternating hand gestures, head tilts & torso sway
     const breathe = Math.sin(t * 1.9 + phase) * 0.008;
     if (keepSeated) {
-      pelvisY = seatedPelvisY + breathe;
+      pelvisY = seatedPelvisY;
       pelvisZ = seatedPelvisZ;
       lHip = -1.52;
       rHip = -1.52;
@@ -317,7 +316,7 @@ export function updateArticulatedHumanPose(
     // Engaged listener: relaxed weight shift, periodic listening nods, natural empty-handed posture
     const breathe = Math.sin(t * 1.7 + phase) * 0.007;
     if (keepSeated) {
-      pelvisY = seatedPelvisY + breathe;
+      pelvisY = seatedPelvisY;
       pelvisZ = seatedPelvisZ;
       lHip = -1.52;
       rHip = -1.52;
@@ -359,7 +358,7 @@ export function updateArticulatedHumanPose(
     const stretchW = cycle < 3.4 ? smoothstep(Math.sin((cycle / 3.4) * Math.PI)) : 0;
     const breathe = Math.sin(t * 1.6 + phase) * 0.008;
     if (keepSeated) {
-      pelvisY = seatedPelvisY + breathe;
+      pelvisY = seatedPelvisY;
       pelvisZ = seatedPelvisZ;
       lHip = -1.52;
       rHip = -1.52;
@@ -462,10 +461,10 @@ export function updateArticulatedHumanPose(
       headRoll = Math.sin(t * 1.3 + phase) * 0.09 * beat;
     }
   } else {
-    // Relaxed natural idle breathing + subtle weight shift (supports seated lounge idle)
-    const breathe = Math.sin(t * 1.75 + phase) * 0.008;
+    // Relaxed natural idle breathing + calm lower body (supports seated lounge idle)
+    const breathe = Math.sin(t * 1.75 + phase) * 0.005;
     if (keepSeated) {
-      pelvisY = seatedPelvisY + breathe;
+      pelvisY = seatedPelvisY;
       pelvisZ = seatedPelvisZ;
       lHip = -1.52;
       rHip = -1.52;

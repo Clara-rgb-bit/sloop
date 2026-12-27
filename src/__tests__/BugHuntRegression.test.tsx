@@ -178,8 +178,14 @@ describe('Proactive Bug Hunt & Visual Polish Regressions', () => {
     );
     await user.click(within(dialog).getByTestId('create-modal-submit-btn'));
 
+    const sprintSection = document.getElementById('active-sprint');
+    expect(sprintSection).not.toBeNull();
+    if (!sprintSection) return;
+
     await waitFor(() => {
-      expect(screen.getByText('Concurrent new draft')).toBeInTheDocument();
+      expect(
+        within(sprintSection).getByText('Concurrent new draft'),
+      ).toBeInTheDocument();
     });
 
     // Click Undo on the delete toast if still present; otherwise verify both can coexist
@@ -188,10 +194,12 @@ describe('Proactive Bug Hunt & Visual Polish Regressions', () => {
       await user.click(undoBtn);
       await waitFor(() => {
         expect(
-          screen.getByText('Original draft to delete and undo'),
+          within(sprintSection).getByText('Original draft to delete and undo'),
         ).toBeInTheDocument();
       });
-      expect(screen.getByText('Concurrent new draft')).toBeInTheDocument();
+      expect(
+        within(sprintSection).getByText('Concurrent new draft'),
+      ).toBeInTheDocument();
     }
   });
 
