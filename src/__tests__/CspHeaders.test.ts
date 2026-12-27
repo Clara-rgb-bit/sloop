@@ -70,6 +70,20 @@ describe('Cloudflare Pages public/_headers CSP & caching regression checks', () 
     expect(connectSrc).toContain('data:');
   });
 
+  it('allows browser-local BYOK HTTPS and localhost endpoints in connect-src while keeping other CSP directives strict', () => {
+    const connectSrc = directives.get('connect-src');
+    expect(connectSrc).toBeDefined();
+    expect(connectSrc).toContain('https:');
+    expect(connectSrc).toContain('http://localhost:*');
+    expect(connectSrc).toContain('http://127.0.0.1:*');
+    expect(connectSrc).not.toContain('*');
+
+    expect(directives.get('default-src')).toEqual(new Set(["'self'"]));
+    expect(directives.get('frame-ancestors')).toEqual(new Set(["'none'"]));
+    expect(directives.get('base-uri')).toEqual(new Set(["'self'"]));
+    expect(directives.get('form-action')).toEqual(new Set(["'self'"]));
+  });
+
   it('allows data: and blob: in img-src for embedded textures and data-URI fallbacks', () => {
     const imgSrc = directives.get('img-src');
     expect(imgSrc).toBeDefined();

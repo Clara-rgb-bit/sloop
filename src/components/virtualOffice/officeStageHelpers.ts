@@ -44,6 +44,7 @@ import {
 import type { RandomOfficeEventFrame } from '../../three/randomOfficeEvents';
 import { getReleaseCelebrationBubble } from '../../three/lifecycleChoreography';
 import type { ActiveSpeechBubble } from '../../three/handoffDialogue';
+import type { ClaraLlmActivityState } from '../../services/claraLlm';
 import type { HumanRoleKey } from '../HumanCharacter3D';
 import type { Office3DCharacterInput } from '../office3d/overlayLayout';
 
@@ -303,6 +304,7 @@ export interface BuildCharacters3DParams {
   selectedCollaboratorId: string | null;
   officeModeOverride: OfficeModeOverride;
   isActiveHandoff: boolean;
+  claraLlmActivity?: ClaraLlmActivityState;
 }
 
 export function buildCharacters3D({
@@ -328,6 +330,7 @@ export function buildCharacters3D({
   selectedCollaboratorId,
   officeModeOverride,
   isActiveHandoff,
+  claraLlmActivity,
 }: BuildCharacters3DParams): Office3DCharacterInput[] {
   const list: Office3DCharacterInput[] = [];
 
@@ -437,6 +440,17 @@ export function buildCharacters3D({
       speechBeatRole = beatBubble.role;
     }
 
+    const isClaraLlmActive =
+      isClara && claraLlmActivity && claraLlmActivity.status !== 'idle';
+    if (isClaraLlmActive) {
+      bubble =
+        claraLlmActivity.bubbleText ||
+        (claraLlmActivity.status === 'thinking'
+          ? 'Clara 正在思考…'
+          : 'Clara 正在回复…');
+      isSpeaking = true;
+    }
+
     list.push({
       id: loop.id,
       kind: 'permanent',
@@ -452,7 +466,7 @@ export function buildCharacters3D({
       hasCoffeeCup,
       isSeatedStation,
       isClara,
-      isSyncPulsing: !isBreakMode && isClara && claraSyncPulse,
+      isSyncPulsing: (!isBreakMode && isClara && claraSyncPulse) || Boolean(isClaraLlmActive),
       taskCount: taskCountByLoop.get(loop.id) ?? 0,
     });
   }

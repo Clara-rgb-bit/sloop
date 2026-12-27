@@ -79,7 +79,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
     department: '总控统筹中枢',
     roleTitle: '个人秘书 · 巡检同步',
     responsibility:
-      '个人贴身秘书与全局统筹中枢：不仅负责阶段 1 需求接单与转译，还主动轮询巡检各工位（PR、CI、专项门禁、部署）进度，同步 GitHub 与工作流实时状态、驱动阶段与动画切换，并承接跨工位杂活统筹与阻塞跟进。',
+      '个人秘书与全局统筹中枢：不仅负责阶段 1 需求接单与转译，还主动轮询巡检各工位（PR、CI、专项门禁、部署）进度，同步 GitHub 与工作流实时状态、驱动阶段与动画切换，并承接跨工位杂活统筹与阻塞跟进。',
     autonomyLevel: 'SUBMIT_ASSETS',
     healthScore: 3,
     active: true,

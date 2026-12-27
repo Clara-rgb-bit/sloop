@@ -2058,7 +2058,529 @@
 
 @media (prefers-reduced-motion: reduce) {
   .office-3d-detail-drawer,
-  .office-telemetry-drawer.is-open {
+  .office-telemetry-drawer.is-open,
+  .clara-llm-stream-cursor {
     animation: none;
   }
 }
+
+/* Clara BYOK LLM Pilot Panel inside office-character-drawer */
+.clara-llm-pilot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(34, 211, 238, 0.22);
+  min-width: 0;
+}
+
+.clara-llm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.clara-llm-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #f1f5f9;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  min-width: 0;
+  text-align: left;
+}
+
+.clara-llm-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clara-llm-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.clara-llm-configure-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  background: rgba(6, 182, 212, 0.14);
+  color: #67e8f9;
+  font-size: 0.64rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.clara-llm-configure-pill:hover {
+  background: rgba(6, 182, 212, 0.24);
+  border-color: rgba(103, 232, 249, 0.6);
+}
+
+.clara-llm-status-pill {
+  max-width: 96px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.32);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.clara-llm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(30, 41, 59, 0.55);
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.clara-llm-icon-btn:hover {
+  background: rgba(56, 189, 248, 0.18);
+  color: #f8fafc;
+}
+
+.clara-llm-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.clara-llm-privacy-note {
+  margin: 0;
+  font-size: 0.64rem;
+  line-height: 1.4;
+  color: #94a3b8;
+}
+
+.clara-llm-config-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.clara-llm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.clara-llm-field-label {
+  font-size: 0.65rem;
+  font-weight: 500;
+  color: #cbd5e1;
+}
+
+.clara-llm-field-hint {
+  font-weight: 400;
+  color: #94a3b8;
+}
+
+.clara-llm-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(9, 13, 24, 0.88);
+  color: #f8fafc;
+  font-size: 0.68rem;
+  outline: none;
+}
+
+.clara-llm-input:focus {
+  border-color: rgba(34, 211, 238, 0.7);
+  box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.16);
+}
+
+.clara-llm-key-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.clara-llm-key-wrap .clara-llm-input {
+  padding-right: 28px;
+}
+
+.clara-llm-key-toggle {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: #94a3b8;
+  cursor: pointer;
+}
+
+.clara-llm-key-toggle:hover {
+  color: #e2e8f0;
+}
+
+.clara-llm-config-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.clara-llm-save-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(34, 211, 238, 0.45);
+  background: rgba(6, 182, 212, 0.2);
+  color: #cffafe;
+  font-size: 0.68rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.clara-llm-save-btn:hover {
+  background: rgba(6, 182, 212, 0.3);
+}
+
+.clara-llm-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(239, 68, 68, 0.12);
+  color: #fca5a5;
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.clara-llm-clear-btn:hover {
+  background: rgba(239, 68, 68, 0.22);
+}
+
+.clara-llm-error {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: #fecaca;
+  font-size: 0.66rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.clara-llm-notice {
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(52, 211, 153, 0.3);
+  color: #a7f3d0;
+  font-size: 0.64rem;
+}
+
+.clara-llm-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.clara-llm-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 168px;
+  overflow-y: auto;
+  padding-right: 2px;
+  min-width: 0;
+}
+
+.clara-llm-empty-hint {
+  margin: 0;
+  padding: 6px 7px;
+  border-radius: 7px;
+  background: rgba(9, 13, 24, 0.6);
+  color: #94a3b8;
+  font-size: 0.65rem;
+  line-height: 1.45;
+}
+
+.clara-llm-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.clara-llm-msg.is-user {
+  align-items: flex-end;
+}
+
+.clara-llm-msg.is-assistant {
+  align-items: flex-start;
+}
+
+.clara-llm-msg-bubble {
+  max-width: 94%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 0.68rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.clara-llm-msg.is-user .clara-llm-msg-bubble {
+  background: rgba(6, 182, 212, 0.18);
+  border: 1px solid rgba(34, 211, 238, 0.34);
+  color: #ecfeff;
+}
+
+.clara-llm-msg.is-assistant .clara-llm-msg-bubble {
+  background: rgba(30, 41, 59, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #e2e8f0;
+}
+
+.clara-llm-stream-cursor {
+  display: inline-block;
+  width: 5px;
+  height: 10px;
+  margin-left: 3px;
+  vertical-align: middle;
+  background: #22d3ee;
+  animation: clara-llm-blink 850ms steps(2, start) infinite;
+}
+
+@keyframes clara-llm-blink {
+  to {
+    opacity: 0;
+  }
+}
+
+.clara-llm-dispatch-card {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(6, 182, 212, 0.1);
+  border: 1px solid rgba(34, 211, 238, 0.36);
+}
+
+.clara-llm-dispatch-card.is-confirmed {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(52, 211, 153, 0.4);
+}
+
+.clara-llm-dispatch-card.is-cancelled {
+  background: rgba(30, 41, 59, 0.5);
+  border-color: rgba(148, 163, 184, 0.24);
+  opacity: 0.78;
+}
+
+.clara-llm-dispatch-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.clara-llm-dispatch-title {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: #f8fafc;
+  overflow-wrap: anywhere;
+}
+
+.clara-llm-dispatch-priority {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.6rem;
+  background: rgba(139, 92, 246, 0.22);
+  border: 1px solid rgba(167, 139, 250, 0.35);
+  color: #ddd6fe;
+  flex-shrink: 0;
+}
+
+.clara-llm-dispatch-summary {
+  margin: 0;
+  font-size: 0.65rem;
+  line-height: 1.4;
+  color: #cbd5e1;
+  overflow-wrap: anywhere;
+}
+
+.clara-llm-dispatch-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.clara-llm-dispatch-confirm {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(34, 211, 238, 0.5);
+  background: rgba(6, 182, 212, 0.22);
+  color: #ecfeff;
+  font-size: 0.66rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.clara-llm-dispatch-confirm:hover {
+  background: rgba(6, 182, 212, 0.34);
+}
+
+.clara-llm-dispatch-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  background: rgba(30, 41, 59, 0.65);
+  color: #cbd5e1;
+  font-size: 0.66rem;
+  cursor: pointer;
+}
+
+.clara-llm-dispatch-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.64rem;
+  color: #cbd5e1;
+}
+
+.clara-llm-dispatch-status.is-confirmed {
+  color: #6ee7b7;
+}
+
+.clara-llm-dispatch-status.is-cancelled {
+  color: #94a3b8;
+}
+
+.clara-llm-input-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  min-width: 0;
+}
+
+.clara-llm-textarea {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(9, 13, 24, 0.9);
+  color: #f8fafc;
+  font-size: 0.68rem;
+  line-height: 1.35;
+  resize: none;
+  font-family: inherit;
+  outline: none;
+}
+
+.clara-llm-textarea:focus {
+  border-color: rgba(34, 211, 238, 0.7);
+}
+
+.clara-llm-send-btn,
+.clara-llm-stop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.clara-llm-send-btn {
+  border: 1px solid rgba(34, 211, 238, 0.48);
+  background: rgba(6, 182, 212, 0.22);
+  color: #cffafe;
+}
+
+.clara-llm-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.clara-llm-stop-btn {
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  background: rgba(239, 68, 68, 0.22);
+  color: #fecaca;
+}
+
+.clara-llm-chat-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.clara-llm-text-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.62rem;
+  cursor: pointer;
+}
+
+.clara-llm-text-btn:hover {
+  color: #e2e8f0;
+  text-decoration: underline;
+}
+
+.clara-llm-text-btn.is-danger:hover {
+  color: #fca5a5;
+}
+
