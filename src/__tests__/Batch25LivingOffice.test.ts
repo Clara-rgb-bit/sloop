@@ -13,6 +13,7 @@ import {
   A11Y_LOOP_ID,
   BREAK_STROLL_BUBBLES,
   computeBreakCharacterState,
+  computeFacingAngle,
   CP_COVERUP_CONVERSATIONS,
   CP_SECRET_ROMANCE_CONVERSATIONS,
   CRUSH_PAIR_IDS,
@@ -51,9 +52,11 @@ import {
 } from '../three/randomOfficeEvents';
 import {
   FURNITURE_AABBS,
+  OFFICE_CHAIR_SEAT_Y,
   PERMANENT_STATIONS_3D,
   resolveSeatSurfaceY,
 } from '../three/officeLayout';
+import { computeAnalyticGlbPlacement } from '../three/glbAssetLoader';
 import { CLARA_LOOP_ID, PERMANENT_OFFICE_CHARACTERS } from '../data/officeCharacters';
 import {
   resolveEffectiveSpeakingOverlay,
@@ -1235,4 +1238,243 @@ describe('Batch 4 — Solo-Gesturing Hardening, Wall-Aware Line of Sight & 11-GL
       mixer.stopAllAction();
     }
   });
+
+  it('prevents character-to-furniture clipping for all 11 real GLB rigs seated on glam-velvet-sofa.glb and sheen-chair.glb', async () => {
+    const { NodeIO } = await import('@gltf-transform/core');
+    const { ALL_EXTENSIONS } = await import('@gltf-transform/extensions');
+    const { MeshoptDecoder } = await import('meshoptimizer');
+    const dracoSpecifier = 'draco3dgltf';
+    const pathSpecifier = 'node:path';
+    const [draco3d, pathMod] = (await Promise.all([
+      import(/* @vite-ignore */ dracoSpecifier),
+      import(/* @vite-ignore */ pathSpecifier),
+    ])) as [
+      { createDecoderModule(): Promise<unknown> },
+      { resolve(...paths: string[]): string },
+    ];
+    await MeshoptDecoder.ready;
+
+    const io = new NodeIO()
+      .registerExtensions(ALL_EXTENSIONS)
+      .registerDependencies({
+        'draco3d.decoder': await draco3d.createDecoderModule(),
+        'meshopt.decoder': MeshoptDecoder,
+      });
+    const cwd = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.() ?? '.';
+
+    type GltfNode = ReturnType<ReturnType<Awaited<ReturnType<typeof io.read>>['getRoot']>['listNodes']>[number];
+
+    const loadRealGlbWithBounds = async (relPath: string): Promise<{ scene: THREE.Group; rawBox: THREE.Box3 }> => {
+      const doc = await io.read(pathMod.resolve(cwd, relPath));
+      const root = doc.getRoot();
+      const nodeMap = new Map<GltfNode, THREE.Object3D>();
+      const boneNodes = new Set<GltfNode>();
+      for (const skin of root.listSkins()) {
+        for (const j of skin.listJoints()) boneNodes.add(j);
+      }
+
+      const makeNode = (node: GltfNode): THREE.Object3D => {
+        const existing = nodeMap.get(node);
+        if (existing) return existing;
+        const obj = boneNodes.has(node) ? new THREE.Bone() : new THREE.Group();
+        obj.name = node.getName();
+        const t = node.getTranslation();
+        const r = node.getRotation();
+        const s = node.getScale();
+        obj.position.set(t[0], t[1], t[2]);
+        obj.quaternion.set(r[0], r[1], r[2], r[3]);
+        obj.scale.set(s[0], s[1], s[2]);
+        nodeMap.set(node, obj);
+        for (const child of node.listChildren()) obj.add(makeNode(child));
+        return obj;
+      };
+
+      const scene = new THREE.Group();
+      for (const s of root.listScenes()) {
+        for (const n of s.listChildren()) scene.add(makeNode(n));
+      }
+      scene.updateMatrixWorld(true);
+
+      const rawBox = new THREE.Box3();
+      const v = new THREE.Vector3();
+      for (const node of root.listNodes()) {
+        const mesh = node.getMesh();
+        if (!mesh) continue;
+        const parentObj = nodeMap.get(node);
+        if (!parentObj) continue;
+        for (const prim of mesh.listPrimitives()) {
+          const posAcc = prim.getAttribute('POSITION');
+          if (!posAcc) continue;
+          const arr = posAcc.getArray() as Float32Array;
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(arr), 3));
+          const idx = prim.getIndices();
+          if (idx) {
+            geo.setIndex(new THREE.BufferAttribute(new Uint32Array(idx.getArray()), 1));
+          }
+          parentObj.add(new THREE.Mesh(geo, new THREE.MeshBasicMaterial()));
+          for (let i = 0; i < arr.length; i += 3) {
+            v.set(arr[i], arr[i + 1], arr[i + 2]).applyMatrix4(parentObj.matrixWorld);
+            rawBox.expandByPoint(v);
+          }
+        }
+      }
+      scene.updateMatrixWorld(true);
+      return { scene, rawBox };
+    };
+
+    // Place actual glam-velvet-sofa.glb and lounge sheen-chair.glb identically to furnitureUpgrades.ts
+    const sofaLoaded = await loadRealGlbWithBounds('public/models/furniture/glam-velvet-sofa.glb');
+    const sofaAABB = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa')!;
+    const sofaPlacement = computeAnalyticGlbPlacement(sofaLoaded.rawBox, sofaAABB, {
+      groundY: 0,
+      rotationY: Math.PI / 2,
+      maxHeight: 0.86,
+      padding: 0.04,
+    });
+    const sofaWorld = new THREE.Group();
+    sofaWorld.applyMatrix4(sofaPlacement.matrix);
+    sofaWorld.add(sofaLoaded.scene);
+    sofaWorld.updateMatrixWorld(true);
+
+    const chairLoaded = await loadRealGlbWithBounds('public/models/furniture/sheen-chair.glb');
+    const chairPlacement = computeAnalyticGlbPlacement(
+      chairLoaded.rawBox,
+      { minX: -6.75 - 0.36, maxX: -6.75 + 0.36, minZ: 1.0 - 0.36, maxZ: 1.0 + 0.36 },
+      { groundY: 0, rotationY: -Math.PI / 2, maxHeight: 0.92, targetHeight: 0.86, padding: 0.01 },
+    );
+    const chairWorld = new THREE.Group();
+    chairWorld.applyMatrix4(chairPlacement.matrix);
+    chairWorld.add(chairLoaded.scene);
+    chairWorld.updateMatrixWorld(true);
+
+    const rc = new THREE.Raycaster();
+    const down = new THREE.Vector3(0, -1, 0);
+    const raycastTopY = (obj: THREE.Object3D, x: number, z: number): number | null => {
+      rc.set(new THREE.Vector3(x, 2.0, z), down);
+      const hits = rc.intersectObject(obj, true);
+      return hits.length > 0 ? hits[0].point.y : null;
+    };
+
+    const loungeZone = SOCIAL_BREAK_ZONES.find((z) => z.id === 'lounge_coffee')!;
+    const focal = loungeZone.focalCenter!;
+    const roles: Array<keyof typeof FLAGSHIP_CHARACTER_CONFIGS> = [
+      'pm',
+      'clara',
+      'dev-lead',
+      'dev-eng',
+      'qa-lead',
+      'qa-eng',
+      'ops',
+      'a11y',
+      'artist',
+      'perf',
+      'sec',
+    ];
+    expect(roles).toHaveLength(11);
+
+    const clipsToCheck: OfficeAnimClipName[] = [
+      'Sitting_Relaxed_Loop',
+      'Sitting_Talking_Loop',
+      'Sitting_Stretch_Loop',
+    ];
+
+    for (const role of roles) {
+      const cfg = FLAGSHIP_CHARACTER_CONFIGS[role]!;
+      const { scene: model, rawBox } = await loadRealGlbWithBounds(`public/${cfg.modelPath}`);
+      const heightScale = cfg.targetHeightM / (rawBox.max.y - rawBox.min.y);
+      const baseModelY = -rawBox.min.y * heightScale;
+      model.scale.setScalar(heightScale);
+      model.position.y = baseModelY;
+      model.updateMatrixWorld(true);
+
+      const lookup = buildBoneLookup(model);
+      const standFootY = lookup.get('mixamorigLeftFoot')!.getWorldPosition(new THREE.Vector3()).y;
+      const clips = buildRoleCustomClips(role, model);
+      const mixer = new THREE.AnimationMixer(model);
+
+      const root = new THREE.Group();
+      root.add(model);
+
+      for (let slotIdx = 0; slotIdx < loungeZone.slots.length; slotIdx += 1) {
+        const slot = loungeZone.slots[slotIdx];
+        const facingY = computeFacingAngle(slot, focal);
+        const seatY = resolveSeatSurfaceY(slot, true);
+        const seatDeltaY = Math.max(-0.08, Math.min(0.06, seatY - OFFICE_CHAIR_SEAT_Y));
+        const furnObj = slotIdx === 2 ? chairWorld : sofaWorld;
+        const backDir = new THREE.Vector3(-Math.sin(facingY), 0, -Math.cos(facingY));
+
+        root.position.set(slot.x, 0, slot.z);
+        root.rotation.y = facingY;
+        model.position.y = baseModelY + seatDeltaY;
+
+        for (const clipName of clipsToCheck) {
+          const clip = clips.get(clipName)!;
+          mixer.stopAllAction();
+          mixer.clipAction(clip).play();
+          for (const frac of [0, 0.5]) {
+            mixer.setTime(clip.duration * frac);
+            root.updateMatrixWorld(true);
+
+            const gp = (name: string) => lookup.get(name)!.getWorldPosition(new THREE.Vector3());
+            const hips = gp('mixamorigHips');
+            const lUp = gp('mixamorigLeftUpLeg');
+            const rUp = gp('mixamorigRightUpLeg');
+            const lKn = gp('mixamorigLeftLeg');
+            const rKn = gp('mixamorigRightLeg');
+            const lFt = gp('mixamorigLeftFoot');
+            const rFt = gp('mixamorigRightFoot');
+            const lCalf = lKn.clone().lerp(lFt, 0.5);
+            const rCalf = rKn.clone().lerp(rFt, 0.5);
+            const sp1Back = gp('mixamorigSpine1').addScaledVector(backDir, 0.1);
+            const sp2Back = gp('mixamorigSpine2').addScaledVector(backDir, 0.1);
+            const lEl = gp('mixamorigLeftForeArm');
+            const rEl = gp('mixamorigRightForeArm');
+
+            const label = `${role} slot=${slotIdx} ${clipName} frac=${frac}`;
+
+            // 1. Hips & upper-leg hip joints sit cleanly on top of the cushion (zero sinking, zero floating)
+            const hipsTopY = raycastTopY(furnObj, hips.x, hips.z);
+            expect(hipsTopY, `${label} hips should be over furniture cushion`).not.toBeNull();
+            expect(hips.y - hipsTopY!, `${label} hips clearance above cushion`).toBeGreaterThanOrEqual(0.055);
+            expect(hips.y - hipsTopY!, `${label} hips not floating above cushion`).toBeLessThanOrEqual(0.12);
+
+            const lUpTopY = raycastTopY(furnObj, lUp.x, lUp.z);
+            const rUpTopY = raycastTopY(furnObj, rUp.x, rUp.z);
+            if (lUpTopY !== null) {
+              expect(lUp.y - lUpTopY, `${label} L thigh joint above cushion`).toBeGreaterThanOrEqual(0.004);
+            }
+            if (rUpTopY !== null) {
+              expect(rUp.y - rUpTopY, `${label} R thigh joint above cushion`).toBeGreaterThanOrEqual(0.004);
+            }
+
+            // 2. Calves & feet must completely clear the sofa/chaise/chair mesh (zero shin/foot penetration)
+            expect(raycastTopY(furnObj, lCalf.x, lCalf.z), `${label} L calf must clear furniture`).toBeNull();
+            expect(raycastTopY(furnObj, rCalf.x, rCalf.z), `${label} R calf must clear furniture`).toBeNull();
+            expect(raycastTopY(furnObj, lFt.x, lFt.z), `${label} L foot must clear furniture`).toBeNull();
+            expect(raycastTopY(furnObj, rFt.x, rFt.z), `${label} R foot must clear furniture`).toBeNull();
+
+            // 3. Seated soles stay grounded near floor level (no deep floor clipping or high floating)
+            const approxSoleY = Math.min(lFt.y, rFt.y) - standFootY;
+            expect(approxSoleY, `${label} seated sole not sunk in floor`).toBeGreaterThanOrEqual(-0.045);
+            expect(approxSoleY, `${label} seated sole not floating high`).toBeLessThanOrEqual(0.055);
+
+            // 4. Back torso & elbows clear backrest and armrests
+            for (const [partName, pt] of [
+              ['spine1Back', sp1Back],
+              ['spine2Back', sp2Back],
+              ['lElbow', lEl],
+              ['rElbow', rEl],
+            ] as const) {
+              const furnY = raycastTopY(furnObj, pt.x, pt.z);
+              if (furnY !== null) {
+                expect(pt.y - furnY, `${label} ${partName} clears backrest/armrest`).toBeGreaterThanOrEqual(0.05);
+              }
+            }
+          }
+        }
+      }
+      mixer.stopAllAction();
+    }
+  }, 30_000);
 });

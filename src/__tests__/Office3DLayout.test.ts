@@ -2238,13 +2238,14 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       expect(resolveSeatSurfaceY(seat, false)).toBe(OFFICE_CHAIR_SEAT_Y);
     }
 
-    // 2. Lounge sofa seats sit squarely over the velvet sofa cushion (X ∈ [-9.95, -9.40]), not floating in front
+    // 2. Lounge sofa seats sit squarely over the velvet sofa cushion (north seat X ∈ [-9.95, -9.40],
+    //    south extended chaise seat X ∈ [-9.95, -9.28] so shins/feet clear the -9.10 chaise front edge)
     const loungeSlots = getAllBreakZoneSlots().filter((s) => s.label.startsWith('lounge_coffee:'));
     const sofaSlots = loungeSlots.filter((s) => s.station.x < -8.8);
     expect(sofaSlots).toHaveLength(2);
     for (const { station } of sofaSlots) {
       expect(station.x).toBeGreaterThanOrEqual(-9.95);
-      expect(station.x).toBeLessThanOrEqual(-9.4);
+      expect(station.x).toBeLessThanOrEqual(station.z >= 1.3 ? -9.28 : -9.4);
       expect(resolveSeatSurfaceY(station, true)).toBe(LOUNGE_SOFA_SEAT_Y);
       expect(resolveSeatSurfaceY(station, false)).toBe(PROCEDURAL_SOFA_SEAT_Y);
     }
