@@ -107,6 +107,7 @@ export const PRIORITY_OPTIONS: Priority[] = ['P0', 'P1', 'P2', 'P3'];
 
 export const SEED_LOOPS: LoopAgent[] = PERMANENT_LOOP_ROSTER.map((entry) => ({
   id: entry.loopId,
+  employeeCode: entry.employeeCode,
   name: entry.name,
   shortName: entry.shortName,
   roleGroup: entry.roleGroup,

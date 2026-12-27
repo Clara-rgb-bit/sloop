@@ -908,6 +908,147 @@ textarea:focus-visible {
   color: var(--text-primary);
 }
 
+/* 11-Role Team Roster */
+.hub-team-roster {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: rgba(17, 17, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.hr-head,
+.hr-feat,
+.hr-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.hr-title {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.hr-cnt {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+.hr-feat,
+.hr-item {
+  width: 100%;
+  border-radius: 10px;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.18s, background-color 0.18s;
+}
+.hr-feat {
+  padding: 8px 11px;
+  background: linear-gradient(90deg, rgba(6, 182, 212, 0.12), rgba(139, 92, 246, 0.08));
+  border: 1px solid rgba(6, 182, 212, 0.28);
+}
+.hr-feat:hover {
+  border-color: rgba(6, 182, 212, 0.55);
+}
+.hub-roster-scroll {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  max-height: 118px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.34) transparent;
+}
+.hr-cell,
+.hr-txt,
+.hr-main {
+  min-width: 0;
+}
+.hr-item {
+  min-height: 52px;
+  padding: 7px 10px;
+  background: rgba(24, 24, 27, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.hr-item:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(31, 31, 36, 0.85);
+}
+.hr-feat.is-selected,
+.hr-item.is-selected {
+  border-color: rgba(6, 182, 212, 0.82);
+  background: rgba(6, 182, 212, 0.11);
+}
+.hr-item.is-collab.is-selected {
+  border-color: rgba(245, 158, 11, 0.8);
+  background: rgba(245, 158, 11, 0.1);
+}
+.hr-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+}
+.hr-av,
+.hr-code,
+.hr-st {
+  flex-shrink: 0;
+}
+.hr-av {
+  width: 24px;
+  height: 24px;
+}
+.hr-code {
+  font-size: 0.68rem;
+  padding: 1px 6px;
+}
+.hr-txt {
+  display: flex;
+  flex-direction: column;
+}
+.hr-name,
+.hr-sub,
+.hr-role,
+.hr-st {
+  white-space: nowrap;
+}
+.hr-name,
+.hr-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hr-name {
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+.hr-role {
+  font-size: 0.72rem;
+  color: var(--accent-cyan-bright);
+}
+.hr-sub,
+.hr-st {
+  font-size: 0.67rem;
+  color: var(--text-secondary);
+}
+.hr-st {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.hr-st.is-active {
+  color: var(--text-primary);
+  background: rgba(6, 182, 212, 0.12);
+  border-color: rgba(6, 182, 212, 0.28);
+}
+
 /* Hub Telemetry Footer */
 .hub-telemetry-grid {
   display: grid;
@@ -2723,6 +2864,11 @@ textarea:focus-visible {
 
   .sprint-task-list {
     max-height: 320px;
+  }
+
+  .hub-roster-scroll {
+    grid-template-columns: minmax(0, 1fr);
+    max-height: 116px;
   }
 
   .sprint-toolbar-right {

@@ -8,6 +8,7 @@ import {
   Sparkles,
   Zap,
 } from 'lucide-react';
+import { getRoleEmployeeCode } from '../../shared/loopRoster';
 import {
   PERMANENT_OFFICE_CHARACTERS,
   TEMPORARY_COLLABORATORS,
@@ -212,6 +213,27 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
   const inspectedCharacter = inspectedLoop
     ? PERMANENT_OFFICE_CHARACTERS[inspectedLoop.id]
     : undefined;
+
+  const inspectedEmployeeCode = inspectedLoop
+    ? inspectedLoop.employeeCode ?? getRoleEmployeeCode(inspectedLoop.id) ?? '001'
+    : '';
+
+  const inspectedCollaboratorCode = inspectedCollaborator
+    ? getRoleEmployeeCode(inspectedCollaborator.id) ?? ''
+    : '';
+
+  const centerCharacter = centerLoop
+    ? PERMANENT_OFFICE_CHARACTERS[centerLoop.id]
+    : undefined;
+
+  const centerEmployeeCode = centerLoop
+    ? centerLoop.employeeCode ?? getRoleEmployeeCode(centerLoop.id) ?? '001'
+    : '001';
+
+  const subRosterLoops = useMemo(
+    () => (centerLoop ? loops.filter((loop) => loop.id !== centerLoop.id) : loops),
+    [loops, centerLoop],
+  );
 
   const primaryTaskForInspectedLoop = useMemo(() => {
     if (!inspectedLoop) return null;
@@ -580,6 +602,14 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
               <strong className="loop-inspector-name">
                 {inspectedCollaborator.name}
               </strong>
+              {inspectedCollaboratorCode && (
+                <code
+                  className="mono-chip"
+                  data-testid="inspector-employee-code"
+                >
+                  {inspectedCollaboratorCode}
+                </code>
+              )}
               <span className="role-pill">
                 {inspectedCollaborator.roleTitle}
               </span>
@@ -630,7 +660,12 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
                 <strong className="loop-inspector-name">
                   {inspectedLoop.name}
                 </strong>
-                <code className="mono-chip">{inspectedLoop.id}</code>
+                <code
+                  className="mono-chip"
+                  data-testid="inspector-employee-code"
+                >
+                  {inspectedEmployeeCode}
+                </code>
                 <span className="role-pill">{roleLabel}</span>
                 {inspectedCharacter && (
                   <span
@@ -690,6 +725,175 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
             </div>
           </div>
         )
+      )}
+
+      {/* 11-Role Team Roster: Clara (001) featured + 2-row scrollable 10-role sub-roster */}
+      {centerLoop && (
+        <section
+          className="hub-team-roster"
+          data-testid="hub-team-roster"
+          aria-label="编排团队成员花名册"
+        >
+          <div className="hr-head">
+            <span className="hr-title">团队花名册 · 001–011</span>
+            <span className="hr-cnt mono-value">
+              {loops.length + TEMPORARY_COLLABORATORS.length} 位成员
+            </span>
+          </div>
+
+          {(() => {
+            const isClaraSelected =
+              !selectedCollaboratorId && selectedLoopId === centerLoop.id;
+            const isClaraActive =
+              activeStageMeta.activeRoles.includes(centerLoop.id) ||
+              workflow.activeRoles.includes(centerLoop.id);
+            const claraStatus =
+              officeActivityMode === 'break'
+                ? '茶歇中'
+                : isClaraActive
+                  ? '巡检协同中'
+                  : '在岗巡检';
+            return (
+              <button
+                type="button"
+                data-testid={`hub-roster-item-${centerEmployeeCode}`}
+                className={`hr-feat${isClaraSelected ? ' is-selected' : ''}`}
+                aria-pressed={isClaraSelected}
+                onClick={() => handleSelectPermanentLoop(centerLoop.id)}
+              >
+                <div className="hr-main">
+                  {centerCharacter && (
+                    <CharacterAvatarBadge
+                      roleKey={centerCharacter.roleKey}
+                      accent={centerCharacter.accent}
+                      label={`${centerLoop.name} 角色徽章`}
+                      className="hr-av"
+                    />
+                  )}
+                  <code className="mono-chip hr-code">
+                    {centerEmployeeCode}
+                  </code>
+                  <strong className="hr-name">{centerLoop.name}</strong>
+                  <span
+                    className="hr-role"
+                    data-testid="hub-roster-clara-role"
+                  >
+                    个人秘书
+                  </span>
+                </div>
+                <span className={`hr-st${isClaraActive ? ' is-active' : ''}`}>
+                  <span
+                    className={`node-status-dot accent-${centerCharacter?.accent ?? 'cyan'}`}
+                    aria-hidden="true"
+                  />
+                  <span>{claraStatus}</span>
+                </span>
+              </button>
+            );
+          })()}
+
+          <div
+            className="hub-roster-scroll"
+            data-testid="hub-roster-scroll"
+            role="list"
+            aria-label="其余 10 位团队成员"
+          >
+            {subRosterLoops.map((loop) => {
+              const code =
+                loop.employeeCode ?? getRoleEmployeeCode(loop.id) ?? '';
+              const character = PERMANENT_OFFICE_CHARACTERS[loop.id];
+              const isSelected =
+                !selectedCollaboratorId && selectedLoopId === loop.id;
+              const isActive =
+                activeStageMeta.activeRoles.includes(loop.id) ||
+                workflow.activeRoles.includes(loop.id);
+              const statusLabel =
+                officeActivityMode === 'break'
+                  ? '茶歇中'
+                  : isActive
+                    ? '协作中'
+                    : '在岗';
+              const accent = character?.accent ?? loop.accentColor;
+
+              return (
+                <div key={loop.id} role="listitem" className="hr-cell">
+                  <button
+                    type="button"
+                    data-testid={`hub-roster-item-${code}`}
+                    className={`hr-item accent-${accent}${isSelected ? ' is-selected' : ''}`}
+                    aria-pressed={isSelected}
+                    onClick={() => handleSelectPermanentLoop(loop.id)}
+                  >
+                    <div className="hr-main">
+                      {character && (
+                        <CharacterAvatarBadge
+                          roleKey={character.roleKey}
+                          accent={character.accent}
+                          label={`${loop.name} 角色徽章`}
+                          className="hr-av"
+                        />
+                      )}
+                      <code className="mono-chip hr-code">{code}</code>
+                      <div className="hr-txt">
+                        <span className="hr-name">{loop.name}</span>
+                        {character && (
+                          <span className="hr-sub">{character.roleTitle}</span>
+                        )}
+                      </div>
+                    </div>
+                    <span className={`hr-st${isActive ? ' is-active' : ''}`}>
+                      <span
+                        className={`node-status-dot accent-${accent}`}
+                        aria-hidden="true"
+                      />
+                      <span>{statusLabel}</span>
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+
+            {TEMPORARY_COLLABORATORS.map((collab) => {
+              const code = getRoleEmployeeCode(collab.id) ?? '';
+              const isSelected = selectedCollaboratorId === collab.id;
+              const isActive = activeStageMeta.activeTempIds.includes(collab.id);
+              const statusLabel = isActive ? '执行中' : '待命';
+
+              return (
+                <div key={collab.id} role="listitem" className="hr-cell">
+                  <button
+                    type="button"
+                    data-testid={`hub-roster-item-${code}`}
+                    className={`hr-item is-collab accent-${collab.accent}${isSelected ? ' is-selected' : ''}`}
+                    aria-pressed={isSelected}
+                    onClick={() => handleSelectCollaborator(collab.id)}
+                  >
+                    <div className="hr-main">
+                      <CharacterAvatarBadge
+                        roleKey={collab.roleKey}
+                        accent={collab.accent}
+                        label={`${collab.name} 角色徽章`}
+                        className="hr-av"
+                      />
+                      <code className="mono-chip hr-code">{code}</code>
+                      <div className="hr-txt">
+                        <span className="hr-name">{collab.name}</span>
+                        <span className="hr-sub">{collab.roleTitle}</span>
+                      </div>
+                    </div>
+                    <span className={`hr-st${isActive ? ' is-active' : ''}`}>
+                      <span
+                        className={`node-status-dot accent-${collab.accent}`}
+                        aria-hidden="true"
+                      />
+                      <span>{statusLabel}</span>
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* Key Orchestration Telemetry Footer */}

@@ -106,7 +106,7 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
           getComputedAccessibleName(a11yCharBtn),
         ),
       ).toBe(true);
-      expect(a11yCharBtn).toHaveAccessibleDescription(/Up1trh_F8Hw/);
+      expect(a11yCharBtn).toHaveAccessibleDescription(/006/);
     });
   });
 

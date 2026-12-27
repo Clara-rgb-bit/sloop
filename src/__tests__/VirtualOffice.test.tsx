@@ -396,7 +396,8 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
 
     const inspector = screen.getByTestId('loop-inspector');
     expect(inspector).toHaveTextContent('研发主管');
-    expect(inspector).toHaveTextContent('bJ12_be9kYk');
+    expect(inspector).toHaveTextContent('003');
+    expect(inspector).not.toHaveTextContent('bJ12_be9kYk');
     expect(inspector).toHaveTextContent('周均合入 PR');
 
     // Open associated task detail drawer directly from inspector

@@ -40,6 +40,7 @@ export interface RosterLoopMetric {
 export interface PermanentLoopRosterEntry {
   loopId: string;
   roleId: PermanentLoopRoleId;
+  employeeCode: string;
   name: string;
   shortName: string;
   roleGroup: LoopRoleGroup;
@@ -58,6 +59,7 @@ export interface PermanentLoopRosterEntry {
 export interface TempCollaboratorRosterEntry {
   id: string;
   roleId: TempCollaboratorRoleId;
+  employeeCode: string;
   name: string;
   aliases: string[];
 }
@@ -73,6 +75,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
   {
     loopId: 'nOMWV1Hacco',
     roleId: 'clara',
+    employeeCode: '001',
     name: 'Clara',
     shortName: 'Clara',
     roleGroup: 'coordinator',
@@ -94,6 +97,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
   {
     loopId: 'yEfP99g5IZw',
     roleId: 'pm',
+    employeeCode: '002',
     name: '产品经理',
     shortName: '产品经理',
     roleGroup: 'management',
@@ -114,6 +118,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
   {
     loopId: 'bJ12_be9kYk',
     roleId: 'dev-lead',
+    employeeCode: '003',
     name: '研发主管',
     shortName: '研发主管',
     roleGroup: 'management',
@@ -134,6 +139,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
   {
     loopId: 'KLtMgzvhtP8',
     roleId: 'qa-lead',
+    employeeCode: '004',
     name: '测试主管',
     shortName: '测试主管',
     roleGroup: 'management',
@@ -162,6 +168,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
   {
     loopId: '5lVbOYZ1IK4',
     roleId: 'artist',
+    employeeCode: '005',
     name: '美工',
     shortName: '美工',
     roleGroup: 'specialized',
@@ -182,6 +189,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
   {
     loopId: 'Up1trh_F8Hw',
     roleId: 'a11y',
+    employeeCode: '006',
     name: '无障碍体验官',
     shortName: '无障碍体验官',
     roleGroup: 'specialized',
@@ -209,6 +217,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
   {
     loopId: '6q03Q_Kh-H4',
     roleId: 'perf',
+    employeeCode: '007',
     name: '疯狂性能专家',
     shortName: '疯狂性能专家',
     roleGroup: 'specialized',
@@ -235,6 +244,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
   {
     loopId: 'Z5RnqIOqgY4',
     roleId: 'security',
+    employeeCode: '008',
     name: '前台',
     shortName: '前台',
     roleGroup: 'specialized',
@@ -265,18 +275,21 @@ export const TEMP_COLLABORATOR_ROSTER: readonly TempCollaboratorRosterEntry[] = 
   {
     id: 'temp-dev-engineer',
     roleId: 'dev-eng',
+    employeeCode: '009',
     name: '研发工程师',
     aliases: ['dev-eng', 'temp-dev-engineer'],
   },
   {
     id: 'temp-test-engineer',
     roleId: 'qa-eng',
+    employeeCode: '010',
     name: '测试工程师',
     aliases: ['qa-eng', 'temp-test-engineer'],
   },
   {
     id: 'temp-ops-engineer',
     roleId: 'ops',
+    employeeCode: '011',
     name: '运维工程师',
     aliases: ['ops', 'temp-ops-engineer'],
   },
@@ -329,6 +342,29 @@ export const ROSTER_ROLE_DISPLAY_NAMES: Record<CanonicalRoleId, string> = {
     TEMP_COLLABORATOR_ROSTER.map((entry) => [entry.roleId, entry.name]),
   ),
 } as Record<CanonicalRoleId, string>;
+
+export const ROSTER_EMPLOYEE_CODES: Record<string, string> = {
+  ...Object.fromEntries(
+    PERMANENT_LOOP_ROSTER.flatMap((entry) => [
+      [entry.loopId, entry.employeeCode] as const,
+      [entry.roleId, entry.employeeCode] as const,
+    ]),
+  ),
+  ...Object.fromEntries(
+    TEMP_COLLABORATOR_ROSTER.flatMap((entry) => [
+      [entry.id, entry.employeeCode] as const,
+      [entry.roleId, entry.employeeCode] as const,
+    ]),
+  ),
+};
+
+const ROSTER_EMPLOYEE_CODES_MAP = new Map<string, string>(
+  Object.entries(ROSTER_EMPLOYEE_CODES),
+);
+
+export function getRoleEmployeeCode(idOrRoleId: string): string | undefined {
+  return ROSTER_EMPLOYEE_CODES_MAP.get(idOrRoleId);
+}
 
 export const ROSTER_OWNER_LOOKUP: Record<string, RosterWorkflowOwner> =
   Object.fromEntries(
