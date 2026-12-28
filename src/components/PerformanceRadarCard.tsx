@@ -62,7 +62,7 @@ export function PerformanceRadarCard({
           <div className="bento-eyebrow">
             <Activity size={13} className="text-cyan" aria-hidden="true" />
             <span>
-              {metrics.isLiveMetrics ? 'LIVE EFFICIENCY RADAR' : 'EFFICIENCY RADAR'}
+              {metrics.isLiveMetrics ? '实时效能雷达' : '效能雷达'}
             </span>
           </div>
           <h2 id="radar-card-heading" className="bento-title-sm">

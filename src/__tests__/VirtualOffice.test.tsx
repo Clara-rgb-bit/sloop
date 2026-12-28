@@ -241,7 +241,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       );
     });
     expect(screen.getByTestId('pr-handoff-pill')).toHaveTextContent('PR #95');
-    expect(screen.getByTestId('pr-handoff-pill')).toHaveTextContent('CI RUN');
+    expect(screen.getByTestId('pr-handoff-pill')).toHaveTextContent('验证中');
     expect(screen.getByTestId('workflow-drive-mode')).toHaveTextContent(
       '实时状态驱动',
     );

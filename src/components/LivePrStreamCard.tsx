@@ -34,6 +34,7 @@ interface LivePrStreamCardProps {
   githubSource?: GitHubDataSource;
   githubLoading?: boolean;
   highlighted?: boolean;
+  showGitHubUi?: boolean;
   onSelectPrTask: (taskId: string) => void;
   onMergePr: (taskId: string) => void;
   onInspectTask: (task: KanbanTask) => void;
@@ -48,6 +49,7 @@ export function LivePrStreamCard({
   githubSource = 'demo',
   githubLoading = false,
   highlighted = false,
+  showGitHubUi = SHOW_GITHUB_UI,
   onSelectPrTask,
   onMergePr,
   onInspectTask,
@@ -103,7 +105,11 @@ export function LivePrStreamCard({
       : [];
 
   const diffPreview = pipeline?.diffPreview ?? {
-    filePath: pipeline?.branch ?? `pr/${activePrTask?.id.toLowerCase() ?? 'live'}`,
+    filePath: showGitHubUi
+      ? (pipeline?.branch ?? `pr/${activePrTask?.id.toLowerCase() ?? 'live'}`)
+      : pipeline?.prNumber
+        ? `变更预览 · PR #${pipeline.prNumber}`
+        : '变更预览',
     additions: pipeline?.checks.filter((c) => c.status === 'passed').length ?? 0,
     deletions: pipeline?.checks.filter((c) => c.status === 'failed').length ?? 0,
     lines: [
@@ -115,20 +121,22 @@ export function LivePrStreamCard({
       {
         type: 'context' as const,
         lineNumber: 2,
-        content: `Branch: ${pipeline?.branch ?? 'main'} · Status: ${pipeline?.prStatus ?? 'open'}`,
+        content: showGitHubUi
+          ? `Branch: ${pipeline?.branch ?? 'main'} · Status: ${pipeline?.prStatus ?? 'open'}`
+          : `状态: ${pipeline?.prStatus === 'merged' ? '已合入' : pipeline?.prStatus === 'draft' ? '草稿' : '审查中'}`,
       },
       {
         type: 'add' as const,
         lineNumber: 3,
-        content: `CI Checks: ${pipeline?.checks.map((c) => `${c.name}=${c.status}`).join(', ') || 'pending'}`,
+        content: `验证项: ${pipeline?.checks.map((c) => `${c.name}=${c.status}`).join(', ') || '等待中'}`,
       },
       {
         type: 'context' as const,
         lineNumber: 4,
         content:
-          SHOW_GITHUB_UI && pipeline?.prUrl
+          showGitHubUi && pipeline?.prUrl
             ? `Updated: ${activePrTask?.updatedAt ?? '刚刚'} · ${pipeline.prUrl}`
-            : `Updated: ${activePrTask?.updatedAt ?? '刚刚'} · 状态同步正常`,
+            : `更新于: ${activePrTask?.updatedAt ?? '刚刚'} · 状态同步正常`,
       },
     ],
   };
@@ -145,7 +153,7 @@ export function LivePrStreamCard({
           <div className="bento-eyebrow">
             <Terminal size={13} className="text-violet" aria-hidden="true" />
             <span className="mono-value text-violet">
-              {pipeline?.prNumber ? `PR #${pipeline.prNumber}` : 'LIVE PR STREAM'}
+              {pipeline?.prNumber ? `PR #${pipeline.prNumber}` : '交付动态'}
             </span>
           </div>
           <h2 id="pr-stream-heading" className="bento-title">
@@ -256,7 +264,9 @@ export function LivePrStreamCard({
             >
               {sanitizeDemoIdentity(pipeline.prTitle ?? activePrTask.title)}
             </span>
-            <code className="pr-branch-tag">{pipeline.branch}</code>
+            {showGitHubUi && (
+              <code className="pr-branch-tag">{pipeline.branch}</code>
+            )}
           </div>
 
           {activePrRoles.length > 0 && pipeline.prNumber && (
@@ -514,8 +524,8 @@ export function LivePrStreamCard({
               {githubLoading
                 ? '同步中...'
                 : githubSource === 'live'
-                  ? `LIVE · ${githubPulls.length}`
-                  : `DEMO · ${githubPulls.length}`}
+                  ? `实时 · ${githubPulls.length}`
+                  : `演示 · ${githubPulls.length}`}
             </span>
           </div>
 
@@ -578,10 +588,12 @@ export function LivePrStreamCard({
                     )}
                   </div>
                   <div className="github-pr-row-meta">
-                    <span className="github-pr-branch mono-value" title={pr.branch}>
-                      <GitBranch size={11} aria-hidden="true" />
-                      <span>{pr.branch}</span>
-                    </span>
+                    {showGitHubUi && (
+                      <span className="github-pr-branch mono-value" title={pr.branch}>
+                        <GitBranch size={11} aria-hidden="true" />
+                        <span>{pr.branch}</span>
+                      </span>
+                    )}
                     <span className="github-pr-time">
                       {formatRelativeTime(pr.updatedAt)}
                     </span>

@@ -21,6 +21,24 @@ describe('PR stream card branch, diff, and list clipping safeguards', () => {
       },
     ];
 
+    // Hidden by default when SHOW_GITHUB_UI is false
+    const { container: defaultContainer, unmount: unmountDefault } = render(
+      <LivePrStreamCard
+        prTasks={[]}
+        activePrTask={null}
+        loopMap={new Map()}
+        githubPulls={pulls}
+        githubSource="live"
+        onSelectPrTask={vi.fn()}
+        onMergePr={vi.fn()}
+        onInspectTask={vi.fn()}
+      />,
+    );
+    expect(defaultContainer.querySelector('.github-pr-branch')).toBeNull();
+    expect(defaultContainer.textContent).not.toContain(longBranch);
+    unmountDefault();
+
+    // Visible with full tooltip when showGitHubUi is enabled
     const { container } = render(
       <LivePrStreamCard
         prTasks={[]}
@@ -28,6 +46,7 @@ describe('PR stream card branch, diff, and list clipping safeguards', () => {
         loopMap={new Map()}
         githubPulls={pulls}
         githubSource="live"
+        showGitHubUi={true}
         onSelectPrTask={vi.fn()}
         onMergePr={vi.fn()}
         onInspectTask={vi.fn()}

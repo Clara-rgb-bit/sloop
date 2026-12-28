@@ -348,7 +348,7 @@ export function TaskDetailDrawer({
               <div className="detail-box-header">
                 <strong className="detail-loop-name">
                   <Bot size={15} className="text-cyan" aria-hidden="true" />
-                  {loop ? `${loop.name} (${loop.id})` : task.loopId}
+                  {loop ? loop.name : task.loopId}
                 </strong>
                 {loop && (
                   <span className="autonomy-pill mono-value">
