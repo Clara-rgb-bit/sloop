@@ -315,7 +315,7 @@ export function buildTaskDispatchTemplate(
     `## [Feature Spec] ${task.title}`,
     '',
     `- **草稿编号**: ${task.id}`,
-    `- **归属 Loop**: ${loopLabel}`,
+    `- **归属角色**: ${loopLabel}`,
     `- **优先级 / 层级**: ${task.priority} · ${task.altitude}`,
     `- **期望初始阶段**: ${stageLabel}`,
     '',

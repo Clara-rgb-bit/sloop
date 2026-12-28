@@ -88,7 +88,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
     active: true,
     accentColor: 'cyan',
     metrics: [
-      { label: '跨 Loop 闭环率', value: '99.6%', trend: 'up' },
+      { label: '跨角色闭环率', value: '99.6%', trend: 'up' },
       { label: '工位巡检同步', value: '实时', trend: 'up' },
       { label: '阻塞平均消解', value: '1.2h', trend: 'down' },
     ],

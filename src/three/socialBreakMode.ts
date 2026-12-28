@@ -175,7 +175,7 @@ const MEETING_ROOM_CONVERSATIONS: SocialConversation[] = [
   { topic: 'life', initiatorIndex: 0, lines: ['「走起，今晚火锅我来订位」', '「我要毛肚黄喉加双份肥牛」'] },
   { topic: 'life', initiatorIndex: 1, lines: ['「好嘞，卫衣已经翻出来了」', '「最近降温了，出门多穿点」'] },
   { topic: 'work', initiatorIndex: 0, lines: ['「零冲突 Squash Merge 真解压」', '「回归测试比预期快了一半」'] },
-  { topic: 'work', initiatorIndex: 0, lines: ['「大屏 8-Loop 看板全绿啦」', '「无头浏览器实测 0 报错！」'] },
+  { topic: 'work', initiatorIndex: 0, lines: ['「AI Office 大屏全绿啦」', '「无头浏览器实测 0 报错！」'] },
   { topic: 'work', initiatorIndex: 0, lines: ['「今晚终于不用盯 CI 了」', '「全绿放行，安心睡大觉」'] },
 ];
 

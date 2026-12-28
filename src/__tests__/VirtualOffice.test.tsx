@@ -640,7 +640,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     expect(claraBubble).toHaveTextContent('仅在无法确认时升级请示老板');
 
     // Clear selection -> Clara returns smoothly to idle patrol strolling
-    await user.click(screen.getByRole('button', { name: /显示全部 8 Loop/ }));
+    await user.click(screen.getByRole('button', { name: /显示全部 8 位角色/ }));
     expect(claraSprite).toHaveAttribute('data-clara-mode', 'patrolling');
     expect(
       screen.queryByTestId('clara-coordination-tether'),

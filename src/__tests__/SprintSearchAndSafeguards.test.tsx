@@ -138,7 +138,7 @@ describe('Sprint search, draft safeguards, honest clipboard feedback & live draf
     });
 
     const searchInput = screen.getByTestId('sprint-search-input');
-    expect(searchInput).toHaveAttribute('aria-label', '搜索任务、Loop、分支或 PR 编号');
+    expect(searchInput).toHaveAttribute('aria-label', '搜索任务、角色、分支或 PR 编号');
 
     // Typing '1' or 'm' inside search input must NOT open character drawer or toggle sound
     await user.click(searchInput);

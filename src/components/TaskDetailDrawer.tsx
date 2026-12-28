@@ -343,7 +343,7 @@ export function TaskDetailDrawer({
           </div>
 
           <div className="detail-section">
-            <h3 className="detail-label">所属 Loop 与自主级别</h3>
+            <h3 className="detail-label">所属角色与自主级别</h3>
             <div className="detail-box">
               <div className="detail-box-header">
                 <strong className="detail-loop-name">
@@ -393,7 +393,7 @@ export function TaskDetailDrawer({
                 {sanitizeDemoIdentity(task.description)}
               </p>
               <p className="detail-insight-line">
-                <strong>Loop 洞察摘要：</strong>
+                <strong>智能体洞察摘要：</strong>
                 {sanitizeDemoIdentity(task.insightSummary)}
               </p>
             </div>
