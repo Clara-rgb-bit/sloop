@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CalendarClock,
   Check,
   ChevronRight,
   Copy,
   GitPullRequest,
+  Loader2,
   Pencil,
   RotateCcw,
   Search,
@@ -12,6 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { normalizeQueuedTasks } from '../../shared/workflowEngine';
 import { KANBAN_STAGES, PRIORITY_OPTIONS } from '../data/seedData';
 import {
   getRoleDisplayName,
@@ -27,7 +30,7 @@ import type {
   Priority,
   TaskFilters,
 } from '../types/stitch';
-import type { RoleTaskState } from '../types/workflow';
+import type { ResolvedWorkflowState, RoleTaskState } from '../types/workflow';
 import { formatLabelInName } from '../utils/accessibleName';
 import { getStageProgress } from '../utils/metrics';
 import { buildTaskDispatchTemplate } from '../utils/storage';
@@ -40,6 +43,7 @@ interface ActiveSprintCardProps {
   filters: TaskFilters;
   loopMap: Map<string, LoopAgent>;
   activePrTaskId: string | null;
+  workflow?: ResolvedWorkflowState | null;
   workflowRoles?: Record<string, RoleTaskState>;
   githubSource?: GitHubDataSource;
   highlighted?: boolean;
@@ -52,6 +56,46 @@ interface ActiveSprintCardProps {
   onDeleteDraft?: (taskId: string) => void;
 }
 
+function getQueuedStatusBadge(
+  status: string,
+  index: number,
+): { label: string; tone: 'next' | 'queued' | 'scheduled' } {
+  const normalized = status.trim().toLowerCase();
+  if (
+    normalized === 'next' ||
+    normalized === '下一顺位' ||
+    (index === 0 &&
+      (!normalized ||
+        normalized === 'queued' ||
+        normalized === 'scheduled' ||
+        normalized === 'pending' ||
+        normalized === '排队中' ||
+        normalized === '已排期' ||
+        normalized === '待排期'))
+  ) {
+    return { label: '下一顺位', tone: 'next' };
+  }
+  if (
+    normalized === 'queued' ||
+    normalized === 'pending' ||
+    normalized === 'waiting' ||
+    normalized === '排队中'
+  ) {
+    return { label: '排队中', tone: 'queued' };
+  }
+  if (
+    normalized === 'scheduled' ||
+    normalized === 'planned' ||
+    normalized === '已排期'
+  ) {
+    return { label: '已排期', tone: 'scheduled' };
+  }
+  if (/[\u4e00-\u9fff]/.test(status)) {
+    return { label: status.trim(), tone: 'scheduled' };
+  }
+  return { label: '已排期', tone: 'scheduled' };
+}
+
 export function ActiveSprintCard({
   tasks,
   totalCount,
@@ -59,6 +103,7 @@ export function ActiveSprintCard({
   filters,
   loopMap,
   activePrTaskId,
+  workflow = null,
   workflowRoles,
   githubSource = 'demo',
   highlighted = false,
@@ -114,9 +159,62 @@ export function ActiveSprintCard({
   }, [githubSource]);
 
   const isLive = githubSource === 'live';
-  const activeSyncedRoles = Object.values(workflowRoles ?? {}).filter(
+  const effectiveRoles = workflowRoles ?? workflow?.roles;
+  const activeSyncedRoles = Object.values(effectiveRoles ?? {}).filter(
     (role): role is RoleTaskState =>
       isRoleStateFresh(role) && role.stage !== 'idle',
+  );
+
+  const isPrePrActiveWorkflow = Boolean(
+    workflow &&
+      workflow.prNumber === null &&
+      workflow.lifecyclePhase !== 'idle' &&
+      (workflow.stage === 'pm_analysis' ||
+        workflow.stage === 'dev_dispatch' ||
+        workflow.lifecyclePhase === 'dispatch' ||
+        workflow.lifecyclePhase === 'working'),
+  );
+  const prePrStatusLabel =
+    workflow?.stage === 'pm_analysis' ? '正在需求分析中' : '正在开发中';
+  const prePrTitle = sanitizeDemoIdentity(
+    workflow?.signalMeta?.task?.trim() ||
+      workflow?.requirementTitle?.trim() ||
+      '研发任务推进中',
+  );
+  const prePrOwnerNames = (workflow?.activeOwners ?? [])
+    .map((owner) => owner.name)
+    .filter(Boolean);
+  const prePrOwnerText =
+    prePrOwnerNames.length > 0
+      ? prePrOwnerNames.join(' · ')
+      : workflow?.activeDepartment || '研发工程部';
+  const prePrDepartment = workflow?.activeDepartment?.trim() || '';
+  const prePrStageLabel =
+    workflow?.stageLabel?.trim() ||
+    (workflow?.stage === 'pm_analysis' ? '需求分析拆解' : '派发与协同开发');
+  const prePrBroadcast = sanitizeDemoIdentity(
+    workflow?.broadcast?.trim() || workflow?.activeTaskSummary?.trim() || '',
+  );
+
+  const queuedTasks = normalizeQueuedTasks(workflow?.queuedTasks).map(
+    (item, idx) => {
+      const cleanTitle = SHOW_GITHUB_UI
+        ? item.title
+        : sanitizeDemoIdentity(item.title) || item.title;
+      const roleLabel = item.role
+        ? SHOW_GITHUB_UI
+          ? getRoleDisplayName(item.role)
+          : sanitizeDemoIdentity(getRoleDisplayName(item.role)) ||
+            getRoleDisplayName(item.role)
+        : undefined;
+      const statusBadge = getQueuedStatusBadge(item.status, idx);
+      return {
+        ...item,
+        title: cleanTitle,
+        roleLabel,
+        statusBadge,
+      };
+    },
   );
   const activeLoop =
     filters.loopId !== 'ALL' ? loopMap.get(filters.loopId) : undefined;
@@ -407,9 +505,9 @@ export function ActiveSprintCard({
             <span>
               {isLive
                 ? SHOW_GITHUB_UI
-                  ? 'LIVE SPRINT · GITHUB 实时任务流'
-                  : 'LIVE SPRINT · 实时任务流'
-                : 'ACTIVE SPRINT · 离线演示任务流'}
+                  ? '实时迭代 · GITHUB 任务流'
+                  : '实时迭代 · 任务流'
+                : '当前迭代 · 离线演示任务流'}
             </span>
           </div>
           <h2 id="sprint-card-heading" className="bento-title">
@@ -625,8 +723,7 @@ export function ActiveSprintCard({
             <span className="mono-value">{totalCount}</span> 项任务
             {activeLoop && (
               <>
-                {' · '}已联动角色：<strong>{activeLoop.name}</strong> (
-                <code className="mono-value">{activeLoop.id}</code>)
+                {' · '}已联动角色：<strong>{activeLoop.name}</strong>
               </>
             )}
             {filters.search.trim() && (
@@ -651,7 +748,47 @@ export function ActiveSprintCard({
         点击查看任务详情抽屉
       </span>
       <div className="sprint-task-list">
-        {tasks.length === 0 ? (
+        {isPrePrActiveWorkflow && (
+          <div
+            className="sprint-pre-pr-row"
+            data-testid="sprint-pre-pr-active-row"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="sprint-pre-pr-top">
+              <div className="sprint-pre-pr-badges">
+                <span
+                  className="sprint-pre-pr-status-pill"
+                  data-testid="sprint-pre-pr-status"
+                >
+                  <Loader2 size={11} className="spin-icon" aria-hidden="true" />
+                  <span>{prePrStatusLabel}</span>
+                </span>
+                <span className="sprint-pre-pr-stage-pill">
+                  {prePrStageLabel}
+                </span>
+              </div>
+              <span className="sprint-pre-pr-owner" data-testid="sprint-pre-pr-owner">
+                {prePrOwnerText}
+                {prePrDepartment && !prePrOwnerText.includes(prePrDepartment)
+                  ? ` · ${prePrDepartment}`
+                  : ''}
+              </span>
+            </div>
+            <div className="sprint-pre-pr-title" data-testid="sprint-pre-pr-title">
+              {prePrTitle}
+            </div>
+            {prePrBroadcast && (
+              <p
+                className="sprint-pre-pr-broadcast"
+                data-testid="sprint-pre-pr-broadcast"
+              >
+                {prePrBroadcast}
+              </p>
+            )}
+          </div>
+        )}
+        {tasks.length === 0 && !isPrePrActiveWorkflow ? (
           <div className="empty-bento-state" role="status">
             当前筛选条件下暂无匹配任务，请尝试切换阶段或清除筛选条件。
           </div>
@@ -697,6 +834,62 @@ export function ActiveSprintCard({
           </>
         )}
       </div>
+
+      {/* Main Dashboard Queued Tasks Schedule Overview */}
+      {queuedTasks.length > 0 && (
+        <section
+          className="sprint-queued-section"
+          data-testid="sprint-queued-tasks-section"
+          aria-label="排期任务队列"
+        >
+          <div className="sprint-queued-header">
+            <span className="sprint-queued-heading">
+              <CalendarClock size={13} className="text-cyan" aria-hidden="true" />
+              <span>排期任务队列</span>
+            </span>
+            <span
+              className="sprint-queued-count mono-value"
+              data-testid="sprint-queued-tasks-count"
+            >
+              {queuedTasks.length} 项待排
+            </span>
+          </div>
+          <ol
+            className="sprint-queued-list"
+            data-testid="sprint-queued-tasks-list"
+          >
+            {queuedTasks.map((item, idx) => (
+              <li
+                key={item.id ?? `sprint-qt-${idx}-${item.title}`}
+                className="sprint-queued-item"
+                data-testid="sprint-queued-task-item"
+              >
+                <span className="sprint-queued-order mono-value">
+                  {item.id ?? `#${idx + 1}`}
+                </span>
+                <span
+                  className={`priority-tag priority-${item.priority} sprint-queued-priority`}
+                >
+                  {item.priority}
+                </span>
+                <span className="sprint-queued-title" title={item.title}>
+                  {item.title}
+                </span>
+                <div className="sprint-queued-meta">
+                  {item.roleLabel && (
+                    <span className="sprint-queued-role">{item.roleLabel}</span>
+                  )}
+                  <span
+                    className={`sprint-queued-status tone-${item.statusBadge.tone}`}
+                  >
+                    {item.statusBadge.label}
+                  </span>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
     </BentoCard>
   );
 }

@@ -567,10 +567,10 @@ export function CreateTaskModal({
               />
               <span>
                 {isEditMode
-                  ? 'LOCAL DRAFT SCRATCHPAD'
+                  ? '本地草稿箱'
                   : isUnlocked
-                    ? 'AUTHENTICATED GITHUB DISPATCH'
-                    : 'LOCAL DRAFT SCRATCHPAD'}
+                    ? '安全派发通道'
+                    : '本地草稿箱'}
               </span>
             </div>
             <h2 id="create-task-modal-title" className="panel-title">
@@ -909,7 +909,7 @@ export function CreateTaskModal({
 
                 <div className="form-field">
                   <label htmlFor="new-task-loop" className="form-label">
-                    归属角色 ({loops.length})
+                    负责角色 ({loops.length})
                   </label>
                   <select
                     id="new-task-loop"
@@ -920,7 +920,7 @@ export function CreateTaskModal({
                   >
                     {loops.map((loop) => (
                       <option key={loop.id} value={loop.id}>
-                        {loop.name} ({loop.id})
+                        {loop.name}
                       </option>
                     ))}
                   </select>
@@ -966,7 +966,7 @@ export function CreateTaskModal({
 
                 <div className="form-field">
                   <label htmlFor="new-task-altitude" className="form-label">
-                    层级 / 海拔 (Altitude)
+                    任务层级 / 影响范围
                   </label>
                   <select
                     id="new-task-altitude"
@@ -975,9 +975,9 @@ export function CreateTaskModal({
                     value={altitude}
                     onChange={(e) => setAltitude(e.target.value as Altitude)}
                   >
-                    <option value="HIGH">HIGH（战略/架构层）</option>
-                    <option value="MEDIUM">MEDIUM（模块/体验层）</option>
-                    <option value="LOW">LOW（具体实现/测试层）</option>
+                    <option value="HIGH">高（战略/架构层）</option>
+                    <option value="MEDIUM">中（模块/体验层）</option>
+                    <option value="LOW">低（具体实现/测试层）</option>
                   </select>
                 </div>
               </div>

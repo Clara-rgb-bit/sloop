@@ -271,30 +271,30 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
       if (hasFailed) {
         return {
           prNumber,
-          ciLabel: 'CI FAIL',
+          ciLabel: '验证失败',
           ciTone: 'red' as const,
           actionsSummary: SHOW_GITHUB_UI
-            ? 'GitHub Actions · FAIL'
-            : '云端构建 · FAIL',
+            ? 'GitHub Actions · 失败'
+            : '云端构建 · 失败',
         };
       }
       if (hasRunning) {
         return {
           prNumber,
-          ciLabel: 'CI RUN',
+          ciLabel: '验证中',
           ciTone: 'cyan' as const,
           actionsSummary: SHOW_GITHUB_UI
-            ? 'GitHub Actions · RUNNING'
-            : '云端构建 · RUNNING',
+            ? 'GitHub Actions · 进行中'
+            : '云端构建 · 进行中',
         };
       }
       return {
         prNumber,
-        ciLabel: 'CI PASS',
+        ciLabel: '验证通过',
         ciTone: 'emerald' as const,
         actionsSummary: SHOW_GITHUB_UI
-          ? 'GitHub Actions · LIVE PASS'
-          : '云端构建 · LIVE PASS',
+          ? 'GitHub Actions · 已通过'
+          : '云端构建 · 已通过',
       };
     }
 
@@ -304,7 +304,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
     if (hasFailed) {
       return {
         prNumber,
-        ciLabel: 'CI FAIL',
+        ciLabel: '验证失败',
         ciTone: 'red' as const,
         actionsSummary: SHOW_GITHUB_UI ? 'Actions · 告警' : '自动流水线 · 告警',
       };
@@ -312,14 +312,14 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
     if (hasRunning) {
       return {
         prNumber,
-        ciLabel: 'CI RUN',
+        ciLabel: '验证中',
         ciTone: 'cyan' as const,
         actionsSummary: SHOW_GITHUB_UI ? 'Actions · 运行中' : '自动流水线 · 运行中',
       };
     }
     return {
       prNumber,
-      ciLabel: 'CI PASS',
+      ciLabel: '验证通过',
       ciTone: 'emerald' as const,
       actionsSummary: SHOW_GITHUB_UI ? 'Actions · 全绿通过' : '自动流水线 · 全绿通过',
     };
@@ -432,7 +432,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
         <div className="office-title-cluster">
           <div className="bento-eyebrow office-eyebrow-inline">
             <span className="eyebrow-dot cyan" aria-hidden="true" />
-            <span>{isWebGLAvailable() ? 'LIVE 3D WEBGL OFFICE' : 'LIVE 2.5D OFFICE'}</span>
+            <span>{isWebGLAvailable() ? '3D 实时办公场景' : '2.5D 实时办公场景'}</span>
           </div>
           <h2 id="hub-card-heading" className="bento-title">
             {isWebGLAvailable() ? '实时 3D 虚拟办公室' : '实时 2.5D 虚拟办公室'}

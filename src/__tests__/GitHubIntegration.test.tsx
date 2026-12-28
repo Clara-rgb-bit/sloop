@@ -150,7 +150,7 @@ describe('GitHub Live Data & Quick Links UI Integration', () => {
     const prList = screen.getByTestId('github-live-pr-list');
     expect(prList).toHaveTextContent('#88');
     expect(prList).toHaveTextContent('OPEN');
-    expect(prList).toHaveTextContent('stitch/live-github-pr-88');
+    expect(prList).not.toHaveTextContent('stitch/live-github-pr-88');
     expect(prList).toHaveTextContent('#87');
     expect(prList).toHaveTextContent('MERGED');
     expect(within(prList).queryByRole('link')).not.toBeInTheDocument();

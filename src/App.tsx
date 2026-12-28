@@ -1021,6 +1021,7 @@ export function App() {
               filters={filters}
               loopMap={loopMap}
               activePrTaskId={activePrTask?.id ?? null}
+              workflow={workflowEngine.workflow}
               workflowRoles={workflowEngine.workflow.roles}
               githubSource={githubSource}
               highlighted={activeSection === 'active-sprint'}

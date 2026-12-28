@@ -209,7 +209,7 @@ describe('AI Office Console (8 Roles)', () => {
     );
 
     // Ensure 8 role options exist in select
-    const loopSelect = within(dialog).getByLabelText('归属角色 (8)');
+    const loopSelect = within(dialog).getByLabelText('负责角色 (8)');
     expect(within(loopSelect).getAllByRole('option')).toHaveLength(8);
 
     await user.type(
