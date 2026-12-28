@@ -164,7 +164,7 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
       await user.click(triggerBtn);
 
       const drawer = screen.getByRole('dialog', {
-        name: '规划暗黑 Bento 展示台核心指标卡片与用户故事拆解',
+        name: '规划 AI Office 控制台核心指标卡片与用户故事拆解',
       });
       expect(drawer.tagName).toBe('DIV');
       expect(drawer).toHaveAttribute('aria-modal', 'true');
@@ -349,7 +349,7 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
       await user.click(taskTrigger);
       expect(
         screen.getByRole('dialog', {
-          name: '规划暗黑 Bento 展示台核心指标卡片与用户故事拆解',
+          name: '规划 AI Office 控制台核心指标卡片与用户故事拆解',
         }),
       ).toBeInTheDocument();
 
@@ -410,7 +410,7 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
       expect(panel).not.toHaveAttribute('role', 'menu');
 
       const expectedSections = [
-        '概览展示台',
+        '控制台总览',
         '3D 办公室',
         'PR 代码流',
         '冲刺任务',
@@ -422,7 +422,7 @@ describe('WCAG 2.2 P1 Accessibility Remediation (PR 1 of 2)', () => {
         ).toBeInTheDocument();
       }
       expect(
-        within(panel).getByRole('button', { name: '概览展示台' }),
+        within(panel).getByRole('button', { name: '控制台总览' }),
       ).toHaveAttribute('aria-current', 'location');
 
       // Escape closes panel and restores focus to toggle

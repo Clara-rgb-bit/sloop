@@ -279,7 +279,7 @@ function buildTaskIssueBody(
 
   const descriptionSection = payload.description
     ? payload.description
-    : '_未提供补充描述，待 Clara 与对应 Loop 负责人进一步细化。_';
+    : '_未提供补充描述，待 Clara 与对应角色负责人进一步细化。_';
 
   return [
     '## 任务描述',

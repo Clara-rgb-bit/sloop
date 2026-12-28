@@ -344,7 +344,7 @@ export function App() {
       }));
       setAnnouncement(
         nextLoopId === 'ALL'
-          ? `已取消按 Loop 筛选，显示全部 ${SEED_LOOPS.length} 个 Loop 任务`
+          ? `已取消按角色筛选，显示全部 ${SEED_LOOPS.length} 位智能体任务`
           : `已选中编排节点：${loopName}`,
       );
     },
@@ -652,9 +652,9 @@ export function App() {
     setFilters(INITIAL_FILTERS);
     setSelectedTaskId(null);
     setActivePrTaskId(null);
-    setAnnouncement(`已重置为初始 ${SEED_LOOPS.length}-Loop 演示数据`);
+    setAnnouncement(`已重置为初始 ${SEED_LOOPS.length} 角色演示数据`);
     showActionToast({
-      message: `已重置为初始 ${SEED_LOOPS.length}-Loop 演示数据`,
+      message: `已重置为初始 ${SEED_LOOPS.length} 角色演示数据`,
       tone: 'warning',
       undoLabel: '撤销重置',
       onUndo: () => {
@@ -780,7 +780,7 @@ export function App() {
         inert={isBackgroundInert || undefined}
       >
         <a href="#main-content" className="skip-link">
-          跳转到主展示台
+          跳转到 AI Office 主控制台
         </a>
 
         <TopNavbar
@@ -820,8 +820,8 @@ export function App() {
                     </span>
                     <span className="mono-value text-muted">
                       {SHOW_GITHUB_UI
-                        ? `${githubSnapshot.repo.defaultBranch} · ${SEED_LOOPS.length}-Loop Bento v3`
-                        : `${SEED_LOOPS.length}-Loop Bento v3`}
+                        ? `${githubSnapshot.repo.defaultBranch} · ${SEED_LOOPS.length} 角色协同 v3`
+                        : `${SEED_LOOPS.length} 角色协同 v3`}
                     </span>
                   </div>
 
@@ -945,7 +945,7 @@ export function App() {
         {/* 12-Column Asymmetric Bento Grid */}
         <section
           className="bento-grid"
-          aria-label="暗黑交互式 Bento 展示台主网格"
+          aria-label="AI Office 控制台主网格"
         >
           {/* Module 1: Top-Left 2x2 Hero — 2.5D Virtual Office & Orchestration Hub */}
           <ErrorBoundary
@@ -1043,7 +1043,7 @@ export function App() {
           {/* Module 4: Bottom-Middle Compact — Dynamic Loop Efficiency Radar */}
           <ErrorBoundary
             mode="card"
-            cardTitle="Loop 效能雷达"
+            cardTitle="智能体效能雷达"
             className="bento-cell-radar"
             testId="error-boundary-performance-radar"
           >
@@ -1080,12 +1080,12 @@ export function App() {
             <span data-testid="showcase-footer-status">
               {githubSource === 'live'
                 ? SHOW_GITHUB_UI
-                  ? 'AI Office · Dark Interactive Bento Showcase · 实时遥测来自 GitHub & Clara，仅本地草稿持久化至 localStorage'
-                  : 'AI Office · Dark Interactive Bento Showcase · 实时遥测来自 Clara 工作流引擎，仅本地草稿持久化至 localStorage'
-                : 'AI Office · Dark Interactive Bento Showcase · 离线演示数据自动持久化至 localStorage (v3)'}
+                  ? 'AI Office · 实时遥测来自 GitHub & Clara，仅本地草稿持久化至 localStorage'
+                  : 'AI Office · 实时遥测来自 Clara 工作流引擎，仅本地草稿持久化至 localStorage'
+                : 'AI Office · 离线演示数据自动持久化至 localStorage (v3)'}
             </span>
             <span className="mono-value">
-              WCAG 2.1/2.2 AA · {overviewMetrics.activeLoops}/{SEED_LOOPS.length} Loops Active
+              WCAG 2.1/2.2 AA · {overviewMetrics.activeLoops}/{SEED_LOOPS.length} 位智能体在线
             </span>
           </div>
         </footer>

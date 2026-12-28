@@ -2077,8 +2077,8 @@ export function VirtualOfficeStage({
                 </span>
                 <span className="mono-value text-muted">
                   {SHOW_GITHUB_UI
-                    ? `${mobileHeroMeta.defaultBranch} · ${mobileHeroMeta.loopCount}-Loop Bento v3`
-                    : `${mobileHeroMeta.loopCount}-Loop Bento v3`}
+                    ? `${mobileHeroMeta.defaultBranch} · ${mobileHeroMeta.loopCount} 角色协同 v3`
+                    : `${mobileHeroMeta.loopCount} 角色协同 v3`}
                 </span>
               </div>
 

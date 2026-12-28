@@ -199,7 +199,8 @@ describe('Automated CI spec, template & demo copy drift guard', () => {
 
     const serializedDemoSnapshot = JSON.stringify(DEMO_GITHUB_SNAPSHOT);
     expect(findRetiredCopyViolations(serializedDemoSnapshot)).toEqual([]);
-    expect(serializedDemoSnapshot).toContain(`${loopCount}-loop`);
+    expect(serializedDemoSnapshot).toContain('AI Office');
+    expect(serializedDemoSnapshot).not.toMatch(/bento|dark interactive|7-loop|8-loop/i);
 
     const perfDialogue = JSON.stringify(
       DEPARTMENT_SUMMON_SCRIPT_POOLS['6q03Q_Kh-H4'] ?? [],

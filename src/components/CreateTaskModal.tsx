@@ -868,7 +868,7 @@ export function CreateTaskModal({
                     id="new-task-title"
                     type="text"
                     className="dark-input"
-                    placeholder="例如：为暗黑 Bento 展示台补充快捷键引导"
+                    placeholder="例如：为 AI Office 控制台补充快捷键引导"
                     aria-required="true"
                     aria-invalid={error ? 'true' : undefined}
                     aria-describedby={
@@ -909,7 +909,7 @@ export function CreateTaskModal({
 
                 <div className="form-field">
                   <label htmlFor="new-task-loop" className="form-label">
-                    归属 Loop ({loops.length})
+                    归属角色 ({loops.length})
                   </label>
                   <select
                     id="new-task-loop"

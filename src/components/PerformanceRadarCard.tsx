@@ -66,7 +66,7 @@ export function PerformanceRadarCard({
             </span>
           </div>
           <h2 id="radar-card-heading" className="bento-title-sm">
-            {resolvedLoopCount} Loop 效能雷达
+            {resolvedLoopCount} 角色效能雷达
           </h2>
         </div>
 

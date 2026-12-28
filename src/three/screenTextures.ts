@@ -205,7 +205,7 @@ function drawProductWall(
 
   ctx.fillStyle = '#38bdf8';
   ctx.font = 'bold 20px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText('SLOOP · PRODUCT & LOOP COMMAND', 24, 36);
+  ctx.fillText('AI OFFICE · COMMAND CENTER', 24, 36);
 
   const syncColor = snapshot.isSynced ? '#34d399' : '#94a3b8';
   const syncLabel = snapshot.isSynced ? '● LIVE SYNC' : '○ STANDBY MODE';
@@ -337,7 +337,7 @@ function drawProductWall(
   ctx.fillText(`${activeCount}`, 544, 378);
   ctx.fillStyle = '#64748b';
   ctx.font = 'bold 28px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText(`/ ${totalRoles} LOOPS`, 608, 378);
+  ctx.fillText(`/ ${totalRoles} ROLES`, 608, 378);
 
   // 8-role indicator pills (matches all 8 permanent Loops)
   const dotCount = Math.min(8, totalRoles);
@@ -398,7 +398,7 @@ function drawMeetingTv(
 
   ctx.fillStyle = '#38bdf8';
   ctx.font = 'bold 21px ui-monospace, SFMono-Regular, monospace';
-  ctx.fillText('MEETING HUB · 8-LOOP REALTIME STATUS', 24, 39);
+  ctx.fillText('MEETING HUB · REALTIME ROLE STATUS', 24, 39);
 
   ctx.fillStyle = '#e2e8f0';
   ctx.font = 'bold 17px system-ui, sans-serif';
@@ -719,7 +719,7 @@ function drawWhiteboard(ctx: CanvasRenderingContext2D, w: number, h: number) {
   // Title
   ctx.fillStyle = '#1e293b';
   ctx.font = 'bold 20px system-ui, sans-serif';
-  ctx.fillText('8-Loop Sprint Architecture', 24, 38);
+  ctx.fillText('AI Office Sprint Architecture', 24, 38);
 
   // Colorful sticky notes
   const stickies = [

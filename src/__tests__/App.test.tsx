@@ -1,11 +1,12 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import indexHtml from '../../index.html?raw';
 import { clearGitHubCache } from '../services/github';
 import { renderApp } from '../test/renderApp';
 import { STORAGE_KEY, USER_TASKS_STORAGE_KEY } from '../utils/storage';
 
-describe('AI Office · Dark Interactive Bento Showcase (8 Loops)', () => {
+describe('AI Office Console (8 Roles)', () => {
   beforeEach(() => {
     window.localStorage.clear();
     clearGitHubCache();
@@ -37,7 +38,7 @@ describe('AI Office · Dark Interactive Bento Showcase (8 Loops)', () => {
       screen.getByRole('heading', { name: '当前活跃冲刺 / 研发任务流' }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('heading', { name: '8 Loop 效能雷达' }),
+      screen.getByRole('heading', { name: '8 角色效能雷达' }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { name: '安全与无障碍门禁 · 待同步' }),
@@ -135,12 +136,30 @@ describe('AI Office · Dark Interactive Bento Showcase (8 Loops)', () => {
     expect(screen.getByTestId('pr-merge-btn')).not.toBeDisabled();
   });
 
-  it('renders AI Office branding cleanly without CommandPalette or New Year badge', async () => {
+  it('renders AI Office branding cleanly without CommandPalette, New Year badge, or legacy Bento/Loop jargon', async () => {
     const user = userEvent.setup();
-    await renderApp();
+    const { container } = await renderApp();
+
+    // index.html <title> must be simplified to AI Office
+    expect(indexHtml).toMatch(/<title>AI Office<\/title>/);
+    expect(indexHtml).not.toContain('暗黑交互式');
+    expect(indexHtml).not.toContain('Bento');
 
     expect(screen.getByRole('link', { name: 'AI Office' })).toBeInTheDocument();
-    expect(screen.getByTestId('showcase-footer-status')).toHaveTextContent('AI Office');
+    expect(
+      screen.getByRole('region', { name: 'AI Office 控制台主网格' }),
+    ).toBeInTheDocument();
+    const footerStatus = screen.getByTestId('showcase-footer-status');
+    expect(footerStatus).toHaveTextContent('AI Office');
+    expect(footerStatus).not.toHaveTextContent('Dark Interactive Bento Showcase');
+
+    // Rendered UI text must not leak legacy Bento/Showcase or user-facing Loop jargon
+    const renderedText = container.textContent ?? '';
+    expect(renderedText).not.toContain('暗黑交互式');
+    expect(renderedText).not.toContain('Dark Interactive Bento Showcase');
+    expect(renderedText).not.toMatch(/\bBento\b/i);
+    expect(renderedText).not.toMatch(/专项\s*Loop|跨\s*Loop|8\s*Loop|8-Loop|活跃\s*Loop|显示全部\s*\d+\s*Loop|Loops Active/);
+
     expect(screen.queryByTestId('cmd-trigger-pill')).not.toBeInTheDocument();
     expect(screen.queryByTestId('newyear-hud-badge')).not.toBeInTheDocument();
 
@@ -160,7 +179,7 @@ describe('AI Office · Dark Interactive Bento Showcase (8 Loops)', () => {
     );
 
     const drawer = screen.getByRole('dialog', {
-      name: '规划暗黑 Bento 展示台核心指标卡片与用户故事拆解',
+      name: '规划 AI Office 控制台核心指标卡片与用户故事拆解',
     });
     expect(drawer).toBeInTheDocument();
 
@@ -189,13 +208,13 @@ describe('AI Office · Dark Interactive Bento Showcase (8 Loops)', () => {
       '请填写任务标题',
     );
 
-    // Ensure 8 Loop options exist in select
-    const loopSelect = within(dialog).getByLabelText('归属 Loop (8)');
+    // Ensure 8 role options exist in select
+    const loopSelect = within(dialog).getByLabelText('归属角色 (8)');
     expect(within(loopSelect).getAllByRole('option')).toHaveLength(8);
 
     await user.type(
       within(dialog).getByLabelText('任务标题 *'),
-      '接入暗黑 Bento 实时遥测告警推送',
+      '接入 AI Office 实时遥测告警推送',
     );
     await user.selectOptions(loopSelect, 'bJ12_be9kYk');
     await user.selectOptions(
@@ -213,10 +232,10 @@ describe('AI Office · Dark Interactive Bento Showcase (8 Loops)', () => {
       name: /本地草稿/,
     });
     expect(
-      within(draftList).getByText('接入暗黑 Bento 实时遥测告警推送'),
+      within(draftList).getByText('接入 AI Office 实时遥测告警推送'),
     ).toBeInTheDocument();
     expect(window.localStorage.getItem(USER_TASKS_STORAGE_KEY)).toContain(
-      '接入暗黑 Bento 实时遥测告警推送',
+      '接入 AI Office 实时遥测告警推送',
     );
   });
 

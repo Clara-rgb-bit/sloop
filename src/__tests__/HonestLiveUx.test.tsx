@@ -257,7 +257,7 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
 
     const template = buildTaskDispatchTemplate(normalized[0], SEED_LOOPS[0]);
     expect(template).toContain('Legacy fabricated task');
-    expect(template).toContain('归属 Loop');
+    expect(template).toContain('归属角色');
   });
 
   it('derives live per-Loop telemetry from GitHub/gateway data and falls back to 待同步 without hardcoded SEED_LOOPS numbers', () => {

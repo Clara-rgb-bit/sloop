@@ -531,8 +531,8 @@ export function ActiveSprintCard({
               onChange={(e) =>
                 onChangeFilters({ ...filters, search: e.target.value })
               }
-              placeholder="搜索任务 / Loop / 分支 / #PR..."
-              aria-label="搜索任务、Loop、分支或 PR 编号"
+              placeholder="搜索任务 / 角色 / 分支 / #PR..."
+              aria-label="搜索任务、角色、分支或 PR 编号"
             />
             {filters.search.length > 0 && (
               <button
@@ -589,7 +589,7 @@ export function ActiveSprintCard({
                     ? SHOW_GITHUB_UI
                       ? '清空本地新增任务并重新同步 GitHub 实时数据'
                       : '清空本地新增任务并重新同步实时数据'
-                    : `重置为初始 ${loopMap.size}-Loop 演示数据`
+                    : `重置为初始 ${loopMap.size} 角色演示数据`
               }
             >
               <RotateCcw size={12} aria-hidden="true" />
@@ -625,7 +625,7 @@ export function ActiveSprintCard({
             <span className="mono-value">{totalCount}</span> 项任务
             {activeLoop && (
               <>
-                {' · '}已联动 Loop：<strong>{activeLoop.name}</strong> (
+                {' · '}已联动角色：<strong>{activeLoop.name}</strong> (
                 <code className="mono-value">{activeLoop.id}</code>)
               </>
             )}

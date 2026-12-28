@@ -32,7 +32,7 @@ export const ROLE_GROUPS: {
   },
   {
     id: 'specialized',
-    label: '专项 Loop',
+    label: '专项智能体',
     englishLabel: 'Specialized',
     description: '围绕无障碍、系统性能与应用安全持续巡检与自治优化',
   },
@@ -126,13 +126,13 @@ export const SEED_TASKS: KanbanTask[] = [
     id: 'SL-408',
     title: '异步调度引擎重构与优先级队列背压控制',
     description:
-      '将旧版串行队列替换为支持优先级抢占与指数退避重试的 SchedulerPool，降低 8 Loop 并发编排延迟并提升吞吐量。',
+      '将旧版串行队列替换为支持优先级抢占与指数退避重试的 SchedulerPool，降低多角色并发编排延迟并提升吞吐量。',
     stage: 'review_qa',
     priority: 'P0',
     altitude: 'HIGH',
     loopId: 'bJ12_be9kYk',
     insightSummary:
-      '多 Loop 并发触发代码生成与回归扫描时，旧队列连接存在 62ms 队头阻塞。',
+      '多角色并发触发代码生成与回归扫描时，旧队列连接存在 62ms 队头阻塞。',
     solutionProposal:
       '引入单例 SchedulerPool 连接池、1500ms 超时熔断与指数退避重试策略，并补齐并发单测。',
     progress: 84,
@@ -207,15 +207,15 @@ export const SEED_TASKS: KanbanTask[] = [
   },
   {
     id: 'SL-409',
-    title: '补齐 Bento 展示台、3D 虚拟办公室与 PR 审查交互集成测试套件',
+    title: '补齐 AI Office 控制台、3D 虚拟办公室与 PR 审查交互集成测试套件',
     description:
-      '由测试主管统一编写并执行 8 Loop 拓扑切换、角色联动与筛选、PR 审查合并与 localStorage v3 持久化自动化测试。',
+      '由测试主管统一编写并执行全员协同拓扑切换、角色联动与筛选、PR 审查合并与 localStorage v3 持久化自动化测试。',
     stage: 'review_qa',
     priority: 'P1',
     altitude: 'MEDIUM',
     loopId: 'KLtMgzvhtP8',
     insightSummary:
-      '架构演进至 8 Loop 协同模型后，需要同步回归测试断言以确保零脏数据残留与零回归缺陷。',
+      '架构演进至全员协同模型后，需要同步回归测试断言以确保零脏数据残留与零回归缺陷。',
     solutionProposal:
       '采用 Vitest + Testing Library 覆盖核心交互闭环，并在 CI 中强制作为合并门禁。',
     progress: 90,
@@ -223,9 +223,9 @@ export const SEED_TASKS: KanbanTask[] = [
     pipeline: {
       codingTaskId: 'CT-5109',
       codingStatus: 'completed',
-      branch: 'stitch/vitest-bento-8loop-suite-409',
+      branch: 'stitch/vitest-office-suite-409',
       prNumber: 1286,
-      prTitle: 'test(bento): verify 8-loop virtual office, role filters & PR merge',
+      prTitle: 'test(ui): verify virtual office, role filters & PR merge',
       prUrl: 'https://github.com/Clara-rgb-bit/sloop/pull/1286',
       prStatus: 'open',
       checks: [
@@ -242,7 +242,7 @@ export const SEED_TASKS: KanbanTask[] = [
           {
             type: 'context',
             lineNumber: 18,
-            content: "describe('Dark Interactive Bento Showcase', () => {",
+            content: "describe('AI Office Console', () => {",
           },
           {
             type: 'remove',
@@ -275,9 +275,9 @@ export const SEED_TASKS: KanbanTask[] = [
   },
   {
     id: 'SL-410',
-    title: '修复暗黑 Bento 抽屉焦点陷阱与 WCAG 2.2 AA 对比度校验',
+    title: '修复 AI Office 抽屉焦点陷阱与 WCAG 2.2 AA 对比度校验',
     description:
-      '确保所有暗黑玻璃态弹窗、任务创建弹层与侧滑抽屉满足 >= 4.5:1 对比度、焦点自动回落及 Escape 键退出。',
+      '确保所有深色玻璃态弹窗、任务创建弹层与侧滑抽屉满足 >= 4.5:1 对比度、焦点自动回落及 Escape 键退出。',
     stage: 'review_qa',
     priority: 'P0',
     altitude: 'MEDIUM',
@@ -291,7 +291,7 @@ export const SEED_TASKS: KanbanTask[] = [
     pipeline: {
       codingTaskId: 'CT-5110',
       codingStatus: 'completed',
-      branch: 'stitch/a11y-dark-bento-wcag-410',
+      branch: 'stitch/a11y-office-wcag-410',
       prNumber: 1285,
       prTitle: 'fix(a11y): enforce WCAG 2.2 AA contrast & reduced-motion spotlight',
       prUrl: 'https://github.com/Clara-rgb-bit/sloop/pull/1285',
@@ -338,15 +338,15 @@ export const SEED_TASKS: KanbanTask[] = [
   },
   {
     id: 'SL-411',
-    title: '优化 Bento 径向聚光灯与高频筛选记忆化缓存',
+    title: '优化控制台卡片聚光灯与高频筛选记忆化缓存',
     description:
-      '对 Bento 卡片的鼠标聚光灯追踪与任务流多维筛选做细粒度 useMemo 与 CSS 变量更新，保持 INP < 32ms。',
+      '对控制台卡片的鼠标聚光灯追踪与任务流多维筛选做细粒度 useMemo 与 CSS 变量更新，保持 INP < 32ms。',
     stage: 'coding',
     priority: 'P1',
     altitude: 'MEDIUM',
     loopId: '6q03Q_Kh-H4',
     insightSummary:
-      'Performance 专项 Loop 监测到高频搜索与鼠标移动若触发 React 重渲染会增加主线程开销。',
+      '性能专项智能体监测到高频搜索与鼠标移动若触发 React 重渲染会增加主线程开销。',
     solutionProposal:
       '直接通过 DOM ref 写入 --mouse-x / --mouse-y CSS 自定义属性，零 React 重渲染开销。',
     progress: 72,
@@ -356,7 +356,7 @@ export const SEED_TASKS: KanbanTask[] = [
       codingStatus: 'running',
       branch: 'stitch/perf-spotlight-css-vars-411',
       prNumber: 1287,
-      prTitle: 'perf(ui): drive bento radial spotlight via zero-rerender CSS vars',
+      prTitle: 'perf(ui): drive card radial spotlight via zero-rerender CSS vars',
       prUrl: 'https://github.com/Clara-rgb-bit/sloop/pull/1287',
       prStatus: 'draft',
       checks: [
@@ -406,7 +406,7 @@ export const SEED_TASKS: KanbanTask[] = [
   },
   {
     id: 'SL-412',
-    title: '统一跨 Loop 日常进度对齐与阻塞 SLA 自动提醒',
+    title: '统一跨角色日常进度对齐与阻塞 SLA 自动提醒',
     description:
       'Clara 作为个人秘书与全局统筹中枢，持续轮询巡检各工位 PR、CI、专项门禁与部署进度，实时同步状态驱动阶段切换，并承接跨角色杂活统筹与超时提醒。',
     stage: 'solutions',
@@ -414,7 +414,7 @@ export const SEED_TASKS: KanbanTask[] = [
     altitude: 'HIGH',
     loopId: 'nOMWV1Hacco',
     insightSummary:
-      '8 Loop 协作链路需要由 Clara 主动巡检各工位状态并同步至实时办公室，避免 PR/CI/门禁信息割裂。',
+      '多角色协作链路需要由 Clara 主动巡检各工位状态并同步至实时办公室，避免 PR/CI/门禁信息割裂。',
     solutionProposal:
       '由 Clara 持续轮询 GitHub 与工作流状态，触发阶段交接动画与实时播报，并在抽屉中沉淀巡检与杂活统筹清单。',
     progress: 48,
@@ -422,15 +422,15 @@ export const SEED_TASKS: KanbanTask[] = [
   },
   {
     id: 'SL-413',
-    title: '规划暗黑 Bento 展示台核心指标卡片与用户故事拆解',
+    title: '规划 AI Office 控制台核心指标卡片与用户故事拆解',
     description:
-      '梳理研发主管、测试主管与专项 Loop 在商业展示台中的关键信息层级与交互闭环路径。',
+      '梳理研发主管、测试主管与专项智能体在控制台中的关键信息层级与交互闭环路径。',
     stage: 'discovery',
     priority: 'P2',
     altitude: 'HIGH',
     loopId: 'yEfP99g5IZw',
     insightSummary:
-      '传统 5 列均分看板信息密度分散，商业级非对称 Bento 布局可在一屏内凸显编排中枢与 PR 代码流。',
+      '传统 5 列均分看板信息密度分散，非对称网格布局可在一屏内凸显编排中枢与 PR 代码流。',
     progress: 26,
     updatedAt: '1 小时前',
   },
@@ -438,13 +438,13 @@ export const SEED_TASKS: KanbanTask[] = [
     id: 'SL-414',
     title: '升级本地持久化至 v3 Schema 校验与外链安全白名单',
     description:
-      '升级 localStorage 存储键至 sloop_dashboard_tasks_v3，自动过滤旧版 10-Loop 脏数据并强制校验 https PR 外链。',
+      '升级 localStorage 存储键至 sloop_dashboard_tasks_v3，自动过滤旧版遗留脏数据并强制校验 https PR 外链。',
     stage: 'done',
     priority: 'P1',
     altitude: 'MEDIUM',
     loopId: 'Z5RnqIOqgY4',
     insightSummary:
-      'Application Security 专项审计要求旧缓存平滑隔离，杜绝无效 Loop ID 与非安全协议注入。',
+      '应用安全专项审计要求旧缓存平滑隔离，杜绝无效角色标识与非安全协议注入。',
     solutionProposal:
       '在 storage.ts 增加版本键升级与 VALID_LOOP_IDS 白名单校验，异常数据自动回退至安全种子集。',
     progress: 100,
@@ -454,7 +454,7 @@ export const SEED_TASKS: KanbanTask[] = [
       codingStatus: 'completed',
       branch: 'stitch/security-storage-v3-guard-414',
       prNumber: 1280,
-      prTitle: 'fix(security): upgrade storage key to v3 and enforce Loop ID guard',
+      prTitle: 'fix(security): upgrade storage key to v3 and enforce role ID guard',
       prUrl: 'https://github.com/Clara-rgb-bit/sloop/pull/1280',
       prStatus: 'merged',
       checks: [

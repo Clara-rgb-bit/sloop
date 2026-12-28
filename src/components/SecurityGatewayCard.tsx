@@ -273,7 +273,7 @@ export function SecurityGatewayCard({
       </div>
 
       <div className="gateway-loops-section">
-        <div className="gateway-loops-heading">专项巡检 Loop 状态</div>
+        <div className="gateway-loops-heading">专项巡检岗位状态</div>
         <div className="gateway-loops-pills">
           {specializedLoops.map((loop) => {
             const isSelected = selectedLoopId === loop.id;

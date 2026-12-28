@@ -29,7 +29,7 @@ interface TopNavbarProps {
 }
 
 const NAV_ITEMS: { id: NavSectionId; label: string }[] = [
-  { id: 'showcase-top', label: '概览展示台' },
+  { id: 'showcase-top', label: '控制台总览' },
   { id: 'orchestration-hub', label: '3D 办公室' },
   { id: 'pr-stream', label: 'PR 代码流' },
   { id: 'active-sprint', label: '冲刺任务' },

@@ -451,7 +451,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
               onClick={onClearLoopFilter}
             >
               <RotateCcw size={12} aria-hidden="true" />
-              <span>显示全部 {loops.length} Loop</span>
+              <span>显示全部 {loops.length} 位角色</span>
             </button>
           )}
           <span
@@ -927,7 +927,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
           <div className="telemetry-value mono-value">{closureRate}</div>
         </div>
         <div className="telemetry-tile">
-          <span className="telemetry-label">活跃 Loop</span>
+          <span className="telemetry-label">活跃智能体</span>
           <div
             className="telemetry-value mono-value"
             data-testid="active-loops-ratio"
