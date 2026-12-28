@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Activity, TrendingUp } from 'lucide-react';
 import { SHOW_GITHUB_UI } from '../config/features';
 import type { OverviewMetricsData } from '../utils/metrics';
@@ -38,7 +39,7 @@ function buildSparklineGeometry(points: number[]): {
   return { linePath, areaPath, lastX: last.x, lastY: last.y };
 }
 
-export function PerformanceRadarCard({
+export const PerformanceRadarCard = memo(function PerformanceRadarCard({
   metrics,
   loopCount,
   highlighted = false,
@@ -231,4 +232,4 @@ export function PerformanceRadarCard({
       </div>
     </BentoCard>
   );
-}
+});

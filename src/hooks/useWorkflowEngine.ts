@@ -79,6 +79,11 @@ function getWorkflowSnapshotSignature(snapshot: WorkflowStateSnapshot): string {
     ? `${snapshot.lastHandoff.from}->${snapshot.lastHandoff.to}:${snapshot.lastHandoff.updatedAt}`
     : '';
   const gatewaySig = snapshot.gateway ? JSON.stringify(snapshot.gateway) : '';
+  const queuedSig = Array.isArray(snapshot.queuedTasks)
+    ? snapshot.queuedTasks
+        .map((q) => `${q.id ?? ''}:${q.title}:${q.priority ?? ''}:${q.role ?? ''}:${q.status ?? ''}`)
+        .join(',')
+    : '';
   return [
     snapshot.stage,
     snapshot.requirementId,
@@ -92,6 +97,7 @@ function getWorkflowSnapshotSignature(snapshot: WorkflowStateSnapshot): string {
     rolesSig,
     handoffSig,
     gatewaySig,
+    queuedSig,
   ].join('|');
 }
 
@@ -570,18 +576,36 @@ export function useWorkflowEngine({
     [],
   );
 
-  return {
-    workflow,
-    isReplaying,
-    toggleReplay,
-    selectStageOverride,
-    clearManualOverride,
-    hasManualOverride: manualStage !== null || officeModeOverride !== 'auto',
-    officeModeOverride,
-    officeActivityMode,
-    setOfficeModeOverride: handleSetOfficeModeOverride,
-    claraSyncPulse,
-    claraSyncSeq,
-    refreshWorkflow,
-  };
+  const hasManualOverride = manualStage !== null || officeModeOverride !== 'auto';
+
+  return useMemo(
+    () => ({
+      workflow,
+      isReplaying,
+      toggleReplay,
+      selectStageOverride,
+      clearManualOverride,
+      hasManualOverride,
+      officeModeOverride,
+      officeActivityMode,
+      setOfficeModeOverride: handleSetOfficeModeOverride,
+      claraSyncPulse,
+      claraSyncSeq,
+      refreshWorkflow,
+    }),
+    [
+      workflow,
+      isReplaying,
+      toggleReplay,
+      selectStageOverride,
+      clearManualOverride,
+      hasManualOverride,
+      officeModeOverride,
+      officeActivityMode,
+      handleSetOfficeModeOverride,
+      claraSyncPulse,
+      claraSyncSeq,
+      refreshWorkflow,
+    ],
+  );
 }

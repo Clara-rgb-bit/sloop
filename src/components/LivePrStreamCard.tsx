@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -125,7 +125,7 @@ function resolveRecentPullCi(
   };
 }
 
-export function LivePrStreamCard({
+export const LivePrStreamCard = memo(function LivePrStreamCard({
   prTasks,
   activePrTask,
   loopMap,
@@ -724,4 +724,4 @@ export function LivePrStreamCard({
       )}
     </BentoCard>
   );
-}
+});

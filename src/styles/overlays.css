@@ -456,15 +456,6 @@
   color: var(--text-primary);
 }
 
-.checkbox-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 0.82rem;
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
 .form-error {
   margin: 2px 0 0;
   font-size: 0.78rem;
@@ -887,5 +878,53 @@
   .timeline-step::after {
     display: none;
   }
+}
+
+.local-draft-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+}
+
+.local-draft-notice-text {
+  font-size: 0.74rem;
+  color: #e2e8f0;
+  line-height: 1.45;
+}
+
+.detail-stage-readonly {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.draft-delete-btn {
+  color: #fecaca;
+  border-color: rgba(239, 68, 68, 0.38);
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.draft-delete-btn:hover {
+  background: rgba(239, 68, 68, 0.26);
+  color: #fff1f2;
+}
+
+.draft-delete-btn.is-confirming {
+  color: #fff1f2;
+  border-color: rgba(248, 113, 113, 0.72);
+  background: rgba(220, 38, 38, 0.34);
+  font-weight: 600;
+}
+
+.draft-delete-btn:focus-visible {
+  outline: 2px solid var(--accent-cyan-bright);
+  outline-offset: 2px;
 }
 
