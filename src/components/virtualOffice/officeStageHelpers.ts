@@ -54,7 +54,6 @@ export const CLARA_PATROL_INTERVAL_MS = 3200;
 export const CLARA_WALK_STEP_MS = 1350;
 export const CHARACTER_WALK_STEP_MS = 1050;
 export const AMBIENT_STROLL_INTERVAL_MS = 5400;
-export const BREAK_CHAT_INTERVAL_MS = 4600;
 
 export function getDriveModeLabel(mode: ResolvedWorkflowState['mode']): string {
   switch (mode) {

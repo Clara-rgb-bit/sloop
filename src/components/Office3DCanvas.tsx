@@ -131,6 +131,8 @@ interface CharacterSimState {
   reactionDelayRemaining: number;
   /** Brief stand-up beat before a seated character walks out into the corridor */
   standupDelayRemaining: number;
+  /** Cached nearby-partner flag computed once per frame before pose update */
+  hasConversationPartner: boolean;
   /** Effective speaking flag after suppressing solo-downgraded conversation poses */
   effectiveIsSpeaking: boolean;
   /** Effective bubble visibility after suppressing solo-downgraded conversation bubbles */
@@ -978,6 +980,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             pendingStation: null,
             reactionDelayRemaining: 0,
             standupDelayRemaining: 0,
+            hasConversationPartner: false,
             effectiveIsSpeaking: Boolean(item.isSpeaking),
             effectiveShowBubble: Boolean(item.bubble),
             input: item,
@@ -1265,6 +1268,16 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const caughtSlackingTracker = new CaughtSlackingTracker();
     const caughtSnapshotsPool: CaughtSlackingAgentSnapshot[] = [];
     const caughtSnapshotsBuf: CaughtSlackingAgentSnapshot[] = [];
+    const caughtSlackingStepScratch = {
+      agents: caughtSnapshotsBuf,
+      hoveredCharId: null as string | null,
+      cameraX: 0,
+      cameraY: 0,
+      cameraZ: 0,
+      dt: 0,
+      isBreakMode: false,
+      reducedMotion: false,
+    };
     let lastNotifiedCaughtId: string | null = null;
     const microHabitScratch = createMicroHabitScratch();
     const prevCamPos = new THREE.Vector3();
@@ -1390,16 +1403,14 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             }
             caughtSnapshotsBuf.push(snap);
           }
-          const nextCaughtId = caughtSlackingTracker.step({
-            agents: caughtSnapshotsBuf,
-            hoveredCharId: curProps.hoveredCharId,
-            cameraX: camera.position.x,
-            cameraY: camera.position.y,
-            cameraZ: camera.position.z,
-            dt,
-            isBreakMode: Boolean(curProps.isBreakMode),
-            reducedMotion: isReduced,
-          });
+          caughtSlackingStepScratch.hoveredCharId = curProps.hoveredCharId;
+          caughtSlackingStepScratch.cameraX = camera.position.x;
+          caughtSlackingStepScratch.cameraY = camera.position.y;
+          caughtSlackingStepScratch.cameraZ = camera.position.z;
+          caughtSlackingStepScratch.dt = dt;
+          caughtSlackingStepScratch.isBreakMode = Boolean(curProps.isBreakMode);
+          caughtSlackingStepScratch.reducedMotion = isReduced;
+          const nextCaughtId = caughtSlackingTracker.step(caughtSlackingStepScratch);
           if (nextCaughtId !== lastNotifiedCaughtId) {
             lastNotifiedCaughtId = nextCaughtId;
             if (nextCaughtId) {
@@ -1442,6 +1453,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             const sim = allSimsBuf[i];
             const rawPose = partnerSnapshotsBuf[i].pose;
             const hasPartner = hasNearbyConversationPartner(partnerSnapshotsBuf, i);
+            sim.hasConversationPartner = hasPartner;
             const isDowngradedTalk =
               !hasPartner && (rawPose === 'chat_talk' || rawPose === 'present_discuss');
             const inputSpeaking = Boolean(sim.input.isSpeaking);
@@ -1454,7 +1466,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             const sim = allSimsBuf[i];
             const stepOut = navResults.get(sim.nav.id);
             const rawPose = partnerSnapshotsBuf[i].pose;
-            const hasPartner = hasNearbyConversationPartner(partnerSnapshotsBuf, i);
+            const hasPartner = sim.hasConversationPartner;
             const isSeatedNow = shouldRenderSeatedPose(
               isStationSeated(sim.nav.targetStation),
               sim.nav,

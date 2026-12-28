@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -120,7 +121,7 @@ function getGatewayStatusLabel(status: GatewayCheckStatus): string {
   }
 }
 
-export function SecurityGatewayCard({
+export const SecurityGatewayCard = memo(function SecurityGatewayCard({
   specializedLoops,
   selectedLoopId,
   gateway = null,
@@ -319,4 +320,4 @@ export function SecurityGatewayCard({
       </div>
     </BentoCard>
   );
-}
+});

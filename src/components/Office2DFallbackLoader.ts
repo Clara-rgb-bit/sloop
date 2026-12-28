@@ -93,6 +93,3 @@ export function createLazyHumanCharacter3D(
   }
   return humanCharacterHandle.createLazy();
 }
-
-export const LazyOfficeDioramaSvg = createLazyOfficeDioramaSvg();
-export const LazyHumanCharacter3D = createLazyHumanCharacter3D();

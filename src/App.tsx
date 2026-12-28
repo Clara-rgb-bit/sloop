@@ -724,6 +724,30 @@ export function App() {
     [captureActiveTrigger],
   );
 
+  const handleOpenCreateModal = useCallback(() => {
+    setCreateModalTrigger(captureActiveTrigger());
+    setEditingDraft(null);
+    setIsCreateModalOpen(true);
+  }, [captureActiveTrigger]);
+
+  const handleInspectPrTask = useCallback(
+    (task: KanbanTask) => {
+      setTaskDetailTrigger(captureActiveTrigger());
+      setSelectedTaskId(task.id);
+    },
+    [captureActiveTrigger],
+  );
+
+  const handleResetFilters = useCallback(() => {
+    setFilters(INITIAL_FILTERS);
+    setAnnouncement('已清除所有筛选条件');
+  }, []);
+
+  const handlePreviewPr = useCallback((taskId: string) => {
+    setActivePrTaskId(taskId);
+    setActiveSection('pr-stream');
+  }, []);
+
   const isAnyModalOpen = isCreateModalOpen || Boolean(selectedTask);
   const isBackgroundInert = isAnyModalOpen && mountedModalCount > 0;
 
@@ -812,11 +836,7 @@ export function App() {
           singleKeyShortcutsEnabled={singleKeyShortcutsEnabled}
           onToggleSingleKeyShortcuts={handleToggleSingleKeyShortcuts}
           onNavigateSection={handleNavigateSection}
-          onOpenCreateModal={() => {
-            setCreateModalTrigger(captureActiveTrigger());
-            setEditingDraft(null);
-            setIsCreateModalOpen(true);
-          }}
+          onOpenCreateModal={handleOpenCreateModal}
         />
 
         <main id="main-content" tabIndex={-1} className="showcase-main">
@@ -1041,12 +1061,9 @@ export function App() {
               githubSource={githubSource}
               githubLoading={githubLoading}
               highlighted={activeSection === 'pr-stream'}
-              onSelectPrTask={(taskId) => setActivePrTaskId(taskId)}
+              onSelectPrTask={setActivePrTaskId}
               onMergePr={handleMergePr}
-              onInspectTask={(task) => {
-                setTaskDetailTrigger(captureActiveTrigger());
-                setSelectedTaskId(task.id);
-              }}
+              onInspectTask={handleInspectPrTask}
             />
           </ErrorBoundary>
 
@@ -1069,18 +1086,12 @@ export function App() {
               githubSource={githubSource}
               highlighted={activeSection === 'active-sprint'}
               onChangeFilters={setFilters}
-              onResetFilters={() => {
-                setFilters(INITIAL_FILTERS);
-                setAnnouncement('已清除所有筛选条件');
-              }}
+              onResetFilters={handleResetFilters}
               onResetDemoData={handleResetDemoData}
               onSelectTask={handleSelectTaskRow}
               onEditDraft={handleStartEditDraft}
               onDeleteDraft={handleDeleteDraft}
-              onPreviewPr={(taskId) => {
-                setActivePrTaskId(taskId);
-                setActiveSection('pr-stream');
-              }}
+              onPreviewPr={handlePreviewPr}
             />
           </ErrorBoundary>
 

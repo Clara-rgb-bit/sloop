@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { memo, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Github,
   Keyboard,
@@ -43,7 +43,7 @@ function QuickLinkIconGlyph({ icon }: { icon: QuickLinkIcon }) {
   }
 }
 
-export function TopNavbar({
+export const TopNavbar = memo(function TopNavbar({
   activeSection,
   githubSource = 'demo',
   metrics,
@@ -289,4 +289,4 @@ export function TopNavbar({
       )}
     </header>
   );
-}
+});

@@ -30,6 +30,7 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
+import '../styles/claraLlmPilot.css';
 import type { CanonicalRoleId } from '../../shared/loopRoster';
 import {
   ALL_DISPATCHABLE_ROLES,

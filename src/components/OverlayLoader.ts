@@ -83,6 +83,3 @@ export function createLazyCreateTaskModal(
   }
   return createTaskModalHandle.createLazy();
 }
-
-export const LazyTaskDetailDrawer = createLazyTaskDetailDrawer();
-export const LazyCreateTaskModal = createLazyCreateTaskModal();

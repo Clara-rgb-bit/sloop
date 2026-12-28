@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   CalendarClock,
@@ -96,7 +96,7 @@ function getQueuedStatusBadge(
   return { label: '已排期', tone: 'scheduled' };
 }
 
-export function ActiveSprintCard({
+export const ActiveSprintCard = memo(function ActiveSprintCard({
   tasks,
   totalCount,
   sprintProgress,
@@ -160,9 +160,13 @@ export function ActiveSprintCard({
 
   const isLive = githubSource === 'live';
   const effectiveRoles = workflowRoles ?? workflow?.roles;
-  const activeSyncedRoles = Object.values(effectiveRoles ?? {}).filter(
-    (role): role is RoleTaskState =>
-      isRoleStateFresh(role) && role.stage !== 'idle',
+  const activeSyncedRoles = useMemo(
+    () =>
+      Object.values(effectiveRoles ?? {}).filter(
+        (role): role is RoleTaskState =>
+          isRoleStateFresh(role) && role.stage !== 'idle',
+      ),
+    [effectiveRoles],
   );
 
   const isPrePrActiveWorkflow = Boolean(
@@ -196,25 +200,28 @@ export function ActiveSprintCard({
     workflow?.broadcast?.trim() || workflow?.activeTaskSummary?.trim() || '',
   );
 
-  const queuedTasks = normalizeQueuedTasks(workflow?.queuedTasks).map(
-    (item, idx) => {
-      const cleanTitle = SHOW_GITHUB_UI
-        ? item.title
-        : sanitizeDemoIdentity(item.title) || item.title;
-      const roleLabel = item.role
-        ? SHOW_GITHUB_UI
-          ? getRoleDisplayName(item.role)
-          : sanitizeDemoIdentity(getRoleDisplayName(item.role)) ||
-            getRoleDisplayName(item.role)
-        : undefined;
-      const statusBadge = getQueuedStatusBadge(item.status, idx);
-      return {
-        ...item,
-        title: cleanTitle,
-        roleLabel,
-        statusBadge,
-      };
-    },
+  const rawQueuedTasks = workflow?.queuedTasks;
+  const queuedTasks = useMemo(
+    () =>
+      normalizeQueuedTasks(rawQueuedTasks).map((item, idx) => {
+        const cleanTitle = SHOW_GITHUB_UI
+          ? item.title
+          : sanitizeDemoIdentity(item.title) || item.title;
+        const roleLabel = item.role
+          ? SHOW_GITHUB_UI
+            ? getRoleDisplayName(item.role)
+            : sanitizeDemoIdentity(getRoleDisplayName(item.role)) ||
+              getRoleDisplayName(item.role)
+          : undefined;
+        const statusBadge = getQueuedStatusBadge(item.status, idx);
+        return {
+          ...item,
+          title: cleanTitle,
+          roleLabel,
+          statusBadge,
+        };
+      }),
+    [rawQueuedTasks],
   );
   const activeLoop =
     filters.loopId !== 'ALL' ? loopMap.get(filters.loopId) : undefined;
@@ -224,8 +231,18 @@ export function ActiveSprintCard({
     filters.priority !== 'ALL' ||
     filters.search.trim().length > 0;
 
-  const liveTasks = tasks.filter((t) => !t.isLocalDraft);
-  const localDraftTasks = tasks.filter((t) => Boolean(t.isLocalDraft));
+  const { liveTasks, localDraftTasks } = useMemo(() => {
+    const live: KanbanTask[] = [];
+    const drafts: KanbanTask[] = [];
+    for (const task of tasks) {
+      if (task.isLocalDraft) {
+        drafts.push(task);
+      } else {
+        live.push(task);
+      }
+    }
+    return { liveTasks: live, localDraftTasks: drafts };
+  }, [tasks]);
 
   useEffect(() => {
     if (
@@ -892,4 +909,4 @@ export function ActiveSprintCard({
       )}
     </BentoCard>
   );
-}
+});
