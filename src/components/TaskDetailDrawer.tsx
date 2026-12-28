@@ -37,19 +37,28 @@ import {
   sanitizeDemoCopy,
   sanitizeDemoIdentity,
 } from '../config/features';
-import type { GitHubDataSource } from '../types/github';
+import type {
+  GitHubCommitSummary,
+  GitHubDataSource,
+  GitHubPullRequest,
+} from '../types/github';
 import type {
   CICheckStatus,
   KanbanStage,
   KanbanTask,
   LoopAgent,
 } from '../types/stitch';
+import type { ResolvedWorkflowState } from '../types/workflow';
 import { buildTaskDispatchTemplate, isSafeHttpUrl } from '../utils/storage';
+import { buildTaskStageTimeline } from '../utils/taskTimeline';
 
 export interface TaskDetailDrawerProps {
   task: KanbanTask | null;
   loop?: LoopAgent;
   githubSource?: GitHubDataSource;
+  workflow?: ResolvedWorkflowState | null;
+  githubPull?: GitHubPullRequest | null;
+  latestCommit?: GitHubCommitSummary | null;
   returnFocusTo?: HTMLElement | null;
   onMountChange?: (mounted: boolean) => void;
   onClose: () => void;
@@ -90,6 +99,9 @@ export function TaskDetailDrawer({
   task,
   loop,
   githubSource = 'demo',
+  workflow = null,
+  githubPull = null,
+  latestCommit = null,
   returnFocusTo = null,
   onMountChange,
   onClose,
@@ -179,6 +191,12 @@ export function TaskDetailDrawer({
   const canMergeInDemo =
     !isLive && Boolean(task.pipeline?.prNumber) && !isMerged;
   const currentStageMeta = KANBAN_STAGES.find((s) => s.id === task.stage);
+  const stageTimeline = buildTaskStageTimeline(task, {
+    workflow,
+    githubPull,
+    latestCommit,
+    githubSource,
+  });
 
   const handleCopyTemplate = async () => {
     const template = buildTaskDispatchTemplate(task, loop);
@@ -340,6 +358,64 @@ export function TaskDetailDrawer({
                 </select>
               </>
             )}
+          </div>
+
+          <div className="detail-section">
+            <div className="detail-box-header">
+              <h3 className="detail-label">交付阶段时间线</h3>
+              <span className="timeline-summary mono-value">
+                已完成 {stageTimeline.completedCount}/{stageTimeline.totalCount}
+                {stageTimeline.elapsedSummary
+                  ? ` · ${stageTimeline.elapsedSummary}`
+                  : ''}
+              </span>
+            </div>
+            <ol
+              className="drawer-stage-timeline"
+              data-testid="drawer-stage-timeline"
+              aria-label="任务六步交付时间线"
+            >
+              {stageTimeline.steps.map((step) => {
+                const statusText =
+                  step.status === 'completed'
+                    ? '已完成'
+                    : step.status === 'failed'
+                      ? '失败'
+                      : step.status === 'current'
+                        ? '进行中'
+                        : '待开始';
+                return (
+                  <li
+                    key={step.id}
+                    className={`timeline-step is-${step.status}`}
+                    data-testid={`timeline-step-${step.id}`}
+                    data-status={step.status}
+                    aria-current={step.status === 'current' ? 'step' : undefined}
+                  >
+                    <span className="timeline-step-node" aria-hidden="true">
+                      {step.status === 'completed' ? (
+                        <Check size={10} />
+                      ) : step.status === 'failed' ? (
+                        <X size={10} />
+                      ) : (
+                        <span className="timeline-step-dot" />
+                      )}
+                    </span>
+                    <span className="timeline-step-label">{step.label}</span>
+                    <span className="sr-only">（{statusText}）</span>
+                    {step.meta && (
+                      <span
+                        className="timeline-step-meta mono-value"
+                        data-testid={`timeline-step-meta-${step.id}`}
+                        title={step.meta}
+                      >
+                        {step.meta}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
           </div>
 
           <div className="detail-section">

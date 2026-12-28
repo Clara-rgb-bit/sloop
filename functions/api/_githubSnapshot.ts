@@ -390,11 +390,37 @@ function extractFailedJobInfo(jobsData: unknown): ExtractedFailedJobInfo | null 
 async function enrichFailedWorkflowRuns(
   workflowRuns: Array<Record<string, unknown>>,
   headers: Record<string, string>,
+  priorityPulls: Array<Record<string, unknown>> = [],
 ): Promise<void> {
   const failedRuns = workflowRuns.filter((run) =>
     isFailedOrTimedOutConclusion(run.conclusion),
   );
   if (failedRuns.length === 0) return;
+
+  if (priorityPulls.length > 0 && failedRuns.length > MAX_FAILED_RUNS_TO_ENRICH) {
+    const priorityShas = new Set<string>();
+    const priorityBranches = new Set<string>();
+    for (const pull of priorityPulls.slice(0, 5)) {
+      const head = isRecord(pull.head) ? pull.head : undefined;
+      if (typeof head?.sha === 'string' && head.sha.trim()) {
+        priorityShas.add(head.sha.trim());
+      }
+      if (typeof head?.ref === 'string' && head.ref.trim()) {
+        priorityBranches.add(head.ref.trim());
+      }
+    }
+    failedRuns.sort((a, b) => {
+      const aMatch =
+        (typeof a.head_sha === 'string' && priorityShas.has(a.head_sha.trim())) ||
+        (typeof a.head_branch === 'string' &&
+          priorityBranches.has(a.head_branch.trim()));
+      const bMatch =
+        (typeof b.head_sha === 'string' && priorityShas.has(b.head_sha.trim())) ||
+        (typeof b.head_branch === 'string' &&
+          priorityBranches.has(b.head_branch.trim()));
+      return Number(bMatch) - Number(aMatch);
+    });
+  }
 
   let remainingBudget = MAX_FAILURE_ENRICHMENT_REQUESTS;
   const checkRunsCacheBySha = new Map<string, Array<Record<string, unknown>> | null>();
@@ -519,6 +545,64 @@ async function enrichFailedWorkflowRuns(
     }
 
     run.failure_summary = extracted;
+  }
+}
+
+function attachRecentPullCiMetadata(
+  pulls: Array<Record<string, unknown>>,
+  workflowRuns: Array<Record<string, unknown>>,
+): void {
+  for (const pull of pulls.slice(0, 5)) {
+    const head = isRecord(pull.head) ? pull.head : undefined;
+    const headSha = typeof head?.sha === 'string' ? head.sha.trim() : '';
+    const headRef = typeof head?.ref === 'string' ? head.ref.trim() : '';
+
+    let matchedRuns = headSha
+      ? workflowRuns.filter(
+          (run) =>
+            typeof run.head_sha === 'string' && run.head_sha.trim() === headSha,
+        )
+      : [];
+    if (matchedRuns.length === 0 && headRef) {
+      matchedRuns = workflowRuns.filter(
+        (run) =>
+          typeof run.head_branch === 'string' &&
+          run.head_branch.trim() === headRef,
+      );
+    }
+
+    if (matchedRuns.length === 0) {
+      pull.ci_status = pull.merged_at ? 'passed' : 'running';
+      continue;
+    }
+
+    const failedRun = matchedRuns.find((run) =>
+      isFailedOrTimedOutConclusion(run.conclusion),
+    );
+    if (failedRun) {
+      pull.ci_status = 'failed';
+      if (failedRun.failure_summary !== undefined) {
+        pull.failure_summary = failedRun.failure_summary;
+      }
+      continue;
+    }
+
+    const activeRun = matchedRuns.find((run) => {
+      const status =
+        typeof run.status === 'string' ? run.status.trim().toLowerCase() : '';
+      return status === 'in_progress' || status === 'queued' || status === 'pending';
+    });
+    if (activeRun) {
+      pull.ci_status = 'running';
+      continue;
+    }
+
+    const passedRun = matchedRuns.find(
+      (run) =>
+        typeof run.conclusion === 'string' &&
+        run.conclusion.trim().toLowerCase() === 'success',
+    );
+    pull.ci_status = passedRun || pull.merged_at ? 'passed' : 'running';
   }
 }
 
@@ -743,7 +827,10 @@ async function fetchSnapshotFromUpstream(
       : [];
 
   if (trimmedWorkflowRuns.length > 0) {
-    await enrichFailedWorkflowRuns(trimmedWorkflowRuns, headers);
+    await enrichFailedWorkflowRuns(trimmedWorkflowRuns, headers, trimmedPulls);
+  }
+  if (trimmedPulls.length > 0) {
+    attachRecentPullCiMetadata(trimmedPulls, trimmedWorkflowRuns);
   }
   const trimmedCommits =
     commitsOutcome.ok && Array.isArray(commitsOutcome.data)
