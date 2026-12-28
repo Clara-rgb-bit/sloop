@@ -12,6 +12,7 @@ import type {
   GitHubFallbackReason,
   GitHubFetchResult,
   GitHubLiveSnapshot,
+  GitHubPRCiStatus,
   GitHubPRState,
   GitHubPullRequest,
   GitHubRepoInfo,
@@ -110,6 +111,7 @@ interface CachedGitHubEntry {
 let memoryCache: CachedGitHubEntry | null = null;
 
 const VALID_PR_STATES = new Set<string>(['OPEN', 'MERGED', 'CLOSED']);
+const VALID_PR_CI_STATUSES = new Set<string>(['passed', 'running', 'failed']);
 const VALID_RUN_CONCLUSIONS = new Set<string>([
   'success',
   'failure',
@@ -160,12 +162,19 @@ function isValidPullRequest(value: unknown): value is GitHubPullRequest {
     VALID_PR_STATES.has(value.state) &&
     typeof value.isDraft === 'boolean' &&
     typeof value.branch === 'string' &&
+    (value.headSha === undefined || typeof value.headSha === 'string') &&
     typeof value.author === 'string' &&
     typeof value.updatedAt === 'string' &&
     (value.mergedAt === undefined ||
       value.mergedAt === null ||
       typeof value.mergedAt === 'string') &&
-    typeof value.url === 'string'
+    typeof value.url === 'string' &&
+    (value.ciStatus === undefined ||
+      (typeof value.ciStatus === 'string' &&
+        VALID_PR_CI_STATUSES.has(value.ciStatus))) &&
+    (value.failureSummary === undefined ||
+      value.failureSummary === null ||
+      isValidCiFailureSummary(value.failureSummary))
   );
 }
 
@@ -306,6 +315,8 @@ interface RawGitHubPull {
   };
   user?: { login?: unknown };
   author_association?: unknown;
+  ci_status?: unknown;
+  failure_summary?: unknown;
 }
 
 interface RawGitHubWorkflowRun {
@@ -365,6 +376,19 @@ function normalizePullRequest(raw: RawGitHubPull): GitHubPullRequest | null {
     state = 'CLOSED';
   }
 
+  const headSha =
+    typeof raw.head?.sha === 'string' && raw.head.sha.trim()
+      ? raw.head.sha.trim()
+      : undefined;
+  const ciStatus =
+    typeof raw.ci_status === 'string' && VALID_PR_CI_STATUSES.has(raw.ci_status)
+      ? (raw.ci_status as GitHubPRCiStatus)
+      : undefined;
+  const failureSummary =
+    raw.failure_summary === null
+      ? null
+      : normalizeCiFailureSummary(raw.failure_summary);
+
   return {
     number: raw.number,
     title: raw.title,
@@ -374,6 +398,7 @@ function normalizePullRequest(raw: RawGitHubPull): GitHubPullRequest | null {
       typeof raw.head?.ref === 'string' && raw.head.ref.trim()
         ? raw.head.ref
         : 'main',
+    ...(headSha ? { headSha } : {}),
     author:
       typeof raw.user?.login === 'string' && raw.user.login.trim()
         ? raw.user.login
@@ -387,6 +412,12 @@ function normalizePullRequest(raw: RawGitHubPull): GitHubPullRequest | null {
       raw.html_url,
       `https://github.com/${GITHUB_REPO}/pull/${raw.number}`,
     ),
+    ...(ciStatus ? { ciStatus } : {}),
+    ...(failureSummary !== null
+      ? { failureSummary }
+      : raw.failure_summary === null
+        ? { failureSummary: null }
+        : {}),
   };
 }
 
@@ -417,6 +448,9 @@ function normalizeWorkflowRun(
       typeof raw.head_branch === 'string' && raw.head_branch.trim()
         ? raw.head_branch
         : 'main',
+    ...(typeof raw.head_sha === 'string' && raw.head_sha.trim()
+      ? { headSha: raw.head_sha.trim() }
+      : {}),
     updatedAt:
       typeof raw.updated_at === 'string'
         ? raw.updated_at

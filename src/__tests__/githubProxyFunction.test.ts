@@ -1041,4 +1041,156 @@ describe('Cloudflare Pages Function: functions/api/github.ts', () => {
       expect(run.failure_summary).toBeNull();
     }
   });
+
+  it('attaches ci_status (passed/running/failed) and sanitized failure_summary onto recent-5 pulls with bounded API calls', async () => {
+    vi.stubGlobal('caches', undefined);
+    const extraUrls: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 301,
+                title: 'PR failing CI',
+                state: 'open',
+                merged_at: null,
+                draft: false,
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/301',
+                updated_at: '2026-12-28T07:55:00Z',
+                head: {
+                  ref: 'stitch/pr-301',
+                  sha: 'sha_301',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'google-labs-stitch[bot]' },
+              },
+              {
+                number: 300,
+                title: 'PR running CI',
+                state: 'open',
+                merged_at: null,
+                draft: false,
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/300',
+                updated_at: '2026-12-28T07:50:00Z',
+                head: {
+                  ref: 'stitch/pr-300',
+                  sha: 'sha_300',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'google-labs-stitch[bot]' },
+              },
+              {
+                number: 299,
+                title: 'PR merged',
+                state: 'closed',
+                merged_at: '2026-12-28T07:40:00Z',
+                draft: false,
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/299',
+                updated_at: '2026-12-28T07:40:00Z',
+                head: {
+                  ref: 'stitch/pr-299',
+                  sha: 'sha_299',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'google-labs-stitch[bot]' },
+              },
+            ]),
+          );
+        }
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 7101,
+                  name: 'CI',
+                  status: 'completed',
+                  conclusion: 'failure',
+                  head_branch: 'stitch/pr-301',
+                  head_sha: 'sha_301',
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'pull_request',
+                  actor: { login: 'google-labs-stitch[bot]' },
+                  updated_at: '2026-12-28T07:55:00Z',
+                  html_url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/7101',
+                },
+                {
+                  id: 7100,
+                  name: 'CI',
+                  status: 'in_progress',
+                  conclusion: null,
+                  head_branch: 'stitch/pr-300',
+                  head_sha: 'sha_300',
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'pull_request',
+                  actor: { login: 'google-labs-stitch[bot]' },
+                  updated_at: '2026-12-28T07:50:00Z',
+                  html_url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/7100',
+                },
+              ],
+            }),
+          );
+        }
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(
+            jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }),
+          );
+        }
+        if (url === GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.includes('/commits/sha_301/check-runs')) {
+          extraUrls.push(url);
+          return Promise.resolve(
+            jsonResponse({
+              check_runs: [
+                {
+                  id: 8801,
+                  name: 'Typecheck, Lint, Test & Build',
+                  conclusion: 'failure',
+                  output: {
+                    title: 'Lint failed',
+                    summary: 'Unused var in src/App.tsx (token ghp_secret1234567890)',
+                  },
+                },
+              ],
+            }),
+          );
+        }
+        extraUrls.push(url);
+        return Promise.resolve(jsonResponse({ message: 'Not Found' }, 404));
+      }),
+    );
+
+    const res = await onRequestGet(createContext().context);
+    expect(res.status).toBe(200);
+    expect(extraUrls.length).toBeLessThanOrEqual(
+      MAX_FAILURE_ENRICHMENT_REQUESTS,
+    );
+
+    const body = (await res.json()) as {
+      pulls: Array<{
+        number: number;
+        ci_status?: string;
+        failure_summary?: { checkName?: string; summary?: string } | null;
+      }>;
+    };
+
+    const pr301 = body.pulls.find((p) => p.number === 301);
+    const pr300 = body.pulls.find((p) => p.number === 300);
+    const pr299 = body.pulls.find((p) => p.number === 299);
+
+    expect(pr301?.ci_status).toBe('failed');
+    expect(pr301?.failure_summary?.checkName).toBe(
+      'Typecheck, Lint, Test & Build',
+    );
+    expect(pr301?.failure_summary?.summary).toContain('Unused var in src/App.tsx');
+    expect(pr301?.failure_summary?.summary).not.toContain('ghp_secret1234567890');
+    expect(pr300?.ci_status).toBe('running');
+    expect(pr299?.ci_status).toBe('passed');
+  });
 });

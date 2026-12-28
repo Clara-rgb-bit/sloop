@@ -18,7 +18,12 @@ import {
   getRoleDisplayName,
   isRoleStateFresh,
 } from '../services/workflowState';
-import type { GitHubDataSource, GitHubPullRequest } from '../types/github';
+import type {
+  GitHubDataSource,
+  GitHubPRCiStatus,
+  GitHubPullRequest,
+  GitHubWorkflowRun,
+} from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import type { RoleTaskState } from '../types/workflow';
 import { getPipelineOverallCiStatus } from '../utils/metrics';
@@ -31,6 +36,7 @@ interface LivePrStreamCardProps {
   loopMap: Map<string, LoopAgent>;
   workflowRoles?: Record<string, RoleTaskState>;
   githubPulls?: GitHubPullRequest[];
+  workflowRuns?: GitHubWorkflowRun[];
   githubSource?: GitHubDataSource;
   githubLoading?: boolean;
   highlighted?: boolean;
@@ -40,12 +46,92 @@ interface LivePrStreamCardProps {
   onInspectTask: (task: KanbanTask) => void;
 }
 
+const PR_CI_STATUS_LABEL: Record<GitHubPRCiStatus, string> = {
+  passed: '通过',
+  running: '验证中',
+  failed: '失败',
+};
+
+function resolveRecentPullCi(
+  pr: GitHubPullRequest,
+  workflowRuns: GitHubWorkflowRun[],
+  prTasksByNumber: Map<number, KanbanTask>,
+): {
+  status: GitHubPRCiStatus;
+  label: string;
+  failureLine?: string;
+} {
+  const matchedRuns = pr.headSha
+    ? workflowRuns.filter((run) => run.headSha === pr.headSha)
+    : [];
+  const runsForPr =
+    matchedRuns.length > 0
+      ? matchedRuns
+      : workflowRuns.filter((run) => run.branch === pr.branch);
+  const matchedTask = prTasksByNumber.get(pr.number);
+  const taskChecks = matchedTask?.pipeline?.checks ?? [];
+
+  let status: GitHubPRCiStatus | undefined = pr.ciStatus;
+  if (!status) {
+    if (runsForPr.length > 0) {
+      if (runsForPr.some((r) => r.conclusion === 'failure')) {
+        status = 'failed';
+      } else if (
+        runsForPr.some(
+          (r) =>
+            r.conclusion === 'in_progress' ||
+            r.conclusion === 'queued' ||
+            r.status === 'in_progress' ||
+            r.status === 'queued',
+        )
+      ) {
+        status = 'running';
+      } else if (runsForPr.some((r) => r.conclusion === 'success')) {
+        status = 'passed';
+      }
+    }
+    if (!status && taskChecks.length > 0) {
+      if (taskChecks.some((c) => c.status === 'failed')) {
+        status = 'failed';
+      } else if (taskChecks.some((c) => c.status === 'running' || c.status === 'pending')) {
+        status = 'running';
+      } else if (taskChecks.every((c) => c.status === 'passed')) {
+        status = 'passed';
+      }
+    }
+    if (!status) {
+      status = pr.state === 'MERGED' ? 'passed' : 'running';
+    }
+  }
+
+  let failureLine: string | undefined;
+  if (status === 'failed') {
+    const failedRun = runsForPr.find((r) => r.conclusion === 'failure');
+    const failedCheck = taskChecks.find((c) => c.status === 'failed');
+    const summary =
+      pr.failureSummary ??
+      failedRun?.failureSummary ??
+      failedCheck?.failureSummary ??
+      null;
+    const fallbackName =
+      summary?.checkName ?? failedRun?.name ?? failedCheck?.name ?? 'CI';
+    failureLine = formatCiFailureSingleLine(fallbackName, summary);
+  }
+
+  return {
+    status,
+    label: PR_CI_STATUS_LABEL[status],
+    ...(failureLine ? { failureLine } : {}),
+  };
+}
+
 export function LivePrStreamCard({
   prTasks,
   activePrTask,
   loopMap,
   workflowRoles,
   githubPulls = [],
+  workflowRuns = [],
   githubSource = 'demo',
   githubLoading = false,
   highlighted = false,
@@ -89,6 +175,13 @@ export function LivePrStreamCard({
     ? getPipelineOverallCiStatus(pipeline.checks)
     : 'pending';
   const isMerged = pipeline?.prStatus === 'merged';
+
+  const prTasksByNumber = new Map<number, KanbanTask>();
+  for (const task of prTasks) {
+    if (typeof task.pipeline?.prNumber === 'number') {
+      prTasksByNumber.set(task.pipeline.prNumber, task);
+    }
+  }
 
   const activeRolesByPr = new Map<number, RoleTaskState[]>();
   for (const role of Object.values(workflowRoles ?? {})) {
@@ -541,6 +634,7 @@ export function LivePrStreamCard({
             {githubPulls.slice(0, 5).map((pr) => {
               const safePrUrl = isSafeHttpUrl(pr.url);
               const prRoles = activeRolesByPr.get(pr.number) ?? [];
+              const prCi = resolveRecentPullCi(pr, workflowRuns, prTasksByNumber);
               const stateClass =
                 pr.state === 'MERGED'
                   ? 'is-merged'
@@ -559,6 +653,21 @@ export function LivePrStreamCard({
                     </span>
                     <span className={`gh-pr-state ${stateClass} mono-value`}>
                       {pr.state}
+                    </span>
+                    <span
+                      className={`gh-pr-ci ci-${prCi.status}`}
+                      data-testid={`github-pr-ci-badge-${pr.number}`}
+                    >
+                      {prCi.status === 'passed' && (
+                        <CheckCircle2 size={10} aria-hidden="true" />
+                      )}
+                      {prCi.status === 'running' && (
+                        <Loader2 size={10} className="spin-icon" aria-hidden="true" />
+                      )}
+                      {prCi.status === 'failed' && (
+                        <XCircle size={10} aria-hidden="true" />
+                      )}
+                      <span>{prCi.label}</span>
                     </span>
                     <span
                       className="github-pr-title"
@@ -587,6 +696,15 @@ export function LivePrStreamCard({
                       </a>
                     )}
                   </div>
+                  {prCi.failureLine && (
+                    <div
+                      className="gh-pr-fail mono-value"
+                      data-testid={`github-pr-failure-summary-${pr.number}`}
+                      title={prCi.failureLine}
+                    >
+                      {prCi.failureLine}
+                    </div>
+                  )}
                   <div className="github-pr-row-meta">
                     {showGitHubUi && (
                       <span className="github-pr-branch mono-value" title={pr.branch}>

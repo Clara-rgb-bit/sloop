@@ -7,6 +7,7 @@ import {
   useState,
 } from 'react';
 import {
+  CheckCircle2,
   ExternalLink,
   GitCommitHorizontal,
   Loader2,
@@ -37,6 +38,7 @@ import { useWorkflowEngine } from './hooks/useWorkflowEngine';
 import { formatRelativeTime } from './services/github';
 import type { KanbanStage, KanbanTask, TaskFilters } from './types/stitch';
 import { deriveLiveTasksFromGitHubAndWorkflow } from './utils/liveTasks';
+import { resolveLiveDeploymentReceipt } from './utils/deployReceipt';
 import {
   computeOverviewMetrics,
   filterTasks,
@@ -331,6 +333,26 @@ export function App() {
   const selectedTask = useMemo(
     () => tasks.find((t) => t.id === selectedTaskId) ?? null,
     [tasks, selectedTaskId],
+  );
+
+  const selectedTaskPull = useMemo(() => {
+    const prNumber = selectedTask?.pipeline?.prNumber;
+    if (typeof prNumber !== 'number') return null;
+    return githubSnapshot.pulls.find((pr) => pr.number === prNumber) ?? null;
+  }, [selectedTask, githubSnapshot.pulls]);
+
+  const deployReceipt = useMemo(
+    () =>
+      resolveLiveDeploymentReceipt({
+        workflow: workflowEngine.workflow,
+        latestCommit: githubSnapshot.latestCommit,
+        githubPulls: githubSnapshot.pulls,
+      }),
+    [
+      workflowEngine.workflow,
+      githubSnapshot.latestCommit,
+      githubSnapshot.pulls,
+    ],
   );
 
   const handleSelectLoop = useCallback(
@@ -808,6 +830,26 @@ export function App() {
               多智能体研发编排矩阵
             </h1>
 
+            {deployReceipt && (
+              <div
+                className="sync-status-badge is-live live-deploy-receipt"
+                role="status"
+                data-testid="live-deploy-receipt"
+                title={deployReceipt.tooltip}
+              >
+                <CheckCircle2 size={12} aria-hidden="true" />
+                <span>{deployReceipt.label}</span>
+                <span className="live-deploy-tag mono-value">
+                  {deployReceipt.versionTag}
+                </span>
+                {deployReceipt.timeLabel && (
+                  <span className="live-deploy-time mono-value">
+                    · {deployReceipt.timeLabel}
+                  </span>
+                )}
+              </div>
+            )}
+
             {!isMobileViewport && (
               <>
                 <div className="hero-meta-row">
@@ -995,6 +1037,7 @@ export function App() {
               loopMap={loopMap}
               workflowRoles={workflowEngine.workflow.roles}
               githubPulls={githubSnapshot.pulls}
+              workflowRuns={githubSnapshot.workflowRuns}
               githubSource={githubSource}
               githubLoading={githubLoading}
               highlighted={activeSection === 'pr-stream'}
@@ -1099,6 +1142,9 @@ export function App() {
             task: selectedTask,
             loop: loopMap.get(selectedTask.loopId),
             githubSource,
+            workflow: workflowEngine.workflow,
+            githubPull: selectedTaskPull,
+            latestCommit: githubSnapshot.latestCommit,
             returnFocusTo: taskDetailTrigger,
             onMountChange: handleModalMountChange,
             onClose: () => setSelectedTaskId(null),

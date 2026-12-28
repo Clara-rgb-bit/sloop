@@ -4584,6 +4584,63 @@ a.merge-action-btn {
   color: #d4d4d8;
 }
 
+.gh-pr-ci {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.62rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.gh-pr-ci.ci-passed {
+  background: rgba(16, 185, 129, 0.14);
+  color: var(--accent-emerald-bright);
+}
+
+.gh-pr-ci.ci-running {
+  background: rgba(6, 182, 212, 0.14);
+  color: var(--accent-cyan-bright);
+}
+
+.gh-pr-ci.ci-failed {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fca5a5;
+}
+
+.gh-pr-fail {
+  font-size: 0.67rem;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.22);
+  border-radius: 6px;
+  padding: 2px 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-deploy-receipt {
+  max-width: 100%;
+  overflow: hidden;
+  margin-bottom: 2px;
+}
+
+.live-deploy-tag {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(16, 185, 129, 0.18);
+  font-size: 0.66rem;
+}
+
+.live-deploy-time {
+  color: rgba(167, 243, 208, 0.88);
+  font-size: 0.66rem;
+}
+
+
 
 
 

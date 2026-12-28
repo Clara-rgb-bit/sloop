@@ -4,16 +4,21 @@ export type { CiFailureSummary };
 
 export type GitHubPRState = 'OPEN' | 'MERGED' | 'CLOSED';
 
+export type GitHubPRCiStatus = 'passed' | 'running' | 'failed';
+
 export interface GitHubPullRequest {
   number: number;
   title: string;
   state: GitHubPRState;
   isDraft: boolean;
   branch: string;
+  headSha?: string;
   author: string;
   updatedAt: string;
   mergedAt?: string | null;
   url: string;
+  ciStatus?: GitHubPRCiStatus;
+  failureSummary?: CiFailureSummary | null;
 }
 
 export type GitHubRunConclusion =
@@ -31,6 +36,7 @@ export interface GitHubWorkflowRun {
   status: string;
   conclusion: GitHubRunConclusion;
   branch: string;
+  headSha?: string;
   updatedAt: string;
   url: string;
   failureSummary?: CiFailureSummary | null;
