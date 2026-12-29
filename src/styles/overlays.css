@@ -753,6 +753,12 @@
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .spin-icon {
+    animation: none;
+  }
+}
+
 @media (max-width: 720px) {
   .form-grid {
     grid-template-columns: 1fr;

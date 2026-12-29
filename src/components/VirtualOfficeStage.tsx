@@ -48,6 +48,8 @@ import {
 } from '../services/workflowState';
 import { getRoleEmployeeCode } from '../../shared/loopRoster';
 import { normalizeQueuedTasks } from '../../shared/workflowEngine';
+import { useRovingTablist } from '../hooks/useRovingTablist';
+import { getScrollRegionProps } from '../utils/accessibleScrollRegion';
 import {
   CLARA_DEPARTMENT_RESPONSES,
   CLARA_LOOP_ID,
@@ -1226,6 +1228,23 @@ export function VirtualOfficeStage({
   const [claraOpenSettingsInitially, setClaraOpenSettingsInitially] =
     useState<boolean>(false);
   const prevDrawerFocusedIdRef = useRef<string | null>(null);
+
+  const claraDrawerTabIds = useMemo(() => ['chat', 'details'] as const, []);
+  const handleSelectClaraDrawerTab = useCallback((tabId: 'chat' | 'details') => {
+    setClaraDrawerTab(tabId);
+    if (tabId === 'chat') {
+      setClaraOpenSettingsInitially(false);
+    }
+  }, []);
+  const {
+    registerTabRef: registerClaraTabRef,
+    getTabIndex: getClaraTabIndex,
+    handleTabKeyDown: handleClaraTabKeyDown,
+  } = useRovingTablist<'chat' | 'details'>({
+    tabIds: claraDrawerTabIds,
+    activeTabId: claraDrawerTab,
+    onSelectTab: handleSelectClaraDrawerTab,
+  });
 
   const effectiveHandoffExchange = customHandoffExchange ?? handoffExchange;
 
@@ -2731,29 +2750,32 @@ export function VirtualOfficeStage({
                 data-testid="clara-drawer-tablist"
               >
                 <button
+                  ref={registerClaraTabRef('chat')}
                   type="button"
                   role="tab"
                   id="clara-tab-chat"
                   aria-controls="clara-tabpanel-chat"
                   aria-selected={claraDrawerTab === 'chat'}
+                  tabIndex={getClaraTabIndex('chat')}
                   className={`office-drawer-tab${claraDrawerTab === 'chat' ? ' is-active' : ''}`}
                   data-testid="clara-drawer-tab-chat"
-                  onClick={() => {
-                    setClaraDrawerTab('chat');
-                    setClaraOpenSettingsInitially(false);
-                  }}
+                  onClick={() => handleSelectClaraDrawerTab('chat')}
+                  onKeyDown={(event) => handleClaraTabKeyDown(event, 0)}
                 >
                   对话
                 </button>
                 <button
+                  ref={registerClaraTabRef('details')}
                   type="button"
                   role="tab"
                   id="clara-tab-details"
                   aria-controls="clara-tabpanel-details"
                   aria-selected={claraDrawerTab === 'details'}
+                  tabIndex={getClaraTabIndex('details')}
                   className={`office-drawer-tab${claraDrawerTab === 'details' ? ' is-active' : ''}`}
                   data-testid="clara-drawer-tab-details"
-                  onClick={() => setClaraDrawerTab('details')}
+                  onClick={() => handleSelectClaraDrawerTab('details')}
+                  onKeyDown={(event) => handleClaraTabKeyDown(event, 1)}
                 >
                   详情
                 </button>
@@ -2881,7 +2903,10 @@ export function VirtualOfficeStage({
                       </p>
                     ) : (
                       <ol
-                        className="clara-queued-tasks-list"
+                        {...getScrollRegionProps({
+                          className: 'clara-queued-tasks-list',
+                          ariaLabel: 'Clara 排期任务队列',
+                        })}
                         data-testid="clara-queued-tasks-list"
                       >
                         {claraQueuedTasks.map((item, idx) => (

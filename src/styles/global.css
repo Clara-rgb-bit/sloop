@@ -138,6 +138,12 @@ textarea:focus-visible {
   border: 0;
 }
 
+.accessible-scroll-region:focus-visible {
+  outline: 2px solid var(--accent-cyan-bright);
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
 /* Showcase Shell */
 .showcase-root {
   position: relative;
@@ -3741,7 +3747,7 @@ a.merge-action-btn {
 .sprint-search-input {
   width: 100%;
   min-height: var(--a11y-target-min);
-  padding: 4px 26px 4px 27px;
+  padding: 4px 30px 4px 27px;
   border-radius: 7px;
   background: var(--bg-surface-lowest);
   border: 1px solid var(--border-control);
@@ -3756,9 +3762,13 @@ a.merge-action-btn {
 }
 
 .sprint-search-input:focus {
-  outline: none;
   border-color: rgba(56, 189, 248, 0.65);
   box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.18);
+}
+
+.sprint-search-input:focus-visible {
+  outline: 2px solid var(--accent-cyan-bright);
+  outline-offset: 2px;
 }
 
 .sprint-search-input::-webkit-search-cancel-button {
@@ -3768,12 +3778,14 @@ a.merge-action-btn {
 
 .sprint-search-clear-btn {
   position: absolute;
-  right: 4px;
+  right: 2px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: var(--a11y-target-min);
+  height: var(--a11y-target-min);
+  min-width: var(--a11y-target-min);
+  min-height: var(--a11y-target-min);
   border-radius: 999px;
   border: none;
   background: rgba(148, 163, 184, 0.16);

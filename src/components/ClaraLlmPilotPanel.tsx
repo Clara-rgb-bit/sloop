@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import '../styles/claraLlmPilot.css';
 import type { CanonicalRoleId } from '../../shared/loopRoster';
+import { getScrollRegionProps } from '../utils/accessibleScrollRegion';
 import {
   ALL_DISPATCHABLE_ROLES,
   cancelClaraDispatchCard,
@@ -567,6 +568,8 @@ export function ClaraLlmPilotPanel({
                   onChange={(e) => setBaseUrlInput(e.target.value)}
                   placeholder="https://api.openai.com/v1 或 http://localhost:11434/v1"
                   autoComplete="off"
+                  aria-invalid={configError ? 'true' : undefined}
+                  aria-describedby={configError ? 'clara-llm-config-error' : undefined}
                 />
               </label>
 
@@ -580,6 +583,8 @@ export function ClaraLlmPilotPanel({
                   onChange={(e) => setModelInput(e.target.value)}
                   placeholder="gpt-4o-mini / deepseek-chat / qwen2.5"
                   autoComplete="off"
+                  aria-invalid={configError ? 'true' : undefined}
+                  aria-describedby={configError ? 'clara-llm-config-error' : undefined}
                 />
               </label>
 
@@ -597,6 +602,8 @@ export function ClaraLlmPilotPanel({
                     placeholder="sk-..."
                     autoComplete="off"
                     spellCheck={false}
+                    aria-invalid={configError ? 'true' : undefined}
+                    aria-describedby={configError ? 'clara-llm-config-error' : undefined}
                   />
                   <button
                     type="button"
@@ -616,13 +623,20 @@ export function ClaraLlmPilotPanel({
 
               {/* Lightweight Persona Tone & Custom Note */}
               <div className="clara-llm-field">
-                <span className="clara-llm-field-label">Clara 语气偏好</span>
-                <div className="clara-llm-preset-row">
+                <span id="clara-tone-group-label" className="clara-llm-field-label">
+                  Clara 语气偏好
+                </span>
+                <div
+                  className="clara-llm-preset-row"
+                  role="group"
+                  aria-labelledby="clara-tone-group-label"
+                >
                   {CLARA_TONE_PRESETS.map((preset) => (
                     <button
                       key={preset.id}
                       type="button"
                       className={`clara-llm-preset-btn${personaPrefs.tone === preset.id ? ' is-selected' : ''}`}
+                      aria-pressed={personaPrefs.tone === preset.id}
                       data-testid={`clara-tone-${preset.id}`}
                       onClick={() => {
                         const next: ClaraPersonaPrefs = {
@@ -640,6 +654,7 @@ export function ClaraLlmPilotPanel({
                   type="text"
                   className="clara-llm-input"
                   data-testid="clara-persona-note-input"
+                  aria-label="Clara 风格备注"
                   value={personaPrefs.customNote}
                   onChange={(e) =>
                     setPersonaPrefs((prev) => ({ ...prev, customNote: e.target.value }))
@@ -664,6 +679,7 @@ export function ClaraLlmPilotPanel({
 
               {configError && (
                 <p
+                  id="clara-llm-config-error"
                   className="clara-llm-error"
                   role="alert"
                   data-testid="clara-llm-config-error"
@@ -748,6 +764,7 @@ export function ClaraLlmPilotPanel({
                       type="text"
                       className="clara-llm-input"
                       data-testid="clara-memory-add-input"
+                      aria-label="添加长期记忆"
                       value={newMemoryInput}
                       onChange={(e) => setNewMemoryInput(e.target.value)}
                       onKeyDown={(e) => {
@@ -792,6 +809,7 @@ export function ClaraLlmPilotPanel({
                                 type="text"
                                 className="clara-llm-input"
                                 data-testid="clara-memory-edit-input"
+                                aria-label="编辑长期记忆"
                                 value={editingMemoryText}
                                 onChange={(e) => setEditingMemoryText(e.target.value)}
                                 maxLength={160}
@@ -895,9 +913,15 @@ export function ClaraLlmPilotPanel({
             <div className="clara-llm-messages-wrap">
               <div
                 ref={messagesContainerRef}
-                className="clara-llm-messages"
+                {...getScrollRegionProps({
+                  className: 'clara-llm-messages',
+                  role: 'log',
+                  ariaLabel: 'Clara 对话记录',
+                })}
                 data-testid="clara-llm-messages"
                 aria-live="polite"
+                aria-relevant="additions text"
+                aria-busy={isStreaming}
                 onScroll={handleMessagesScroll}
               >
                 {messages.length === 0 ? (
@@ -1011,6 +1035,7 @@ export function ClaraLlmPilotPanel({
 
                             {msg.dispatchStatus === 'pending' && isEditingDispatch && (
                               <div
+                                id={`clara-dispatch-editor-${msg.id}`}
                                 className="clara-llm-dispatch-editor"
                                 data-testid="clara-llm-dispatch-editor"
                               >
@@ -1091,6 +1116,8 @@ export function ClaraLlmPilotPanel({
                                   type="button"
                                   className="clara-llm-dispatch-cancel"
                                   data-testid="clara-llm-dispatch-edit-btn"
+                                  aria-expanded={isEditingDispatch}
+                                  aria-controls={`clara-dispatch-editor-${msg.id}`}
                                   onClick={() =>
                                     setEditingDispatchId((prev) =>
                                       prev === msg.id ? null : msg.id,
@@ -1188,6 +1215,7 @@ export function ClaraLlmPilotPanel({
                 ref={textareaRef}
                 className="clara-llm-textarea"
                 data-testid="clara-llm-chat-input"
+                aria-label="给 Clara 发消息"
                 rows={1}
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}

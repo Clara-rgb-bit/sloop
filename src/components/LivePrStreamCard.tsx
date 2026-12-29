@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
@@ -26,6 +26,8 @@ import type {
 } from '../types/github';
 import type { KanbanTask, LoopAgent } from '../types/stitch';
 import type { RoleTaskState } from '../types/workflow';
+import { useRovingTablist } from '../hooks/useRovingTablist';
+import { getScrollRegionProps } from '../utils/accessibleScrollRegion';
 import { getPipelineOverallCiStatus } from '../utils/metrics';
 import { isSafeHttpUrl } from '../utils/storage';
 import { BentoCard } from './BentoCard';
@@ -140,36 +142,18 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
   onMergePr,
   onInspectTask,
 }: LivePrStreamCardProps) {
-  const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [expandedFailureKey, setExpandedFailureKey] = useState<string | null>(
     null,
   );
   const pipeline = activePrTask?.pipeline;
   const activeTabId = activePrTask ? `pr-tab-${activePrTask.id}` : undefined;
 
-  const handleTabKeyDown = (
-    event: KeyboardEvent<HTMLButtonElement>,
-    currentIndex: number,
-  ) => {
-    if (prTasks.length <= 1) return;
-    let nextIndex = currentIndex;
-    if (event.key === 'ArrowRight') {
-      nextIndex = (currentIndex + 1) % prTasks.length;
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex = (currentIndex - 1 + prTasks.length) % prTasks.length;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = prTasks.length - 1;
-    } else {
-      return;
-    }
-    event.preventDefault();
-    const nextTask = prTasks[nextIndex];
-    if (!nextTask) return;
-    onSelectPrTask(nextTask.id);
-    tabRefs.current.get(nextTask.id)?.focus();
-  };
+  const prTaskIds = useMemo(() => prTasks.map((task) => task.id), [prTasks]);
+  const { registerTabRef, getTabIndex, handleTabKeyDown } = useRovingTablist({
+    tabIds: prTaskIds,
+    activeTabId: activePrTask?.id,
+    onSelectTab: onSelectPrTask,
+  });
   const ownerLoop = activePrTask ? loopMap.get(activePrTask.loopId) : undefined;
   const ciStatus = pipeline
     ? getPipelineOverallCiStatus(pipeline.checks)
@@ -304,19 +288,13 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
             return (
               <button
                 key={task.id}
-                ref={(el) => {
-                  if (el) {
-                    tabRefs.current.set(task.id, el);
-                  } else {
-                    tabRefs.current.delete(task.id);
-                  }
-                }}
+                ref={registerTabRef(task.id)}
                 id={`pr-tab-${task.id}`}
                 type="button"
                 role="tab"
                 aria-selected={isSelected}
                 aria-controls="pr-stream-tabpanel"
-                tabIndex={isSelected ? 0 : -1}
+                tabIndex={getTabIndex(task.id)}
                 className={`pr-tab-pill${isSelected ? ' is-active' : ''}${merged ? ' is-merged' : ''}${tabRoles.length > 0 ? ' is-role-referenced' : ''}`}
                 onClick={() => onSelectPrTask(task.id)}
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
@@ -623,13 +601,13 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
           </div>
 
           <div
-            className="github-pr-list"
-            role="list"
-            aria-label={
-              SHOW_GITHUB_UI
+            {...getScrollRegionProps({
+              className: 'github-pr-list',
+              role: 'list',
+              ariaLabel: SHOW_GITHUB_UI
                 ? 'GitHub 仓库 Pull Requests 列表'
-                : '实时 Pull Requests 列表'
-            }
+                : '实时 Pull Requests 列表',
+            })}
           >
             {githubPulls.slice(0, 5).map((pr) => {
               const safePrUrl = isSafeHttpUrl(pr.url);

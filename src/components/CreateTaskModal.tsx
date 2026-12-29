@@ -114,6 +114,12 @@ export function CreateTaskModal({
   const copyResetTimerRef = useRef<number | null>(null);
   const focusTimerRef = useRef<number | null>(null);
   const dispatchAbortRef = useRef<AbortController | null>(null);
+  const dispatchSuccessHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const dispatchLockBtnRef = useRef<HTMLButtonElement | null>(null);
+  const dispatchUnlockToggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const pendingFocusTargetRef = useRef<
+    'success' | 'lock' | 'unlock-toggle' | null
+  >(null);
 
   // Authenticated real-dispatch state (new task mode only)
   const [dispatchToken, setDispatchToken] = useState<string>(() =>
@@ -201,7 +207,25 @@ export function CreateTaskModal({
     setIsDispatching(false);
     setDispatchError(null);
     setDispatchSuccess(null);
+    pendingFocusTargetRef.current = null;
   }, [isOpen, editingTask, defaultLoopId]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const pending = pendingFocusTargetRef.current;
+    if (!pending) return;
+
+    if (pending === 'success' && dispatchSuccess) {
+      pendingFocusTargetRef.current = null;
+      dispatchSuccessHeadingRef.current?.focus();
+    } else if (pending === 'lock' && isUnlocked && !isUnlockFormOpen) {
+      pendingFocusTargetRef.current = null;
+      dispatchLockBtnRef.current?.focus();
+    } else if (pending === 'unlock-toggle' && !isUnlocked && !isUnlockFormOpen) {
+      pendingFocusTargetRef.current = null;
+      dispatchUnlockToggleBtnRef.current?.focus();
+    }
+  }, [isOpen, dispatchSuccess, isUnlocked, isUnlockFormOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -304,6 +328,7 @@ export function CreateTaskModal({
     setUnlockError('');
     setIsUnlockFormOpen(false);
     setDispatchError(null);
+    pendingFocusTargetRef.current = 'lock';
   };
 
   const handleLockDispatch = () => {
@@ -314,6 +339,7 @@ export function CreateTaskModal({
     setUnlockError('');
     setIsUnlockFormOpen(false);
     setDispatchError(null);
+    pendingFocusTargetRef.current = 'unlock-toggle';
   };
 
   const handleCreateAnotherTask = () => {
@@ -466,6 +492,7 @@ export function CreateTaskModal({
         const warning =
           typeof body.warning === 'string' ? body.warning : undefined;
 
+        pendingFocusTargetRef.current = 'success';
         setDispatchSuccess({
           issueNumber,
           issueUrl,
@@ -600,7 +627,11 @@ export function CreateTaskModal({
               <div className="dispatch-success-header">
                 <CheckCircle2 size={20} aria-hidden="true" />
                 <div>
-                  <h3 className="dispatch-success-title">
+                  <h3
+                    ref={dispatchSuccessHeadingRef}
+                    tabIndex={-1}
+                    className="dispatch-success-title"
+                  >
                     已创建 GitHub 任务 Issue #{dispatchSuccess.issueNumber}
                   </h3>
                   <p className="dispatch-success-subtitle">
@@ -706,6 +737,7 @@ export function CreateTaskModal({
                     <div className="dispatch-mode-actions">
                       {isUnlocked ? (
                         <button
+                          ref={dispatchLockBtnRef}
                           type="button"
                           className="dispatch-mode-btn"
                           onClick={handleLockDispatch}
@@ -718,6 +750,7 @@ export function CreateTaskModal({
                       ) : (
                         !isUnlockFormOpen && (
                           <button
+                            ref={dispatchUnlockToggleBtnRef}
                             type="button"
                             className="dispatch-mode-btn is-accent"
                             onClick={handleOpenUnlockForm}
@@ -799,6 +832,7 @@ export function CreateTaskModal({
                           type="button"
                           className="dispatch-mode-btn"
                           onClick={() => {
+                            pendingFocusTargetRef.current = 'unlock-toggle';
                             setIsUnlockFormOpen(false);
                             setTokenDraft('');
                             setUnlockError('');
