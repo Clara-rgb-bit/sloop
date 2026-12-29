@@ -75,7 +75,7 @@ jobs:
 
   verify:
     name: Typecheck, Lint, Test & Build
-    if: !(github.event_name == 'pull_request' && github.event.action == 'edited')
+    if: github.event_name != 'pull_request' || github.event.action != 'edited'
     runs-on: ubuntu-latest
     timeout-minutes: 15
 
@@ -142,7 +142,7 @@ jobs:
 
   webgl-smoke:
     name: Headless WebGL & Orbit Smoke Test
-    if: !(github.event_name == 'pull_request' && github.event.action == 'edited')
+    if: github.event_name != 'pull_request' || github.event.action != 'edited'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
