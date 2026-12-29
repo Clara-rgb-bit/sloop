@@ -52,6 +52,7 @@ const PR_CI_STATUS_LABEL: Record<GitHubPRCiStatus, string> = {
   passed: '通过',
   running: '验证中',
   failed: '失败',
+  unknown: '未运行',
 };
 
 function resolveRecentPullCi(
@@ -102,7 +103,12 @@ function resolveRecentPullCi(
       }
     }
     if (!status) {
-      status = pr.state === 'MERGED' ? 'passed' : 'running';
+      status =
+        pr.state === 'MERGED'
+          ? 'passed'
+          : pr.state === 'CLOSED'
+            ? 'unknown'
+            : 'running';
     }
   }
 
@@ -513,14 +519,14 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
                     className="pr-auto-merge-badge mono-value"
                     data-testid="pr-auto-merge-badge"
                     title={
-                      SHOW_GITHUB_UI
+                      showGitHubUi
                         ? '由 .github/workflows/auto-merge.yml 在 CI 通过后自动合入 main'
                         : 'CI 门禁全部通过后自动合入主分支'
                     }
                   >
                     <ShieldCheck size={12} aria-hidden="true" />
                     <span>
-                      {SHOW_GITHUB_UI
+                      {showGitHubUi
                         ? isMerged
                           ? '已由 auto-merge.yml 合入'
                           : 'CI 通过后 auto-merge.yml 自动合入'
@@ -529,7 +535,7 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
                           : 'CI 通过后自动合入'}
                     </span>
                   </span>
-                  {SHOW_GITHUB_UI && isSafeHttpUrl(pipeline.prUrl) && (
+                  {showGitHubUi && isSafeHttpUrl(pipeline.prUrl) && (
                     <a
                       href={pipeline.prUrl}
                       target="_blank"
@@ -568,7 +574,7 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
         </div>
       ) : (
         <div className="empty-bento-state">
-          {SHOW_GITHUB_UI
+          {showGitHubUi
             ? '当前暂无关联的 GitHub PR 代码流。本地草稿仅保存在浏览器中，不会自动创建 PR 流水线；提交真实 GitHub PR 后将在此实时同步。'
             : '当前暂无关联的 PR 代码流。本地草稿仅保存在浏览器中，不会自动创建 PR 流水线；提交真实 PR 后将在此实时同步。'}
         </div>
@@ -588,7 +594,7 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
                 aria-hidden="true"
               />
               <span>
-                {SHOW_GITHUB_UI ? 'GitHub 仓库 PR 实时流' : '实时 PR 代码流'}
+                {showGitHubUi ? 'GitHub 仓库 PR 实时流' : '实时 PR 代码流'}
               </span>
             </span>
             <span className="github-pr-stream-badge mono-value">
@@ -604,7 +610,7 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
             {...getScrollRegionProps({
               className: 'github-pr-list',
               role: 'list',
-              ariaLabel: SHOW_GITHUB_UI
+              ariaLabel: showGitHubUi
                 ? 'GitHub 仓库 Pull Requests 列表'
                 : '实时 Pull Requests 列表',
             })}
@@ -645,6 +651,9 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
                       {prCi.status === 'failed' && (
                         <XCircle size={10} aria-hidden="true" />
                       )}
+                      {prCi.status === 'unknown' && (
+                        <Clock size={10} aria-hidden="true" />
+                      )}
                       <span>{prCi.label}</span>
                     </span>
                     <span
@@ -661,7 +670,7 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
                         {getRoleDisplayName(prRoles[0].roleId)} · {prRoles[0].stageLabel}
                       </span>
                     )}
-                    {SHOW_GITHUB_UI && safePrUrl && (
+                    {showGitHubUi && safePrUrl && (
                       <a
                         href={pr.url}
                         target="_blank"

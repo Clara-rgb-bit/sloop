@@ -39,11 +39,14 @@ export const PROTECTED_PATH_PREFIXES = [
   'src/main.tsx',
   'src/data/',
   'src/utils/',
+  'src/config/',
   'public/_headers',
   'public/_routes.json',
   'public/workflow-state.json',
   'vite.config.ts',
   'package.json',
+  'scripts/webgl-smoke.mjs',
+  'scripts/validate-character-glbs.mjs',
 ];
 
 const CHECKBOX_LINE_RE = /^\s*[-*]\s+\[([ xX])\]\s+(.+)$/;

@@ -571,8 +571,17 @@ function attachRecentPullCiMetadata(
       );
     }
 
+    const isClosedUnmerged =
+      !pull.merged_at &&
+      typeof pull.state === 'string' &&
+      pull.state.trim().toLowerCase() === 'closed';
+
     if (matchedRuns.length === 0) {
-      pull.ci_status = pull.merged_at ? 'passed' : 'running';
+      pull.ci_status = pull.merged_at
+        ? 'passed'
+        : isClosedUnmerged
+          ? 'unknown'
+          : 'running';
       continue;
     }
 
@@ -602,7 +611,12 @@ function attachRecentPullCiMetadata(
         typeof run.conclusion === 'string' &&
         run.conclusion.trim().toLowerCase() === 'success',
     );
-    pull.ci_status = passedRun || pull.merged_at ? 'passed' : 'running';
+    pull.ci_status =
+      passedRun || pull.merged_at
+        ? 'passed'
+        : isClosedUnmerged
+          ? 'unknown'
+          : 'running';
   }
 }
 

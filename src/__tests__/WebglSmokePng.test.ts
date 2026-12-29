@@ -293,5 +293,26 @@ describe('WebGL smoke PNG unfiltering and blank-frame detection', () => {
         'black-flicker',
       ),
     ).toThrow(/Luminance stability check failed/i);
+
+    // Sharp luminance drop below 0.65 threshold (e.g. 0.55) must also fail
+    expect(() =>
+      smoke.assertLuminanceStable(
+        statsA,
+        { ...statsB, meanLuminance: statsA.meanLuminance * 0.55 },
+        'sharp-drop',
+      ),
+    ).toThrow(/Luminance stability check failed/i);
+
+    // Mismatched frame dimensions must throw instead of silently passing
+    const differentSizeFrame = await encodeSyntheticPng(
+      64,
+      48,
+      makeRichScenePixels(64, 48, 10),
+      1,
+      smoke.paethPredictor,
+    );
+    expect(() =>
+      smoke.assertPngFramesDiffer(frameA, differentSizeFrame, 'dimension-mismatch'),
+    ).toThrow(/dimension mismatch/i);
   });
 });

@@ -439,12 +439,16 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     canvasSizeRef.current = { width, height };
 
     // 1. Renderer (guarded so WebGL initialization failures degrade cleanly to 2D fallback)
+    const preserveDrawingBuffer =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('webglPreserveBuffer') === '1';
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: true,
         alpha: false,
         powerPreference: 'high-performance',
+        preserveDrawingBuffer,
       });
     } catch (error) {
       propsRef.current.onFatalError?.(
@@ -1078,6 +1082,56 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       const propId = hits[0].object.userData?.officePropId;
       return isClickableOfficePropId(propId) ? propId : null;
     };
+
+    const testHooksWindow = window as Window & {
+      __sloopWebglTestHooks?: {
+        getActiveCharacterCount: () => number;
+        getInteractivePropScreenPoint: () => { propId: string; x: number; y: number } | null;
+      };
+    };
+    if (preserveDrawingBuffer) {
+      testHooksWindow.__sloopWebglTestHooks = {
+        getActiveCharacterCount: () => {
+          let visibleCount = 0;
+          for (const sim of simMap.values()) {
+            if (sim.rig.root.visible) visibleCount += 1;
+          }
+          return visibleCount;
+        },
+        getInteractivePropScreenPoint: () => {
+          const rect = getCanvasRect();
+          if (rect.width <= 0 || rect.height <= 0) return null;
+          camera.updateMatrixWorld(true);
+          const worldCenter = new THREE.Vector3();
+          const box3 = new THREE.Box3();
+          for (const mesh of officeScene.interactivePropMeshes) {
+            const propId = mesh.userData?.officePropId;
+            if (!isClickableOfficePropId(propId)) continue;
+            mesh.updateWorldMatrix(true, false);
+            box3.setFromObject(mesh);
+            if (box3.isEmpty()) continue;
+            box3.getCenter(worldCenter);
+            const projected = worldCenter.clone().project(camera);
+            if (
+              projected.z < -1 ||
+              projected.z > 1 ||
+              projected.x < -0.95 ||
+              projected.x > 0.95 ||
+              projected.y < -0.95 ||
+              projected.y > 0.95
+            ) {
+              continue;
+            }
+            const clientX = rect.left + ((projected.x + 1) * 0.5) * rect.width;
+            const clientY = rect.top + ((1 - projected.y) * 0.5) * rect.height;
+            if (!findHitCharacter(clientX, clientY) && findHitOfficeProp(clientX, clientY) === propId) {
+              return { propId, x: clientX, y: clientY };
+            }
+          }
+          return null;
+        },
+      };
+    }
 
     const onPointerDown = (e: PointerEvent) => {
       downX = e.clientX;
@@ -1912,6 +1966,9 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       controls.removeEventListener('start', cancelFlight);
       controls.removeEventListener('change', onControlsChange);
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost, false);
+      if (preserveDrawingBuffer && testHooksWindow.__sloopWebglTestHooks) {
+        delete testHooksWindow.__sloopWebglTestHooks;
+      }
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored, false);
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
