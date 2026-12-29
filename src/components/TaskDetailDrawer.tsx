@@ -32,6 +32,8 @@ import {
 } from '../data/officeCharacters';
 import { AUTONOMY_META, KANBAN_STAGES } from '../data/seedData';
 import { useOverlayFocus } from '../hooks/useOverlayFocus';
+import { formatLabelInName } from '../utils/accessibleName';
+import { getScrollRegionProps } from '../utils/accessibleScrollRegion';
 import {
   SHOW_GITHUB_UI,
   sanitizeDemoCopy,
@@ -316,7 +318,13 @@ export function TaskDetailDrawer({
           </button>
         </div>
 
-        <div className="panel-body">
+        <div
+          {...getScrollRegionProps({
+            className: 'panel-body',
+            role: 'region',
+            ariaLabel: '任务详情内容',
+          })}
+        >
           <div className="detail-section">
             {isLiveReadOnly ? (
               <>
@@ -614,7 +622,14 @@ export function TaskDetailDrawer({
                                         : ''
                                   }`}
                                   data-testid="drawer-copy-ci-failure-btn"
-                                  aria-label={`复制 ${normalizedFailure?.checkName || check.name} 失败摘要`}
+                                  aria-label={formatLabelInName(
+                                    checkCopyStatus === 'copied'
+                                      ? '已复制'
+                                      : checkCopyStatus === 'failed'
+                                        ? '复制失败'
+                                        : '复制摘要',
+                                    `${normalizedFailure?.checkName || check.name} 失败摘要`,
+                                  )}
                                   onClick={() =>
                                     void handleCopyCiFailure(
                                       checkKey,
@@ -694,7 +709,7 @@ export function TaskDetailDrawer({
                   type="button"
                   className="secondary-btn"
                   data-testid="drawer-edit-draft-btn"
-                  aria-label={`编辑本地草稿 ${task.title}`}
+                  aria-label={formatLabelInName('编辑草稿', task.title)}
                   onClick={() => {
                     onClose();
                     onEditDraft(task);
@@ -710,11 +725,10 @@ export function TaskDetailDrawer({
                     type="button"
                     className={`secondary-btn draft-delete-btn${confirmingDelete ? ' is-confirming' : ''}`}
                     data-testid="drawer-delete-draft-btn"
-                    aria-label={
-                      confirmingDelete
-                        ? `确认删除本地草稿 ${task.title}`
-                        : `删除本地草稿 ${task.title}`
-                    }
+                    aria-label={formatLabelInName(
+                      confirmingDelete ? '确认删除草稿' : '删除草稿',
+                      task.title,
+                    )}
                     onClick={handleRequestDeleteDraft}
                   >
                     <Trash2 size={14} aria-hidden="true" />

@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from 'react';
+import { getScrollRegionProps } from '../utils/accessibleScrollRegion';
 
 const INLINE_TOKEN_RE = /(\*\*[^*]+\*\*|`[^`\n]+`|\*[^*\n]+\*)/g;
 
@@ -50,7 +51,7 @@ function renderLinesWithBreaks(lines: string[], keyPrefix: string): ReactNode[] 
 
 const UNORDERED_ITEM_RE = /^\s*(?:[-*•])\s+(.+)$/;
 const ORDERED_ITEM_RE = /^\s*(\d+)\.\s+(.+)$/;
-const HEADING_RE = /^\s*#{1,3}\s+(.+)$/;
+const HEADING_RE = /^\s*(#{1,3})\s+(.+)$/;
 
 /**
  * Lightweight, XSS-safe Markdown renderer for Clara's chat replies.
@@ -86,7 +87,14 @@ export function renderClaraMarkdown(content: string): ReactNode {
         idx += 1;
       }
       blocks.push(
-        <pre key={`b-${blockSeq}`} className="clara-md-code-block">
+        <pre
+          key={`b-${blockSeq}`}
+          {...getScrollRegionProps({
+            className: 'clara-md-code-block',
+            role: 'region',
+            ariaLabel: '代码块',
+          })}
+        >
           <code>{codeLines.join('\n')}</code>
         </pre>,
       );
@@ -94,14 +102,33 @@ export function renderClaraMarkdown(content: string): ReactNode {
       continue;
     }
 
-    // Compact heading
+    // Semantic heading (# -> h4, ## -> h5, ### -> h6 inside Clara's drawer)
     const headingMatch = line.match(HEADING_RE);
     if (headingMatch) {
-      blocks.push(
-        <p key={`b-${blockSeq}`} className="clara-md-heading">
-          {renderInlineMarkdown(headingMatch[1].trim(), `h-${blockSeq}`)}
-        </p>,
+      const level = headingMatch[1].length;
+      const headingContent = renderInlineMarkdown(
+        headingMatch[2].trim(),
+        `h-${blockSeq}`,
       );
+      if (level === 1) {
+        blocks.push(
+          <h4 key={`b-${blockSeq}`} className="clara-md-heading">
+            {headingContent}
+          </h4>,
+        );
+      } else if (level === 2) {
+        blocks.push(
+          <h5 key={`b-${blockSeq}`} className="clara-md-heading">
+            {headingContent}
+          </h5>,
+        );
+      } else {
+        blocks.push(
+          <h6 key={`b-${blockSeq}`} className="clara-md-heading">
+            {headingContent}
+          </h6>,
+        );
+      }
       blockSeq += 1;
       idx += 1;
       continue;

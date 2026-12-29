@@ -32,6 +32,7 @@ import type {
 } from '../types/stitch';
 import type { ResolvedWorkflowState, RoleTaskState } from '../types/workflow';
 import { formatLabelInName } from '../utils/accessibleName';
+import { getScrollRegionProps } from '../utils/accessibleScrollRegion';
 import { getStageProgress } from '../utils/metrics';
 import { buildTaskDispatchTemplate } from '../utils/storage';
 import { BentoCard } from './BentoCard';
@@ -556,6 +557,7 @@ export const ActiveSprintCard = memo(function ActiveSprintCard({
         <div
           className="sprint-active-roles-strip"
           data-testid="sprint-active-roles-strip"
+          role="group"
           aria-label="实时同步中的角色任务进度"
         >
           {activeSyncedRoles.map((role) => {
@@ -569,6 +571,7 @@ export const ActiveSprintCard = memo(function ActiveSprintCard({
                 type="button"
                 data-testid={`sprint-role-chip-${role.roleId}`}
                 className={`sprint-role-sync-chip${isSelected ? ' is-active' : ''}`}
+                aria-pressed={isSelected}
                 onClick={() => {
                   if (!targetLoopId) return;
                   onChangeFilters({
@@ -872,7 +875,10 @@ export const ActiveSprintCard = memo(function ActiveSprintCard({
             </span>
           </div>
           <ol
-            className="sprint-queued-list"
+            {...getScrollRegionProps({
+              className: 'sprint-queued-list',
+              ariaLabel: '排期任务队列',
+            })}
             data-testid="sprint-queued-tasks-list"
           >
             {queuedTasks.map((item, idx) => (
