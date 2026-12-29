@@ -494,8 +494,11 @@ export function deriveCoreWorkflowFromGitHub({
       openPull.branch ? run.branch === openPull.branch : true,
     );
     const activeCiRun =
-      (branchRun && isWorkflowRunActive(branchRun) ? branchRun : runningRun) ??
-      null;
+      runs.find(
+        (run) =>
+          isWorkflowRunActive(run) &&
+          (openPull.branch ? run.branch === openPull.branch : true),
+      ) ?? null;
 
     if (openPull.isDraft && !activeCiRun) {
       const roles = ['bJ12_be9kYk', 'nOMWV1Hacco'];

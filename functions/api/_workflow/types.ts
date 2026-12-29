@@ -141,6 +141,7 @@ export interface ParsedWorkflowSignal {
   lastHandoff?: EdgeWorkflowHandoffEvent | null;
   gateway?: EdgeGatewayTelemetry | null;
   queuedTasks?: EdgeQueuedTaskItem[];
+  queuedTasksExplicitlyCleared?: boolean;
 }
 
 export interface ExtractedRawRoleInput {
@@ -195,7 +196,7 @@ export interface ValidatedWritePayload {
 export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
 const GITHUB_REPO_OWNER = GITHUB_REPO.split('/')[0];
 export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
-export const WORKFLOW_GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=20`;
+export const WORKFLOW_GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&sort=updated&direction=desc&per_page=20`;
 export const WORKFLOW_GITHUB_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
 export const WORKFLOW_GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=1`;
 export const WORKFLOW_SIGNAL_LABEL = 'workflow-signal';

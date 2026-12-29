@@ -524,10 +524,13 @@ export function resolveBoundedSignalTimestamp(
   };
 }
 
+const MAX_OPEN_PR_QUEUE_TTL_MS = 24 * 60 * 60_000;
+
 export function resolveSignalFromIssueAndComments(
   issue: RawGitHubIssue,
   comments: RawGitHubIssueComment[] | null,
   nowMs: number = Date.now(),
+  options?: { hasActiveOpenPull?: boolean },
 ): ParsedWorkflowSignal | null {
   if (typeof issue.number !== 'number' || !isTrustedSignalAuthor(issue)) {
     return null;
@@ -734,13 +737,21 @@ export function resolveSignalFromIssueAndComments(
 
   const freshRoles = pruneExpiredRoles(mergedRoles, nowMs);
   const hasRoles = Object.keys(freshRoles).length > 0;
+  const effectiveQueueExpiresMs = options?.hasActiveOpenPull
+    ? Math.max(
+        queuedTasksExpiresMs,
+        lastQueuedTasksMs + MAX_OPEN_PR_QUEUE_TTL_MS,
+      )
+    : queuedTasksExpiresMs;
   const freshQueuedTasks =
     latestQueuedTasks &&
     latestQueuedTasks.length > 0 &&
-    nowMs <= queuedTasksExpiresMs &&
+    nowMs <= effectiveQueueExpiresMs &&
     nowMs - lastQueuedTasksMs >= -MAX_CLOCK_SKEW_MS
       ? latestQueuedTasks
       : undefined;
+  const queuedTasksExplicitlyCleared =
+    Array.isArray(latestQueuedTasks) && latestQueuedTasks.length === 0;
   const hasQueuedTasks = Boolean(freshQueuedTasks && freshQueuedTasks.length > 0);
   const hasExtended =
     hasRoles || Boolean(mergedGateway) || Boolean(lastHandoff) || hasQueuedTasks;
@@ -783,6 +794,9 @@ export function resolveSignalFromIssueAndComments(
     ...(lastHandoff ? { lastHandoff } : {}),
     ...(mergedGateway ? { gateway: mergedGateway } : {}),
     ...(freshQueuedTasks ? { queuedTasks: freshQueuedTasks } : {}),
+    ...(queuedTasksExplicitlyCleared
+      ? { queuedTasksExplicitlyCleared: true }
+      : {}),
   };
 }
 

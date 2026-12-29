@@ -9,6 +9,7 @@ import {
 } from '../../shared/workflowEngine';
 import { API_SECURITY_HEADERS } from './_middleware';
 import {
+  PARTIAL_CACHE_CONTROL,
   getSharedGitHubSnapshot,
   resetGitHubSnapshotCachesForTests,
 } from './_githubSnapshot';
@@ -22,6 +23,7 @@ import {
   WORKFLOW_SIGNAL_TITLE_PREFIX,
   type CloudflareCacheStorage,
   type EdgeGatewayTelemetry,
+  type EdgeQueuedTaskItem,
   type EdgeRoleTaskState,
   type EdgeWorkflowCommit,
   type EdgeWorkflowHandoffEvent,
@@ -39,6 +41,7 @@ import {
 } from './_workflow/types';
 import {
   DEFAULT_EDGE_WORKFLOW_STATE,
+  MAX_CLOSED_GATEWAY_FALLBACK_AGE_MS,
   ROLE_DISPLAY_NAMES,
   STAGE_METADATA,
   applyGitHubRoleFallback,
@@ -46,11 +49,13 @@ import {
   buildRoleTaskState,
   mergeGatewayTelemetry,
   normalizeAndSynthesizeGatewayTelemetry,
+  pruneStaleGatewayTelemetry,
   resolveOwners,
 } from './_workflow/roles';
 import {
   buildPreservedSignalLabels,
   buildSignalIssueBody,
+  extractSignalFromMarkdown,
   hasSignalLabel,
   hasSignalTitlePrefix,
   hasValidTrustedSignalComment,
@@ -408,11 +413,13 @@ async function fetchTrustedSignalComments(
   return comments;
 }
 
-async function fetchLatestPrePrSignal(
+async function fetchLatestPrePrSignalRaw(
   headers: Record<string, string>,
-  nowMs: number = Date.now(),
   budget?: CommentFetchBudget,
-): Promise<ParsedWorkflowSignal | null> {
+): Promise<{
+  issue: RawGitHubIssue;
+  comments: RawGitHubIssueComment[] | null;
+} | null> {
   const [labeledIssues, fallbackIssues] = await Promise.all([
     fetchJsonSafe<RawGitHubIssue[]>(WORKFLOW_GITHUB_SIGNAL_ISSUES_URL, headers),
     fetchJsonSafe<RawGitHubIssue[]>(
@@ -430,7 +437,7 @@ async function fetchLatestPrePrSignal(
   }
 
   const comments = await fetchTrustedSignalComments(matchedIssue, headers, budget);
-  return resolveSignalFromIssueAndComments(matchedIssue, comments, nowMs);
+  return { issue: matchedIssue, comments };
 }
 
 const MAX_CLOSED_GATEWAY_ISSUES_TO_SCAN = 10;
@@ -480,24 +487,46 @@ function resolveEffectiveGateway(
   liveGateway: EdgeGatewayTelemetry | null | undefined,
   fallbackGateway: EdgeGatewayTelemetry | null | undefined,
   effectiveIso: string,
+  nowMs: number = Date.now(),
 ): EdgeGatewayTelemetry | null {
-  if (liveGateway && fallbackGateway) {
+  const freshFallback = pruneStaleGatewayTelemetry(
+    fallbackGateway,
+    nowMs,
+    MAX_CLOSED_GATEWAY_FALLBACK_AGE_MS,
+  );
+  if (liveGateway && freshFallback) {
     return mergeGatewayTelemetry(
-      fallbackGateway,
+      freshFallback,
       liveGateway,
       liveGateway.updatedAt ?? effectiveIso,
+      { maxAgeMs: MAX_CLOSED_GATEWAY_FALLBACK_AGE_MS, nowMs },
     );
   }
-  return liveGateway ?? fallbackGateway ?? null;
+  return liveGateway ?? freshFallback ?? null;
 }
 
-async function fetchLatestClosedGatewayFallback(
+interface ClosedSignalFallbackResult {
+  gateway: EdgeGatewayTelemetry | null;
+  queuedTasks: EdgeQueuedTaskItem[] | null;
+}
+
+async function fetchLatestClosedSignalFallback(
   headers: Record<string, string>,
   nowMs: number = Date.now(),
   budget?: CommentFetchBudget,
-  isComplete: (gateway: EdgeGatewayTelemetry | null | undefined) => boolean = hasCompleteGatewayTelemetry,
-  prefetchedClosedIssues?: RawGitHubIssue[] | null,
-): Promise<EdgeGatewayTelemetry | null> {
+  options: {
+    isGatewayComplete?: (gateway: EdgeGatewayTelemetry | null | undefined) => boolean;
+    includeQueuedTasks?: boolean;
+    hasActiveOpenPull?: boolean;
+    prefetchedClosedIssues?: RawGitHubIssue[] | null;
+  } = {},
+): Promise<ClosedSignalFallbackResult> {
+  const {
+    isGatewayComplete = hasFullGatewayMetrics,
+    includeQueuedTasks = false,
+    hasActiveOpenPull = false,
+    prefetchedClosedIssues,
+  } = options;
   const closedIssues =
     prefetchedClosedIssues !== undefined
       ? prefetchedClosedIssues
@@ -506,11 +535,12 @@ async function fetchLatestClosedGatewayFallback(
           headers,
         );
   if (!Array.isArray(closedIssues) || closedIssues.length === 0) {
-    return null;
+    return { gateway: null, queuedTasks: null };
   }
 
   let scanned = 0;
-  let accumulated: EdgeGatewayTelemetry | null = null;
+  let accumulatedGateway: EdgeGatewayTelemetry | null = null;
+  let recoveredQueuedTasks: EdgeQueuedTaskItem[] | null = null;
   for (const issue of closedIssues) {
     if (scanned >= MAX_CLOSED_GATEWAY_ISSUES_TO_SCAN) {
       break;
@@ -526,29 +556,68 @@ async function fetchLatestClosedGatewayFallback(
     scanned += 1;
 
     // Read canonical signal from the closed issue body first before spending comment budget
-    let parsed = resolveSignalFromIssueAndComments(issue, null, nowMs);
-    if (!parsed?.gateway) {
+    let parsed = resolveSignalFromIssueAndComments(issue, null, nowMs, {
+      hasActiveOpenPull,
+    });
+    if (!parsed?.gateway && !(includeQueuedTasks && parsed?.queuedTasks?.length)) {
       const comments = await fetchTrustedSignalComments(issue, headers, budget);
       if (comments) {
-        parsed = resolveSignalFromIssueAndComments(issue, comments, nowMs);
+        parsed = resolveSignalFromIssueAndComments(issue, comments, nowMs, {
+          hasActiveOpenPull,
+        });
       }
+    }
+
+    if (
+      includeQueuedTasks &&
+      recoveredQueuedTasks === null &&
+      parsed?.queuedTasks &&
+      parsed.queuedTasks.length > 0
+    ) {
+      recoveredQueuedTasks = parsed.queuedTasks;
     }
 
     if (parsed?.gateway) {
-      accumulated = accumulated
-        ? mergeGatewayTelemetry(
-            parsed.gateway,
-            accumulated,
-            accumulated.updatedAt,
-          )
-        : parsed.gateway;
-      if (isComplete(accumulated)) {
-        return accumulated;
+      const freshGateway = pruneStaleGatewayTelemetry(
+        parsed.gateway,
+        nowMs,
+        MAX_CLOSED_GATEWAY_FALLBACK_AGE_MS,
+      );
+      if (freshGateway) {
+        accumulatedGateway = accumulatedGateway
+          ? mergeGatewayTelemetry(
+              freshGateway,
+              accumulatedGateway,
+              accumulatedGateway.updatedAt,
+              { maxAgeMs: MAX_CLOSED_GATEWAY_FALLBACK_AGE_MS, nowMs },
+            )
+          : freshGateway;
       }
+    }
+
+    const gatewayDone = isGatewayComplete(accumulatedGateway);
+    const queueDone = !includeQueuedTasks || recoveredQueuedTasks !== null;
+    if (gatewayDone && queueDone) {
+      return { gateway: accumulatedGateway, queuedTasks: recoveredQueuedTasks };
     }
   }
 
-  return accumulated;
+  return { gateway: accumulatedGateway, queuedTasks: recoveredQueuedTasks };
+}
+
+async function fetchLatestClosedGatewayFallback(
+  headers: Record<string, string>,
+  nowMs: number = Date.now(),
+  budget?: CommentFetchBudget,
+  isComplete: (gateway: EdgeGatewayTelemetry | null | undefined) => boolean = hasCompleteGatewayTelemetry,
+  prefetchedClosedIssues?: RawGitHubIssue[] | null,
+): Promise<EdgeGatewayTelemetry | null> {
+  const result = await fetchLatestClosedSignalFallback(headers, nowMs, budget, {
+    isGatewayComplete: isComplete,
+    includeQueuedTasks: false,
+    prefetchedClosedIssues,
+  });
+  return result.gateway;
 }
 
 function buildPrePrSignalPayload(
@@ -557,6 +626,8 @@ function buildPrePrSignalPayload(
   syncedAtIso: string,
   roles?: Record<string, EdgeRoleTaskState>,
   fallbackGateway: EdgeGatewayTelemetry | null = null,
+  fallbackQueuedTasks: EdgeQueuedTaskItem[] | null = null,
+  nowMs: number = Date.now(),
 ): EdgeWorkflowStatePayload {
   const meta = STAGE_METADATA[signal.stage];
   const rolesByStage: Record<PrePrWorkflowStageId, string[]> = {
@@ -581,6 +652,7 @@ function buildPrePrSignalPayload(
     signal.gateway,
     fallbackGateway,
     signal.updatedAt,
+    nowMs,
   );
 
   return {
@@ -612,7 +684,7 @@ function buildPrePrSignalPayload(
     ...(roles && Object.keys(roles).length > 0 ? { roles } : {}),
     ...(signal.lastHandoff ? { lastHandoff: signal.lastHandoff } : {}),
     ...(effectiveGateway ? { gateway: effectiveGateway } : {}),
-    queuedTasks: signal.queuedTasks ?? [],
+    queuedTasks: signal.queuedTasks ?? fallbackQueuedTasks ?? [],
   };
 }
 
@@ -646,18 +718,21 @@ function attachExtendedTelemetry(
   roles: Record<string, EdgeRoleTaskState>,
   prePrSignal: ParsedWorkflowSignal | null,
   fallbackGateway: EdgeGatewayTelemetry | null = null,
+  fallbackQueuedTasks: EdgeQueuedTaskItem[] | null = null,
+  nowMs: number = Date.now(),
 ): EdgeWorkflowStatePayload {
   const effectiveGateway = resolveEffectiveGateway(
     prePrSignal?.gateway,
     fallbackGateway,
     prePrSignal?.updatedAt ?? payload.updatedAt,
+    nowMs,
   );
   return {
     ...payload,
     ...(Object.keys(roles).length > 0 ? { roles } : {}),
     ...(prePrSignal?.lastHandoff ? { lastHandoff: prePrSignal.lastHandoff } : {}),
     ...(effectiveGateway ? { gateway: effectiveGateway } : {}),
-    queuedTasks: prePrSignal?.queuedTasks ?? [],
+    queuedTasks: prePrSignal?.queuedTasks ?? fallbackQueuedTasks ?? [],
   };
 }
 
@@ -718,19 +793,12 @@ function deriveEdgeWorkflowFromGitHub(
   prePrSignal: ParsedWorkflowSignal | null = null,
   nowMs: number = Date.now(),
   fallbackGateway: EdgeGatewayTelemetry | null = null,
+  fallbackQueuedTasks: EdgeQueuedTaskItem[] | null = null,
 ): EdgeWorkflowStatePayload | null {
   const trustedPulls = pulls.filter(isTrustedPullRequest);
   const trustedRuns = runs.filter((run) =>
     isTrustedWorkflowRun(run, trustedPulls),
   );
-  const resolvedRoles = applyGitHubRoleFallback(
-    prePrSignal?.roles,
-    trustedPulls,
-    trustedRuns,
-    nowMs,
-    syncedAtIso,
-  );
-
   const freshPrePrSignal = isSignalFresh(prePrSignal, nowMs) ? prePrSignal : null;
   const coreResult = deriveCoreWorkflowFromGitHub({
     pulls: normalizePullsForEngine(trustedPulls, syncedAtIso),
@@ -748,6 +816,18 @@ function deriveEdgeWorkflowFromGitHub(
       : null,
   });
 
+  const skipMergedPrFallback =
+    (coreResult.kind === 'use_pre_pr_signal' || coreResult.kind === 'none') &&
+    Boolean(freshPrePrSignal);
+  const resolvedRoles = applyGitHubRoleFallback(
+    prePrSignal?.roles,
+    trustedPulls,
+    trustedRuns,
+    nowMs,
+    syncedAtIso,
+    { skipMergedPrFallback },
+  );
+
   if (coreResult.kind === 'use_pre_pr_signal' && freshPrePrSignal) {
     return buildPrePrSignalPayload(
       freshPrePrSignal,
@@ -755,6 +835,8 @@ function deriveEdgeWorkflowFromGitHub(
       syncedAtIso,
       resolvedRoles,
       fallbackGateway,
+      fallbackQueuedTasks,
+      nowMs,
     );
   }
 
@@ -764,6 +846,8 @@ function deriveEdgeWorkflowFromGitHub(
       resolvedRoles,
       prePrSignal,
       fallbackGateway,
+      fallbackQueuedTasks,
+      nowMs,
     );
   }
 
@@ -774,6 +858,8 @@ function deriveEdgeWorkflowFromGitHub(
       syncedAtIso,
       resolvedRoles,
       fallbackGateway,
+      fallbackQueuedTasks,
+      nowMs,
     );
   }
 
@@ -782,6 +868,7 @@ function deriveEdgeWorkflowFromGitHub(
     prePrSignal?.gateway ||
     prePrSignal?.lastHandoff ||
     (prePrSignal?.queuedTasks && prePrSignal.queuedTasks.length > 0) ||
+    (fallbackQueuedTasks && fallbackQueuedTasks.length > 0) ||
     fallbackGateway
   ) {
     const activeRoleStates = Object.values(resolvedRoles).filter(
@@ -820,6 +907,8 @@ function deriveEdgeWorkflowFromGitHub(
       resolvedRoles,
       prePrSignal,
       fallbackGateway,
+      fallbackQueuedTasks,
+      nowMs,
     );
   }
 
@@ -904,26 +993,21 @@ async function computeWorkflowGetOutcome(
     remainingCommentPages: 1,
   };
 
-  // Attempt lightweight live GitHub sync via shared snapshot helper + concurrent signal & closed-gateway queries
-  const [snapshotResult, prePrSignal, prefetchedClosedIssues] =
-    await Promise.all([
-      getSharedGitHubSnapshot(context, { parsePayloadOnCacheHit: true }),
-      fetchLatestPrePrSignal(headers, nowMs, commentBudget),
-      fetchJsonSafe<RawGitHubIssue[]>(
-        WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL,
-        headers,
-      ),
-    ]);
+  // Attempt lightweight live GitHub sync via shared snapshot helper + concurrent open signal query
+  const [snapshotResult, openSignalRaw] = await Promise.all([
+    getSharedGitHubSnapshot(context, { parsePayloadOnCacheHit: true }),
+    fetchLatestPrePrSignalRaw(headers, commentBudget),
+  ]);
 
-  const fallbackGateway = hasCompleteGatewayTelemetry(prePrSignal?.gateway)
-    ? null
-    : await fetchLatestClosedGatewayFallback(
-        headers,
-        nowMs,
-        commentBudget,
-        hasCompleteGatewayTelemetry,
-        prefetchedClosedIssues,
-      );
+  if (
+    !snapshotResult.fromCache &&
+    snapshotResult.response.body &&
+    !snapshotResult.response.bodyUsed
+  ) {
+    void snapshotResult.response.body.cancel().catch(() => {
+      // Ignore stream cancellation errors on unread snapshot responses
+    });
+  }
 
   const snapshotPayload = snapshotResult.ok ? snapshotResult.payload : null;
   const failedEndpoints = new Set(
@@ -945,12 +1029,56 @@ async function computeWorkflowGetOutcome(
       ? (snapshotPayload.commits as RawGitHubCommit[])
       : null;
 
+  const hasActiveOpenPull =
+    Array.isArray(rawPulls) &&
+    rawPulls.some(
+      (pr) =>
+        isTrustedPullRequest(pr) &&
+        pr.state === 'open' &&
+        !pr.merged_at,
+    );
+
+  const prePrSignal = openSignalRaw
+    ? resolveSignalFromIssueAndComments(
+        openSignalRaw.issue,
+        openSignalRaw.comments,
+        nowMs,
+        { hasActiveOpenPull },
+      )
+    : null;
+
+  const openIssueBodySignal = openSignalRaw
+    ? extractSignalFromMarkdown(openSignalRaw.issue.body)
+    : null;
+  const openIssueExplicitlyClearedQueue = Boolean(
+    prePrSignal?.queuedTasksExplicitlyCleared ||
+      (Array.isArray(openIssueBodySignal?.queuedTasks) &&
+        openIssueBodySignal.queuedTasks.length === 0),
+  );
+
+  const needsClosedSignalFallback = !hasFullGatewayMetrics(prePrSignal?.gateway);
+  const closedFallback = needsClosedSignalFallback
+    ? await fetchLatestClosedSignalFallback(headers, nowMs, commentBudget, {
+        isGatewayComplete: hasFullGatewayMetrics,
+        includeQueuedTasks:
+          !prePrSignal?.queuedTasks?.length && !openIssueExplicitlyClearedQueue,
+        hasActiveOpenPull,
+      })
+    : { gateway: null, queuedTasks: null };
+
+  const fallbackGateway = closedFallback.gateway;
+  const fallbackQueuedTasks = closedFallback.queuedTasks;
+
   const recentCommit = parseLatestCommit(rawCommits);
+  const isDegradedSnapshot =
+    !snapshotPayload ||
+    Boolean(snapshotPayload.partial) ||
+    failedEndpoints.size > 0;
+
   if (
     Array.isArray(rawPulls) ||
     Array.isArray(rawActions?.workflow_runs) ||
-    prePrSignal !== null ||
-    fallbackGateway !== null
+    prePrSignal !== null
   ) {
     const livePayload = deriveEdgeWorkflowFromGitHub(
       Array.isArray(rawPulls) ? rawPulls : [],
@@ -960,13 +1088,16 @@ async function computeWorkflowGetOutcome(
       prePrSignal,
       nowMs,
       fallbackGateway,
+      fallbackQueuedTasks,
     );
     if (livePayload) {
       const bodyText = JSON.stringify(livePayload);
       return {
         status: 200,
         bodyText,
-        cacheControl: LIVE_CACHE_CONTROL,
+        cacheControl: isDegradedSnapshot
+          ? PARTIAL_CACHE_CONTROL
+          : LIVE_CACHE_CONTROL,
         etag: computeDeterministicEtag(
           JSON.stringify({ ...livePayload, lastSyncedAt: '' }),
         ),
@@ -1310,8 +1441,21 @@ export async function onRequestPost(
         ).catch(() => null)
       : Promise.resolve(null);
 
+  let closedGatewayPrefetchHandled = !shouldPrefetchClosedGateway;
+  const settleClosedGatewayPrefetch = (): void => {
+    if (closedGatewayPrefetchHandled) return;
+    closedGatewayPrefetchHandled = true;
+    if (typeof context.waitUntil === 'function') {
+      context.waitUntil(closedGatewayPrefetchPromise);
+    } else {
+      void closedGatewayPrefetchPromise;
+    }
+  };
+
+  try {
   const lookupResult = await findOpenSignalIssues(ghHeaders);
   if (!lookupResult.ok) {
+    settleClosedGatewayPrefetch();
     return noStoreJson(
       {
         error:
@@ -1536,9 +1680,13 @@ export async function onRequestPost(
   const provisionalGateway = payload.gateway
     ? mergeGatewayTelemetry(existingParsed?.gateway ?? null, payload.gateway, nowIso)
     : (existingParsed?.gateway ?? null);
-  const persistedClosedGateway = !hasFullGatewayMetrics(provisionalGateway)
-    ? await closedGatewayPrefetchPromise
-    : null;
+  let persistedClosedGateway: EdgeGatewayTelemetry | null = null;
+  if (!hasFullGatewayMetrics(provisionalGateway)) {
+    closedGatewayPrefetchHandled = true;
+    persistedClosedGateway = await closedGatewayPrefetchPromise;
+  } else {
+    settleClosedGatewayPrefetch();
+  }
   const baseGateway =
     existingParsed?.gateway && persistedClosedGateway
       ? mergeGatewayTelemetry(
@@ -1587,7 +1735,7 @@ export async function onRequestPost(
     ...(Object.keys(mergedRoles).length > 0 ? { roles: mergedRoles } : {}),
     ...(handoffEvent ? { handoff: handoffEvent } : {}),
     ...(mergedGateway ? { gateway: mergedGateway } : {}),
-    ...(effectiveQueuedTasks && effectiveQueuedTasks.length > 0
+    ...(Array.isArray(effectiveQueuedTasks)
       ? { queuedTasks: effectiveQueuedTasks }
       : {}),
   };
@@ -1704,5 +1852,8 @@ export async function onRequestPost(
       },
       502,
     );
+  }
+  } finally {
+    settleClosedGatewayPrefetch();
   }
 }
