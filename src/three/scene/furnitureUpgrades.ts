@@ -39,6 +39,7 @@ export interface FurnitureGlbUpgradeContext {
   proceduralMeetingChairs: readonly ProceduralMeetingChairSpot[];
   proceduralKeyboards: readonly ProceduralKeyboardSpot[];
   isDisposed: () => boolean;
+  signal?: AbortSignal;
 }
 
 export type FurnitureGlbAssetKey =
@@ -73,6 +74,7 @@ export const FURNITURE_GLB_ASSETS: readonly {
 
 export async function upgradeFurnitureWithGlbs(
   ctx: FurnitureGlbUpgradeContext,
+  signal?: AbortSignal,
 ): Promise<FurnitureGlbUpgradeResult> {
   const {
     glbUpgradeRoot,
@@ -82,16 +84,20 @@ export async function upgradeFurnitureWithGlbs(
     proceduralKeyboards,
     isDisposed,
   } = ctx;
+  const effectiveSignal = signal ?? ctx.signal;
 
   const totalCount = FURNITURE_GLB_ASSETS.length;
   const sofaAABB: Box2DAABB | undefined = FURNITURE_AABBS.find((b) => b.id === 'lounge-sofa');
   const tasks = await Promise.allSettled(
     FURNITURE_GLB_ASSETS.map((asset) =>
-      loadCachedGlb(asset.path, { priority: GLB_LOAD_PRIORITY_FURNITURE }),
+      loadCachedGlb(asset.path, {
+        priority: GLB_LOAD_PRIORITY_FURNITURE,
+        signal: effectiveSignal,
+      }),
     ),
   );
 
-  if (isDisposed()) {
+  if (isDisposed() || effectiveSignal?.aborted) {
     return {
       status: 'failed',
       loadedAssets: [],

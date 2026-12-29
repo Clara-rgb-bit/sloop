@@ -668,7 +668,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const rigLoadAbortController = new AbortController();
     let hasSeatingGlbsLoaded = false;
     void officeScene
-      .upgradeFurnitureWithGlbs()
+      .upgradeFurnitureWithGlbs(rigLoadAbortController.signal)
       .then((result) => {
         if (isEffectDisposed) return;
         hasSeatingGlbsLoaded = Boolean(result.hasSeatingGlbs);
@@ -703,6 +703,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     const MAX_GLB_UPGRADE_ATTEMPTS = 3;
     const rigLoadControllers = new Map<string, AbortController>();
     let pendingRigSwapChain: Promise<void> = Promise.resolve();
+    let pendingRigSwapCount = 0;
     let hasSwappedRigInBurst = false;
     const hitProxies: THREE.Mesh[] = [];
     const rebuildHitProxies = () => {
@@ -795,7 +796,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       charKind: Office3DCharacterInput['kind'],
       roleKey: HumanRoleKey,
     ) => {
-      if (proceduralFallbackRequested.has(charId)) return;
+      if (isEffectDisposed || proceduralFallbackRequested.has(charId)) return;
       proceduralFallbackRequested.add(charId);
       void import('../three/proceduralRigAdapter')
         .then(({ ProceduralRigAdapter }) => {
@@ -862,6 +863,10 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           if (rigLoadControllers.get(charId) === charController) {
             rigLoadControllers.delete(charId);
           }
+          if (isEffectDisposed || charController.signal.aborted) {
+            glbRig?.dispose();
+            return;
+          }
           if (!glbRig) {
             vrmUpgradeRequested.delete(charId);
             requestProceduralFallback(charId, charKind, roleKey);
@@ -894,14 +899,22 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           };
 
           // Yield between consecutive rig swaps so pointer input & frames stay responsive
+          pendingRigSwapCount += 1;
           pendingRigSwapChain = pendingRigSwapChain.then(async () => {
-            if (hasSwappedRigInBurst) {
-              await new Promise<void>((resolve) => {
-                window.setTimeout(resolve, 0);
-              });
+            try {
+              if (hasSwappedRigInBurst) {
+                await new Promise<void>((resolve) => {
+                  window.setTimeout(resolve, 0);
+                });
+              }
+              hasSwappedRigInBurst = true;
+              applySwap();
+            } finally {
+              pendingRigSwapCount = Math.max(0, pendingRigSwapCount - 1);
+              if (pendingRigSwapCount === 0) {
+                hasSwappedRigInBurst = false;
+              }
             }
-            hasSwappedRigInBurst = true;
-            applySwap();
           });
         })
         .catch(() => {
@@ -909,6 +922,9 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             rigLoadControllers.delete(charId);
           }
           vrmUpgradeRequested.delete(charId);
+          if (isEffectDisposed || charController.signal.aborted) {
+            return;
+          }
           // Dynamically load ProceduralRigAdapter fallback only when GLB fails to load
           requestProceduralFallback(charId, charKind, roleKey);
         });
@@ -1212,6 +1228,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         camera.aspect = nextAspect;
         camera.fov = getResponsiveFov(nextAspect);
         camera.updateProjectionMatrix();
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
         renderer.setSize(w, h);
         schedulePausedRenderRef.current?.();
       }
@@ -1633,11 +1650,91 @@ export const Office3DCanvas = memo(function Office3DCanvas({
             isReduced,
           );
         } else {
-          // Static frame while paused: keep rig transforms synced without advancing timers or idle cycles
+          // Static frame while paused: keep rig transforms, selection highlights, and bubble state
+          // synced without advancing simulation timers, walking positions, or idle animation clocks.
+          const isReduced = Boolean(curProps.reducedMotion);
+          const animTime = isReduced ? 0 : elapsedSec;
+
+          partnerSnapshotsBuf.length = 0;
           for (let i = 0; i < allSimsBuf.length; i++) {
             const sim = allSimsBuf[i];
+            const rawPose = sim.nav.targetStation.pose;
+            let snap = partnerSnapshotsPool[i];
+            if (!snap) {
+              snap = {
+                id: sim.nav.id,
+                x: sim.nav.x,
+                z: sim.nav.z,
+                currentSpeed: sim.nav.currentSpeed,
+                pose: rawPose,
+              };
+              partnerSnapshotsPool[i] = snap;
+            } else {
+              snap.id = sim.nav.id;
+              snap.x = sim.nav.x;
+              snap.z = sim.nav.z;
+              snap.currentSpeed = sim.nav.currentSpeed;
+              snap.pose = rawPose;
+            }
+            partnerSnapshotsBuf.push(snap);
+          }
+
+          for (let i = 0; i < allSimsBuf.length; i++) {
+            const sim = allSimsBuf[i];
+            const rawPose = partnerSnapshotsBuf[i].pose;
+            const hasPartner = hasNearbyConversationPartner(partnerSnapshotsBuf, i);
+            sim.hasConversationPartner = hasPartner;
+            const isDowngradedTalk =
+              !hasPartner && (rawPose === 'chat_talk' || rawPose === 'present_discuss');
+            const inputSpeaking = Boolean(sim.input.isSpeaking);
+            sim.effectiveIsSpeaking = inputSpeaking && !isDowngradedTalk;
+            sim.effectiveShowBubble =
+              Boolean(sim.input.bubble) && !(isDowngradedTalk && inputSpeaking);
+          }
+
+          for (let i = 0; i < allSimsBuf.length; i++) {
+            const sim = allSimsBuf[i];
+            const rawPose = partnerSnapshotsBuf[i].pose;
+            const hasPartner = sim.hasConversationPartner;
+            const isSeatedNow = shouldRenderSeatedPose(
+              isStationSeated(sim.nav.targetStation),
+              sim.nav,
+            );
+            const isLoungeNow = Boolean(isSeatedNow) && isLoungeSeatPosition(sim.nav);
+            const isCaughtSlacking =
+              Boolean(curProps.isBreakMode) && caughtSlackingTracker.isCaught(sim.input.id);
+            const pose = isCaughtSlacking
+              ? resolveCaughtSlackingPose(isSeatedNow, isLoungeNow)
+              : resolveNonSoloPose(rawPose, hasPartner);
+
             sim.rig.root.position.set(sim.nav.x, 0, sim.nav.z);
             sim.rig.root.quaternion.copy(sim.facingQuat);
+
+            poseOptsScratch.hasCoffeeCup = false;
+            poseOptsScratch.reducedMotion = isReduced;
+            poseOptsScratch.isSeated = isSeatedNow;
+            poseOptsScratch.seatSurfaceY = poseOptsScratch.isSeated
+              ? resolveSeatSurfaceY(sim.nav, hasSeatingGlbsLoaded)
+              : OFFICE_CHAIR_SEAT_Y;
+            poseOptsScratch.glanceYawOffset = 0;
+            poseOptsScratch.nodPitchOffset = 0;
+            poseOptsScratch.headRollOffset = 0;
+            poseOptsScratch.waveWeight = 0;
+            poseOptsScratch.stretchBoost = 0;
+            poseOptsScratch.hasConversationPartner = isCaughtSlacking ? false : hasPartner;
+            poseOptsScratch.isLoungeSeat = isLoungeNow;
+            poseOptsScratch.preferCrossedLegs =
+              isLoungeNow && !isReduced && shouldPreferCrossedLegs(sim.input.id, animTime);
+
+            sim.rig.updatePose(
+              pose,
+              sim.nav.currentSpeed,
+              animTime,
+              0,
+              sim.input.isSelected || curProps.hoveredCharId === sim.input.id,
+              Boolean(sim.input.isSyncPulsing),
+              poseOptsScratch,
+            );
           }
         }
 
@@ -1940,6 +2037,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         controller.abort();
       }
       rigLoadControllers.clear();
+      pendingRigSwapCount = 0;
+      hasSwappedRigInBurst = false;
       vrmUpgradeRequested.clear();
       glbUpgradeAttempts.clear();
       tagScreenPosMap.clear();

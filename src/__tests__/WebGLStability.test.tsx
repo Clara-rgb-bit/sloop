@@ -242,11 +242,14 @@ interface MockObserverHandles {
   resizeObserverDisconnect: ReturnType<typeof vi.fn>;
   intersectionObserverDisconnect: ReturnType<typeof vi.fn>;
   triggerIntersection: (isIntersecting: boolean) => void;
+  triggerResize: (width: number, height: number) => void;
 }
 
 function installObserverMocks(): MockObserverHandles {
   const resizeObserverDisconnect = vi.fn();
   const intersectionObserverDisconnect = vi.fn();
+  let resizeCb: ResizeObserverCallback | null = null;
+  let resizeInstance: ResizeObserver | null = null;
   let intersectionCb: IntersectionObserverCallback | null = null;
   let intersectionInstance: IntersectionObserver | null = null;
 
@@ -254,7 +257,10 @@ function installObserverMocks(): MockObserverHandles {
     observe = vi.fn();
     unobserve = vi.fn();
     disconnect = resizeObserverDisconnect;
-    constructor(_cb: ResizeObserverCallback) {}
+    constructor(cb: ResizeObserverCallback) {
+      resizeCb = cb;
+      resizeInstance = this as unknown as ResizeObserver;
+    }
   }
 
   class MockIntersectionObserver {
@@ -278,6 +284,18 @@ function installObserverMocks(): MockObserverHandles {
         intersectionCb(
           [{ isIntersecting } as IntersectionObserverEntry],
           intersectionInstance,
+        );
+      }
+    },
+    triggerResize(width: number, height: number) {
+      if (resizeCb && resizeInstance) {
+        resizeCb(
+          [
+            {
+              contentRect: { width, height } as DOMRectReadOnly,
+            } as ResizeObserverEntry,
+          ],
+          resizeInstance,
         );
       }
     },
@@ -1398,6 +1416,304 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     expect(loadedRoles).toHaveLength(3);
     // Zero extra React re-renders triggered by flagship GLB rig completions
     expect(renderCommits).toBe(commitsAfterMount);
+
+    unmount();
+  });
+
+  it('aborts furniture and character GLB loads on unmount without triggering ProceduralRigAdapter fallback', async () => {
+    installObserverMocks();
+    installRafMocks();
+
+    let capturedFurnitureSignal: AbortSignal | undefined;
+    vi.spyOn(furnitureUpgradesModule, 'upgradeFurnitureWithGlbs').mockImplementation(
+      (ctx, signal) => {
+        capturedFurnitureSignal = signal ?? ctx.signal;
+        return new Promise((_resolve, reject) => {
+          capturedFurnitureSignal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+            { once: true },
+          );
+        });
+      },
+    );
+
+    const charSignals: Array<AbortSignal | undefined> = [];
+    vi.spyOn(rigAdapterModule, 'loadFlagshipCharacterRigAdapter').mockImplementation(
+      (_charId, _kind, _role, signal) => {
+        charSignals.push(signal);
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            'abort',
+            () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+            { once: true },
+          );
+        });
+      },
+    );
+
+    const proceduralMod = await import('../three/proceduralRigAdapter');
+    const procCtorSpy = vi.spyOn(proceduralMod, 'ProceduralRigAdapter');
+
+    const { unmount } = renderComponent(
+      <Office3DCanvas
+        characters={makeTestCharacters()}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    expect(capturedFurnitureSignal).toBeDefined();
+    expect(capturedFurnitureSignal?.aborted).toBe(false);
+    expect(charSignals.length).toBeGreaterThan(0);
+
+    unmount();
+
+    expect(capturedFurnitureSignal?.aborted).toBe(true);
+    for (const sig of charSignals) {
+      expect(sig?.aborted).toBe(true);
+    }
+
+    // Flush microtasks/promises to verify aborted .catch() never instantiates ProceduralRigAdapter
+    await new Promise((r) => setTimeout(r, 20));
+    expect(procCtorSpy).not.toHaveBeenCalled();
+  });
+
+  it('re-syncs renderer.setPixelRatio (capped at 2) before setSize when ResizeObserver fires', () => {
+    const observers = installObserverMocks();
+    installRafMocks();
+    vi.spyOn(furnitureUpgradesModule, 'upgradeFurnitureWithGlbs').mockReturnValue(
+      new Promise(() => {}),
+    );
+    vi.spyOn(rigAdapterModule, 'loadFlagshipCharacterRigAdapter').mockReturnValue(
+      new Promise(() => {}),
+    );
+
+    const originalDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1 });
+
+    try {
+      const { unmount } = renderComponent(
+        <Office3DCanvas
+          characters={makeTestCharacters()}
+          isEntranceActive={false}
+          isHoloActive={false}
+          isBreakMode={false}
+          lifecyclePhase="working"
+          focusedCharacterId={null}
+          onSelectCharacter={vi.fn()}
+          onFatalError={vi.fn()}
+        />,
+      );
+
+      const renderer = mockHarness.lastRenderer!;
+      renderer.setPixelRatio.mockClear();
+      renderer.setSize.mockClear();
+
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 });
+      observers.triggerResize(960, 640);
+
+      expect(renderer.setPixelRatio).toHaveBeenCalledTimes(1);
+      expect(renderer.setPixelRatio).toHaveBeenCalledWith(2);
+      expect(renderer.setSize).toHaveBeenCalledWith(960, 640);
+      expect(renderer.setPixelRatio.mock.invocationCallOrder[0]).toBeLessThan(
+        renderer.setSize.mock.invocationCallOrder[0],
+      );
+
+      unmount();
+    } finally {
+      if (originalDpr) {
+        Object.defineProperty(window, 'devicePixelRatio', originalDpr);
+      } else {
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1 });
+      }
+    }
+  });
+
+  it('refreshes selection ring via updatePose(dt=0) and speech bubble visibility on paused frames without advancing animTime', async () => {
+    installObserverMocks();
+    const raf = installRafMocks();
+    vi.spyOn(furnitureUpgradesModule, 'upgradeFurnitureWithGlbs').mockReturnValue(
+      new Promise(() => {}),
+    );
+
+    let updatePoseSpy: ReturnType<typeof vi.spyOn> | null = null;
+    vi.spyOn(rigAdapterModule, 'loadFlagshipCharacterRigAdapter').mockImplementation(
+      async (characterId, kind, role) => {
+        const mockModel = new THREE.Group();
+        const mesh = new THREE.Mesh(
+          new THREE.BoxGeometry(0.4, 1.68, 0.3),
+          new THREE.MeshStandardMaterial(),
+        );
+        mesh.position.y = 0.84;
+        mockModel.add(mesh);
+        const rig = new rigAdapterModule.GlbSkinnedRigAdapter(
+          characterId,
+          kind,
+          rigAdapterModule.FLAGSHIP_CHARACTER_CONFIGS[role]!,
+          mockModel,
+        );
+        updatePoseSpy = vi.spyOn(rig, 'updatePose');
+        return rig;
+      },
+    );
+
+    const baseChars: Office3DCharacterInput[] = [
+      {
+        ...makeTestCharacters()[0],
+        isSelected: false,
+        isSpeaking: false,
+        bubble: undefined,
+      },
+    ];
+
+    const { rerender, unmount } = renderComponent(
+      <Office3DCanvas
+        characters={baseChars}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        isPaused={true}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(updatePoseSpy).not.toBeNull();
+    });
+    // Flush initial paused frame
+    act(() => {
+      raf.flushOne(1000);
+    });
+    updatePoseSpy!.mockClear();
+
+    // Select character and attach a speech bubble while paused
+    const selectedChars: Office3DCharacterInput[] = [
+      {
+        ...baseChars[0],
+        isSelected: true,
+        isSpeaking: true,
+        bubble: '测试气泡',
+      },
+    ];
+    rerender(
+      <Office3DCanvas
+        characters={selectedChars}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        isPaused={true}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    act(() => {
+      raf.flushOne(5000);
+    });
+
+    expect(updatePoseSpy).toHaveBeenCalled();
+    const lastCall = updatePoseSpy!.mock.calls[updatePoseSpy!.mock.calls.length - 1];
+    // updatePose(pose, speed, animTime, dt, isHighlighted, isSyncPulsing, opts)
+    expect(lastCall[2]).toBe(0); // animTime frozen (did not advance from 0)
+    expect(lastCall[3]).toBe(0); // dt === 0 on paused frame
+    expect(lastCall[4]).toBe(true); // selection ring highlight synced
+
+    unmount();
+  });
+
+  it('resets hasSwappedRigInBurst after pendingRigSwapChain drains so a later isolated rig swap skips setTimeout(0)', async () => {
+    installObserverMocks();
+    installRafMocks();
+    vi.spyOn(furnitureUpgradesModule, 'upgradeFurnitureWithGlbs').mockReturnValue(
+      new Promise(() => {}),
+    );
+
+    const makeMockGlbRig = (
+      characterId: string,
+      kind: Office3DCharacterInput['kind'],
+      role: Office3DCharacterInput['roleKey'],
+    ) => {
+      const mockModel = new THREE.Group();
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.4, 1.68, 0.3),
+        new THREE.MeshStandardMaterial(),
+      );
+      mesh.position.y = 0.84;
+      mockModel.add(mesh);
+      return new rigAdapterModule.GlbSkinnedRigAdapter(
+        characterId,
+        kind,
+        rigAdapterModule.FLAGSHIP_CHARACTER_CONFIGS[role]!,
+        mockModel,
+      );
+    };
+
+    const resolvers = new Map<string, (rig: rigAdapterModule.GlbSkinnedRigAdapter) => void>();
+    vi.spyOn(rigAdapterModule, 'loadFlagshipCharacterRigAdapter').mockImplementation(
+      (characterId, kind, role) =>
+        new Promise((resolve) => {
+          resolvers.set(characterId, () => resolve(makeMockGlbRig(characterId, kind, role)));
+        }),
+    );
+
+    const baseChar = makeTestCharacters()[0];
+    const chars: Office3DCharacterInput[] = [
+      baseChar,
+      {
+        ...baseChar,
+        id: 'dev-lead-isolated',
+        roleKey: 'dev-lead',
+        displayName: 'Dev Lead',
+        isSelected: false,
+      },
+    ];
+
+    const { getByTestId, unmount } = renderComponent(
+      <Office3DCanvas
+        characters={chars}
+        isEntranceActive={false}
+        isHoloActive={false}
+        isBreakMode={false}
+        lifecyclePhase="working"
+        focusedCharacterId={null}
+        onSelectCharacter={vi.fn()}
+        onFatalError={vi.fn()}
+      />,
+    );
+
+    const shell = getByTestId('office-3d-canvas');
+    // Resolve first character and let the burst drain completely
+    resolvers.get(baseChar.id)?.(null as unknown as rigAdapterModule.GlbSkinnedRigAdapter);
+    await waitFor(() => {
+      expect(shell.getAttribute('data-glb-rigs')).toContain('clara');
+    });
+
+    // Now spy on window.setTimeout(fn, 0) before resolving the isolated second character;
+    // because hasSwappedRigInBurst reset to false, the swap completes in microtasks with 0 setTimeout(0) calls.
+    const zeroTimeoutSpy = vi.spyOn(window, 'setTimeout');
+    resolvers.get('dev-lead-isolated')?.(null as unknown as rigAdapterModule.GlbSkinnedRigAdapter);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(shell.getAttribute('data-glb-rigs')).toContain('dev-lead');
+    const zeroDelayCalls = zeroTimeoutSpy.mock.calls.filter((call) => call[1] === 0);
+    expect(zeroDelayCalls).toHaveLength(0);
+    zeroTimeoutSpy.mockRestore();
 
     unmount();
   });

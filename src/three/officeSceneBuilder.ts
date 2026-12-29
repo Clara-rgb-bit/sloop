@@ -40,7 +40,7 @@ export interface BuiltOfficeScene {
     reducedMotion?: boolean,
   ) => void;
   /** Progressively upgrades core furniture & props with compressed .glb models (instant procedural fallback on failure). */
-  upgradeFurnitureWithGlbs: () => Promise<FurnitureGlbUpgradeResult>;
+  upgradeFurnitureWithGlbs: (signal?: AbortSignal) => Promise<FurnitureGlbUpgradeResult>;
   dispose: () => void;
 }
 
@@ -3211,7 +3211,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
       // Update coffee steam wisps, sunlit dust motes & real-time local wall clock (zero-alloc)
       environmentalLife.update(elapsedSec, reducedMotion);
     },
-    async upgradeFurnitureWithGlbs(): Promise<FurnitureGlbUpgradeResult> {
+    async upgradeFurnitureWithGlbs(signal?: AbortSignal): Promise<FurnitureGlbUpgradeResult> {
       return upgradeFurnitureWithGlbs({
         glbUpgradeRoot,
         proceduralSofaGroup,
@@ -3219,6 +3219,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
         proceduralMeetingChairs,
         proceduralKeyboards,
         isDisposed: () => isDisposed,
+        signal,
       });
     },
     dispose() {

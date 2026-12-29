@@ -1781,6 +1781,78 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       }
     });
 
+    it('keeps cancelQueuedParse null when pumpGlbLoadQueue starts parsing synchronously so post-start abort does not cancel an active parse', async () => {
+      await disposeGlbTemplateCache();
+      const preloadSpy = vi
+        .spyOn(DRACOLoader.prototype, 'preload')
+        .mockImplementation(function (this: DRACOLoader) {
+          return this;
+        });
+
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+        async () =>
+          ({
+            ok: true,
+            status: 200,
+            arrayBuffer: async () => new ArrayBuffer(16),
+          }) as unknown as Response,
+      );
+
+      let resolveParse!: () => void;
+      let parseInvoked = false;
+      const parseSpy = vi
+        .spyOn(GLTFLoader.prototype, 'parseAsync')
+        .mockImplementation(async () => {
+          parseInvoked = true;
+          await new Promise<void>((resolve) => {
+            resolveParse = resolve;
+          });
+          const group = new THREE.Group();
+          group.add(
+            new THREE.Mesh(
+              new THREE.BoxGeometry(0.5, 0.5, 0.5),
+              new THREE.MeshStandardMaterial(),
+            ),
+          );
+          return {
+            scene: group,
+            scenes: [group],
+            animations: [],
+            cameras: [],
+            asset: {},
+            parser: {} as GLTF['parser'],
+            userData: {},
+          } as unknown as GLTF;
+        });
+
+      try {
+        const controllerA = new AbortController();
+        const loadA = loadCachedGlb('models/furniture/sync-start-test.glb', {
+          signal: controllerA.signal,
+        });
+
+        // Allow fetch + arrayBuffer + synchronous pumpGlbLoadQueue() start to run
+        await new Promise((r) => setTimeout(r, 0));
+        expect(parseInvoked).toBe(true);
+
+        // Aborting caller A after synchronous parse start must reject caller A cleanly
+        // without corrupting the in-flight cache entry for a second caller
+        controllerA.abort();
+        await expect(loadA).rejects.toThrow(/abort/i);
+
+        const loadB = loadCachedGlb('models/furniture/sync-start-test.glb');
+        resolveParse();
+        const gltfB = await loadB;
+        expect(gltfB.scene.children.length).toBeGreaterThan(0);
+        expect(parseSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        preloadSpy.mockRestore();
+        parseSpy.mockRestore();
+        fetchSpy.mockRestore();
+        await disposeGlbTemplateCache();
+      }
+    });
+
     it('marks PlaceholderRigAdapter with isPlaceholderRig=true, visible rigs with false, and gates 2D overlay projection in Office3DCanvas', () => {
       const placeholder = new PlaceholderRigAdapter('clara-test', 'permanent', 'clara');
       const procedural = new ProceduralRigAdapter('clara-proc-test', 'permanent', 'clara');
