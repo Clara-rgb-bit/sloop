@@ -9,6 +9,8 @@ import {
   computeAnalyticGlbPlacement,
   disposeGlbTemplateCache,
   disposeObject3DResources,
+  evictUnusedCharacterGlbTemplates,
+  getActiveCharacterCloneCount,
   getCharacterGlbBufferCacheSize,
   getGlbTemplateMetadata,
   getSharedGltfLoader,
@@ -18,6 +20,7 @@ import {
   loadCachedGlb,
   loadCharacterGlb,
   MAX_CONCURRENT_GLB_LOADS,
+  normalizeCharacterPbrMaterials,
   normalizeGlbMaterials,
   stripEmbeddedLightsAndCameras,
 } from '../three/glbAssetLoader';
@@ -1272,7 +1275,7 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       expect(getSharedContactShadowRefCount()).toBe(refBefore);
     });
 
-    it('enforces validate-character-glbs.mjs limits of 1024/512/512 for characters, 256 for furniture, and rejects KHR_materials_variants on furniture GLBs', async () => {
+    it('enforces validate-character-glbs.mjs and optimize-character-glbs.mjs limits of 1024/256/256 for characters, 256 for furniture, and rejects KHR_materials_variants on furniture GLBs', async () => {
       const fsSpecifier = 'node:fs';
       const pathSpecifier = 'node:path';
       const [fs, path] = (await Promise.all([
@@ -1288,12 +1291,21 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         path.resolve(cwd, 'scripts/validate-character-glbs.mjs'),
         'utf8',
       ) as string;
+      const optimizerSrc = fs.readFileSync(
+        path.resolve(cwd, 'scripts/optimize-character-glbs.mjs'),
+        'utf8',
+      ) as string;
 
       expect(validatorSrc).toMatch(/MAX_BASE_COLOR_DIMENSION\s*=\s*1024\b/);
-      expect(validatorSrc).toMatch(/MAX_NORMAL_DIMENSION\s*=\s*512\b/);
-      expect(validatorSrc).toMatch(/MAX_METALLIC_ROUGHNESS_DIMENSION\s*=\s*512\b/);
+      expect(validatorSrc).toMatch(/MAX_NORMAL_DIMENSION\s*=\s*256\b/);
+      expect(validatorSrc).toMatch(/MAX_METALLIC_ROUGHNESS_DIMENSION\s*=\s*256\b/);
       expect(validatorSrc).toMatch(/MAX_FURNITURE_TEXTURE_DIMENSION\s*=\s*256\b/);
       expect(validatorSrc).toContain('KHR_materials_variants');
+
+      expect(optimizerSrc).toMatch(/baseColor:\s*\{\s*maxSize:\s*1024\b/);
+      expect(optimizerSrc).toMatch(/normal:\s*\{\s*maxSize:\s*256\b/);
+      expect(optimizerSrc).toMatch(/metallicRoughness:\s*\{\s*maxSize:\s*256\b/);
+      expect(optimizerSrc).toContain('renormalizeNormalPixels');
 
       // Also verify live furniture GLBs contain zero KHR_materials_variants extensions
       for (const file of ['glam-velvet-sofa.glb', 'sheen-chair.glb']) {
@@ -2030,6 +2042,160 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         expect(geoDisposed).toBe(true);
         expect(matDisposed).toBe(true);
         expect(texDisposed).toBe(true);
+      } finally {
+        preloadSpy.mockRestore();
+        parseSpy.mockRestore();
+        fetchSpy.mockRestore();
+        await disposeGlbTemplateCache();
+      }
+    });
+
+    it('disables mipmaps on roughnessMap/metalnessMap while preserving SRGBColorSpace and mipmaps on map and normalMap', () => {
+      const baseColorMap = new THREE.Texture();
+      baseColorMap.colorSpace = THREE.NoColorSpace;
+      const normalMap = new THREE.Texture();
+      const metallicRoughnessMap = new THREE.Texture();
+      const separateMetalnessMap = new THREE.Texture();
+
+      const matA = new THREE.MeshStandardMaterial({
+        map: baseColorMap,
+        normalMap,
+        roughnessMap: metallicRoughnessMap,
+        metalnessMap: metallicRoughnessMap,
+      });
+      const matB = new THREE.MeshStandardMaterial({
+        metalnessMap: separateMetalnessMap,
+      });
+
+      const root = new THREE.Group();
+      root.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), matA));
+      root.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), matB));
+
+      normalizeCharacterPbrMaterials(root, { anisotropy: 8 });
+
+      expect(baseColorMap.colorSpace).toBe(THREE.SRGBColorSpace);
+      expect(baseColorMap.generateMipmaps).toBe(true);
+      expect(baseColorMap.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+      expect(baseColorMap.anisotropy).toBe(8);
+
+      expect(normalMap.generateMipmaps).toBe(true);
+      expect(normalMap.minFilter).toBe(THREE.LinearMipmapLinearFilter);
+      expect(normalMap.anisotropy).toBe(8);
+
+      expect(metallicRoughnessMap.generateMipmaps).toBe(false);
+      expect(metallicRoughnessMap.minFilter).toBe(THREE.LinearFilter);
+      expect(separateMetalnessMap.generateMipmaps).toBe(false);
+      expect(separateMetalnessMap.minFilter).toBe(THREE.LinearFilter);
+
+      disposeObject3DResources(root);
+    });
+
+    it('evicts only unused characterGlbTemplateCache entries without breaking active clones and supports targeted/forced eviction', async () => {
+      await disposeGlbTemplateCache();
+      const preloadSpy = vi.spyOn(DRACOLoader.prototype, 'preload').mockReturnThis();
+      const loader = getSharedGltfLoader();
+
+      const makeTemplate = () => {
+        const disposed = { geo: false, mat: false, tex: false };
+        const geo = new THREE.BoxGeometry(0.5, 1.5, 0.3);
+        const origGeoDispose = geo.dispose.bind(geo);
+        geo.dispose = () => {
+          disposed.geo = true;
+          origGeoDispose();
+        };
+        const tex = new THREE.Texture();
+        const origTexDispose = tex.dispose.bind(tex);
+        tex.dispose = () => {
+          disposed.tex = true;
+          origTexDispose();
+        };
+        const mat = new THREE.MeshStandardMaterial({ map: tex });
+        const origMatDispose = mat.dispose.bind(mat);
+        mat.dispose = () => {
+          disposed.mat = true;
+          origMatDispose();
+        };
+        const scene = new THREE.Group();
+        scene.add(new THREE.Mesh(geo, mat));
+        return { scene, disposed };
+      };
+
+      const tplA = makeTemplate();
+      const tplB = makeTemplate();
+      let parseCall = 0;
+
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+      } as unknown as Response);
+      const parseSpy = vi.spyOn(loader, 'parseAsync').mockImplementation(async () => {
+        parseCall += 1;
+        const scene = parseCall === 1 ? tplA.scene : tplB.scene;
+        return {
+          scene,
+          scenes: [scene],
+          animations: [],
+          cameras: [],
+          asset: {},
+          parser: {} as GLTF['parser'],
+          userData: {},
+        } as unknown as GLTF;
+      });
+
+      try {
+        const cloneA1 = await loadCharacterGlb('models/characters/evict-a.glb');
+        const cloneA2 = await loadCharacterGlb('models/characters/evict-a.glb');
+        const cloneB1 = await loadCharacterGlb('models/characters/evict-b.glb');
+
+        expect(getCharacterGlbBufferCacheSize()).toBe(2);
+        expect(getActiveCharacterCloneCount('models/characters/evict-a.glb')).toBe(2);
+        expect(getActiveCharacterCloneCount('models/characters/evict-b.glb')).toBe(1);
+        expect(getActiveCharacterCloneCount()).toBe(3);
+
+        // Active clones protect both templates from non-forced eviction
+        expect(await evictUnusedCharacterGlbTemplates()).toBe(0);
+        expect(getCharacterGlbBufferCacheSize()).toBe(2);
+        expect(tplA.disposed.tex).toBe(false);
+        expect(tplB.disposed.tex).toBe(false);
+
+        // Disposing only one clone of A still keeps template A pinned for cloneA2
+        disposeObject3DResources(cloneA1);
+        expect(getActiveCharacterCloneCount('models/characters/evict-a.glb')).toBe(1);
+        expect(await evictUnusedCharacterGlbTemplates()).toBe(0);
+        expect(tplA.disposed.tex).toBe(false);
+
+        // Disposing the last clone of A makes template A eligible for targeted eviction
+        disposeObject3DResources(cloneA2);
+        expect(getActiveCharacterCloneCount('models/characters/evict-a.glb')).toBe(0);
+
+        // Targeting only B (which still has cloneB1) evicts nothing
+        expect(
+          await evictUnusedCharacterGlbTemplates({ urls: ['models/characters/evict-b.glb'] }),
+        ).toBe(0);
+        expect(tplA.disposed.tex).toBe(false);
+
+        // Evicting unused templates disposes A and leaves B intact for cloneB1
+        expect(await evictUnusedCharacterGlbTemplates()).toBe(1);
+        expect(getCharacterGlbBufferCacheSize()).toBe(1);
+        expect(tplA.disposed.geo).toBe(true);
+        expect(tplA.disposed.mat).toBe(true);
+        expect(tplA.disposed.tex).toBe(true);
+        expect(tplB.disposed.tex).toBe(false);
+
+        // Forced eviction disposes B even while cloneB1 is tracked
+        expect(
+          await evictUnusedCharacterGlbTemplates({
+            urls: ['models/characters/evict-b.glb'],
+            force: true,
+          }),
+        ).toBe(1);
+        expect(getCharacterGlbBufferCacheSize()).toBe(0);
+        expect(tplB.disposed.geo).toBe(true);
+        expect(tplB.disposed.mat).toBe(true);
+        expect(tplB.disposed.tex).toBe(true);
+
+        disposeObject3DResources(cloneB1);
       } finally {
         preloadSpy.mockRestore();
         parseSpy.mockRestore();

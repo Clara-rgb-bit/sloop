@@ -6,8 +6,8 @@
  * while staying comfortably under the 4.50 MiB asset budget:
  *
  *  - baseColorTexture (albedo):         max 1024x1024, high-quality WebP
- *  - normalTexture:                     max 512x512, tangent-space re-normalized WebP
- *  - metallicRoughnessTexture:          max 512x512, high-quality WebP
+ *  - normalTexture:                     max 256x256, tangent-space re-normalized WebP
+ *  - metallicRoughnessTexture:          max 256x256, high-quality WebP
  *
  * Preserves Mixamo skinning rigs, joint hierarchies, UV coordinates, PBR material
  * parameters, doubleSided flags, triangle counts, and KHR_draco_mesh_compression.
@@ -40,8 +40,8 @@ const FLAGSHIP_CHARACTER_FILES = [
 
 const SLOT_LIMITS = {
   baseColor: { maxSize: 1024, quality: 90 },
-  normal: { maxSize: 512, quality: 92 },
-  metallicRoughness: { maxSize: 512, quality: 90 },
+  normal: { maxSize: 256, quality: 92 },
+  metallicRoughness: { maxSize: 256, quality: 90 },
 };
 
 /**
