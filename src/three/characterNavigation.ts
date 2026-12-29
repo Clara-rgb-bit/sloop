@@ -700,7 +700,7 @@ export function stepCharacterNavigation(
     const dist = Math.hypot(dx, dz);
     const arriveThreshold = isFinalWp
       ? NAV_CONSTANTS.finalWpRadius
-      : NAV_CONSTANTS.intermediateWpRadius;
+      : 0.14;
 
     if (dist <= arriveThreshold) {
       if (isFinalWp) {

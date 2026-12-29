@@ -12,6 +12,7 @@ import {
   PERMANENT_STATIONS_3D,
   pointIntersectsFurniture,
   segmentIntersectsAABB,
+  segmentIntersectsObstacles,
   type CharacterStation3D,
   type Vec2XZ,
 } from '../three/officeLayout';
@@ -333,5 +334,62 @@ describe('3D Office Navigation Hardening (Margins, Proximity Seating, Local Chai
     ).toBe(0);
     expect(midAirSits, 'Expected 0 mid-air sits across 20 runs').toBe(0);
     expect(unrelatedChairClips, 'Expected 0 unrelated chair clips across 20 runs').toBe(0);
+  });
+
+  it('does not shift a blocked intermediate waypoint at 0.15m <= dist <= 0.34m until dist <= 0.14m or canSeeNext is true', () => {
+    const desk = FURNITURE_AABBS.find((b) => b.id === 'desk-island-core');
+    expect(desk).toBeDefined();
+    if (!desk) return;
+
+    const cornerWp: Vec2XZ = { x: desk.minX - 0.35, z: desk.minZ - 0.35 };
+    const blockedNextWp: Vec2XZ = { x: desk.minX + 0.5, z: desk.minZ - 0.35 };
+    const clearNextWp: Vec2XZ = { x: cornerWp.x, z: cornerWp.z - 0.6 };
+
+    // Start 0.25m from cornerWp (within intermediateWpRadius 0.34m, outside 0.14m) with desk blocking sight to blockedNextWp
+    const startStation: CharacterStation3D = {
+      x: cornerWp.x,
+      z: cornerWp.z + 0.25,
+      facingY: Math.PI,
+      pose: 'idle',
+    };
+    const agent = createNavAgentState('corner-guard', startStation);
+    agent.targetStation = { x: blockedNextWp.x, z: blockedNextWp.z, facingY: 0, pose: 'idle' };
+    agent.waypoints = [{ ...cornerWp }, { ...blockedNextWp }];
+
+    expect(
+      segmentIntersectsObstacles(
+        { x: agent.x, z: agent.z },
+        blockedNextWp,
+        NAV_CONSTANTS.furnitureMargin,
+      ),
+    ).toBe(true);
+
+    // Stepping from 0.25m away must NOT shift the blocked corner waypoint early
+    stepCharacterNavigation([agent], 1 / 60, 1.85);
+    expect(agent.waypoints).toHaveLength(2);
+    expect(agent.waypoints[0]).toEqual(cornerWp);
+
+    // Once within 0.14m of the blocked corner waypoint, it SHOULD shift to blockedNextWp
+    agent.x = cornerWp.x;
+    agent.z = cornerWp.z + 0.12;
+    stepCharacterNavigation([agent], 1 / 60, 1.85);
+    expect(agent.waypoints).toHaveLength(1);
+    expect(agent.waypoints[0]).toEqual(blockedNextWp);
+
+    // Conversely, at 0.25m away with clear line of sight (canSeeNext = true), it SHOULD shift immediately
+    const clearAgent = createNavAgentState('corner-clear', startStation);
+    clearAgent.targetStation = { x: clearNextWp.x, z: clearNextWp.z, facingY: 0, pose: 'idle' };
+    clearAgent.waypoints = [{ ...cornerWp }, { ...clearNextWp }];
+    expect(
+      segmentIntersectsObstacles(
+        { x: clearAgent.x, z: clearAgent.z },
+        clearNextWp,
+        NAV_CONSTANTS.furnitureMargin,
+      ),
+    ).toBe(false);
+
+    stepCharacterNavigation([clearAgent], 1 / 60, 1.85);
+    expect(clearAgent.waypoints).toHaveLength(1);
+    expect(clearAgent.waypoints[0]).toEqual(clearNextWp);
   });
 });

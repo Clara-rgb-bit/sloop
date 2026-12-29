@@ -838,12 +838,14 @@ function createDecoupledGlbCacheEntry<T>(
       },
     );
 
-    entry.cancelQueuedParse = () => {
-      buf = null;
-      cancelQueued();
-    };
+    if (!entry.parseStarted) {
+      entry.cancelQueuedParse = () => {
+        buf = null;
+        cancelQueued();
+      };
+    }
 
-    if (aborted || fetchController.signal.aborted) {
+    if ((aborted || fetchController.signal.aborted) && entry.cancelQueuedParse) {
       const cancelParse = entry.cancelQueuedParse;
       entry.cancelQueuedParse = null;
       cancelParse();

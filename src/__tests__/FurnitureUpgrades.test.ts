@@ -137,4 +137,38 @@ describe('upgradeFurnitureWithGlbs (per-asset status & warning diagnostics)', ()
     expect(ctx.proceduralSofaGroup.visible).toBe(true);
     expect(warnSpy).not.toHaveBeenCalled();
   });
+
+  it('forwards AbortSignal to all 5 loadCachedGlb calls and exits silently without mutating scene on abort', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const controller = new AbortController();
+    const receivedSignals: Array<AbortSignal | undefined> = [];
+
+    vi.spyOn(glbAssetLoader, 'loadCachedGlb').mockImplementation((_assetPath, options) => {
+      receivedSignals.push(options?.signal);
+      return new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('The operation was aborted.', 'AbortError')),
+          { once: true },
+        );
+      });
+    });
+
+    const ctx = createUpgradeContext(false);
+    const pending = upgradeFurnitureWithGlbs({ ...ctx, signal: controller.signal });
+    expect(receivedSignals).toHaveLength(FURNITURE_GLB_ASSETS.length);
+    for (const sig of receivedSignals) {
+      expect(sig).toBe(controller.signal);
+    }
+
+    controller.abort();
+    const result = await pending;
+
+    expect(result.status).toBe('failed');
+    expect(result.loadedCount).toBe(0);
+    expect(result.hasSeatingGlbs).toBe(false);
+    expect(ctx.glbUpgradeRoot.children.length).toBe(0);
+    expect(ctx.proceduralSofaGroup.visible).toBe(true);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
 });
