@@ -201,17 +201,146 @@ export function createCharacterContactShadow(): {
   return { mesh, material };
 }
 
+export function computeContactShadowScale(sitWeight: number): number {
+  const clamped = Math.max(0, Math.min(1, sitWeight));
+  return 1 - (1 - CONTACT_SHADOW_SEATED_SCALE) * clamped;
+}
+
+export function computeContactShadowOpacity(sitWeight: number): number {
+  const clamped = Math.max(0, Math.min(1, sitWeight));
+  return (
+    CONTACT_SHADOW_STANDING_OPACITY +
+    (CONTACT_SHADOW_SEATED_OPACITY - CONTACT_SHADOW_STANDING_OPACITY) * clamped
+  );
+}
+
 export function syncContactShadowForSitWeight(
   contactShadow: THREE.Mesh,
   material: THREE.MeshBasicMaterial,
   sitWeight: number,
 ): void {
-  const clamped = Math.max(0, Math.min(1, sitWeight));
-  const scale = 1 - (1 - CONTACT_SHADOW_SEATED_SCALE) * clamped;
+  const scale = computeContactShadowScale(sitWeight);
   contactShadow.scale.set(scale, scale, 1);
-  material.opacity =
-    CONTACT_SHADOW_STANDING_OPACITY +
-    (CONTACT_SHADOW_SEATED_OPACITY - CONTACT_SHADOW_STANDING_OPACITY) * clamped;
+  material.opacity = computeContactShadowOpacity(sitWeight);
+}
+
+export interface InstancedCharacterContactShadows {
+  readonly mesh: THREE.InstancedMesh;
+  readonly material: THREE.MeshBasicMaterial;
+  readonly maxInstances: number;
+  readonly opacityAttribute: THREE.InstancedBufferAttribute;
+  setInstance(index: number, x: number, z: number, sitWeight: number): void;
+  commit(activeCount: number): void;
+  dispose(): void;
+}
+
+const _contactShadowPos = new THREE.Vector3();
+const _contactShadowScale = new THREE.Vector3();
+const _contactShadowQuat = new THREE.Quaternion().setFromAxisAngle(
+  new THREE.Vector3(1, 0, 0),
+  -Math.PI / 2,
+);
+const _contactShadowMat4 = new THREE.Matrix4();
+
+/**
+ * Creates a single `THREE.InstancedMesh` rendering all character floor contact shadows in 1 draw call
+ * with zero-allocation per-instance matrix and opacity updates.
+ */
+export function createInstancedCharacterContactShadows(
+  maxInstances = 24,
+): InstancedCharacterContactShadows {
+  const capacity = Math.max(1, maxInstances);
+  const { texture } = acquireSharedContactShadowResources();
+  const geometry = new THREE.CircleGeometry(CONTACT_SHADOW_RADIUS, 24);
+  const opacityArray = new Float32Array(capacity);
+  opacityArray.fill(CONTACT_SHADOW_STANDING_OPACITY);
+  const opacityAttribute = new THREE.InstancedBufferAttribute(opacityArray, 1);
+  opacityAttribute.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute('instanceOpacity', opacityAttribute);
+
+  const material = new THREE.MeshBasicMaterial({
+    color: texture ? 0xffffff : 0x040812,
+    map: texture,
+    transparent: true,
+    opacity: 1,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  material.customProgramCacheKey = () => 'instanced-contact-shadow-v1';
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute float instanceOpacity;\nvarying float vInstanceOpacity;',
+      )
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvInstanceOpacity = instanceOpacity;',
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying float vInstanceOpacity;',
+      )
+      .replace(
+        '#include <alphamap_fragment>',
+        '#include <alphamap_fragment>\ndiffuseColor.a *= vInstanceOpacity;',
+      );
+  };
+
+  const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+  mesh.name = 'contact-shadows-instanced';
+  mesh.position.set(0, CONTACT_SHADOW_Y, 0);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = 1;
+  mesh.frustumCulled = false;
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  mesh.count = 0;
+  mesh.visible = false;
+  mesh.userData = {
+    isContactShadow: true,
+    isInstancedContactShadow: true,
+    sharedTemplateResource: true,
+  };
+
+  let disposed = false;
+
+  return {
+    mesh,
+    material,
+    maxInstances: capacity,
+    opacityAttribute,
+    setInstance(index: number, x: number, z: number, sitWeight: number): void {
+      if (disposed || index < 0 || index >= capacity) return;
+      const scale = computeContactShadowScale(sitWeight);
+      _contactShadowPos.set(x, 0, z);
+      _contactShadowScale.set(scale, scale, 1);
+      _contactShadowMat4.compose(_contactShadowPos, _contactShadowQuat, _contactShadowScale);
+      mesh.setMatrixAt(index, _contactShadowMat4);
+      opacityAttribute.setX(index, computeContactShadowOpacity(sitWeight));
+    },
+    commit(activeCount: number): void {
+      if (disposed) return;
+      const clampedCount = Math.max(0, Math.min(activeCount, capacity));
+      mesh.count = clampedCount;
+      mesh.visible = clampedCount > 0;
+      if (clampedCount > 0) {
+        mesh.instanceMatrix.needsUpdate = true;
+        opacityAttribute.needsUpdate = true;
+      }
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      mesh.dispose();
+      geometry.dispose();
+      material.dispose();
+      releaseSharedContactShadowResources();
+    },
+  };
 }
 
 export type CharacterGender = 'female' | 'male';
@@ -1053,8 +1182,6 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
 
   private readonly selectionRing: THREE.Mesh;
   private readonly syncPulseRing: THREE.Mesh | null;
-  private readonly contactShadow: THREE.Mesh;
-  private readonly contactShadowMat: THREE.MeshBasicMaterial;
   private readonly extraGeometries: THREE.BufferGeometry[] = [];
   private readonly extraMaterials: THREE.Material[] = [];
 
@@ -1097,12 +1224,6 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.extraGeometries.push(proxy.geometry);
     this.extraMaterials.push(proxy.material);
     this.root.add(this.hitProxy);
-
-    // Soft radial ground contact shadow disc (replaces costly skinned shadow-map pass)
-    const shadow = createCharacterContactShadow();
-    this.contactShadow = shadow.mesh;
-    this.contactShadowMat = shadow.material;
-    this.root.add(this.contactShadow);
 
     // Softly curl finger joints so hands look natural and relaxed instead of splayed
     applyRelaxedFingerCurl(modelScene, 0.25);
@@ -1340,7 +1461,6 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
       this._sitWeight += (targetSit - this._sitWeight) * sitAlpha;
     }
     syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this._sitWeight);
-    syncContactShadowForSitWeight(this.contactShadow, this.contactShadowMat, this._sitWeight);
 
     // Smoothly adapt vertical root height to the actual seat cushion surface Y (e.g. 0.45m SheenChair vs 0.48m desk chair).
     // Preserve lastSeatDeltaY while _sitWeight decays on stand-up so standing up from lower chairs never pops vertically.
@@ -1596,9 +1716,6 @@ export class GlbSkinnedRigAdapter implements CharacterRigAdapter {
     this.actions.clear();
     this.activeClipName = null;
     this.mixer.uncacheRoot(this.modelScene);
-    this.root.remove(this.contactShadow);
-    this.contactShadowMat.dispose();
-    releaseSharedContactShadowResources();
     this.extraGeometries.forEach((g) => g.dispose());
     this.extraMaterials.forEach((m) => m.dispose());
     disposeObject3DResources(this.modelScene);

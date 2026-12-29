@@ -185,12 +185,103 @@ function convertPhysicalMaterialToStandard(
   return standard;
 }
 
+function getStandardMaterialDedupKey(mat: THREE.MeshStandardMaterial): string {
+  const texId = (t: THREE.Texture | null | undefined): string => (t ? t.uuid : '-');
+  const hasEmissive = mat.emissive.getHex() !== 0 && mat.emissiveIntensity > 0;
+  return [
+    mat.color.getHexString(),
+    mat.roughness.toFixed(4),
+    mat.metalness.toFixed(4),
+    hasEmissive ? mat.emissive.getHexString() : '000000',
+    hasEmissive ? mat.emissiveIntensity.toFixed(4) : '0',
+    mat.transparent ? 1 : 0,
+    mat.opacity.toFixed(4),
+    mat.alphaTest.toFixed(4),
+    mat.side,
+    mat.depthWrite ? 1 : 0,
+    mat.depthTest ? 1 : 0,
+    mat.vertexColors ? 1 : 0,
+    mat.flatShading ? 1 : 0,
+    mat.wireframe ? 1 : 0,
+    mat.blending,
+    mat.premultipliedAlpha ? 1 : 0,
+    mat.polygonOffset ? `${mat.polygonOffsetFactor}:${mat.polygonOffsetUnits}` : '0',
+    mat.envMapIntensity.toFixed(4),
+    mat.aoMap ? mat.aoMapIntensity.toFixed(4) : '0',
+    mat.normalMap ? `${mat.normalScale.x.toFixed(4)}:${mat.normalScale.y.toFixed(4)}` : '0',
+    mat.bumpMap ? mat.bumpScale.toFixed(4) : '0',
+    mat.displacementMap ? `${mat.displacementScale.toFixed(4)}:${mat.displacementBias.toFixed(4)}` : '0',
+    mat.lightMap ? mat.lightMapIntensity.toFixed(4) : '0',
+    mat.fog ? 1 : 0,
+    mat.toneMapped ? 1 : 0,
+    mat.dithering ? 1 : 0,
+    texId(mat.map),
+    texId(mat.normalMap),
+    texId(mat.roughnessMap),
+    texId(mat.metalnessMap),
+    texId(mat.aoMap),
+    texId(mat.emissiveMap),
+    texId(mat.alphaMap),
+    texId(mat.bumpMap),
+    texId(mat.displacementMap),
+    texId(mat.lightMap),
+    texId(mat.envMap),
+  ].join('|');
+}
+
+function isVertexColorBatchableTemplateMaterial(
+  mat: THREE.Material,
+): mat is THREE.MeshStandardMaterial {
+  if (!(mat instanceof THREE.MeshStandardMaterial) || mat instanceof THREE.MeshPhysicalMaterial) {
+    return false;
+  }
+  if (
+    mat.map ||
+    mat.normalMap ||
+    mat.roughnessMap ||
+    mat.metalnessMap ||
+    mat.emissiveMap ||
+    mat.alphaMap ||
+    mat.bumpMap ||
+    mat.displacementMap ||
+    mat.lightMap ||
+    mat.envMap
+  ) {
+    return false;
+  }
+  return (
+    !mat.transparent &&
+    mat.opacity === 1 &&
+    mat.alphaTest === 0 &&
+    mat.depthWrite &&
+    mat.depthTest &&
+    mat.blending === THREE.NormalBlending &&
+    !mat.wireframe &&
+    !mat.flatShading &&
+    !mat.vertexColors
+  );
+}
+
+function getTemplateVertexColorBucketKey(mat: THREE.MeshStandardMaterial): string {
+  const pbrClass = mat.metalness >= 0.35 ? 'metal' : 'dielectric';
+  const hasEmissive = mat.emissive.getHex() !== 0 && mat.emissiveIntensity > 0;
+  const emissiveKey = hasEmissive
+    ? `${mat.emissive.getHexString()}:${mat.emissiveIntensity.toFixed(2)}`
+    : '0';
+  const polyKey = mat.polygonOffset ? `${mat.polygonOffsetFactor}:${mat.polygonOffsetUnits}` : '0';
+  const aoKey = mat.aoMap ? `${mat.aoMap.uuid}:${mat.aoMapIntensity.toFixed(2)}` : '0';
+  return `tvc|c${pbrClass}|ao${aoKey}|e${emissiveKey}|s${mat.side}|p${polyKey}|env${mat.envMapIntensity.toFixed(2)}|f${mat.fog ? 1 : 0}|t${mat.toneMapped ? 1 : 0}|d${mat.dithering ? 1 : 0}`;
+}
+
 /**
  * Normalizes materials on an imported GLB to match the cyber-obsidian PBR studio lighting:
  * - Enables shadow casting/receiving (with independent overrides)
  * - Strips or tames unstable `transmission` (which can cause depth/flicker artifacts with OrbitControls)
  * - Converts `MeshPhysicalMaterial` using `KHR_materials_sheen` / `KHR_materials_specular` (or all
  *   physical materials when `convertPhysicalToStandard` is true) into `MeshStandardMaterial`
+ * - Strips redundant no-op texture bindings (`emissiveMap` on black/zero emissive, zero-intensity `aoMap`,
+ *   zero-scale `normalMap`) and unused `vertexColors` flags to reduce WebGL shader variant fragmentation
+ * - Deduplicates structurally identical `MeshStandardMaterial` instances within the same GLB scene
  * - Clamps excessive `emissiveIntensity` to avoid bloom/specular blowouts
  */
 export function normalizeGlbMaterials(
@@ -205,32 +296,93 @@ export function normalizeGlbMaterials(
   const receiveShadow = options.receiveShadow ?? defaultShadow;
   const maxEmissive = options.maxEmissiveIntensity ?? 0.85;
   const convertedPhysical = new Map<THREE.MeshPhysicalMaterial, THREE.MeshStandardMaterial>();
+  const canonicalStandardByKey = new Map<string, THREE.MeshStandardMaterial>();
+  const replacedMaterials = new Set<THREE.Material>();
+  const finalMaterials = new Set<THREE.Material>();
+  const materialsWithVertexColorGeometry = new Set<THREE.Material>();
+
+  object.traverse((child) => {
+    if (!(child instanceof THREE.Mesh) || !child.geometry?.getAttribute('color')) return;
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (const mat of mats) {
+      if (mat) materialsWithVertexColorGeometry.add(mat);
+    }
+  });
 
   const normalizeSingleMaterial = (mat: THREE.Material): THREE.Material => {
-    if (mat instanceof THREE.MeshPhysicalMaterial) {
-      const existing = convertedPhysical.get(mat);
-      if (existing) return existing;
-      if (options.convertPhysicalToStandard || hasPhysicalSheenOrSpecularExtension(mat)) {
-        const standard = convertPhysicalMaterialToStandard(mat, maxEmissive);
-        convertedPhysical.set(mat, standard);
-        return standard;
-      }
-      // Strip unstable real-time transmission passes that can flicker or break depth sorting
-      if (mat.transmission > 0) {
-        mat.transmission = 0;
-        mat.opacity = Math.max(mat.opacity, 0.88);
-      }
-      if (typeof mat.sheen === 'number' && mat.sheen > 0.75) {
-        mat.sheen = 0.75;
+    let current: THREE.Material = mat;
+    if (current instanceof THREE.MeshPhysicalMaterial) {
+      const existing = convertedPhysical.get(current);
+      if (existing) {
+        current = existing;
+      } else if (options.convertPhysicalToStandard || hasPhysicalSheenOrSpecularExtension(current)) {
+        const standard = convertPhysicalMaterialToStandard(current, maxEmissive);
+        convertedPhysical.set(current, standard);
+        if (materialsWithVertexColorGeometry.has(current)) {
+          materialsWithVertexColorGeometry.add(standard);
+        }
+        current = standard;
+      } else {
+        // Strip unstable real-time transmission passes that can flicker or break depth sorting
+        if (current.transmission > 0) {
+          current.transmission = 0;
+          current.opacity = Math.max(current.opacity, 0.88);
+        }
+        if (typeof current.sheen === 'number' && current.sheen > 0.75) {
+          current.sheen = 0.75;
+        }
       }
     }
+
     if (
-      (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) &&
-      mat.emissiveIntensity > maxEmissive
+      current instanceof THREE.MeshStandardMaterial ||
+      current instanceof THREE.MeshPhysicalMaterial
     ) {
-      mat.emissiveIntensity = maxEmissive;
+      let changed = false;
+      if (current.emissiveIntensity > maxEmissive) {
+        current.emissiveIntensity = maxEmissive;
+      }
+      // Strip no-op texture bindings that force unused shader defines (#define USE_EMISSIVEMAP, etc.)
+      if (current.emissiveMap && (current.emissive.getHex() === 0 || current.emissiveIntensity === 0)) {
+        current.emissiveMap = null;
+        changed = true;
+      }
+      if (!current.emissiveMap && current.emissive.getHex() === 0 && current.emissiveIntensity !== 1) {
+        current.emissiveIntensity = 1;
+      }
+      if (current.aoMap && current.aoMapIntensity === 0) {
+        current.aoMap = null;
+        changed = true;
+      }
+      if (current.normalMap && current.normalScale.x === 0 && current.normalScale.y === 0) {
+        current.normalMap = null;
+        changed = true;
+      }
+      if (current.vertexColors && !materialsWithVertexColorGeometry.has(current)) {
+        current.vertexColors = false;
+        changed = true;
+      }
+      if (changed) {
+        current.needsUpdate = true;
+      }
+
+      // Deduplicate structurally identical MeshStandardMaterial instances within this GLB
+      if (!(current instanceof THREE.MeshPhysicalMaterial)) {
+        const dedupKey = getStandardMaterialDedupKey(current);
+        const canonical = canonicalStandardByKey.get(dedupKey);
+        if (canonical && canonical !== current) {
+          replacedMaterials.add(current);
+          finalMaterials.add(canonical);
+          return canonical;
+        }
+        if (!canonical) {
+          canonicalStandardByKey.set(dedupKey, current);
+        }
+      }
     }
-    return mat;
+
+    finalMaterials.add(current);
+    return current;
   };
 
   object.traverse((child) => {
@@ -248,16 +400,24 @@ export function normalizeGlbMaterials(
       child.material = normalizeSingleMaterial(child.material);
     }
   });
+
+  for (const replaced of replacedMaterials) {
+    if (!finalMaterials.has(replaced)) {
+      replaced.dispose();
+    }
+  }
 }
 
 const glbTemplateMetadataCache = new WeakMap<THREE.Object3D, GlbTemplateMetadata>();
 const ownedMergedTemplateGeometries = new Set<THREE.BufferGeometry>();
+const ownedMergedTemplateMaterials = new Set<THREE.Material>();
 
 function prepareTemplateGeometryForMerge(
   source: THREE.BufferGeometry,
   localMatrix: THREE.Matrix4,
   includeUv: boolean,
   includeColor: boolean,
+  bakeColor: THREE.Color | null = null,
 ): THREE.BufferGeometry {
   const base = source.index ? source.toNonIndexed() : source.clone();
   base.applyMatrix4(localMatrix);
@@ -272,7 +432,19 @@ function prepareTemplateGeometryForMerge(
   } else if (base.getAttribute('uv')) {
     base.deleteAttribute('uv');
   }
-  if (includeColor) {
+  if (bakeColor && posAttr) {
+    const colors = new Float32Array(posAttr.count * 3);
+    const r = bakeColor.r;
+    const g = bakeColor.g;
+    const b = bakeColor.b;
+    for (let i = 0; i < posAttr.count; i += 1) {
+      const o = i * 3;
+      colors[o] = r;
+      colors[o + 1] = g;
+      colors[o + 2] = b;
+    }
+    base.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  } else if (includeColor) {
     if (!base.getAttribute('color') && posAttr) {
       const ones = new Float32Array(posAttr.count * 3);
       ones.fill(1);
@@ -281,12 +453,13 @@ function prepareTemplateGeometryForMerge(
   } else if (base.getAttribute('color')) {
     base.deleteAttribute('color');
   }
+  const keepColor = includeColor || Boolean(bakeColor);
   for (const attrName of Object.keys(base.attributes)) {
     if (
       attrName !== 'position' &&
       attrName !== 'normal' &&
       !(includeUv && attrName === 'uv') &&
-      !(includeColor && attrName === 'color')
+      !(keepColor && attrName === 'color')
     ) {
       base.deleteAttribute(attrName);
     }
@@ -297,8 +470,8 @@ function prepareTemplateGeometryForMerge(
 
 /**
  * Computes and caches a GLB template's local bounding box, normalized `MeshStandardMaterial`s,
- * and flattened submesh list (with same-material submeshes merged per template) once per template
- * so repeated placements avoid redundant `Box3.setFromObject` traversals and extra draw calls.
+ * and flattened submesh list (with same-material and compatible untextured submeshes merged per template)
+ * once per template so repeated placements avoid redundant `Box3.setFromObject` traversals and extra draw calls.
  */
 export function getGlbTemplateMetadata(
   template: THREE.Object3D,
@@ -334,12 +507,23 @@ export function getGlbTemplateMetadata(
     }
   });
 
-  // Consolidate same-material submeshes before InstancedMesh batching
+  // Consolidate compatible untextured submeshes via vertex colors and same-material submeshes before InstancedMesh batching
   const groupedByMaterial = new Map<THREE.Material, GlbTemplateSubmesh[]>();
+  const vertexColorBuckets = new Map<string, GlbTemplateSubmesh[]>();
   const submeshes: GlbTemplateSubmesh[] = [];
   for (const sub of rawSubmeshes) {
     if (Array.isArray(sub.material) || !sub.material) {
       submeshes.push(sub);
+      continue;
+    }
+    if (isVertexColorBatchableTemplateMaterial(sub.material)) {
+      const vcKey = getTemplateVertexColorBucketKey(sub.material);
+      let vcGroup = vertexColorBuckets.get(vcKey);
+      if (!vcGroup) {
+        vcGroup = [];
+        vertexColorBuckets.set(vcKey, vcGroup);
+      }
+      vcGroup.push(sub);
       continue;
     }
     let group = groupedByMaterial.get(sub.material);
@@ -348,6 +532,69 @@ export function getGlbTemplateMetadata(
       groupedByMaterial.set(sub.material, group);
     }
     group.push(sub);
+  }
+
+  for (const entries of vertexColorBuckets.values()) {
+    if (entries.length === 1) {
+      submeshes.push(entries[0]);
+      continue;
+    }
+    const firstMat = entries[0].material as THREE.MeshStandardMaterial;
+    const includeUv = Boolean(firstMat.aoMap);
+    const hasDistinctMaterials = entries.some((e) => e.material !== firstMat);
+    if (!hasDistinctMaterials) {
+      const prepared = entries.map((e) =>
+        prepareTemplateGeometryForMerge(e.geometry, e.localMatrix, includeUv, false, null),
+      );
+      const merged = mergeGeometries(prepared, false);
+      prepared.forEach((g) => g.dispose());
+      if (merged) {
+        ownedMergedTemplateGeometries.add(merged);
+        submeshes.push({ geometry: merged, material: firstMat, localMatrix: new THREE.Matrix4() });
+      } else {
+        submeshes.push(...entries);
+      }
+      continue;
+    }
+
+    let roughnessSum = 0;
+    let metalnessSum = 0;
+    const prepared: THREE.BufferGeometry[] = [];
+    for (const entry of entries) {
+      const m = entry.material as THREE.MeshStandardMaterial;
+      roughnessSum += m.roughness;
+      metalnessSum += m.metalness;
+      prepared.push(
+        prepareTemplateGeometryForMerge(entry.geometry, entry.localMatrix, includeUv, false, m.color),
+      );
+    }
+    const merged = mergeGeometries(prepared, false);
+    prepared.forEach((g) => g.dispose());
+    if (merged) {
+      const sharedVcMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: roughnessSum / entries.length,
+        metalness: metalnessSum / entries.length,
+        aoMap: firstMat.aoMap,
+        aoMapIntensity: firstMat.aoMapIntensity,
+        emissive: firstMat.emissive.clone(),
+        emissiveIntensity: firstMat.emissiveIntensity,
+        side: firstMat.side,
+        envMapIntensity: firstMat.envMapIntensity,
+        polygonOffset: firstMat.polygonOffset,
+        polygonOffsetFactor: firstMat.polygonOffsetFactor,
+        polygonOffsetUnits: firstMat.polygonOffsetUnits,
+        fog: firstMat.fog,
+        toneMapped: firstMat.toneMapped,
+        dithering: firstMat.dithering,
+      });
+      ownedMergedTemplateGeometries.add(merged);
+      ownedMergedTemplateMaterials.add(sharedVcMat);
+      submeshes.push({ geometry: merged, material: sharedVcMat, localMatrix: new THREE.Matrix4() });
+    } else {
+      submeshes.push(...entries);
+    }
   }
 
   for (const [material, entries] of groupedByMaterial.entries()) {
@@ -1176,6 +1423,10 @@ export async function disposeGlbTemplateCache(): Promise<void> {
     mergedGeo.dispose();
   }
   ownedMergedTemplateGeometries.clear();
+  for (const mergedMat of ownedMergedTemplateMaterials) {
+    mergedMat.dispose();
+  }
+  ownedMergedTemplateMaterials.clear();
 
   const [settledStatic, settledCharacters] = await Promise.all([
     Promise.allSettled(entries),

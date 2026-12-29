@@ -7,6 +7,7 @@ import { Camera, RotateCcw } from 'lucide-react';
 import type { HumanRoleKey } from './HumanCharacter3D';
 import { expDamp } from '../three/mathUtils';
 import {
+  createInstancedCharacterContactShadows,
   FLAGSHIP_CHARACTER_CONFIGS,
   loadFlagshipCharacterRigAdapter,
   PlaceholderRigAdapter,
@@ -465,6 +466,48 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = OFFICE_RENDER_STABILITY.toneMappingExposure;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    if (typeof renderer.setOpaqueSort === 'function') {
+      const getOpaqueShaderBucket = (item: THREE.RenderItem): number => {
+        const obj = item.object as THREE.Object3D & {
+          isInstancedMesh?: boolean;
+          isSkinnedMesh?: boolean;
+          instanceColor?: unknown;
+        };
+        const mat = item.material as THREE.Material & {
+          map?: unknown;
+          normalMap?: unknown;
+          roughnessMap?: unknown;
+          metalnessMap?: unknown;
+          aoMap?: unknown;
+          emissiveMap?: unknown;
+          vertexColors?: boolean;
+        };
+        let bits = 0;
+        if (mat.type === 'MeshBasicMaterial') bits |= 1;
+        else if (mat.type === 'MeshStandardMaterial') bits |= 2;
+        else bits |= 3;
+        if (obj.isSkinnedMesh) bits |= 1 << 2;
+        if (obj.isInstancedMesh) bits |= 1 << 3;
+        if (obj.instanceColor) bits |= 1 << 4;
+        if (obj.receiveShadow) bits |= 1 << 5;
+        if (mat.vertexColors) bits |= 1 << 6;
+        if (mat.map) bits |= 1 << 7;
+        if (mat.normalMap) bits |= 1 << 8;
+        if (mat.roughnessMap || mat.metalnessMap) bits |= 1 << 9;
+        if (mat.aoMap) bits |= 1 << 10;
+        if (mat.emissiveMap) bits |= 1 << 11;
+        return bits;
+      };
+      renderer.setOpaqueSort((a, b) => {
+        if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder;
+        if (a.renderOrder !== b.renderOrder) return a.renderOrder - b.renderOrder;
+        const bucketDiff = getOpaqueShaderBucket(a) - getOpaqueShaderBucket(b);
+        if (bucketDiff !== 0) return bucketDiff;
+        if (a.material.id !== b.material.id) return a.material.id - b.material.id;
+        if (a.z !== b.z) return a.z - b.z;
+        return a.id - b.id;
+      });
+    }
     container.appendChild(renderer.domElement);
     renderer.domElement.setAttribute('role', 'img');
     renderer.domElement.setAttribute(
@@ -647,6 +690,10 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     };
     const officeScene = buildOfficeScene(screenTextures);
     scene.add(officeScene.root);
+
+    // Single InstancedMesh for all character ground contact shadows (1 draw call for all 11+ characters)
+    const contactShadows = createInstancedCharacterContactShadows(24);
+    scene.add(contactShadows.mesh);
 
     // Progressively upgrade core furniture & desk props with Draco/WebP .glb models
     let isEffectDisposed = false;
@@ -1691,6 +1738,22 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           }
         }
 
+        // Zero-allocation per-frame update of the single instanced character contact-shadow batch
+        let shadowCount = 0;
+        for (let i = 0; i < allSimsBuf.length; i++) {
+          const sim = allSimsBuf[i];
+          if (sim.rig.isPlaceholderRig || !sim.rig.root.visible) continue;
+          if (shadowCount >= contactShadows.maxInstances) break;
+          contactShadows.setInstance(
+            shadowCount,
+            sim.rig.root.position.x,
+            sim.rig.root.position.z,
+            sim.rig.sitWeight,
+          );
+          shadowCount += 1;
+        }
+        contactShadows.commit(shadowCount);
+
         if (!hasCompletedInitialPmrem) {
           try {
             rebuildEnvironmentMap();
@@ -2036,6 +2099,8 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         sim.rig.dispose();
       }
       simMap.clear();
+      scene.remove(contactShadows.mesh);
+      contactShadows.dispose();
       officeScene.dispose();
       screenTextures.dispose();
       controls.dispose();

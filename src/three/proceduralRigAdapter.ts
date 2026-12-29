@@ -7,11 +7,8 @@ import {
 } from './humanCharacterBuilder';
 import type { CharacterPoseType } from './officeLayout';
 import {
-  createCharacterContactShadow,
   createCharacterHitProxy,
   DEFAULT_PROCEDURAL_HEIGHT_M,
-  releaseSharedContactShadowResources,
-  syncContactShadowForSitWeight,
   syncHitProxyForSitWeight,
   type CharacterRigAdapter,
   type RigPoseUpdateOptions,
@@ -27,8 +24,6 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
   readonly hitProxy: THREE.Mesh;
   private readonly hitProxyGeo: THREE.CylinderGeometry;
   private readonly hitProxyMat: THREE.MeshBasicMaterial;
-  private readonly contactShadow: THREE.Mesh;
-  private readonly contactShadowMat: THREE.MeshBasicMaterial;
   private readonly standingHeightM = DEFAULT_PROCEDURAL_HEIGHT_M;
   readonly isGlbRig = false;
   readonly isPlaceholderRig = false;
@@ -45,11 +40,6 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
     this.hitProxyGeo = proxy.geometry;
     this.hitProxyMat = proxy.material;
     this.rig.root.add(this.hitProxy);
-
-    const shadow = createCharacterContactShadow();
-    this.contactShadow = shadow.mesh;
-    this.contactShadowMat = shadow.material;
-    this.rig.root.add(this.contactShadow);
   }
 
   get root(): THREE.Group {
@@ -88,15 +78,11 @@ export class ProceduralRigAdapter implements CharacterRigAdapter {
       opts,
     );
     syncHitProxyForSitWeight(this.hitProxy, this.standingHeightM, this.rig.sitWeight);
-    syncContactShadowForSitWeight(this.contactShadow, this.contactShadowMat, this.rig.sitWeight);
   }
 
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.rig.root.remove(this.contactShadow);
-    this.contactShadowMat.dispose();
-    releaseSharedContactShadowResources();
     this.hitProxyGeo.dispose();
     this.hitProxyMat.dispose();
     this.rig.dispose();
