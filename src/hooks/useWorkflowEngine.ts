@@ -308,6 +308,7 @@ export function useWorkflowEngine({
           roles: undefined,
           lastHandoff: undefined,
           gateway: liveDerived.gateway,
+          queuedTasks: liveDerived.queuedTasks,
           mode: 'replay',
         };
       }
@@ -337,6 +338,7 @@ export function useWorkflowEngine({
         roles: undefined,
         lastHandoff: undefined,
         gateway: liveDerived.gateway,
+        queuedTasks: liveDerived.queuedTasks,
         mode: 'replay',
       };
     }
@@ -369,6 +371,7 @@ export function useWorkflowEngine({
         roles: undefined,
         lastHandoff: undefined,
         gateway: liveDerived.gateway,
+        queuedTasks: liveDerived.queuedTasks,
         mode: drivenTask ? 'task_driven' : liveDerived.mode,
       };
     }
@@ -401,6 +404,7 @@ export function useWorkflowEngine({
         roles: liveDerived.roles,
         lastHandoff: liveDerived.lastHandoff,
         gateway: liveDerived.gateway,
+        queuedTasks: liveDerived.queuedTasks,
         mode: 'task_driven',
       };
     }

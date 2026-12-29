@@ -26,7 +26,7 @@ interface CloudflareCacheStorage {
 
 export const GITHUB_REPO = 'Clara-rgb-bit/sloop';
 export const GITHUB_API_BASE = `https://api.github.com/repos/${GITHUB_REPO}`;
-export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&per_page=20`;
+export const GITHUB_PULLS_URL = `${GITHUB_API_BASE}/pulls?state=all&sort=updated&direction=desc&per_page=20`;
 export const GITHUB_ACTIONS_RUNS_URL = `${GITHUB_API_BASE}/actions/runs?per_page=10`;
 export const GITHUB_COMMITS_URL = `${GITHUB_API_BASE}/commits?per_page=1`;
 export const MAX_SNAPSHOT_PULLS = 15;
@@ -434,6 +434,7 @@ async function enrichFailedWorkflowRuns(
 
     let extracted: CiFailureSummary | null = null;
     let fallbackCheckName: string | undefined;
+    const attemptedAnnotationCheckIds = new Set<number>();
 
     const headSha =
       typeof run.head_sha === 'string' ? run.head_sha.trim() : '';
@@ -476,8 +477,10 @@ async function enrichFailedWorkflowRuns(
         } else if (
           typeof failedCheck.id === 'number' &&
           Number.isFinite(failedCheck.id) &&
+          !attemptedAnnotationCheckIds.has(failedCheck.id) &&
           remainingBudget > 0
         ) {
+          attemptedAnnotationCheckIds.add(failedCheck.id);
           remainingBudget -= 1;
           const annotationsUrl = `${GITHUB_API_BASE}/check-runs/${failedCheck.id}/annotations?per_page=5`;
           const annOutcome = await fetchGitHubResource<unknown[]>(
@@ -516,7 +519,12 @@ async function enrichFailedWorkflowRuns(
 
       if (jobInfo) {
         let annSummary = '';
-        if (jobInfo.jobId !== undefined && remainingBudget > 0) {
+        if (
+          jobInfo.jobId !== undefined &&
+          !attemptedAnnotationCheckIds.has(jobInfo.jobId) &&
+          remainingBudget > 0
+        ) {
+          attemptedAnnotationCheckIds.add(jobInfo.jobId);
           remainingBudget -= 1;
           const annotationsUrl = `${GITHUB_API_BASE}/check-runs/${jobInfo.jobId}/annotations?per_page=5`;
           const annOutcome = await fetchGitHubResource<unknown[]>(
@@ -904,6 +912,11 @@ export async function getSharedGitHubSnapshot(
               .json()) as SharedGitHubSnapshotPayload;
           } catch {
             payload = null;
+          }
+          if (cached.body && !cached.bodyUsed) {
+            void cached.body.cancel().catch(() => {
+              // Ignore stream cancel errors on cached responses
+            });
           }
         }
         return {

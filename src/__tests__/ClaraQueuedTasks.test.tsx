@@ -510,12 +510,12 @@ describe('Workflow API & MCP push_workflow_signal queuedTasks support', () => {
       },
     ]);
 
-    // 3. Explicit empty array clears queuedTasks
+    // 3. Explicit empty array clears queuedTasks (serializing [] tombstone)
     const third = await callPush({
       queuedTasks: [],
     });
     expect(third.isError).toBe(false);
-    expect(third.payload.signal?.queuedTasks).toBeUndefined();
+    expect(third.payload.signal?.queuedTasks).toEqual([]);
   });
 });
 
@@ -728,5 +728,99 @@ describe('Clara Drawer UI, 3D Overhead Bubble, and BYOK LLM Context', () => {
       { showGithubUi: false },
     );
     expect(emptyPrompt).toContain('Clara 排期任务队列：当前暂无排期任务');
+  });
+
+  it('forwards liveDerived.queuedTasks across all four override views in useWorkflowEngine (replay active, replay idle, manual stage, task-driven)', async () => {
+    const { renderHook, act } = await import('@testing-library/react');
+    const { useWorkflowEngine } = await import('../hooks/useWorkflowEngine');
+    const { WORKFLOW_STAGE_ORDER } = await import('../services/workflowState');
+
+    const queuedTasks = [
+      { id: 'Q-01', title: '边缘工作流与队列持久化加固', role: 'dev-lead', priority: 'P0' as const, status: 'queued' },
+      { id: 'Q-02', title: '3D 办公桌光影巡检', role: 'artist', priority: 'P1' as const, status: 'scheduled' },
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            requirementId: 'ISSUE #211',
+            requirementTitle: 'Live Queue Snapshot',
+            stage: 'dev_dispatch',
+            lifecyclePhase: 'dispatch',
+            stageLabel: '派发与协同开发',
+            activeDepartment: '研发工程部',
+            activeRoles: ['bJ12_be9kYk'],
+            activeOwners: [],
+            activeTaskSummary: 'Live Queue Snapshot',
+            broadcast: 'Live Queue Snapshot',
+            updatedAt: new Date().toISOString(),
+            lastSyncedAt: new Date().toISOString(),
+            prNumber: null,
+            runId: null,
+            ciStatus: 'idle',
+            source: 'live_github',
+            recentCommit: null,
+            queuedTasks,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+
+    vi.useFakeTimers();
+    try {
+      const { result, rerender } = renderHook(
+        ({ drivenTask }: { drivenTask: (typeof SEED_TASKS)[number] | null }) =>
+          useWorkflowEngine({
+            githubSource: 'demo',
+            githubPulls: [],
+            workflowRuns: [],
+            drivenTask,
+            stepIntervalMs: 1000,
+            enablePassiveFallback: false,
+          }),
+        { initialProps: { drivenTask: null as (typeof SEED_TASKS)[number] | null } },
+      );
+
+      // Flush initial loadWorkflowSnapshot promise
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(result.current.workflow.queuedTasks).toEqual(queuedTasks);
+
+      // 1. Active replay override
+      act(() => {
+        result.current.toggleReplay();
+      });
+      expect(result.current.isReplaying).toBe(true);
+      expect(result.current.workflow.queuedTasks).toEqual(queuedTasks);
+
+      // 2. Replay idle override (advance past all 7 work stages)
+      for (let i = 0; i < WORKFLOW_STAGE_ORDER.length; i += 1) {
+        act(() => {
+          vi.advanceTimersByTime(1000);
+        });
+      }
+      expect(result.current.workflow.lifecyclePhase).toBe('idle');
+      expect(result.current.workflow.queuedTasks).toEqual(queuedTasks);
+
+      // 3. Manual stage override
+      act(() => {
+        result.current.selectStageOverride('qa_ci');
+      });
+      expect(result.current.workflow.stage).toBe('qa_ci');
+      expect(result.current.workflow.queuedTasks).toEqual(queuedTasks);
+
+      // 4. Task-driven override
+      rerender({ drivenTask: SEED_TASKS[0] });
+      expect(result.current.workflow.mode).toBe('task_driven');
+      expect(result.current.workflow.queuedTasks).toEqual(queuedTasks);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
   });
 });

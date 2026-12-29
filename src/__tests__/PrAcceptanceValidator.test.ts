@@ -565,7 +565,9 @@ Update docs.
     );
     expect(ciWorkflow).toContain('workflow_call:');
     expect(ciWorkflow).toContain('workflow_dispatch:');
-    expect(ciWorkflow).toContain('types: [opened, edited, synchronize, reopened]');
+    expect(ciWorkflow).toContain(
+      'types: [opened, edited, synchronize, reopened, ready_for_review]',
+    );
     expect(ciWorkflow).toContain('pr-acceptance:');
     expect(ciWorkflow).toContain('pull-requests: read');
     expect(ciWorkflow).toContain('scripts/validate-pr-acceptance.mjs --strict');
@@ -583,7 +585,10 @@ Update docs.
     expect(autoMergeWorkflow).toContain('update-branch');
     expect(autoMergeWorkflow).toContain('post-merge-ci:');
     expect(autoMergeWorkflow).toContain('group: post-merge-ci-');
-    expect(autoMergeWorkflow).toContain('uses: ./.github/workflows/ci.yml');
+    expect(autoMergeWorkflow).toContain('gh workflow run ci.yml');
+    expect(autoMergeWorkflow).toContain('--ref main');
+    expect(autoMergeWorkflow).toContain('schedule:');
+    expect(autoMergeWorkflow).not.toContain('uses: ./.github/workflows/ci.yml');
     // Concurrency must be scoped to jobs rather than workflow top level
     expect(autoMergeWorkflow).not.toMatch(/^concurrency:/m);
   });

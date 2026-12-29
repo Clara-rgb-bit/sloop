@@ -1340,4 +1340,91 @@ describe('Cloudflare Pages Function: functions/api/github.ts', () => {
     expect(body.pulls.find((p) => p.number === 402)?.ci_status).toBe('running');
     expect(body.pulls.find((p) => p.number === 401)?.ci_status).toBe('passed');
   });
+
+  it('includes sort=updated&direction=desc on GITHUB_PULLS_URL and deduplicates check-run annotations when jobInfo.jobId === failedCheck.id', async () => {
+    expect(GITHUB_PULLS_URL).toContain('sort=updated');
+    expect(GITHUB_PULLS_URL).toContain('direction=desc');
+
+    vi.stubGlobal('caches', undefined);
+    const annotationUrls: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === GITHUB_PULLS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9501,
+                  name: 'CI',
+                  status: 'completed',
+                  conclusion: 'failure',
+                  head_branch: 'main',
+                  head_sha: 'sha_dedup_9501',
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'push',
+                  actor: { login: 'Clara-rgb-bit' },
+                  updated_at: '2026-12-28T09:00:00Z',
+                  html_url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/9501',
+                },
+              ],
+            }),
+          );
+        }
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.includes('/commits/sha_dedup_9501/check-runs')) {
+          return Promise.resolve(
+            jsonResponse({
+              check_runs: [
+                {
+                  id: 55501,
+                  name: 'verify',
+                  conclusion: 'failure',
+                  output: { title: '', summary: '', text: '' },
+                },
+              ],
+            }),
+          );
+        }
+        if (url.includes('/check-runs/55501/annotations')) {
+          annotationUrls.push(url);
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.includes('/actions/runs/9501/jobs')) {
+          return Promise.resolve(
+            jsonResponse({
+              jobs: [
+                {
+                  id: 55501,
+                  name: 'verify',
+                  conclusion: 'failure',
+                  steps: [{ name: 'Run unit tests', conclusion: 'failure' }],
+                },
+              ],
+            }),
+          );
+        }
+        return Promise.resolve(jsonResponse({ message: 'Not Found' }, 404));
+      }),
+    );
+
+    const res = await onRequestGet(createContext().context);
+    expect(res.status).toBe(200);
+    expect(annotationUrls).toHaveLength(1);
+    const body = (await res.json()) as {
+      actions: { workflow_runs: Array<{ failure_summary?: { source?: string; stepName?: string } | null }> };
+    };
+    expect(body.actions.workflow_runs[0]?.failure_summary?.source).toBe('workflow_job');
+    expect(body.actions.workflow_runs[0]?.failure_summary?.stepName).toBe('Run unit tests');
+  });
 });

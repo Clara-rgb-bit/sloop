@@ -21,6 +21,8 @@ import {
 } from '../../functions/api/workflow';
 import {
   applyHandoffTransition,
+  mergeGatewayTelemetry,
+  normalizeAndSynthesizeGatewayTelemetry,
   STAGE_METADATA as EDGE_STAGE_METADATA,
 } from '../../functions/api/_workflow/roles';
 import { STAGE_METADATA as CANONICAL_STAGE_METADATA } from '../../shared/workflowContracts';
@@ -4020,8 +4022,9 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
                   updatedAt: nowIso,
                   ttlMinutes: 60,
                   gateway: {
-                    wcag: { status: 'pass', summary: 'WCAG pass' },
-                    security: { status: 'pass', summary: 'Security pass' },
+                    wcag: { status: 'pass', complianceRate: 99, summary: 'WCAG pass' },
+                    security: { status: 'pass', blockingAlerts: 0, summary: 'Security pass' },
+                    loops: { perf: { status: 'pass', value: 'LCP 0.9s' } },
                   },
                 }),
               },
@@ -4043,7 +4046,7 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
       gateway?: { wcag?: { summary?: string }; loops?: { perf?: { value?: string } } };
     };
     expect(statusOnlyBody.gateway?.wcag?.summary).toBe('WCAG pass');
-    expect(statusOnlyBody.gateway?.loops?.perf).toBeUndefined();
+    expect(statusOnlyBody.gateway?.loops?.perf?.value).toBe('LCP 0.9s');
 
     // 2. Closed-issue fallback merges newer wcag-only closed issue with older security+loops closed issue
     vi.stubGlobal(
@@ -4151,30 +4154,71 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
     expect(partialPostBody.warnings?.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('fetches WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL concurrently in Wave 1 of GET alongside open-signal lookup', async () => {
+  it('fetches WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL conditionally on GET only when open signal lacks full gateway metrics', async () => {
     const nowIso = new Date().toISOString();
     vi.stubGlobal('caches', undefined);
 
-    let resolveOpenSignal!: (res: Response) => void;
-    let closedDispatchedBeforeOpenResolved = false;
-    let openResolved = false;
+    let closedFetchCount = 0;
 
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
         if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
-          return new Promise<Response>((resolve) => {
-            resolveOpenSignal = (res) => {
-              openResolved = true;
-              resolve(res);
-            };
-          });
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1200,
+                title: '[workflow-signal] Full metrics open',
+                state: 'open',
+                comments: 0,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'dev_dispatch',
+                  updatedAt: nowIso,
+                  gateway: {
+                    wcag: { status: 'pass', complianceRate: 99.5 },
+                    security: { status: 'pass', blockingAlerts: 0 },
+                    loops: { perf: { status: 'pass', value: 'LCP 0.8s' } },
+                  },
+                }),
+              },
+            ]),
+          );
         }
         if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
-          if (!openResolved) {
-            closedDispatchedBeforeOpenResolved = true;
-          }
+          closedFetchCount += 1;
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+      }),
+    );
+
+    const resFull = await onRequestGet(
+      createGetContext({ GITHUB_TOKEN: 'ghp_cond_full' }).context,
+    );
+    expect(resFull.status).toBe(200);
+    expect(closedFetchCount).toBe(0);
+
+    // When no open signal exists, closed-issue fallback IS fetched
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+          closedFetchCount += 1;
           return Promise.resolve(
             jsonResponse([
               {
@@ -4208,15 +4252,11 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
       }),
     );
 
-    const getPromise = onRequestGet(
+    const res = await onRequestGet(
       createGetContext({ GITHUB_TOKEN: 'ghp_wave1' }).context,
     );
-    await new Promise((r) => setTimeout(r, 10));
-    expect(closedDispatchedBeforeOpenResolved).toBe(true);
-
-    resolveOpenSignal(jsonResponse([]));
-    const res = await getPromise;
     expect(res.status).toBe(200);
+    expect(closedFetchCount).toBe(1);
     const body = (await res.json()) as {
       gateway?: { wcag?: { complianceRate?: number } };
     };
@@ -4302,7 +4342,6 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
                 gateway: {
                   wcag: { status: 'pass', complianceRate: 99.5 },
                   security: { status: 'pass', blockingAlerts: 0 },
-                  loops: { perf: { status: 'pass', value: 'LCP 0.9s' } },
                 },
               }),
             },
@@ -4774,6 +4813,625 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
     expect(idleRes2.status).toBe(200);
     expect(commentFetchCount2).toBe(1);
     expect(patchedBody2).toContain('99.9');
+  });
+});
+
+describe('Q-01 Edge Workflow, Cache Headers, Gateway Re-Synthesis & Queue Persistence', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    resetWorkflowEdgeCachesForTests();
+  });
+
+  it('returns PARTIAL_CACHE_CONTROL when snapshot has failedEndpoints and includes sort=updated&direction=desc on WORKFLOW_GITHUB_PULLS_URL', async () => {
+    expect(WORKFLOW_GITHUB_PULLS_URL).toContain('sort=updated');
+    expect(WORKFLOW_GITHUB_PULLS_URL).toContain('direction=desc');
+    vi.stubGlobal('caches', undefined);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(jsonResponse({ message: 'Upstream 502' }, 502));
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9101,
+                  name: 'CI',
+                  status: 'completed',
+                  conclusion: 'success',
+                  head_branch: 'main',
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'push',
+                  actor: { login: 'Clara-rgb-bit' },
+                  updated_at: new Date().toISOString(),
+                },
+              ],
+            }),
+          );
+        }
+        if (url === PROXY_GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        return Promise.resolve(jsonResponse([]));
+      }),
+    );
+
+    const res = await onRequestGet(createGetContext().context);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('public, max-age=15, s-maxage=30');
+  });
+
+  it('falls back to /workflow-state.json (edge_asset + FALLBACK_CACHE_CONTROL) when GitHub snapshot fails completely even if fallbackGateway is non-null', async () => {
+    const nowIso = new Date().toISOString();
+    vi.stubGlobal('caches', undefined);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1601,
+                title: '[workflow-signal] Historical closed gateway',
+                state: 'closed',
+                comments: 0,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'idle',
+                  updatedAt: nowIso,
+                  gateway: {
+                    wcag: { status: 'pass', complianceRate: 99 },
+                    security: { status: 'pass', blockingAlerts: 0 },
+                  },
+                }),
+              },
+            ]),
+          );
+        }
+        if (
+          url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL ||
+          url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL
+        ) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        // Complete failure for all snapshot endpoints
+        return Promise.resolve(jsonResponse({ message: 'Service Unavailable' }, 503));
+      }),
+    );
+
+    const assetsFetch = vi.fn(() =>
+      Promise.resolve(
+        jsonResponse({
+          requirementId: 'SL-ASSET-1',
+          requirementTitle: 'Edge Asset Fallback State',
+          stage: 'pr_review',
+          updatedAt: nowIso,
+        }),
+      ),
+    );
+    const { context } = createGetContext({
+      ASSETS: { fetch: assetsFetch },
+    });
+
+    const res = await onRequestGet(context);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('public, max-age=15, s-maxage=30');
+    expect(assetsFetch).toHaveBeenCalledTimes(1);
+    const body = (await res.json()) as { source: string; requirementId: string };
+    expect(body.source).toBe('edge_asset');
+    expect(body.requirementId).toBe('SL-ASSET-1');
+  });
+
+  it('settles closedGatewayPrefetchPromise via context.waitUntil when findOpenSignalIssues fails and when hasFullGatewayMetrics is true', async () => {
+    const nowIso = new Date().toISOString();
+    vi.stubGlobal('caches', undefined);
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'secret-q01',
+      GITHUB_TOKEN: 'ghp_q01',
+    };
+    const authHeader = 'Bearer secret-q01';
+
+    // Case 1: findOpenSignalIssues fails
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        return Promise.resolve(jsonResponse({ message: 'Bad Gateway' }, 502));
+      }),
+    );
+
+    const failCtx = createPostContext(
+      { stage: 'dev_dispatch', task: 'Early error test' },
+      { env, authHeader },
+    );
+    const failRes = await onRequestPost(failCtx.context);
+    expect(failRes.status).toBe(502);
+    expect(failCtx.waitUntilMock).toHaveBeenCalled();
+    await Promise.all(
+      failCtx.waitUntilMock.mock.calls.map((args) => args[0] as Promise<unknown>),
+    );
+
+    // Case 2: provisionalGateway already has full gateway metrics after merging existing open issue
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1610,
+                title: '[workflow-signal] Existing full metrics',
+                state: 'open',
+                locked: true,
+                comments: 0,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'pm_analysis',
+                  updatedAt: nowIso,
+                  gateway: {
+                    wcag: { status: 'pass', complianceRate: 100 },
+                    security: { status: 'pass', blockingAlerts: 0 },
+                    loops: { perf: { status: 'pass', value: 'LCP 0.8s' } },
+                  },
+                }),
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.endsWith('/issues/1610') && method === 'PATCH') {
+          return Promise.resolve(jsonResponse({ number: 1610 }));
+        }
+        return Promise.resolve(jsonResponse({}));
+      }),
+    );
+
+    const fullCtx = createPostContext(
+      { stage: 'dev_dispatch', task: 'Full metrics existing' },
+      { env, authHeader },
+    );
+    const fullRes = await onRequestPost(fullCtx.context);
+    expect(fullRes.status).toBe(200);
+    expect(fullCtx.waitUntilMock).toHaveBeenCalled();
+    await Promise.all(
+      fullCtx.waitUntilMock.mock.calls.map((args) => args[0] as Promise<unknown>),
+    );
+  });
+
+  it('cancels the unread cached Response.body stream on caches.default hits when parsePayloadOnCacheHit is enabled', async () => {
+    const nowIso = new Date().toISOString();
+    const cancelSpy = vi.fn(() => Promise.resolve());
+    const cachedSnapshotPayload = {
+      repo: { full_name: 'Clara-rgb-bit/sloop' },
+      pulls: [],
+      actions: {
+        workflow_runs: [
+          {
+            id: 9201,
+            name: 'CI',
+            status: 'completed',
+            conclusion: 'success',
+            head_branch: 'main',
+            head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+            event: 'push',
+            actor: { login: 'Clara-rgb-bit' },
+            updated_at: nowIso,
+          },
+        ],
+      },
+      commits: [],
+      fetchedAt: Date.now(),
+      authenticated: true,
+      partial: false,
+    };
+
+    const fakeCachedResponse = {
+      ok: true,
+      status: 200,
+      bodyUsed: false,
+      body: { cancel: cancelSpy },
+      headers: new Headers({ 'Content-Type': 'application/json' }),
+      clone: () =>
+        new Response(JSON.stringify(cachedSnapshotPayload), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    } as unknown as Response;
+
+    vi.stubGlobal('caches', {
+      default: {
+        match: vi.fn((req: Request) =>
+          Promise.resolve(
+            new URL(req.url).pathname === '/api/github'
+              ? fakeCachedResponse
+              : undefined,
+          ),
+        ),
+        put: vi.fn(() => Promise.resolve()),
+      },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(jsonResponse([]))),
+    );
+
+    const res = await onRequestGet(createGetContext().context);
+    expect(res.status).toBe(200);
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-synthesizes gateway.loops.a11y and gateway.loops.security on regression writes while preserving explicit loop overrides', async () => {
+    const t1 = '2026-12-28T10:00:00.000Z';
+    const t2 = '2026-12-28T10:05:00.000Z';
+
+    const write1 = normalizeAndSynthesizeGatewayTelemetry(
+      mergeGatewayTelemetry(
+        null,
+        {
+          wcag: { status: 'pass', complianceRate: 100 },
+          security: { status: 'pass', blockingAlerts: 0 },
+          loops: { perf: { status: 'pass', value: 'LCP 0.8s' } },
+          updatedAt: t1,
+        },
+        t1,
+      ),
+      t1,
+    );
+    expect(write1.loops?.a11y?.status).toBe('pass');
+    expect(write1.loops?.security?.status).toBe('pass');
+
+    // Write 2 flips both wcag and security to fail without explicit loops
+    const write2 = normalizeAndSynthesizeGatewayTelemetry(
+      mergeGatewayTelemetry(
+        write1,
+        {
+          wcag: { status: 'fail', complianceRate: 82 },
+          security: { status: 'fail', blockingAlerts: 2 },
+          updatedAt: t2,
+        },
+        t2,
+      ),
+      t2,
+    );
+    expect(write2.loops?.a11y?.status).toBe('fail');
+    expect(write2.loops?.a11y?.value).toBe('82%');
+    expect(write2.loops?.security?.status).toBe('fail');
+    expect(write2.loops?.security?.value).toBe('2 告警');
+    expect(write2.loops?.perf?.value).toBe('LCP 0.8s');
+
+    // Write 2 with explicit security loop override preserves the caller override
+    const write2Override = normalizeAndSynthesizeGatewayTelemetry(
+      mergeGatewayTelemetry(
+        write1,
+        {
+          security: { status: 'fail', blockingAlerts: 2 },
+          loops: { security: { status: 'warn', value: 'manual-override' } },
+          updatedAt: t2,
+        },
+        t2,
+      ),
+      t2,
+    );
+    expect(write2Override.loops?.security).toEqual({
+      status: 'warn',
+      value: 'manual-override',
+    });
+  });
+
+  it('writes queuedTasks: [] tombstone on queue-only clear so older comments cannot resurrect stale tasks', async () => {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const tenMinAgoIso = new Date(nowMs - 10 * 60_000).toISOString();
+    vi.stubGlobal('caches', undefined);
+    const env: WorkflowEnv = {
+      WORKFLOW_SIGNAL_SECRET: 'secret-tombstone',
+      GITHUB_TOKEN: 'ghp_tombstone',
+    };
+    const authHeader = 'Bearer secret-tombstone';
+
+    let patchedIssueBody = '';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? 'GET';
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1620,
+                title: '[workflow-signal] Queue only',
+                state: 'open',
+                locked: true,
+                comments: 1,
+                updated_at: patchedIssueBody ? nowIso : tenMinAgoIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body:
+                  patchedIssueBody ||
+                  JSON.stringify({
+                    updatedAt: tenMinAgoIso,
+                    ttlMinutes: 60,
+                    queuedTasks: [
+                      { title: 'Stale Task', priority: 'P1', status: 'queued' },
+                    ],
+                  }),
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/1620/comments')) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 1,
+                created_at: tenMinAgoIso,
+                updated_at: tenMinAgoIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                body: JSON.stringify({
+                  updatedAt: tenMinAgoIso,
+                  ttlMinutes: 60,
+                  queuedTasks: [
+                    { title: 'Old Comment Task', priority: 'P0', status: 'queued' },
+                  ],
+                }),
+              },
+            ]),
+          );
+        }
+        if (url.endsWith('/issues/1620') && method === 'PATCH') {
+          const bodyObj = JSON.parse(String(init?.body ?? '{}')) as { body?: string };
+          patchedIssueBody = bodyObj.body ?? '';
+          return Promise.resolve(jsonResponse({ number: 1620 }));
+        }
+        if (url === WORKFLOW_GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === WORKFLOW_GITHUB_RUNS_URL) return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === PROXY_GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        return Promise.resolve(jsonResponse([]));
+      }),
+    );
+
+    const postRes = await onRequestPost(
+      createPostContext({ queuedTasks: [] }, { env, authHeader }).context,
+    );
+    expect(postRes.status).toBe(200);
+    expect(patchedIssueBody).toContain('"queuedTasks": []');
+
+    // Verify GET does not resurrect Old Comment Task from the 10-minute-older comment
+    const getRes = await onRequestGet(createGetContext(env).context);
+    expect(getRes.status).toBe(200);
+    const getBody = (await getRes.json()) as { queuedTasks?: unknown[] };
+    expect(getBody.queuedTasks).toEqual([]);
+  });
+
+  it('recovers non-expired queuedTasks from recently closed signal issues, keeps queue alive past 30m during open PR, and does not inject dev-lead done on fresh dev_dispatch after merge', async () => {
+    const nowMs = Date.now();
+    const mergedAtIso = new Date(nowMs - 5 * 60_000).toISOString();
+    const freshDispatchIso = new Date(nowMs - 1 * 60_000).toISOString();
+    const closedQueueIso = new Date(nowMs - 4 * 60_000).toISOString();
+    vi.stubGlobal('caches', undefined);
+
+    // 1. Fresh dev_dispatch within 15m of merge must NOT inject dev-lead done (100%)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 212,
+                title: 'Recently merged PR',
+                state: 'closed',
+                merged_at: mergedAtIso,
+                draft: false,
+                updated_at: mergedAtIso,
+                head: {
+                  ref: 'stitch/pr-212',
+                  sha: 'sha212',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'Clara-rgb-bit' },
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === PROXY_GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 213,
+                title: '[workflow-signal] New dispatch after merge',
+                state: 'open',
+                comments: 0,
+                updated_at: freshDispatchIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  stage: 'dev_dispatch',
+                  task: 'Q-01 Follow-up',
+                  updatedAt: freshDispatchIso,
+                  ttlMinutes: 60,
+                }),
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 211,
+                title: '[workflow-signal] Closed with active queue',
+                state: 'closed',
+                comments: 0,
+                updated_at: closedQueueIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  updatedAt: closedQueueIso,
+                  ttlMinutes: 60,
+                  queuedTasks: [
+                    { id: 'Q-01', title: 'Recoverable Task', priority: 'P0', status: 'queued' },
+                  ],
+                }),
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse([]));
+      }),
+    );
+
+    const dispatchRes = await onRequestGet(createGetContext().context);
+    expect(dispatchRes.status).toBe(200);
+    const dispatchBody = (await dispatchRes.json()) as {
+      stage: string;
+      roles?: Record<string, { stage: string; progress: number }>;
+      queuedTasks?: Array<{ id?: string; title: string }>;
+    };
+    expect(dispatchBody.stage).toBe('dev_dispatch');
+    expect(dispatchBody.roles?.['dev-lead']).toBeUndefined();
+    expect(dispatchBody.queuedTasks?.[0]?.id).toBe('Q-01');
+
+    // 2. Open PR lasting > 30m keeps queuedTasks visible past default 30m TTL
+    const fortyFiveMinAgoIso = new Date(nowMs - 45 * 60_000).toISOString();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 220,
+                title: 'Long-running open PR',
+                state: 'open',
+                merged_at: null,
+                draft: false,
+                updated_at: fortyFiveMinAgoIso,
+                head: {
+                  ref: 'stitch/long-pr',
+                  sha: 'sha220',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'Clara-rgb-bit' },
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === PROXY_GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 221,
+                title: '[workflow-signal] Long PR queue',
+                state: 'open',
+                comments: 0,
+                updated_at: fortyFiveMinAgoIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: JSON.stringify({
+                  updatedAt: fortyFiveMinAgoIso,
+                  ttlMinutes: 30,
+                  queuedTasks: [
+                    { id: 'Q-LONG', title: 'Survives 45m Open PR', priority: 'P1', status: 'queued' },
+                  ],
+                }),
+              },
+            ]),
+          );
+        }
+        return Promise.resolve(jsonResponse([]));
+      }),
+    );
+
+    const openPrRes = await onRequestGet(createGetContext().context);
+    expect(openPrRes.status).toBe(200);
+    const openPrBody = (await openPrRes.json()) as {
+      prNumber: number | null;
+      queuedTasks?: Array<{ id?: string; title: string }>;
+    };
+    expect(openPrBody.prNumber).toBe(220);
+    expect(openPrBody.queuedTasks?.[0]?.id).toBe('Q-LONG');
+  });
+
+  it('retains source updatedAt on merged closed-issue gateway metrics and drops stale entries past freshness threshold', () => {
+    const nowMs = Date.parse('2026-12-28T12:00:00.000Z');
+    const freshFallbackIso = '2026-12-27T10:00:00.000Z';
+    const staleFallbackIso = '2026-12-10T10:00:00.000Z';
+    const liveIso = '2026-12-28T11:55:00.000Z';
+
+    const merged = mergeGatewayTelemetry(
+      {
+        wcag: { status: 'pass', complianceRate: 99, updatedAt: freshFallbackIso },
+        security: { status: 'pass', blockingAlerts: 0, updatedAt: staleFallbackIso },
+        updatedAt: freshFallbackIso,
+      },
+      {
+        loops: { perf: { status: 'pass', value: 'LCP 0.8s', updatedAt: liveIso } },
+        updatedAt: liveIso,
+      },
+      liveIso,
+      { maxAgeMs: 7 * 24 * 60 * 60_000, nowMs },
+    );
+
+    expect(merged.wcag?.updatedAt).toBe(freshFallbackIso);
+    expect(merged.security).toBeUndefined();
+    expect(merged.loops?.perf?.updatedAt).toBe(liveIso);
   });
 });
 

@@ -145,6 +145,9 @@ describe('Cloudflare Pages Function Middleware: functions/api/_middleware.ts', (
           );
         }
         if (url === WORKFLOW_GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
         if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
           return Promise.resolve(jsonResponse([]));
         }

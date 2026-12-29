@@ -4,6 +4,9 @@ on:
   workflow_run:
     workflows: ["CI"]
     types: [completed]
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -20,50 +23,54 @@ jobs:
       group: auto-merge-main
       cancel-in-progress: false
     if: >-
-      github.event.workflow_run.conclusion == 'success' &&
-      (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch') &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      github.event_name == 'schedule' ||
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.workflow_run.conclusion == 'success' &&
+        (github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'workflow_dispatch') &&
+        github.event.workflow_run.head_repository.full_name == github.repository
+      )
     outputs:
       merged: ${{ steps.merge.outputs.merged }}
       merged_sha: ${{ steps.merge.outputs.merged_sha }}
+      needs_dispatch_ci: ${{ steps.merge.outputs.needs_dispatch_ci }}
 
     steps:
-      - name: Validate PR safety rules and squash-merge
+      - name: Validate PR safety rules, squash-merge, and sweep open PRs
         id: merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           UPDATE_BRANCH_TOKEN: ${{ secrets.AUTO_MERGE_UPDATE_TOKEN }}
           REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           WORKFLOW_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
 
+          MERGED_ANY="false"
+          LATEST_MERGED_SHA=""
+          NEEDS_DISPATCH_CI="false"
+          PROCESSED_PRS=","
+
           echo "merged=false" >> "${GITHUB_OUTPUT}"
           echo "merged_sha=" >> "${GITHUB_OUTPUT}"
+          echo "needs_dispatch_ci=false" >> "${GITHUB_OUTPUT}"
 
-          echo "Inspecting PRs associated with CI run ${WORKFLOW_RUN_ID} (head SHA: ${HEAD_SHA}) in ${REPO}..."
-
-          # Look up PRs associated with the verified commit SHA without checking out PR code.
-          PR_NUMBERS=$(
-            gh api "repos/${REPO}/commits/${HEAD_SHA}/pulls" 2>/dev/null \
-              | jq -r '.[].number' || true
-          )
-
-          # Fallback to open PRs targeting main if the commit-to-PR association is not indexed yet.
-          if [[ -z "${PR_NUMBERS}" ]]; then
-            PR_NUMBERS=$(
-              gh api "repos/${REPO}/pulls?state=open&base=main&per_page=100" \
-                | jq -r --arg sha "${HEAD_SHA}" '.[] | select(.head.sha == $sha) | .number'
-            )
-          fi
-
-          PR_NUMBERS=$(printf '%s\n' "${PR_NUMBERS}" | awk 'NF' | sort -u)
-
-          if [[ -z "${PR_NUMBERS}" ]]; then
-            echo "No pull requests found for head SHA ${HEAD_SHA} — nothing to auto-merge."
-            exit 0
-          fi
+          mark_merged() {
+            local sha="$1"
+            local used_custom_token="$2"
+            if [[ -n "${sha}" ]]; then
+              MERGED_ANY="true"
+              LATEST_MERGED_SHA="${sha}"
+              if [[ "${used_custom_token}" != "true" ]]; then
+                NEEDS_DISPATCH_CI="true"
+              fi
+              echo "merged=true" >> "${GITHUB_OUTPUT}"
+              echo "merged_sha=${LATEST_MERGED_SHA}" >> "${GITHUB_OUTPUT}"
+              echo "needs_dispatch_ci=${NEEDS_DISPATCH_CI}" >> "${GITHUB_OUTPUT}"
+            fi
+          }
 
           close_stale_workflow_signal_issues() {
             local pr_num="$1"
@@ -113,32 +120,72 @@ jobs:
 
             while IFS= read -r item; do
               [[ -z "${item}" ]] && continue
-              local issue_num updated_at body updated_epoch raw_ttl ttl_minutes expires_epoch should_close reason
+              local issue_num updated_at body updated_epoch parsed_meta ttl_minutes queued_count tracked_pr expires_epoch should_close reason
               issue_num=$(jq -r '.number' <<< "${item}")
               updated_at=$(jq -r '.updated_at' <<< "${item}")
               body=$(jq -r '.body' <<< "${item}")
               updated_epoch=$(date -u -d "${updated_at}" +%s 2>/dev/null || echo "0")
 
-              raw_ttl=$(
-                printf '%s' "${body}" \
-                  | grep -oE '"ttlMinutes"[[:space:]]*:[[:space:]]*[0-9]+' \
-                  | tail -n 1 \
-                  | grep -oE '[0-9]+' || true
+              # Parse signal payload from fenced JSON block or raw JSON body to inspect ttlMinutes, queuedTasks, and task ownership.
+              parsed_meta=$(
+                SIGNAL_BODY="${body}" node -e '
+                  const raw = (process.env.SIGNAL_BODY || "").trim();
+                  let parsed = null;
+                  const lines = raw.split(/\r?\n/);
+                  let fenceLen = null;
+                  let buf = [];
+                  for (const line of lines) {
+                    if (fenceLen === null) {
+                      const m = /^\s*(`{3,})\s*(?:json|workflow-signal)?\s*$/i.exec(line);
+                      if (m) { fenceLen = m[1].length; buf = []; }
+                    } else {
+                      const c = /^\s*(`{3,})\s*$/.exec(line);
+                      if (c && c[1].length >= fenceLen) {
+                        try {
+                          const obj = JSON.parse(buf.join("\n").trim());
+                          if (obj && typeof obj === "object" && !Array.isArray(obj)) parsed = obj;
+                        } catch {}
+                        fenceLen = null;
+                        buf = [];
+                      } else {
+                        buf.push(line);
+                      }
+                    }
+                  }
+                  if (!parsed && raw.startsWith("{") && raw.endsWith("}")) {
+                    try {
+                      const obj = JSON.parse(raw);
+                      if (obj && typeof obj === "object" && !Array.isArray(obj)) parsed = obj;
+                    } catch {}
+                  }
+                  let ttl = 60;
+                  if (parsed && typeof parsed.ttlMinutes === "number" && Number.isFinite(parsed.ttlMinutes) && parsed.ttlMinutes >= 1) {
+                    ttl = Math.min(120, Math.max(1, Math.round(parsed.ttlMinutes)));
+                  }
+                  const rawQueue = parsed
+                    ? (Array.isArray(parsed.queuedTasks) ? parsed.queuedTasks : (Array.isArray(parsed.scheduledQueue) ? parsed.scheduledQueue : []))
+                    : [];
+                  const queuedCount = rawQueue.filter((q) => q && typeof q === "object" && typeof q.title === "string" && q.title.trim().length > 0).length;
+                  let trackedPr = "";
+                  if (parsed) {
+                    if (typeof parsed.prNumber === "number" && Number.isFinite(parsed.prNumber) && parsed.prNumber > 0) {
+                      trackedPr = String(Math.round(parsed.prNumber));
+                    } else if (parsed.roles && typeof parsed.roles === "object") {
+                      for (const role of Object.values(parsed.roles)) {
+                        if (role && typeof role === "object" && typeof role.prNumber === "number" && Number.isFinite(role.prNumber) && role.prNumber > 0) {
+                          trackedPr = String(Math.round(role.prNumber));
+                          break;
+                        }
+                      }
+                    }
+                  }
+                  process.stdout.write(JSON.stringify({ ttl, queuedCount, trackedPr }));
+                ' 2>/dev/null || echo '{"ttl":60,"queuedCount":0,"trackedPr":""}'
               )
-              # Strip leading zeros before arithmetic to avoid Bash octal errors (e.g. 08/09) and clamp to 1..120m.
-              raw_ttl="${raw_ttl#"${raw_ttl%%[!0]*}"}"
-              if [[ -z "${raw_ttl}" || ! "${raw_ttl}" =~ ^[0-9]+$ ]]; then
-                ttl_minutes=60
-              elif (( ${#raw_ttl} > 4 )); then
-                ttl_minutes=120
-              else
-                ttl_minutes=$((10#${raw_ttl}))
-                if (( ttl_minutes < 1 )); then
-                  ttl_minutes=60
-                elif (( ttl_minutes > 120 )); then
-                  ttl_minutes=120
-                fi
-              fi
+
+              ttl_minutes=$(jq -r '.ttl // 60' <<< "${parsed_meta}")
+              queued_count=$(jq -r '.queuedCount // 0' <<< "${parsed_meta}")
+              tracked_pr=$(jq -r '.trackedPr // ""' <<< "${parsed_meta}")
               expires_epoch=$((updated_epoch + ttl_minutes * 60))
 
               should_close="false"
@@ -147,6 +194,14 @@ jobs:
                 should_close="true"
                 reason="TTL expired (${ttl_minutes}m)"
               elif [[ "${updated_epoch}" -gt 0 && "${updated_epoch}" -le "${merged_epoch}" ]]; then
+                if [[ "${queued_count}" -gt 0 ]]; then
+                  echo "Preserving open workflow-signal issue #${issue_num} (active queuedTasks=${queued_count}, TTL not expired)."
+                  continue
+                fi
+                if [[ -n "${tracked_pr}" && "${tracked_pr}" != "${pr_num}" ]]; then
+                  echo "Preserving open workflow-signal issue #${issue_num} (tracks PR #${tracked_pr}, not merged PR #${pr_num})."
+                  continue
+                fi
                 should_close="true"
                 reason="updated before PR #${pr_num} merge"
               fi
@@ -165,258 +220,402 @@ jobs:
             done <<< "${candidates}"
           }
 
-          while IFS= read -r PR_NUMBER; do
-            echo "Checking PR #${PR_NUMBER}..."
-            PR_JSON=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")
+          update_pr_branch_and_dispatch_ci() {
+            local pr_num="$1"
+            local expected_sha="$2"
+            local pr_head_ref="$3"
 
-            STATE=$(jq -r '.state // ""' <<< "${PR_JSON}")
-            MERGED=$(jq -r 'if .merged == true then "true" else "false" end' <<< "${PR_JSON}")
-            IS_DRAFT=$(jq -r 'if .draft == false then "false" else "true" end' <<< "${PR_JSON}")
-            BASE_REF=$(jq -r '.base.ref // ""' <<< "${PR_JSON}")
-            BASE_REPO=$(jq -r '.base.repo.full_name // ""' <<< "${PR_JSON}")
-            HEAD_REPO=$(jq -r '.head.repo.full_name // ""' <<< "${PR_JSON}")
-            PR_HEAD_SHA=$(jq -r '.head.sha // ""' <<< "${PR_JSON}")
-            AUTHOR_LOGIN=$(jq -r '.user.login // ""' <<< "${PR_JSON}")
-            MERGEABLE=$(jq -r 'if .mergeable == null then "unknown" else (.mergeable | tostring) end' <<< "${PR_JSON}")
-            MERGEABLE_STATE=$(jq -r '.mergeable_state // ""' <<< "${PR_JSON}")
-
-            if [[ "${MERGED}" == "true" || "${STATE}" != "open" ]]; then
-              echo "PR #${PR_NUMBER} is not open (state=${STATE}, merged=${MERGED}) — skipping."
-              continue
+            local effective_update_token="${GH_TOKEN}"
+            local using_custom_update_token="false"
+            if [[ -n "${UPDATE_BRANCH_TOKEN:-}" ]]; then
+              effective_update_token="${UPDATE_BRANCH_TOKEN}"
+              using_custom_update_token="true"
             fi
 
-            if [[ "${IS_DRAFT}" != "false" ]]; then
-              echo "PR #${PR_NUMBER} is a draft — skipping."
-              continue
-            fi
-
-            if [[ "${BASE_REF}" != "main" || "${BASE_REPO}" != "${REPO}" ]]; then
-              echo "PR #${PR_NUMBER} does not target ${REPO}:main (base=${BASE_REPO}:${BASE_REF}) — skipping."
-              continue
-            fi
-
-            if [[ -z "${HEAD_REPO}" || "${HEAD_REPO}" != "${REPO}" ]]; then
-              echo "PR #${PR_NUMBER} is from a fork or external repository (head_repo=${HEAD_REPO:-<none>}) — skipping."
-              continue
-            fi
-
-            case "${AUTHOR_LOGIN}" in
-              "google-labs-stitch[bot]"|"app/google-labs-stitch"|"Clara-rgb-bit")
-                ;;
-              *)
-                echo "PR #${PR_NUMBER} author '${AUTHOR_LOGIN}' is not in the auto-merge allowlist — skipping."
-                continue
-                ;;
-            esac
-
-            if [[ "${PR_HEAD_SHA}" != "${HEAD_SHA}" ]]; then
-              echo "PR #${PR_NUMBER} head SHA (${PR_HEAD_SHA}) does not match verified CI head SHA (${HEAD_SHA}) — skipping."
-              continue
-            fi
-
-            # Poll mergeable with bounded retries when GitHub returns null ("unknown").
-            MERGEABLE_ATTEMPT=0
-            MAX_MERGEABLE_ATTEMPTS=6
-            while [[ "${MERGEABLE}" == "unknown" && "${MERGEABLE_ATTEMPT}" -lt "${MAX_MERGEABLE_ATTEMPTS}" ]]; do
-              MERGEABLE_ATTEMPT=$((MERGEABLE_ATTEMPT + 1))
-              echo "PR #${PR_NUMBER} mergeable status is unknown (attempt ${MERGEABLE_ATTEMPT}/${MAX_MERGEABLE_ATTEMPTS}); waiting 5s..."
-              sleep 5
-              PR_JSON=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")
-              STATE=$(jq -r '.state // ""' <<< "${PR_JSON}")
-              MERGED=$(jq -r 'if .merged == true then "true" else "false" end' <<< "${PR_JSON}")
-              IS_DRAFT=$(jq -r 'if .draft == false then "false" else "true" end' <<< "${PR_JSON}")
-              PR_HEAD_SHA=$(jq -r '.head.sha // ""' <<< "${PR_JSON}")
-              MERGEABLE=$(jq -r 'if .mergeable == null then "unknown" else (.mergeable | tostring) end' <<< "${PR_JSON}")
-              MERGEABLE_STATE=$(jq -r '.mergeable_state // ""' <<< "${PR_JSON}")
-
-              if [[ "${MERGED}" == "true" || "${STATE}" != "open" || "${IS_DRAFT}" != "false" || "${PR_HEAD_SHA}" != "${HEAD_SHA}" ]]; then
-                echo "PR #${PR_NUMBER} state changed while polling mergeable (state=${STATE}, merged=${MERGED}, draft=${IS_DRAFT}, head=${PR_HEAD_SHA}) — skipping."
-                continue 2
+            local update_status=1
+            local update_output=""
+            for update_attempt in 1 2; do
+              set +e
+              update_output=$(
+                GH_TOKEN="${effective_update_token}" gh api -X PUT "repos/${REPO}/pulls/${pr_num}/update-branch" \
+                  -f expected_head_sha="${expected_sha}" 2>&1
+              )
+              update_status=$?
+              set -e
+              if [[ "${update_status}" -eq 0 ]]; then
+                break
+              fi
+              if [[ "${update_attempt}" -lt 2 ]]; then
+                echo "::warning::Attempt ${update_attempt} failed to update PR #${pr_num} branch (exit ${update_status}): ${update_output}; retrying in 3s..."
+                sleep 3
               fi
             done
 
-            if [[ "${MERGEABLE}" == "unknown" ]]; then
-              echo "::warning::PR #${PR_NUMBER} mergeable status remained unknown after ${MAX_MERGEABLE_ATTEMPTS} retries — skipping auto-merge."
-              continue
+            if [[ "${update_status}" -ne 0 ]]; then
+              echo "::warning::Failed to update PR #${pr_num} branch after retries (exit ${update_status}): ${update_output}"
+              return 1
             fi
 
-            if [[ "${MERGEABLE}" == "false" || "${MERGEABLE_STATE}" == "dirty" ]]; then
-              echo "::warning::PR #${PR_NUMBER} has merge conflicts (mergeable=${MERGEABLE}, mergeable_state=${MERGEABLE_STATE}) — skipping auto-merge."
-              continue
+            if [[ "${using_custom_update_token}" == "true" ]]; then
+              echo "Successfully updated PR #${pr_num} using scoped update token; waiting for pull_request synchronize CI."
+              return 0
+            fi
+
+            echo "Successfully updated PR #${pr_num} with GITHUB_TOKEN; polling for new head SHA before dispatching CI..."
+            local updated_head_sha=""
+            for _ in 1 2 3 4 5; do
+              sleep 2
+              updated_head_sha=$(gh api "repos/${REPO}/pulls/${pr_num}" --jq '.head.sha // ""' 2>/dev/null || true)
+              if [[ -n "${updated_head_sha}" && "${updated_head_sha}" != "${expected_sha}" ]]; then
+                break
+              fi
+            done
+
+            if [[ -z "${updated_head_sha}" || "${updated_head_sha}" == "${expected_sha}" ]]; then
+              echo "::notice::PR #${pr_num} head SHA did not advance past ${expected_sha} within poll window; skipping stale dispatch and relying on sweep."
+              return 0
+            fi
+
+            local dispatch_ref="${pr_head_ref:-main}"
+            set +e
+            local dispatch_output
+            dispatch_output=$(
+              gh workflow run ci.yml \
+                --repo "${REPO}" \
+                --ref "${dispatch_ref}" \
+                -f ref="${updated_head_sha}" \
+                -f pr_number="${pr_num}" 2>&1
+            )
+            local dispatch_status=$?
+            set -e
+            if [[ "${dispatch_status}" -eq 0 ]]; then
+              echo "Dispatched fresh CI run for PR #${pr_num} (ref=${updated_head_sha}); exiting cleanly to wait for CI."
+            else
+              echo "::warning::Updated PR #${pr_num} branch but failed to dispatch fresh CI (exit ${dispatch_status}): ${dispatch_output}. Configure AUTO_MERGE_UPDATE_TOKEN or grant actions:write."
+            fi
+            return 0
+          }
+
+          process_candidate_pr() {
+            local pr_num="$1"
+            local verified_sha="$2"
+            local is_sweep="$3"
+
+            if [[ "${PROCESSED_PRS}" == *",${pr_num},"* ]]; then
+              return 0
+            fi
+            PROCESSED_PRS="${PROCESSED_PRS}${pr_num},"
+
+            echo "Checking PR #${pr_num} (sweep=${is_sweep})..."
+            local pr_json
+            pr_json=$(gh api "repos/${REPO}/pulls/${pr_num}")
+
+            local state merged is_draft base_ref base_repo head_repo pr_head_sha pr_head_ref author_login mergeable mergeable_state
+            state=$(jq -r '.state // ""' <<< "${pr_json}")
+            merged=$(jq -r 'if .merged == true then "true" else "false" end' <<< "${pr_json}")
+            is_draft=$(jq -r 'if .draft == false then "false" else "true" end' <<< "${pr_json}")
+            base_ref=$(jq -r '.base.ref // ""' <<< "${pr_json}")
+            base_repo=$(jq -r '.base.repo.full_name // ""' <<< "${pr_json}")
+            head_repo=$(jq -r '.head.repo.full_name // ""' <<< "${pr_json}")
+            pr_head_sha=$(jq -r '.head.sha // ""' <<< "${pr_json}")
+            pr_head_ref=$(jq -r '.head.ref // ""' <<< "${pr_json}")
+            author_login=$(jq -r '.user.login // ""' <<< "${pr_json}")
+            mergeable=$(jq -r 'if .mergeable == null then "unknown" else (.mergeable | tostring) end' <<< "${pr_json}")
+            mergeable_state=$(jq -r '.mergeable_state // ""' <<< "${pr_json}")
+
+            if [[ "${merged}" == "true" || "${state}" != "open" ]]; then
+              echo "PR #${pr_num} is not open (state=${state}, merged=${merged}) — skipping."
+              return 0
+            fi
+
+            if [[ "${is_draft}" != "false" ]]; then
+              echo "PR #${pr_num} is a draft — skipping."
+              return 0
+            fi
+
+            if [[ "${base_ref}" != "main" || "${base_repo}" != "${REPO}" ]]; then
+              echo "PR #${pr_num} does not target ${REPO}:main (base=${base_repo}:${base_ref}) — skipping."
+              return 0
+            fi
+
+            if [[ -z "${head_repo}" || "${head_repo}" != "${REPO}" ]]; then
+              echo "PR #${pr_num} is from a fork or external repository (head_repo=${head_repo:-<none>}) — skipping."
+              return 0
+            fi
+
+            case "${author_login}" in
+              "google-labs-stitch[bot]"|"app/google-labs-stitch"|"Clara-rgb-bit")
+                ;;
+              *)
+                echo "PR #${pr_num} author '${author_login}' is not in the auto-merge allowlist — skipping."
+                return 0
+                ;;
+            esac
+
+            if [[ -n "${verified_sha}" && "${pr_head_sha}" != "${verified_sha}" ]]; then
+              echo "PR #${pr_num} head SHA (${pr_head_sha}) does not match verified CI head SHA (${verified_sha}) — skipping."
+              return 0
+            fi
+
+            if [[ "${is_sweep}" == "true" ]]; then
+              # In sweep mode, verify the latest CI workflow run for the PR's current head SHA.
+              local ci_runs_json active_ci_count latest_ci_conclusion total_ci_count
+              ci_runs_json=$(
+                gh api "repos/${REPO}/actions/workflows/ci.yml/runs?head_sha=${pr_head_sha}&per_page=10" 2>/dev/null \
+                  || echo '{"workflow_runs":[]}'
+              )
+              total_ci_count=$(jq -r '(.workflow_runs // []) | length' <<< "${ci_runs_json}")
+              active_ci_count=$(
+                jq -r '[(.workflow_runs // [])[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending")] | length' <<< "${ci_runs_json}"
+              )
+              latest_ci_conclusion=$(
+                jq -r '([(.workflow_runs // [])[] | select(.status == "completed")] | .[0].conclusion) // ""' <<< "${ci_runs_json}"
+              )
+
+              if [[ "${active_ci_count}" -gt 0 ]]; then
+                echo "PR #${pr_num} already has ${active_ci_count} active CI run(s) for ${pr_head_sha} — waiting."
+                return 0
+              fi
+
+              if [[ "${total_ci_count}" -eq 0 ]]; then
+                # If a branch update via GITHUB_TOKEN advanced head SHA without triggering CI, dispatch once if PR was updated > 30s ago.
+                local pr_updated_at pr_updated_epoch now_epoch
+                pr_updated_at=$(jq -r '.updated_at // ""' <<< "${pr_json}")
+                pr_updated_epoch=$(date -u -d "${pr_updated_at}" +%s 2>/dev/null || echo "0")
+                now_epoch=$(date -u +%s)
+                if [[ "${pr_updated_epoch}" -gt 0 && $((now_epoch - pr_updated_epoch)) -ge 30 ]]; then
+                  echo "::notice::Sweep found PR #${pr_num} (${pr_head_sha}) with no CI runs; dispatching ci.yml..."
+                  gh workflow run ci.yml \
+                    --repo "${REPO}" \
+                    --ref "${pr_head_ref:-main}" \
+                    -f ref="${pr_head_sha}" \
+                    -f pr_number="${pr_num}" >/dev/null 2>&1 || true
+                fi
+                return 0
+              fi
+
+              if [[ "${latest_ci_conclusion}" != "success" ]]; then
+                echo "PR #${pr_num} latest CI conclusion on ${pr_head_sha} is '${latest_ci_conclusion:-none}' (not success) — skipping."
+                return 0
+              fi
+            fi
+
+            local expected_head_sha="${pr_head_sha}"
+
+            # Poll mergeable with bounded retries when GitHub returns null ("unknown").
+            local mergeable_attempt=0
+            local max_mergeable_attempts=6
+            while [[ "${mergeable}" == "unknown" && "${mergeable_attempt}" -lt "${max_mergeable_attempts}" ]]; do
+              mergeable_attempt=$((mergeable_attempt + 1))
+              echo "PR #${pr_num} mergeable status is unknown (attempt ${mergeable_attempt}/${max_mergeable_attempts}); waiting 5s..."
+              sleep 5
+              pr_json=$(gh api "repos/${REPO}/pulls/${pr_num}")
+              state=$(jq -r '.state // ""' <<< "${pr_json}")
+              merged=$(jq -r 'if .merged == true then "true" else "false" end' <<< "${pr_json}")
+              is_draft=$(jq -r 'if .draft == false then "false" else "true" end' <<< "${pr_json}")
+              pr_head_sha=$(jq -r '.head.sha // ""' <<< "${pr_json}")
+              mergeable=$(jq -r 'if .mergeable == null then "unknown" else (.mergeable | tostring) end' <<< "${pr_json}")
+              mergeable_state=$(jq -r '.mergeable_state // ""' <<< "${pr_json}")
+
+              if [[ "${merged}" == "true" || "${state}" != "open" || "${is_draft}" != "false" || "${pr_head_sha}" != "${expected_head_sha}" ]]; then
+                echo "PR #${pr_num} state changed while polling mergeable (state=${state}, merged=${merged}, draft=${is_draft}, head=${pr_head_sha}) — skipping."
+                return 0
+              fi
+            done
+
+            if [[ "${mergeable}" == "unknown" ]]; then
+              echo "::warning::PR #${pr_num} mergeable status remained unknown after ${max_mergeable_attempts} retries — skipping auto-merge."
+              return 0
+            fi
+
+            if [[ "${mergeable}" == "false" || "${mergeable_state}" == "dirty" ]]; then
+              echo "::warning::PR #${pr_num} has merge conflicts (mergeable=${mergeable}, mergeable_state=${mergeable_state}) — skipping auto-merge."
+              return 0
             fi
 
             # Verify PR branch is up to date with current main HEAD before merging.
-            MAIN_HEAD_SHA=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha')
-            PR_BASE_SHA=$(jq -r '.base.sha // ""' <<< "${PR_JSON}")
-            COMPARE_JSON=$(gh api "repos/${REPO}/compare/${MAIN_HEAD_SHA}...${PR_HEAD_SHA}")
-            BEHIND_BY=$(jq -r '.behind_by // 0' <<< "${COMPARE_JSON}")
-            MERGE_BASE_SHA=$(jq -r '.merge_base_commit.sha // ""' <<< "${COMPARE_JSON}")
+            local main_head_sha pr_base_sha compare_json behind_by merge_base_sha
+            main_head_sha=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha')
+            pr_base_sha=$(jq -r '.base.sha // ""' <<< "${pr_json}")
+            compare_json=$(gh api "repos/${REPO}/compare/${main_head_sha}...${pr_head_sha}")
+            behind_by=$(jq -r '.behind_by // 0' <<< "${compare_json}")
+            merge_base_sha=$(jq -r '.merge_base_commit.sha // ""' <<< "${compare_json}")
 
-            if [[ "${BEHIND_BY}" -gt 0 || "${MERGE_BASE_SHA}" != "${MAIN_HEAD_SHA}" || ( -n "${PR_BASE_SHA}" && "${PR_BASE_SHA}" != "${MAIN_HEAD_SHA}" ) ]]; then
-              PR_HEAD_REF=$(jq -r '.head.ref // ""' <<< "${PR_JSON}")
-              echo "::notice::PR #${PR_NUMBER} is behind main (behind_by=${BEHIND_BY}, merge_base=${MERGE_BASE_SHA}, pr_base=${PR_BASE_SHA}, main=${MAIN_HEAD_SHA}). Updating PR branch so fresh CI runs..."
-
-              EFFECTIVE_UPDATE_TOKEN="${GH_TOKEN}"
-              USING_CUSTOM_UPDATE_TOKEN="false"
-              if [[ -n "${UPDATE_BRANCH_TOKEN:-}" ]]; then
-                EFFECTIVE_UPDATE_TOKEN="${UPDATE_BRANCH_TOKEN}"
-                USING_CUSTOM_UPDATE_TOKEN="true"
-              fi
-
-              UPDATE_STATUS=1
-              UPDATE_OUTPUT=""
-              for UPDATE_ATTEMPT in 1 2; do
-                set +e
-                UPDATE_OUTPUT=$(
-                  GH_TOKEN="${EFFECTIVE_UPDATE_TOKEN}" gh api -X PUT "repos/${REPO}/pulls/${PR_NUMBER}/update-branch" \
-                    -f expected_head_sha="${HEAD_SHA}" 2>&1
-                )
-                UPDATE_STATUS=$?
-                set -e
-                if [[ "${UPDATE_STATUS}" -eq 0 ]]; then
-                  break
-                fi
-                if [[ "${UPDATE_ATTEMPT}" -lt 2 ]]; then
-                  echo "::warning::Attempt ${UPDATE_ATTEMPT} failed to update PR #${PR_NUMBER} branch (exit ${UPDATE_STATUS}): ${UPDATE_OUTPUT}; retrying in 3s..."
-                  sleep 3
-                fi
-              done
-
-              if [[ "${UPDATE_STATUS}" -eq 0 ]]; then
-                if [[ "${USING_CUSTOM_UPDATE_TOKEN}" == "true" ]]; then
-                  echo "Successfully updated PR #${PR_NUMBER} using scoped update token; waiting for pull_request synchronize CI."
-                else
-                  echo "Successfully updated PR #${PR_NUMBER} with GITHUB_TOKEN; dispatching fresh CI workflow_dispatch run..."
-                  UPDATED_HEAD_SHA=""
-                  for SHA_POLL in 1 2 3 4; do
-                    sleep 2
-                    UPDATED_HEAD_SHA=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.head.sha // ""' 2>/dev/null || true)
-                    if [[ -n "${UPDATED_HEAD_SHA}" && "${UPDATED_HEAD_SHA}" != "${HEAD_SHA}" ]]; then
-                      break
-                    fi
-                  done
-                  if [[ -z "${UPDATED_HEAD_SHA}" ]]; then
-                    UPDATED_HEAD_SHA="${PR_HEAD_REF}"
-                  fi
-                  DISPATCH_REF="${PR_HEAD_REF:-main}"
-                  set +e
-                  DISPATCH_OUTPUT=$(
-                    gh workflow run ci.yml \
-                      --repo "${REPO}" \
-                      --ref "${DISPATCH_REF}" \
-                      -f ref="${UPDATED_HEAD_SHA}" \
-                      -f pr_number="${PR_NUMBER}" 2>&1
-                  )
-                  DISPATCH_STATUS=$?
-                  set -e
-                  if [[ "${DISPATCH_STATUS}" -eq 0 ]]; then
-                    echo "Dispatched fresh CI run for PR #${PR_NUMBER} (ref=${UPDATED_HEAD_SHA}); exiting cleanly to wait for CI."
-                  else
-                    echo "::warning::Updated PR #${PR_NUMBER} branch but failed to dispatch fresh CI (exit ${DISPATCH_STATUS}): ${DISPATCH_OUTPUT}. Configure AUTO_MERGE_UPDATE_TOKEN or grant actions:write."
-                  fi
-                fi
-              else
-                echo "::warning::Failed to update PR #${PR_NUMBER} branch after retries (exit ${UPDATE_STATUS}): ${UPDATE_OUTPUT}"
-              fi
-              continue
+            if [[ "${behind_by}" -gt 0 || "${merge_base_sha}" != "${main_head_sha}" || ( -n "${pr_base_sha}" && "${pr_base_sha}" != "${main_head_sha}" ) ]]; then
+              echo "::notice::PR #${pr_num} is behind main (behind_by=${behind_by}, merge_base=${merge_base_sha}, pr_base=${pr_base_sha}, main=${main_head_sha}). Updating PR branch so fresh CI runs..."
+              update_pr_branch_and_dispatch_ci "${pr_num}" "${expected_head_sha}" "${pr_head_ref}" || true
+              return 0
             fi
 
-            echo "All safety checks passed for PR #${PR_NUMBER} (author=${AUTHOR_LOGIN}, sha=${PR_HEAD_SHA}, main=${MAIN_HEAD_SHA}). Squash-merging..."
+            echo "All safety checks passed for PR #${pr_num} (author=${author_login}, sha=${pr_head_sha}, main=${main_head_sha}). Squash-merging..."
+
+            local effective_merge_token="${GH_TOKEN}"
+            local using_custom_merge_token="false"
+            if [[ -n "${UPDATE_BRANCH_TOKEN:-}" ]]; then
+              effective_merge_token="${UPDATE_BRANCH_TOKEN}"
+              using_custom_merge_token="true"
+            fi
 
             set +e
-            MERGE_OUTPUT=$(
-              gh pr merge "${PR_NUMBER}" \
+            local merge_output
+            merge_output=$(
+              GH_TOKEN="${effective_merge_token}" gh pr merge "${pr_num}" \
                 --repo "${REPO}" \
                 --squash \
                 --delete-branch \
-                --match-head-commit "${HEAD_SHA}" 2>&1
+                --match-head-commit "${expected_head_sha}" 2>&1
             )
-            MERGE_STATUS=$?
+            local merge_status=$?
             set -e
 
-            echo "${MERGE_OUTPUT}"
+            echo "${merge_output}"
 
-            if [[ "${MERGE_STATUS}" -eq 0 ]]; then
-              echo "Successfully squash-merged PR #${PR_NUMBER}."
-              MERGED_PR_JSON=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" 2>/dev/null || echo "{}")
-              MERGED_AT=$(jq -r '.merged_at // empty' <<< "${MERGED_PR_JSON}")
-              MERGED_SHA=$(jq -r '.merge_commit_sha // empty' <<< "${MERGED_PR_JSON}")
-              if [[ -z "${MERGED_AT}" ]]; then
-                MERGED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+            if [[ "${merge_status}" -eq 0 ]]; then
+              echo "Successfully squash-merged PR #${pr_num}."
+              local merged_pr_json merged_at merged_sha
+              merged_pr_json=$(gh api "repos/${REPO}/pulls/${pr_num}" 2>/dev/null || echo "{}")
+              merged_at=$(jq -r '.merged_at // empty' <<< "${merged_pr_json}")
+              merged_sha=$(jq -r '.merge_commit_sha // empty' <<< "${merged_pr_json}")
+              if [[ -z "${merged_at}" ]]; then
+                merged_at=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
               fi
-              if [[ -z "${MERGED_SHA}" ]]; then
-                MERGED_SHA=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha' 2>/dev/null || true)
+              if [[ -z "${merged_sha}" ]]; then
+                merged_sha=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha' 2>/dev/null || true)
               fi
-              if [[ -n "${MERGED_SHA}" ]]; then
-                echo "merged=true" >> "${GITHUB_OUTPUT}"
-                echo "merged_sha=${MERGED_SHA}" >> "${GITHUB_OUTPUT}"
-              fi
-              close_stale_workflow_signal_issues "${PR_NUMBER}" "${MERGED_AT}"
-              continue
+              mark_merged "${merged_sha}" "${using_custom_merge_token}"
+              close_stale_workflow_signal_issues "${pr_num}" "${merged_at}"
+              return 0
             fi
 
-            # Re-check PR state to gracefully handle race conditions (already merged, new commits, or conflicts).
-            AFTER_JSON=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")
-            AFTER_STATE=$(jq -r '.state // ""' <<< "${AFTER_JSON}")
-            AFTER_MERGED=$(jq -r '.merged // false' <<< "${AFTER_JSON}")
-            AFTER_MERGED_BY=$(jq -r '.merged_by.login // ""' <<< "${AFTER_JSON}")
-            AFTER_HEAD_SHA=$(jq -r '.head.sha // ""' <<< "${AFTER_JSON}")
-            AFTER_MERGEABLE=$(jq -r 'if .mergeable == null then "unknown" else (.mergeable | tostring) end' <<< "${AFTER_JSON}")
-            AFTER_MERGEABLE_STATE=$(jq -r '.mergeable_state // ""' <<< "${AFTER_JSON}")
+            # Re-check PR state to gracefully handle race conditions (already merged, new commits, base branch modified, or conflicts).
+            local after_json after_state after_merged after_merged_by after_head_sha after_mergeable after_mergeable_state
+            after_json=$(gh api "repos/${REPO}/pulls/${pr_num}")
+            after_state=$(jq -r '.state // ""' <<< "${after_json}")
+            after_merged=$(jq -r '.merged // false' <<< "${after_json}")
+            after_merged_by=$(jq -r '.merged_by.login // ""' <<< "${after_json}")
+            after_head_sha=$(jq -r '.head.sha // ""' <<< "${after_json}")
+            after_mergeable=$(jq -r 'if .mergeable == null then "unknown" else (.mergeable | tostring) end' <<< "${after_json}")
+            after_mergeable_state=$(jq -r '.mergeable_state // ""' <<< "${after_json}")
 
-            if [[ "${AFTER_MERGED}" == "true" ]]; then
-              AFTER_MERGED_AT=$(jq -r '.merged_at // empty' <<< "${AFTER_JSON}")
-              AFTER_MERGED_SHA=$(jq -r '.merge_commit_sha // empty' <<< "${AFTER_JSON}")
-              if [[ -z "${AFTER_MERGED_AT}" ]]; then
-                AFTER_MERGED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+            if [[ "${after_merged}" == "true" ]]; then
+              local after_merged_at after_merged_sha
+              after_merged_at=$(jq -r '.merged_at // empty' <<< "${after_json}")
+              after_merged_sha=$(jq -r '.merge_commit_sha // empty' <<< "${after_json}")
+              if [[ -z "${after_merged_at}" ]]; then
+                after_merged_at=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
               fi
-              if [[ "${AFTER_MERGED_BY}" == "github-actions[bot]" ]] \
-                && ! grep -qiE "already merged|is not open" <<< "${MERGE_OUTPUT}"; then
-                echo "::notice::PR #${PR_NUMBER} was merged by github-actions[bot] (branch cleanup reported a non-fatal notice)."
-                if [[ -z "${AFTER_MERGED_SHA}" ]]; then
-                  AFTER_MERGED_SHA=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha' 2>/dev/null || true)
+              if [[ "${after_merged_by}" == "github-actions[bot]" ]] \
+                && ! grep -qiE "already merged|is not open" <<< "${merge_output}"; then
+                echo "::notice::PR #${pr_num} was merged by github-actions[bot] (branch cleanup reported a non-fatal notice)."
+                if [[ -z "${after_merged_sha}" ]]; then
+                  after_merged_sha=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha' 2>/dev/null || true)
                 fi
-                if [[ -n "${AFTER_MERGED_SHA}" ]]; then
-                  echo "merged=true" >> "${GITHUB_OUTPUT}"
-                  echo "merged_sha=${AFTER_MERGED_SHA}" >> "${GITHUB_OUTPUT}"
-                fi
-                close_stale_workflow_signal_issues "${PR_NUMBER}" "${AFTER_MERGED_AT}"
+                mark_merged "${after_merged_sha}" "${using_custom_merge_token}"
+                close_stale_workflow_signal_issues "${pr_num}" "${after_merged_at}"
               else
-                echo "::notice::PR #${PR_NUMBER} was already merged (merged_by=${AFTER_MERGED_BY}) — skipping."
+                echo "::notice::PR #${pr_num} was already merged (merged_by=${after_merged_by}) — skipping."
               fi
-              continue
+              return 0
             fi
 
-            if [[ "${AFTER_STATE}" != "open" ]]; then
-              echo "::notice::PR #${PR_NUMBER} is no longer open (state=${AFTER_STATE}) — skipping."
-              continue
+            if [[ "${after_state}" != "open" ]]; then
+              echo "::notice::PR #${pr_num} is no longer open (state=${after_state}) — skipping."
+              return 0
             fi
 
-            if [[ "${AFTER_HEAD_SHA}" != "${HEAD_SHA}" ]]; then
-              echo "::warning::PR #${PR_NUMBER} head SHA changed to ${AFTER_HEAD_SHA} before merge — waiting for new CI run."
-              continue
+            if [[ "${after_head_sha}" != "${expected_head_sha}" ]]; then
+              echo "::warning::PR #${pr_num} head SHA changed to ${after_head_sha} before merge — waiting for new CI run."
+              return 0
             fi
 
-            if [[ "${AFTER_MERGEABLE}" == "false" || "${AFTER_MERGEABLE_STATE}" == "dirty" ]] \
-              || grep -qiE "not mergeable|merge conflict|cannot be cleanly created|base branch was modified|head branch was modified" <<< "${MERGE_OUTPUT}"; then
-              echo "::warning::PR #${PR_NUMBER} could not be merged due to conflicts or branch state changes — skipping."
-              continue
+            if [[ "${after_mergeable}" == "false" || "${after_mergeable_state}" == "dirty" ]] \
+              || grep -qiE "merge conflict|cannot be cleanly created" <<< "${merge_output}"; then
+              echo "::warning::PR #${pr_num} has genuine merge conflicts — skipping."
+              return 0
             fi
 
-            echo "::error::Unexpected failure merging PR #${PR_NUMBER} (exit code ${MERGE_STATUS})."
-            exit "${MERGE_STATUS}"
-          done <<< "${PR_NUMBERS}"
+            if grep -qiE "base branch was modified|not mergeable" <<< "${merge_output}"; then
+              echo "::notice::PR #${pr_num} merge raced with main advancing (base branch was modified); updating PR branch and dispatching fresh CI..."
+              update_pr_branch_and_dispatch_ci "${pr_num}" "${expected_head_sha}" "${pr_head_ref}" || true
+              return 0
+            fi
+
+            if grep -qiE "head branch was modified" <<< "${merge_output}"; then
+              echo "::warning::PR #${pr_num} head branch was modified during merge — waiting for new CI run."
+              return 0
+            fi
+
+            echo "::error::Unexpected failure merging PR #${pr_num} (exit code ${merge_status})."
+            exit "${merge_status}"
+          }
+
+          if [[ "${EVENT_NAME}" == "workflow_run" && -n "${HEAD_SHA}" ]]; then
+            echo "Inspecting PRs associated with CI run ${WORKFLOW_RUN_ID} (head SHA: ${HEAD_SHA}) in ${REPO}..."
+
+            PR_NUMBERS=$(
+              gh api "repos/${REPO}/commits/${HEAD_SHA}/pulls" 2>/dev/null \
+                | jq -r '.[].number' || true
+            )
+
+            if [[ -z "${PR_NUMBERS}" ]]; then
+              PR_NUMBERS=$(
+                gh api "repos/${REPO}/pulls?state=open&base=main&per_page=100" \
+                  | jq -r --arg sha "${HEAD_SHA}" '.[] | select(.head.sha == $sha) | .number'
+              )
+            fi
+
+            PR_NUMBERS=$(printf '%s\n' "${PR_NUMBERS}" | awk 'NF' | sort -u)
+
+            if [[ -n "${PR_NUMBERS}" ]]; then
+              while IFS= read -r PR_NUMBER; do
+                [[ -z "${PR_NUMBER}" ]] && continue
+                process_candidate_pr "${PR_NUMBER}" "${HEAD_SHA}" "false"
+              done <<< "${PR_NUMBERS}"
+            else
+              echo "No pull requests directly associated with head SHA ${HEAD_SHA}."
+            fi
+          fi
+
+          # Post-merge / scheduled sweep: inspect remaining open non-draft PRs targeting main so burst/raced PRs never strand.
+          echo "Running open PR sweep for ${REPO}:main..."
+          SWEEP_PR_NUMBERS=$(
+            gh api "repos/${REPO}/pulls?state=open&base=main&sort=updated&direction=desc&per_page=100" 2>/dev/null \
+              | jq -r '.[] | select(.draft == false) | .number' || true
+          )
+          if [[ -n "${SWEEP_PR_NUMBERS}" ]]; then
+            while IFS= read -r SWEEP_PR; do
+              [[ -z "${SWEEP_PR}" ]] && continue
+              process_candidate_pr "${SWEEP_PR}" "" "true"
+            done <<< "${SWEEP_PR_NUMBERS}"
+          else
+            echo "No remaining open non-draft PRs targeting main."
+          fi
 
   post-merge-ci:
     name: Post-Merge CI on main
     needs: auto-merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     concurrency:
       group: post-merge-ci-${{ needs.auto-merge.outputs.merged_sha }}
       cancel-in-progress: false
-    if: needs.auto-merge.outputs.merged == 'true' && needs.auto-merge.outputs.merged_sha != ''
+    if: >-
+      needs.auto-merge.outputs.merged == 'true' &&
+      needs.auto-merge.outputs.merged_sha != '' &&
+      needs.auto-merge.outputs.needs_dispatch_ci != 'false'
     permissions:
       contents: read
-      pull-requests: read
-    uses: ./.github/workflows/ci.yml
-    with:
-      ref: ${{ needs.auto-merge.outputs.merged_sha }}
+      actions: write
+    steps:
+      - name: Dispatch CI workflow on main HEAD
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          MERGED_SHA: ${{ needs.auto-merge.outputs.merged_sha }}
+        run: |
+          set -euo pipefail
+          echo "Dispatching CI workflow on main for merged commit ${MERGED_SHA}..."
+          gh workflow run ci.yml \
+            --repo "${REPO}" \
+            --ref main \
+            -f ref="${MERGED_SHA}"

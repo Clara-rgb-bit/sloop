@@ -359,60 +359,144 @@ export function getEdgeGatewayStatusLabel(
   }
 }
 
+export const MAX_CLOSED_GATEWAY_FALLBACK_AGE_MS = 7 * 24 * 60 * 60_000;
+
+function isTimestampWithinAge(
+  iso: string | undefined,
+  nowMs: number,
+  maxAgeMs: number,
+): boolean {
+  if (!iso) return false;
+  const parsedMs = Date.parse(iso);
+  if (Number.isNaN(parsedMs)) return false;
+  return nowMs - parsedMs <= maxAgeMs;
+}
+
+export function pruneStaleGatewayTelemetry(
+  gateway: EdgeGatewayTelemetry | null | undefined,
+  nowMs: number,
+  maxAgeMs: number = MAX_CLOSED_GATEWAY_FALLBACK_AGE_MS,
+): EdgeGatewayTelemetry | null {
+  if (!gateway) return null;
+  const fallbackIso = gateway.updatedAt;
+
+  const wcag =
+    gateway.wcag &&
+    isTimestampWithinAge(gateway.wcag.updatedAt ?? fallbackIso, nowMs, maxAgeMs)
+      ? gateway.wcag
+      : undefined;
+
+  const security =
+    gateway.security &&
+    isTimestampWithinAge(
+      gateway.security.updatedAt ?? fallbackIso,
+      nowMs,
+      maxAgeMs,
+    )
+      ? gateway.security
+      : undefined;
+
+  let loops: EdgeGatewayTelemetry['loops'];
+  if (gateway.loops) {
+    const freshLoops: NonNullable<EdgeGatewayTelemetry['loops']> = Object.create(
+      null,
+    ) as NonNullable<EdgeGatewayTelemetry['loops']>;
+    for (const [k, v] of Object.entries(gateway.loops)) {
+      if (isForbiddenPrototypeKey(k)) continue;
+      if (isTimestampWithinAge(v.updatedAt ?? fallbackIso, nowMs, maxAgeMs)) {
+        freshLoops[k] = v;
+      }
+    }
+    if (Object.keys(freshLoops).length > 0) {
+      loops = freshLoops;
+    }
+  }
+
+  if (!wcag && !security && !loops) {
+    return null;
+  }
+
+  return {
+    ...(wcag ? { wcag } : {}),
+    ...(security ? { security } : {}),
+    ...(loops ? { loops } : {}),
+    updatedAt: fallbackIso,
+  };
+}
+
 export function mergeGatewayTelemetry(
   base: EdgeGatewayTelemetry | null,
   incoming: EdgeGatewayTelemetry,
   effectiveIso: string,
+  options?: { maxAgeMs?: number; nowMs?: number },
 ): EdgeGatewayTelemetry {
+  const effectiveBase =
+    base && typeof options?.maxAgeMs === 'number'
+      ? pruneStaleGatewayTelemetry(
+          base,
+          options.nowMs ?? Date.now(),
+          options.maxAgeMs,
+        )
+      : base;
+
+  const incomingFallbackIso = incoming.updatedAt || effectiveIso;
+
   const mergedWcag = incoming.wcag
     ? {
-        ...(base?.wcag ?? {}),
+        ...(effectiveBase?.wcag ?? {}),
         ...incoming.wcag,
         ...(incoming.wcag.complianceRate === undefined &&
-        base?.wcag?.complianceRate !== undefined
-          ? { complianceRate: base.wcag.complianceRate }
+        effectiveBase?.wcag?.complianceRate !== undefined
+          ? { complianceRate: effectiveBase.wcag.complianceRate }
           : {}),
-        ...(incoming.wcag.summary === undefined && base?.wcag?.summary !== undefined
-          ? { summary: base.wcag.summary }
+        ...(incoming.wcag.summary === undefined &&
+        effectiveBase?.wcag?.summary !== undefined
+          ? { summary: effectiveBase.wcag.summary }
           : {}),
-        updatedAt: incoming.wcag.updatedAt ?? effectiveIso,
+        updatedAt: incoming.wcag.updatedAt ?? incomingFallbackIso,
       }
-    : base?.wcag;
+    : effectiveBase?.wcag;
 
   const mergedSecurity = incoming.security
     ? {
-        ...(base?.security ?? {}),
+        ...(effectiveBase?.security ?? {}),
         ...incoming.security,
         ...(incoming.security.blockingAlerts === undefined &&
-        base?.security?.blockingAlerts !== undefined
-          ? { blockingAlerts: base.security.blockingAlerts }
+        effectiveBase?.security?.blockingAlerts !== undefined
+          ? { blockingAlerts: effectiveBase.security.blockingAlerts }
           : {}),
         ...(incoming.security.highVulnCount === undefined &&
-        base?.security?.highVulnCount !== undefined
-          ? { highVulnCount: base.security.highVulnCount }
+        effectiveBase?.security?.highVulnCount !== undefined
+          ? { highVulnCount: effectiveBase.security.highVulnCount }
           : {}),
         ...(incoming.security.criticalVulnCount === undefined &&
-        base?.security?.criticalVulnCount !== undefined
-          ? { criticalVulnCount: base.security.criticalVulnCount }
+        effectiveBase?.security?.criticalVulnCount !== undefined
+          ? { criticalVulnCount: effectiveBase.security.criticalVulnCount }
           : {}),
         ...(incoming.security.summary === undefined &&
-        base?.security?.summary !== undefined
-          ? { summary: base.security.summary }
+        effectiveBase?.security?.summary !== undefined
+          ? { summary: effectiveBase.security.summary }
           : {}),
-        updatedAt: incoming.security.updatedAt ?? effectiveIso,
+        updatedAt: incoming.security.updatedAt ?? incomingFallbackIso,
       }
-    : base?.security;
+    : effectiveBase?.security;
+
+  const shouldRederiveA11yLoop = Boolean(incoming.wcag && !incoming.loops?.a11y);
+  const shouldRederiveSecurityLoop = Boolean(
+    incoming.security && !incoming.loops?.security,
+  );
 
   let mergedLoops: EdgeGatewayTelemetry['loops'];
-  if (base?.loops || incoming.loops) {
+  if (effectiveBase?.loops || incoming.loops) {
     const safeLoops: NonNullable<EdgeGatewayTelemetry['loops']> = Object.create(
       null,
     ) as NonNullable<EdgeGatewayTelemetry['loops']>;
-    if (base?.loops) {
-      for (const [k, v] of Object.entries(base.loops)) {
-        if (!isForbiddenPrototypeKey(k)) {
-          safeLoops[k] = v;
-        }
+    if (effectiveBase?.loops) {
+      for (const [k, v] of Object.entries(effectiveBase.loops)) {
+        if (isForbiddenPrototypeKey(k)) continue;
+        if (k === 'a11y' && shouldRederiveA11yLoop) continue;
+        if (k === 'security' && shouldRederiveSecurityLoop) continue;
+        safeLoops[k] = v;
       }
     }
     if (incoming.loops) {
@@ -431,7 +515,7 @@ export function mergeGatewayTelemetry(
     ...(mergedWcag ? { wcag: mergedWcag } : {}),
     ...(mergedSecurity ? { security: mergedSecurity } : {}),
     ...(mergedLoops ? { loops: mergedLoops } : {}),
-    updatedAt: effectiveIso,
+    updatedAt: incoming.updatedAt || effectiveBase?.updatedAt || effectiveIso,
   };
 }
 
@@ -508,6 +592,7 @@ export function applyGitHubRoleFallback(
   runs: RawGitHubRun[],
   nowMs: number,
   syncedAtIso: string,
+  options?: { skipMergedPrFallback?: boolean },
 ): Record<string, EdgeRoleTaskState> {
   const roles: Record<string, EdgeRoleTaskState> = explicitRoles
     ? pruneExpiredRoles(explicitRoles, nowMs)
@@ -683,7 +768,7 @@ export function applyGitHubRoleFallback(
         expiresAt,
       };
     }
-  } else {
+  } else if (!options?.skipMergedPrFallback) {
     // Recently merged PR completion window fallback when no open PR exists
     const latestMergedPr = pulls.find(
       (pr) =>

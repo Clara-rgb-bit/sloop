@@ -543,4 +543,74 @@ describe('useWorkflowEngine — five-stage alignment across idle, preview & repl
       }),
     ).toBe('work');
   });
+
+  it('scopes activeCiRun to openPull.branch so an active main run does not hijack Draft PR #42 into qa_ci', () => {
+    const nowIso = '2026-12-28T10:00:00Z';
+    const draftPr = {
+      number: 42,
+      title: 'feat: draft feature',
+      state: 'OPEN' as const,
+      isDraft: true,
+      branch: 'feat/draft',
+      updatedAt: nowIso,
+      mergedAt: null,
+    };
+
+    const withMainRunOnly = deriveCoreWorkflowFromGitHub({
+      pulls: [draftPr],
+      runs: [
+        {
+          id: 777,
+          name: 'Cloudflare Pages Deploy',
+          status: 'in_progress',
+          conclusion: '',
+          branch: 'main',
+          updatedAt: nowIso,
+        },
+      ],
+      recentCommit: null,
+      syncedAtIso: nowIso,
+      nowMs: Date.parse(nowIso),
+    });
+
+    expect(withMainRunOnly.kind).toBe('derived');
+    if (withMainRunOnly.kind === 'derived') {
+      expect(withMainRunOnly.payload.stage).toBe('dev_dispatch');
+      expect(withMainRunOnly.payload.ciStatus).toBe('idle');
+      expect(withMainRunOnly.payload.prNumber).toBe(42);
+      expect(withMainRunOnly.payload.runId).toBeNull();
+    }
+
+    const withBranchRun = deriveCoreWorkflowFromGitHub({
+      pulls: [draftPr],
+      runs: [
+        {
+          id: 777,
+          name: 'Cloudflare Pages Deploy',
+          status: 'in_progress',
+          conclusion: '',
+          branch: 'main',
+          updatedAt: nowIso,
+        },
+        {
+          id: 888,
+          name: 'CI',
+          status: 'in_progress',
+          conclusion: '',
+          branch: 'feat/draft',
+          updatedAt: nowIso,
+        },
+      ],
+      recentCommit: null,
+      syncedAtIso: nowIso,
+      nowMs: Date.parse(nowIso),
+    });
+
+    expect(withBranchRun.kind).toBe('derived');
+    if (withBranchRun.kind === 'derived') {
+      expect(withBranchRun.payload.stage).toBe('qa_ci');
+      expect(withBranchRun.payload.ciStatus).toBe('running');
+      expect(withBranchRun.payload.runId).toBe(888);
+    }
+  });
 });
