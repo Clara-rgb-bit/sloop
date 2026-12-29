@@ -300,6 +300,7 @@ describe('deriveCoreWorkflowFromGitHub — main branch run filtering', () => {
 describe('useWorkflowEngine — five-stage alignment across idle, preview & replay', () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 

@@ -115,6 +115,7 @@ describe('Honest read-only live UX, local drafts, and live per-Loop metrics', ()
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     clearGitHubCache();
     window.localStorage.clear();

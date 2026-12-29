@@ -1,11 +1,20 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { ClaraLlmPilotPanel } from '../components/ClaraLlmPilotPanel';
-import { buildCharacters3D } from '../components/VirtualOfficeStage';
+import {
+  VirtualOfficeStage,
+  buildCharacters3D,
+} from '../components/VirtualOfficeStage';
 import { CLARA_LOOP_ID } from '../data/officeCharacters';
 import { SEED_LOOPS, SEED_TASKS } from '../data/seedData';
+import {
+  getClaraChatStoreSnapshot,
+  regenerateLastClaraReply,
+  resetClaraChatOnConfigClear,
+  sendClaraChatMessage,
+} from '../services/claraChatStore';
 import {
   CLARA_LLM_CONFIG_STORAGE_KEY,
   buildClaraSystemPrompt,
@@ -16,6 +25,7 @@ import {
   formatClaraLlmError,
   isLocalEndpoint,
   loadClaraLlmConfig,
+  loadClaraMemoryBook,
   parseDispatchIntentFromPayload,
   resolveChatCompletionsUrl,
   saveClaraLlmConfig,
@@ -23,7 +33,12 @@ import {
   validateClaraLlmConfig,
 } from '../services/claraLlm';
 import { DEFAULT_WORKFLOW_STATE } from '../services/workflowState';
+import {
+  EXCHANGE_TOTAL_DURATION_MS,
+  RECEIVER_BEAT_DELAY_MS,
+} from '../three/handoffDialogue';
 import type { ResolvedWorkflowState } from '../types/workflow';
+import { computeOverviewMetrics } from '../utils/metrics';
 
 function makeSseResponse(chunks: string[]): Response {
   const encoder = new TextEncoder();
@@ -528,10 +543,9 @@ describe('Clara BYOK LLM UI, 3D linkage & dispatch integration', () => {
       apiKey: '',
     });
 
-    const originalFetch = globalThis.fetch;
     vi.stubGlobal(
       'fetch',
-      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      vi.fn((input: RequestInfo | URL) => {
         const url = String(input);
         if (url.startsWith('http://localhost:11434/v1/chat/completions')) {
           return Promise.resolve(
@@ -542,9 +556,7 @@ describe('Clara BYOK LLM UI, 3D linkage & dispatch integration', () => {
             ]),
           );
         }
-        return originalFetch
-          ? originalFetch(input, init)
-          : Promise.resolve(new Response('{}', { status: 404 }));
+        return Promise.reject(new Error('offline in unit test'));
       }),
     );
 
@@ -590,5 +602,303 @@ describe('Clara BYOK LLM UI, 3D linkage & dispatch integration', () => {
     expect(
       screen.getByTestId(`office-character-bubble-${CLARA_LOOP_ID}`),
     ).toHaveTextContent('派发：梳理 Q3 路线图');
+  });
+
+  it('displays user-confirmed Clara dispatch bubbles during break mode in 2D and 3D while keeping automated handoff bubbles suppressed', async () => {
+    const loopById = new Map(SEED_LOOPS.map((loop) => [loop.id, loop]));
+
+    // 1) 3D character builder: automated handoffExchange remains hidden during break mode,
+    //    whereas user-initiated customHandoffExchange renders on both permanent and temp roles.
+    const breakBeatBubbles = {
+      [CLARA_LOOP_ID]: {
+        characterId: CLARA_LOOP_ID,
+        role: 'sender' as const,
+        text: '派发：梳理 Q3 路线图',
+      },
+      yEfP99g5IZw: {
+        characterId: 'yEfP99g5IZw',
+        role: 'receiver' as const,
+        text: '收到，马上跟进处理',
+      },
+      'temp-dev-engineer': {
+        characterId: 'temp-dev-engineer',
+        role: 'receiver' as const,
+        text: '收到，马上跟进处理',
+      },
+    };
+    const automatedChars3D = buildCharacters3D({
+      loopById,
+      stage: 'deploy_release',
+      roles: {},
+      activeTempIds: [],
+      claraMotion: { targetLoopId: null, bubble: '茶歇待机' },
+      summonedDepartmentId: null,
+      isIssueAlert: false,
+      isAmbientIdlePatrol: false,
+      isBreakMode: true,
+      isReleaseBeat: false,
+      breakTick: 0,
+      activeBeatBubbles: breakBeatBubbles,
+      strollTick: 0,
+      selectedLoopId: 'ALL',
+      claraSyncPulse: false,
+      taskCountByLoop: new Map(),
+      selectedCollaboratorId: null,
+      officeModeOverride: 'auto',
+      isActiveHandoff: false,
+      hasCustomHandoffExchange: false,
+    });
+    expect(automatedChars3D.find((c) => c.id === CLARA_LOOP_ID)?.bubble).not.toBe(
+      '派发：梳理 Q3 路线图',
+    );
+    expect(automatedChars3D.find((c) => c.id === 'yEfP99g5IZw')?.bubble).not.toBe(
+      '收到，马上跟进处理',
+    );
+    expect(automatedChars3D.find((c) => c.id === 'temp-dev-engineer')?.bubble).not.toBe(
+      '收到，马上跟进处理',
+    );
+
+    const customChars3D = buildCharacters3D({
+      loopById,
+      stage: 'deploy_release',
+      roles: {},
+      activeTempIds: [],
+      claraMotion: { targetLoopId: null, bubble: '茶歇待机' },
+      summonedDepartmentId: null,
+      isIssueAlert: false,
+      isAmbientIdlePatrol: false,
+      isBreakMode: true,
+      isReleaseBeat: false,
+      breakTick: 0,
+      activeBeatBubbles: breakBeatBubbles,
+      strollTick: 0,
+      selectedLoopId: 'ALL',
+      claraSyncPulse: false,
+      taskCountByLoop: new Map(),
+      selectedCollaboratorId: null,
+      officeModeOverride: 'auto',
+      isActiveHandoff: false,
+      hasCustomHandoffExchange: true,
+    });
+    expect(customChars3D.find((c) => c.id === CLARA_LOOP_ID)?.bubble).toBe(
+      '派发：梳理 Q3 路线图',
+    );
+    expect(customChars3D.find((c) => c.id === 'yEfP99g5IZw')?.bubble).toBe(
+      '收到，马上跟进处理',
+    );
+    expect(customChars3D.find((c) => c.id === 'temp-dev-engineer')?.bubble).toBe(
+      '收到，马上跟进处理',
+    );
+
+    // 2) 2D VirtualOfficeStage: confirming Clara dispatch while in settled break mode
+    //    renders sender + receiver bubbles and auto-dismisses after EXCHANGE_TOTAL_DURATION_MS.
+    const user = userEvent.setup();
+    saveClaraLlmConfig({
+      baseUrl: 'http://localhost:11434/v1',
+      model: 'qwen2.5',
+      apiKey: '',
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.startsWith('http://localhost:11434/v1/chat/completions')) {
+          return Promise.resolve(
+            makeSseResponse([
+              'data: {"choices":[{"delta":{"content":"已准备派发给产品经理。"}}]}\n\n',
+              'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_pm_break","function":{"name":"dispatch_task","arguments":"{\\"targetRole\\":\\"产品经理\\",\\"title\\":\\"梳理 Q3 路线图\\",\\"summary\\":\\"对齐核心体验优先级\\",\\"priority\\":\\"P1\\"}"}}]}}]}\n\n',
+              'data: [DONE]\n\n',
+            ]),
+          );
+        }
+        return Promise.reject(new Error('offline in unit test'));
+      }),
+    );
+
+    const idleBreakWorkflow = makeWorkflowFixture({
+      stage: 'deploy_release',
+      stageIndex: 6,
+      lifecyclePhase: 'idle',
+      stageLabel: '茶歇待机',
+      activeDepartment: '全员茶歇待机',
+      activeRoles: [],
+    });
+
+    render(
+      <VirtualOfficeStage
+        loops={SEED_LOOPS}
+        tasks={SEED_TASKS}
+        workflow={idleBreakWorkflow}
+        selectedLoopId={CLARA_LOOP_ID}
+        selectedCollaboratorId={null}
+        metrics={computeOverviewMetrics(SEED_LOOPS, SEED_TASKS)}
+        isReplaying={false}
+        hasManualOverride={false}
+        taskCountByLoop={new Map()}
+        activePrNumber={null}
+        activePrCiLabel="CI 通过"
+        activePrCiTone="emerald"
+        githubActionsSummary="自动流水线正常"
+        onSelectLoop={vi.fn()}
+        onSelectCollaborator={vi.fn()}
+        onClearSelection={vi.fn()}
+        onToggleReplay={vi.fn()}
+        onSelectStage={vi.fn()}
+        onClearStageOverride={vi.fn()}
+      />,
+    );
+
+    const claraDrawer = screen.getByTestId('office-character-drawer');
+    await user.type(
+      within(claraDrawer).getByTestId('clara-llm-chat-input'),
+      '让产品经理梳理 Q3 路线图',
+    );
+    await user.click(within(claraDrawer).getByTestId('clara-llm-send-btn'));
+
+    const dispatchCard = await within(claraDrawer).findByTestId('clara-llm-dispatch-card');
+
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        within(dispatchCard).getByTestId('clara-llm-dispatch-confirm-btn').click();
+        await Promise.resolve();
+      });
+
+      expect(
+        screen.getByTestId(`office-character-bubble-${CLARA_LOOP_ID}`),
+      ).toHaveTextContent('派发：梳理 Q3 路线图');
+
+      await act(async () => {
+        vi.advanceTimersByTime(RECEIVER_BEAT_DELAY_MS);
+      });
+      expect(
+        screen.getByTestId('office-character-bubble-yEfP99g5IZw'),
+      ).toHaveTextContent('收到，马上跟进处理');
+
+      await act(async () => {
+        vi.advanceTimersByTime(EXCHANGE_TOTAL_DURATION_MS);
+      });
+      expect(
+        screen.getByTestId(`office-character-bubble-${CLARA_LOOP_ID}`),
+      ).not.toHaveTextContent('派发：梳理 Q3 路线图');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('slices trailing user turn on regenerateLastClaraReply so no consecutive user messages are sent and memory extraction is not re-triggered', async () => {
+    resetClaraChatOnConfigClear();
+    const sentPayloads: Array<Array<{ role: string; content: string }>> = [];
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        messages: Array<{ role: string; content: string }>;
+      };
+      sentPayloads.push(body.messages);
+      return Promise.resolve(
+        makeSseResponse([
+          'data: {"choices":[{"delta":{"content":"好的，我会保持简短回答。"}}]}\n\n',
+          'data: [DONE]\n\n',
+        ]),
+      );
+    });
+
+    const config = {
+      baseUrl: 'http://localhost:11434/v1',
+      model: 'qwen2.5',
+      apiKey: '',
+    };
+    const snapshot = {
+      workflow: makeWorkflowFixture(),
+      tasks: SEED_TASKS,
+    };
+
+    await sendClaraChatMessage({
+      config,
+      text: '请记住以后回答尽量简短',
+      snapshot,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(loadClaraMemoryBook().length).toBeGreaterThan(0);
+    expect(getClaraChatStoreSnapshot().memoryNotice).toContain('记忆本');
+
+    await regenerateLastClaraReply({
+      config,
+      snapshot,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(sentPayloads).toHaveLength(2);
+    const retryMessages = sentPayloads[1];
+    // Verify no consecutive role: 'user' messages exist in the retry payload
+    for (let i = 1; i < retryMessages.length; i += 1) {
+      expect(
+        retryMessages[i - 1].role === 'user' && retryMessages[i].role === 'user',
+      ).toBe(false);
+    }
+    const userTurnsInRetry = retryMessages.filter((m) => m.role === 'user');
+    expect(userTurnsInRetry).toHaveLength(1);
+    expect(userTurnsInRetry[0].content).toBe('请记住以后回答尽量简短');
+    // Retry must not re-trigger memory capture notice
+    expect(getClaraChatStoreSnapshot().memoryNotice).toBe('');
+  });
+
+  it('clears isStreaming on partial assistant reply after mid-stream error and unlocks copy and regenerate buttons', async () => {
+    resetClaraChatOnConfigClear();
+    const user = userEvent.setup();
+    saveClaraLlmConfig({
+      baseUrl: 'http://localhost:11434/v1',
+      model: 'qwen2.5',
+      apiKey: '',
+    });
+
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn(() => {
+      let sentFirst = false;
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!sentFirst) {
+            sentFirst = true;
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"先同步一半进度"}}]}\n\n'),
+            );
+          } else {
+            controller.error(new Error('Stream connection reset'));
+          }
+        },
+      });
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <ClaraLlmPilotPanel
+        workflow={makeWorkflowFixture()}
+        tasks={SEED_TASKS}
+      />,
+    );
+
+    await user.type(screen.getByTestId('clara-llm-chat-input'), '汇报当前状态');
+    await user.click(screen.getByTestId('clara-llm-send-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Stream connection reset');
+    });
+
+    // Partial assistant reply is preserved with isStreaming === false
+    const snap = getClaraChatStoreSnapshot();
+    const partialMsg = snap.messages.find((m) => m.role === 'assistant');
+    expect(partialMsg?.content).toBe('先同步一半进度');
+    expect(partialMsg?.isStreaming).toBe(false);
+
+    // Blinking stream cursor is gone and copy + regenerate controls are rendered
+    expect(document.querySelector('.clara-llm-stream-cursor')).toBeNull();
+    expect(screen.getByTestId('clara-llm-copy-btn')).toBeInTheDocument();
+    expect(screen.getByTestId('clara-llm-regenerate-btn')).toBeInTheDocument();
   });
 });

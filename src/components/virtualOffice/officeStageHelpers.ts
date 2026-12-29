@@ -303,6 +303,7 @@ export interface BuildCharacters3DParams {
   selectedCollaboratorId: string | null;
   officeModeOverride: OfficeModeOverride;
   isActiveHandoff: boolean;
+  hasCustomHandoffExchange?: boolean;
   claraLlmActivity?: ClaraLlmActivityState;
   claraQueuedTaskCount?: number;
 }
@@ -330,6 +331,7 @@ export function buildCharacters3D({
   selectedCollaboratorId,
   officeModeOverride,
   isActiveHandoff,
+  hasCustomHandoffExchange = false,
   claraLlmActivity,
   claraQueuedTaskCount = 0,
 }: BuildCharacters3DParams): Office3DCharacterInput[] {
@@ -438,7 +440,8 @@ export function buildCharacters3D({
     }
 
     // Apply transient sequential Q&A handoff bubble when active for this character
-    const beatBubble = !isBreakMode ? activeBeatBubbles[loop.id] : undefined;
+    const beatBubble =
+      !isBreakMode || hasCustomHandoffExchange ? activeBeatBubbles[loop.id] : undefined;
     if (beatBubble) {
       bubble = beatBubble.text;
       isSpeaking = true;
@@ -557,7 +560,8 @@ export function buildCharacters3D({
       }
     }
 
-    const beatBubble = !isBreakMode ? activeBeatBubbles[collab.id] : undefined;
+    const beatBubble =
+      !isBreakMode || hasCustomHandoffExchange ? activeBeatBubbles[collab.id] : undefined;
     if (beatBubble) {
       bubble = beatBubble.text;
       isSpeaking = true;

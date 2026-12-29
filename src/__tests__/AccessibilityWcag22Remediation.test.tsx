@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import globalCss from '../styles/global.css?raw';
@@ -140,6 +140,7 @@ describe('WCAG 2.2 Accessibility Remediations (Scroll Regions, Clara Panel, Over
   });
 
   afterEach(() => {
+    cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     resetClaraChatOnConfigClear();
@@ -297,7 +298,7 @@ describe('WCAG 2.2 Accessibility Remediations (Scroll Regions, Clara Panel, Over
   });
 
   describe('2. Clara chat panel WCAG 2.2 remediation', () => {
-    it('supports APG roving-tabindex keyboard navigation on clara-drawer-tablist (ArrowRight, ArrowLeft, Home, End)', () => {
+    it('supports APG roving-tabindex keyboard navigation on clara-drawer-tablist (ArrowRight, ArrowLeft, Home, End)', async () => {
       const workflow = makeWorkflowFixture();
       render(<VirtualOfficeStage {...makeVirtualOfficeProps(workflow)} />);
 
@@ -316,6 +317,7 @@ describe('WCAG 2.2 Accessibility Remediations (Scroll Regions, Clara Panel, Over
       expect(chatTab).toHaveAttribute('tabindex', '0');
       expect(detailsTab).toHaveAttribute('tabindex', '-1');
       expect(document.activeElement).toBe(chatTab);
+      await screen.findByTestId('clara-llm-pilot-section');
 
       fireEvent.keyDown(chatTab, { key: 'End' });
       expect(detailsTab).toHaveAttribute('aria-selected', 'true');
