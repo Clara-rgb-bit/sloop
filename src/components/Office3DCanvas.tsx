@@ -478,40 +478,25 @@ export const Office3DCanvas = memo(function Office3DCanvas({
     scene.background = new THREE.Color(initialMood.backgroundHex);
     scene.fog = new THREE.FogExp2(initialMood.fogHex, 0.011);
 
-    let pmremGenerator: THREE.PMREMGenerator | null = null;
     let envTarget: THREE.WebGLRenderTarget | null = null;
-    let deferredPmremIdleId: number | null = null;
-    let deferredPmremTimerId = 0;
     let hasCompletedInitialPmrem = false;
-    const cancelDeferredEnvironmentMap = () => {
-      if (deferredPmremIdleId !== null) {
-        if (typeof window.cancelIdleCallback === 'function') {
-          window.cancelIdleCallback(deferredPmremIdleId);
-        }
-        deferredPmremIdleId = null;
-      }
-      if (deferredPmremTimerId !== 0) {
-        window.clearTimeout(deferredPmremTimerId);
-        deferredPmremTimerId = 0;
-      }
-    };
     const disposeEnvResources = () => {
+      scene.environment = null;
       envTarget?.dispose();
       envTarget = null;
-      pmremGenerator?.dispose();
-      pmremGenerator = null;
     };
     const rebuildEnvironmentMap = () => {
       disposeEnvResources();
-      pmremGenerator = new THREE.PMREMGenerator(renderer);
+      const generator = new THREE.PMREMGenerator(renderer);
       const roomEnv = new RoomEnvironment();
       try {
-        envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+        envTarget = generator.fromScene(roomEnv, 0.04);
         scene.environment = envTarget.texture;
         scene.environmentIntensity = OFFICE_RENDER_STABILITY.environmentIntensity;
         hasCompletedInitialPmrem = true;
       } finally {
         roomEnv.dispose();
+        generator.dispose();
       }
     };
 
@@ -1268,7 +1253,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       if (isDisposed) return;
       isDisposed = true;
       isEffectDisposed = true;
-      cancelDeferredEnvironmentMap();
       stopAllScheduledFrames();
       if (contextLostTimerId !== 0) {
         window.clearTimeout(contextLostTimerId);
@@ -1277,37 +1261,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       propsRef.current.onFatalError?.(
         error instanceof Error ? error : new Error(String(error)),
       );
-    };
-
-    const scheduleDeferredEnvironmentMap = () => {
-      if (
-        isDisposed ||
-        isContextLost ||
-        hasCompletedInitialPmrem ||
-        deferredPmremIdleId !== null ||
-        deferredPmremTimerId !== 0
-      ) {
-        return;
-      }
-      const runDeferredPmrem = () => {
-        deferredPmremIdleId = null;
-        deferredPmremTimerId = 0;
-        if (isDisposed || isContextLost || hasCompletedInitialPmrem) return;
-        try {
-          rebuildEnvironmentMap();
-          if (propsRef.current.isPaused) {
-            schedulePausedRenderRef.current?.();
-          }
-        } catch (error) {
-          disposeEnvResources();
-          reportFatalError(error);
-        }
-      };
-      if (typeof window.requestIdleCallback === 'function') {
-        deferredPmremIdleId = window.requestIdleCallback(runDeferredPmrem, { timeout: 250 });
-      } else {
-        deferredPmremTimerId = window.setTimeout(runDeferredPmrem, 50);
-      }
     };
 
     // Preallocated scratch buffers reused across every 60fps frame (zero steady-state allocations)
@@ -1738,11 +1691,17 @@ export const Office3DCanvas = memo(function Office3DCanvas({
           }
         }
 
-        renderer.render(scene, camera);
-
         if (!hasCompletedInitialPmrem) {
-          scheduleDeferredEnvironmentMap();
+          try {
+            rebuildEnvironmentMap();
+          } catch (error) {
+            disposeEnvResources();
+            reportFatalError(error);
+            return;
+          }
         }
+
+        renderer.render(scene, camera);
 
         // Direct GPU-composited DOM transform update at full 60fps — ZERO React setState, ZERO per-frame allocations & dirty-checked DOM writes!
         const { width: w, height: h } = canvasSizeRef.current;
@@ -1969,7 +1928,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       event.preventDefault();
       if (isDisposed) return;
       isContextLost = true;
-      cancelDeferredEnvironmentMap();
       stopAllScheduledFrames();
       if (contextLostTimerId !== 0) {
         window.clearTimeout(contextLostTimerId);
@@ -1989,7 +1947,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         contextLostTimerId = 0;
       }
       isContextLost = false;
-      cancelDeferredEnvironmentMap();
       try {
         rebuildEnvironmentMap();
         renderer.shadowMap.needsUpdate = true;
@@ -2053,7 +2010,6 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       updateRafPlaybackRef.current = null;
       schedulePausedRenderRef.current = null;
       window.clearInterval(moodIntervalId);
-      cancelDeferredEnvironmentMap();
       if (contextLostTimerId !== 0) {
         window.clearTimeout(contextLostTimerId);
         contextLostTimerId = 0;

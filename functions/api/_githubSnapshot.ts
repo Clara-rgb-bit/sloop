@@ -423,15 +423,57 @@ async function enrichFailedWorkflowRuns(
   }
 
   let remainingBudget = MAX_FAILURE_ENRICHMENT_REQUESTS;
-  const checkRunsCacheBySha = new Map<string, Array<Record<string, unknown>> | null>();
+  const tryConsumeBudget = (): boolean => {
+    if (remainingBudget <= 0) return false;
+    remainingBudget -= 1;
+    return true;
+  };
 
-  for (let i = 0; i < failedRuns.length; i += 1) {
-    const run = failedRuns[i];
-    if (i >= MAX_FAILED_RUNS_TO_ENRICH || remainingBudget <= 0) {
-      run.failure_summary = null;
-      continue;
-    }
+  const checkRunsPromiseBySha = new Map<
+    string,
+    Promise<Array<Record<string, unknown>> | null>
+  >();
+  const annotationSummaryPromiseByCheckId = new Map<number, Promise<string>>();
 
+  const getCheckRunsForSha = (
+    headSha: string,
+  ): Promise<Array<Record<string, unknown>> | null> => {
+    const existing = checkRunsPromiseBySha.get(headSha);
+    if (existing) return existing;
+    if (!tryConsumeBudget()) return Promise.resolve(null);
+    const checkRunsUrl = `${GITHUB_API_BASE}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=20`;
+    const promise = fetchGitHubResource<{ check_runs?: unknown[] }>(
+      checkRunsUrl,
+      headers,
+    ).then((outcome) =>
+      outcome.ok && Array.isArray(outcome.data?.check_runs)
+        ? outcome.data.check_runs.filter(isRecord)
+        : null,
+    );
+    checkRunsPromiseBySha.set(headSha, promise);
+    return promise;
+  };
+
+  const getAnnotationSummaryForCheckId = (checkId: number): Promise<string> => {
+    const existing = annotationSummaryPromiseByCheckId.get(checkId);
+    if (existing) return existing;
+    if (!tryConsumeBudget()) return Promise.resolve('');
+    const annotationsUrl = `${GITHUB_API_BASE}/check-runs/${checkId}/annotations?per_page=5`;
+    const promise = fetchGitHubResource<unknown[]>(
+      annotationsUrl,
+      headers,
+    ).then((annOutcome) =>
+      annOutcome.ok ? extractAnnotationSummary(annOutcome.data) : '',
+    );
+    annotationSummaryPromiseByCheckId.set(checkId, promise);
+    return promise;
+  };
+
+  for (let i = MAX_FAILED_RUNS_TO_ENRICH; i < failedRuns.length; i += 1) {
+    failedRuns[i].failure_summary = null;
+  }
+
+  const enrichSingleRun = async (run: Record<string, unknown>): Promise<void> => {
     let extracted: CiFailureSummary | null = null;
     let fallbackCheckName: string | undefined;
     const attemptedAnnotationCheckIds = new Set<number>();
@@ -440,20 +482,7 @@ async function enrichFailedWorkflowRuns(
       typeof run.head_sha === 'string' ? run.head_sha.trim() : '';
 
     if (headSha) {
-      let checkRuns = checkRunsCacheBySha.get(headSha);
-      if (checkRuns === undefined && remainingBudget > 0) {
-        remainingBudget -= 1;
-        const checkRunsUrl = `${GITHUB_API_BASE}/commits/${encodeURIComponent(headSha)}/check-runs?per_page=20`;
-        const outcome = await fetchGitHubResource<{ check_runs?: unknown[] }>(
-          checkRunsUrl,
-          headers,
-        );
-        checkRuns =
-          outcome.ok && Array.isArray(outcome.data?.check_runs)
-            ? outcome.data.check_runs.filter(isRecord)
-            : null;
-        checkRunsCacheBySha.set(headSha, checkRuns);
-      }
+      const checkRuns = await getCheckRunsForSha(headSha);
 
       const failedCheck = checkRuns?.find((check) =>
         isFailedOrTimedOutConclusion(check.conclusion),
@@ -477,19 +506,10 @@ async function enrichFailedWorkflowRuns(
         } else if (
           typeof failedCheck.id === 'number' &&
           Number.isFinite(failedCheck.id) &&
-          !attemptedAnnotationCheckIds.has(failedCheck.id) &&
-          remainingBudget > 0
+          !attemptedAnnotationCheckIds.has(failedCheck.id)
         ) {
           attemptedAnnotationCheckIds.add(failedCheck.id);
-          remainingBudget -= 1;
-          const annotationsUrl = `${GITHUB_API_BASE}/check-runs/${failedCheck.id}/annotations?per_page=5`;
-          const annOutcome = await fetchGitHubResource<unknown[]>(
-            annotationsUrl,
-            headers,
-          );
-          const annSummary = annOutcome.ok
-            ? extractAnnotationSummary(annOutcome.data)
-            : '';
+          const annSummary = await getAnnotationSummaryForCheckId(failedCheck.id);
           if (annSummary) {
             extracted = {
               ...(checkName ? { checkName } : {}),
@@ -505,9 +525,8 @@ async function enrichFailedWorkflowRuns(
       !extracted &&
       typeof run.id === 'number' &&
       Number.isFinite(run.id) &&
-      remainingBudget > 0
+      tryConsumeBudget()
     ) {
-      remainingBudget -= 1;
       const jobsUrl = `${GITHUB_API_BASE}/actions/runs/${run.id}/jobs?per_page=20`;
       const jobsOutcome = await fetchGitHubResource<{ jobs?: unknown[] }>(
         jobsUrl,
@@ -521,19 +540,10 @@ async function enrichFailedWorkflowRuns(
         let annSummary = '';
         if (
           jobInfo.jobId !== undefined &&
-          !attemptedAnnotationCheckIds.has(jobInfo.jobId) &&
-          remainingBudget > 0
+          !attemptedAnnotationCheckIds.has(jobInfo.jobId)
         ) {
           attemptedAnnotationCheckIds.add(jobInfo.jobId);
-          remainingBudget -= 1;
-          const annotationsUrl = `${GITHUB_API_BASE}/check-runs/${jobInfo.jobId}/annotations?per_page=5`;
-          const annOutcome = await fetchGitHubResource<unknown[]>(
-            annotationsUrl,
-            headers,
-          );
-          annSummary = annOutcome.ok
-            ? extractAnnotationSummary(annOutcome.data)
-            : '';
+          annSummary = await getAnnotationSummaryForCheckId(jobInfo.jobId);
         }
 
         const resolvedCheckName = jobInfo.jobName || fallbackCheckName;
@@ -553,7 +563,11 @@ async function enrichFailedWorkflowRuns(
     }
 
     run.failure_summary = extracted;
-  }
+  };
+
+  await Promise.all(
+    failedRuns.slice(0, MAX_FAILED_RUNS_TO_ENRICH).map((run) => enrichSingleRun(run)),
+  );
 }
 
 function attachRecentPullCiMetadata(

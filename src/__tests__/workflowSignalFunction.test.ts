@@ -4154,11 +4154,12 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
     expect(partialPostBody.warnings?.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('fetches WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL conditionally on GET only when open signal lacks full gateway metrics', async () => {
+  it('prefetches WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL in Wave 1 and skips closed-issue comment fetches when open signal has full gateway metrics', async () => {
     const nowIso = new Date().toISOString();
     vi.stubGlobal('caches', undefined);
 
     let closedFetchCount = 0;
+    let closedCommentsFetchCount = 0;
 
     vi.stubGlobal(
       'fetch',
@@ -4191,6 +4192,24 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
         }
         if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
           closedFetchCount += 1;
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1199,
+                title: '[workflow-signal] Older closed',
+                state: 'closed',
+                comments: 2,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: 'No gateway in body',
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/1199/comments')) {
+          closedCommentsFetchCount += 1;
           return Promise.resolve(jsonResponse([]));
         }
         if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
@@ -4207,9 +4226,12 @@ describe('Bundled Security, Persistence, Cache & Gateway Hardening Regressions',
       createGetContext({ GITHUB_TOKEN: 'ghp_cond_full' }).context,
     );
     expect(resFull.status).toBe(200);
-    expect(closedFetchCount).toBe(0);
+    // Speculative Wave 1 closed-issues list prefetch runs once, but closed-issue comment fallback is skipped
+    expect(closedFetchCount).toBe(1);
+    expect(closedCommentsFetchCount).toBe(0);
 
-    // When no open signal exists, closed-issue fallback IS fetched
+    // When no open signal exists, Wave 1 prefetched closed issues populate fallback gateway without a second list fetch
+    closedFetchCount = 0;
     vi.stubGlobal(
       'fetch',
       vi.fn((input: RequestInfo | URL) => {
@@ -5432,6 +5454,147 @@ describe('Q-01 Edge Workflow, Cache Headers, Gateway Re-Synthesis & Queue Persis
     expect(merged.wcag?.updatedAt).toBe(freshFallbackIso);
     expect(merged.security).toBeUndefined();
     expect(merged.loops?.perf?.updatedAt).toBe(liveIso);
+  });
+
+  it('starts closed-signal comment fallback before slow GitHub snapshot resolves and preserves hasActiveOpenPull queue TTL', async () => {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    // 2 hours old: expired under default 30m signal TTL, but fresh under MAX_OPEN_PR_QUEUE_TTL_MS (24h)
+    const agedQueueIso = new Date(nowMs - 2 * 60 * 60_000).toISOString();
+    vi.stubGlobal('caches', undefined);
+
+    let resolveSlowPulls!: () => void;
+    let closedIssuesFetched = false;
+    let closedCommentsStartedBeforePullsSettled = false;
+    let pullsSettled = false;
+    let closedCommentsFetchCount = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === WORKFLOW_GITHUB_SIGNAL_ISSUES_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_OPEN_ISSUES_FALLBACK_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url === WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL) {
+          closedIssuesFetched = true;
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 1301,
+                title: '[workflow-signal] Closed with comment gateway & aged queue',
+                state: 'closed',
+                comments: 1,
+                updated_at: nowIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                labels: [{ name: 'workflow-signal' }],
+                body: 'Closed issue body without inline JSON',
+              },
+            ]),
+          );
+        }
+        if (url.includes('/issues/1301/comments')) {
+          closedCommentsFetchCount += 1;
+          if (!pullsSettled) {
+            closedCommentsStartedBeforePullsSettled = true;
+          }
+          return Promise.resolve(
+            jsonResponse([
+              {
+                id: 8801,
+                created_at: agedQueueIso,
+                updated_at: agedQueueIso,
+                author_association: 'OWNER',
+                user: { login: 'Clara-rgb-bit' },
+                body: JSON.stringify({
+                  stage: 'idle',
+                  updatedAt: agedQueueIso,
+                  gateway: {
+                    wcag: { status: 'pass', complianceRate: 99.7, updatedAt: nowIso },
+                    security: { status: 'pass', blockingAlerts: 0, updatedAt: nowIso },
+                  },
+                  queuedTasks: [
+                    {
+                      id: 'Q-DECOUPLED',
+                      title: 'Preserved under open PR TTL',
+                      priority: 'P1',
+                    },
+                  ],
+                }),
+              },
+            ]),
+          );
+        }
+        if (url === WORKFLOW_GITHUB_PULLS_URL) {
+          return new Promise<Response>((resolve) => {
+            resolveSlowPulls = () => {
+              pullsSettled = true;
+              resolve(
+                jsonResponse([
+                  {
+                    number: 225,
+                    title: 'feat: slow snapshot open PR',
+                    state: 'open',
+                    draft: false,
+                    merged_at: null,
+                    updated_at: nowIso,
+                    html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/225',
+                    user: { login: 'Clara-rgb-bit' },
+                    author_association: 'OWNER',
+                    head: {
+                      ref: 'feat/slow-snapshot',
+                      sha: 'sha_slow_225',
+                      repo: { full_name: 'Clara-rgb-bit/sloop' },
+                    },
+                    base: {
+                      ref: 'main',
+                      repo: { full_name: 'Clara-rgb-bit/sloop' },
+                    },
+                  },
+                ]),
+              );
+            };
+          });
+        }
+        if (url === WORKFLOW_GITHUB_RUNS_URL) {
+          return Promise.resolve(jsonResponse({ workflow_runs: [] }));
+        }
+        if (url === WORKFLOW_GITHUB_COMMITS_URL) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+      }),
+    );
+
+    const pendingRes = onRequestGet(
+      createGetContext({ GITHUB_TOKEN: 'ghp_decoupled_wave1' }).context,
+    );
+
+    // Closed-issues list and closed-issue comment fetch both execute while snapshot pulls are still pending
+    await vi.waitFor(() => {
+      expect(closedIssuesFetched).toBe(true);
+      expect(closedCommentsFetchCount).toBe(1);
+    });
+    expect(closedCommentsStartedBeforePullsSettled).toBe(true);
+
+    resolveSlowPulls();
+
+    const res = await pendingRes;
+    expect(res.status).toBe(200);
+    // Re-evaluation for hasActiveOpenPull must reuse cached comments with 0 extra comment fetches
+    expect(closedCommentsFetchCount).toBe(1);
+    const body = (await res.json()) as {
+      prNumber: number | null;
+      gateway?: { wcag?: { complianceRate?: number } };
+      queuedTasks?: Array<{ id?: string; title: string }>;
+    };
+    expect(body.prNumber).toBe(225);
+    expect(body.gateway?.wcag?.complianceRate).toBe(99.7);
+    expect(body.queuedTasks?.[0]?.id).toBe('Q-DECOUPLED');
   });
 });
 

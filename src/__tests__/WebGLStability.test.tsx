@@ -697,18 +697,20 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     const renderer = mockHarness.lastRenderer!;
     expect(renderer).not.toBeNull();
     expect(raf.pending.size).toBe(1);
-    // Deferred PMREM has not run synchronously before frame 0
+    // PMREM has not run synchronously during mount before frame 0
     expect(mockHarness.pmremInstances).toHaveLength(0);
     expect(mockHarness.envTargets).toHaveLength(0);
 
-    // Flush frame 0 and let deferred PMREM complete
+    // Flush frame 0: PMREM bakes before renderer.render() and disposes PMREMGenerator immediately
     expect(raf.flushOne(16)).toBe(true);
-    vi.advanceTimersByTime(300);
     expect(mockHarness.pmremInstances).toHaveLength(1);
     expect(mockHarness.envTargets).toHaveLength(1);
 
     const initialPmrem = mockHarness.pmremInstances[0];
     const initialEnvTarget = mockHarness.envTargets[0];
+    expect(initialPmrem.fromScene).toHaveBeenCalledTimes(1);
+    expect(initialPmrem.dispose).toHaveBeenCalledTimes(1);
+    expect(initialEnvTarget.dispose).toHaveBeenCalledTimes(0);
 
     // Dispatch webglcontextlost
     const lostEvent = new Event('webglcontextlost', { cancelable: true });
@@ -725,12 +727,13 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     renderer.shadowMap.needsUpdate = false;
     renderer.domElement.dispatchEvent(new Event('webglcontextrestored'));
 
-    // Environment map rebuilt: previous resources disposed, new PMREMGenerator & envTarget created
+    // Environment map rebuilt: previous envTarget disposed, new temporary PMREMGenerator baked & disposed
     expect(initialEnvTarget.dispose).toHaveBeenCalledTimes(1);
     expect(initialPmrem.dispose).toHaveBeenCalledTimes(1);
     expect(mockHarness.pmremInstances).toHaveLength(2);
     expect(mockHarness.envTargets).toHaveLength(2);
     expect(mockHarness.pmremInstances[1].fromScene).toHaveBeenCalledTimes(1);
+    expect(mockHarness.pmremInstances[1].dispose).toHaveBeenCalledTimes(1);
     expect(renderer.shadowMap.needsUpdate).toBe(true);
 
     // RAF playback resumed and advancing past timeout does NOT trigger fatal error
@@ -900,13 +903,14 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
 
     const renderer = mockHarness.lastRenderer!;
     const controls = mockHarness.lastControls!;
-    // Flush frame 0 and let deferred PMREM complete so unmount disposal of envTarget & pmrem is exercised
+    // Flush frame 0 so PMREM bakes before render, immediately disposes generator, and retains envTarget until unmount
     expect(raf.flushOne(16)).toBe(true);
-    vi.advanceTimersByTime(300);
     const pmrem = mockHarness.pmremInstances[0];
     const envTarget = mockHarness.envTargets[0];
     expect(pmrem).toBeDefined();
     expect(envTarget).toBeDefined();
+    expect(pmrem.dispose).toHaveBeenCalledTimes(1);
+    expect(envTarget.dispose).toHaveBeenCalledTimes(0);
     const canvasRemoveSpy = vi.spyOn(renderer.domElement, 'removeEventListener');
 
     // Start a pending context-lost timeout so unmount must clear it too
@@ -1094,7 +1098,7 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     expect(loadRigSpy.mock.calls.length).toBeLessThanOrEqual(3);
   });
 
-  it('defers PMREM environment baking until after GLB fetches start and frame 0 renders', () => {
+  it('bakes PMREM environment before frame 0 renders after GLB fetches start and disposes PMREMGenerator immediately', () => {
     vi.useFakeTimers();
     installObserverMocks();
     const raf = installRafMocks();
@@ -1137,24 +1141,32 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     expect(callOrder).toContain('loadFlagshipCharacterRigAdapter');
     expect(mockHarness.pmremInstances).toHaveLength(0);
 
-    // Frame 0 paints immediately with studio lights before PMREM runs
-    expect(raf.flushOne(16)).toBe(true);
-    expect(mockHarness.lastRenderer!.render).toHaveBeenCalledTimes(1);
-    expect(mockHarness.pmremInstances).toHaveLength(0);
+    // Assert PMREM has already baked & disposed its generator when renderer.render() runs on frame 0
+    const renderer = mockHarness.lastRenderer!;
+    let pmremCountDuringFirstRender = -1;
+    let pmremDisposedDuringFirstRender = -1;
+    renderer.render.mockImplementationOnce(() => {
+      pmremCountDuringFirstRender = mockHarness.pmremInstances.length;
+      pmremDisposedDuringFirstRender =
+        mockHarness.pmremInstances[0]?.dispose.mock.calls.length ?? 0;
+    });
 
-    // Deferred PMREM runs asynchronously after frame 0
-    vi.advanceTimersByTime(300);
+    expect(raf.flushOne(16)).toBe(true);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
+    expect(pmremCountDuringFirstRender).toBe(1);
+    expect(pmremDisposedDuringFirstRender).toBe(1);
     expect(mockHarness.pmremInstances).toHaveLength(1);
     expect(mockHarness.pmremInstances[0].fromScene).toHaveBeenCalledTimes(1);
+    expect(mockHarness.pmremInstances[0].dispose).toHaveBeenCalledTimes(1);
     expect(mockHarness.envTargets).toHaveLength(1);
   });
 
-  it('cancels pending deferred PMREM cleanly on unmount and webglcontextlost without allocating env targets', () => {
+  it('allocates zero PMREM targets if unmount or webglcontextlost occurs before frame 0', () => {
     vi.useFakeTimers();
     installObserverMocks();
-    const raf = installRafMocks();
+    installRafMocks();
 
-    // Case 1: unmount while deferred PMREM is pending
+    // Case 1: unmount before frame 0 runs
     const { unmount } = renderComponent(
       <Office3DCanvas
         characters={makeTestCharacters()}
@@ -1167,14 +1179,13 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
         onFatalError={vi.fn()}
       />,
     );
-    expect(raf.flushOne(16)).toBe(true);
     expect(mockHarness.pmremInstances).toHaveLength(0);
     unmount();
     vi.advanceTimersByTime(500);
     expect(mockHarness.pmremInstances).toHaveLength(0);
     expect(mockHarness.envTargets).toHaveLength(0);
 
-    // Case 2: webglcontextlost while deferred PMREM is pending
+    // Case 2: webglcontextlost before frame 0 runs
     mockHarness.reset();
     const raf2 = installRafMocks();
     renderComponent(
@@ -1190,15 +1201,15 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
       />,
     );
     const renderer2 = mockHarness.lastRenderer!;
-    expect(raf2.flushOne(16)).toBe(true);
     expect(mockHarness.pmremInstances).toHaveLength(0);
     renderer2.domElement.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    expect(raf2.pending.size).toBe(0);
     vi.advanceTimersByTime(500);
     expect(mockHarness.pmremInstances).toHaveLength(0);
     expect(mockHarness.envTargets).toHaveLength(0);
   });
 
-  it('triggers a paused render refresh when deferred PMREM attaches while isPaused is true', () => {
+  it('completes paused initial render in a single draw with PMREM IBL attached and generator disposed', () => {
     vi.useFakeTimers();
     installObserverMocks();
     const raf = installRafMocks();
@@ -1218,19 +1229,19 @@ describe('Workstream 1: WebGL Context-Loss Recovery, Error Boundary Fallback & R
     );
 
     const renderer = mockHarness.lastRenderer!;
-    // Frame 0 paused render
+    // Frame 0 paused render bakes PMREM before draw and finishes in a single draw
     expect(raf.pending.size).toBe(1);
     expect(raf.flushOne(16)).toBe(true);
     expect(renderer.render).toHaveBeenCalledTimes(1);
     expect(raf.pending.size).toBe(0);
-    expect(mockHarness.pmremInstances).toHaveLength(0);
-
-    // Deferred PMREM fires and schedules a paused refresh frame for IBL lighting
-    vi.advanceTimersByTime(300);
     expect(mockHarness.pmremInstances).toHaveLength(1);
-    expect(raf.pending.size).toBe(1);
-    expect(raf.flushOne(32)).toBe(true);
-    expect(renderer.render).toHaveBeenCalledTimes(2);
+    expect(mockHarness.pmremInstances[0].fromScene).toHaveBeenCalledTimes(1);
+    expect(mockHarness.pmremInstances[0].dispose).toHaveBeenCalledTimes(1);
+    expect(mockHarness.envTargets).toHaveLength(1);
+
+    // No deferred timer schedules a redundant second draw
+    vi.advanceTimersByTime(300);
+    expect(renderer.render).toHaveBeenCalledTimes(1);
     expect(raf.pending.size).toBe(0);
   });
 

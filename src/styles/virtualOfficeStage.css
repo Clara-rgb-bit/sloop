@@ -426,16 +426,41 @@
   animation: holo-cube-bob 2.4s ease-in-out infinite;
 }
 
+.room-handoff-artifact::after,
+.room-pr-cube-beacon.is-arc-active::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  box-shadow: 0 0 28px rgba(76, 215, 246, 0.56);
+  opacity: 0.35;
+  animation: holo-cube-glow 2.4s ease-in-out infinite;
+}
+
+.room-pr-cube-beacon.is-arc-active::after {
+  animation-duration: 2.5s;
+}
+
 .room-handoff-artifact.accent-violet {
   border-color: rgba(167, 139, 250, 0.55);
   color: var(--accent-violet-bright);
   box-shadow: 0 0 22px rgba(139, 92, 246, 0.35);
 }
 
+.room-handoff-artifact.accent-violet::after {
+  box-shadow: 0 0 28px rgba(139, 92, 246, 0.56);
+}
+
 .room-handoff-artifact.accent-emerald {
   border-color: rgba(52, 211, 153, 0.58);
   color: var(--accent-emerald-bright);
   box-shadow: 0 0 22px rgba(16, 185, 129, 0.38);
+}
+
+.room-handoff-artifact.accent-emerald::after {
+  box-shadow: 0 0 28px rgba(16, 185, 129, 0.58);
 }
 
 .artifact-icon-orb {
@@ -1393,7 +1418,9 @@
 .virtual-office-stage.is-motion-paused .pr-energy-arc-path,
 .virtual-office-stage.is-motion-paused .clara-tether-path,
 .virtual-office-stage.is-motion-paused .room-pr-cube-beacon,
+.virtual-office-stage.is-motion-paused .room-pr-cube-beacon::after,
 .virtual-office-stage.is-motion-paused .room-handoff-artifact,
+.virtual-office-stage.is-motion-paused .room-handoff-artifact::after,
 .virtual-office-stage.is-motion-paused .office-3d-bubble,
 .virtual-office-stage.is-motion-paused .office-3d-pill {
   animation: none !important;
@@ -2379,11 +2406,19 @@
   0%,
   100% {
     transform: translateY(0px);
-    box-shadow: 0 0 18px rgba(6, 182, 212, 0.32);
   }
   50% {
     transform: translateY(-3px);
-    box-shadow: 0 0 28px rgba(76, 215, 246, 0.56);
+  }
+}
+
+@keyframes holo-cube-glow {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
   }
 }
 
@@ -2401,7 +2436,9 @@
 @media (prefers-reduced-motion: reduce) {
   .pr-energy-arc-path,
   .room-pr-cube-beacon,
+  .room-pr-cube-beacon::after,
   .room-handoff-artifact,
+  .room-handoff-artifact::after,
   .office-sprite-anchor.is-temp-collaborator,
   .office-sprite-anchor.is-clara-coordinator,
   .office-sprite.is-temp-collaborator,
