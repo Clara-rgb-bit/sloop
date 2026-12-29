@@ -7,7 +7,11 @@ import {
   type CanonicalRoleId,
 } from '../../shared/loopRoster';
 import type { Priority } from '../types/stitch';
-import { emitClaraLlmActivity } from './claraActivityBus';
+import {
+  emitClaraLlmActivity,
+  getClaraLlmActivity,
+  isSameClaraLlmActivity,
+} from './claraActivityBus';
 import {
   CLARA_CHAT_HISTORY_STORAGE_KEY,
   buildClaraRequestMessages,
@@ -157,10 +161,19 @@ function persistClaraChatHistory(messages: readonly ClaraChatMessage[]): void {
 
 type StoreListener = () => void;
 
+interface PendingStreamFrame {
+  generation: number;
+  assistantMsgId: string;
+  accumulated: string;
+}
+
 const listeners = new Set<StoreListener>();
 let activeAbortController: AbortController | null = null;
 let activeStreamGeneration = 0;
 let activeActivityCallback: ((activity: ClaraLlmActivityState) => void) | null = null;
+let pendingStreamFrame: PendingStreamFrame | null = null;
+let pendingFrameHandle: number | null = null;
+let pendingMicrotaskActive = false;
 
 let storeState: ClaraChatStoreSnapshot = {
   messages: loadPersistedClaraChatHistory(),
@@ -188,8 +201,82 @@ function setStoreState(
 }
 
 function broadcastActivity(activity: ClaraLlmActivityState): void {
+  if (isSameClaraLlmActivity(getClaraLlmActivity(), activity)) {
+    return;
+  }
   emitClaraLlmActivity(activity);
   activeActivityCallback?.(activity);
+}
+
+function cancelPendingStreamFrame(): void {
+  if (
+    pendingFrameHandle !== null &&
+    typeof window !== 'undefined' &&
+    typeof window.cancelAnimationFrame === 'function'
+  ) {
+    window.cancelAnimationFrame(pendingFrameHandle);
+  }
+  pendingFrameHandle = null;
+  pendingMicrotaskActive = false;
+  pendingStreamFrame = null;
+}
+
+function commitStreamFrame(frame: PendingStreamFrame): void {
+  if (frame.generation !== activeStreamGeneration) return;
+  setStoreState((prev) => ({
+    ...prev,
+    messages: prev.messages.map((m) =>
+      m.id === frame.assistantMsgId ? { ...m, content: frame.accumulated } : m,
+    ),
+  }));
+  broadcastActivity({
+    status: 'streaming',
+    bubbleText: formatClaraLlmBubble('streaming', frame.accumulated),
+  });
+}
+
+function flushPendingStreamFrame(expectedGeneration?: number): void {
+  const frame = pendingStreamFrame;
+  cancelPendingStreamFrame();
+  if (!frame) return;
+  if (expectedGeneration !== undefined && frame.generation !== expectedGeneration) {
+    return;
+  }
+  commitStreamFrame(frame);
+}
+
+function scheduleStreamFrame(
+  generation: number,
+  assistantMsgId: string,
+  accumulated: string,
+): void {
+  if (generation !== activeStreamGeneration) return;
+  pendingStreamFrame = { generation, assistantMsgId, accumulated };
+
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.requestAnimationFrame === 'function'
+  ) {
+    if (pendingFrameHandle !== null) return;
+    pendingFrameHandle = window.requestAnimationFrame(() => {
+      pendingFrameHandle = null;
+      const frame = pendingStreamFrame;
+      pendingStreamFrame = null;
+      if (!frame || frame.generation !== activeStreamGeneration) return;
+      commitStreamFrame(frame);
+    });
+    return;
+  }
+
+  if (pendingMicrotaskActive) return;
+  pendingMicrotaskActive = true;
+  queueMicrotask(() => {
+    pendingMicrotaskActive = false;
+    const frame = pendingStreamFrame;
+    pendingStreamFrame = null;
+    if (!frame || frame.generation !== activeStreamGeneration) return;
+    commitStreamFrame(frame);
+  });
 }
 
 export function subscribeClaraChatStore(listener: StoreListener): () => void {
@@ -253,6 +340,7 @@ export function clearClaraMemoryNotice(): void {
 }
 
 export function stopClaraChatStream(): void {
+  flushPendingStreamFrame(activeStreamGeneration);
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;
@@ -360,20 +448,12 @@ async function executeClaraStreamTurn(params: {
       fetchImpl,
       onToken: (_delta, accumulated) => {
         if (generation !== activeStreamGeneration) return;
-        setStoreState((prev) => ({
-          ...prev,
-          messages: prev.messages.map((m) =>
-            m.id === assistantMsgId ? { ...m, content: accumulated } : m,
-          ),
-        }));
-        broadcastActivity({
-          status: 'streaming',
-          bubbleText: formatClaraLlmBubble('streaming', accumulated),
-        });
+        scheduleStreamFrame(generation, assistantMsgId, accumulated);
       },
     });
 
     if (generation !== activeStreamGeneration) return;
+    flushPendingStreamFrame(generation);
 
     const finalContent =
       result.displayText ||
@@ -407,6 +487,7 @@ async function executeClaraStreamTurn(params: {
     }
   } catch (err) {
     if (generation !== activeStreamGeneration) return;
+    flushPendingStreamFrame(generation);
     const isAbort =
       typeof err === 'object' &&
       err !== null &&
@@ -520,6 +601,7 @@ export async function regenerateLastClaraReply(options: {
  */
 export function startNewClaraChat(): void {
   activeStreamGeneration += 1;
+  cancelPendingStreamFrame();
   stopClaraChatStream();
   if (storeState.messages.length >= 2) {
     distillConversationMemories(storeState.messages);
@@ -539,6 +621,7 @@ export function startNewClaraChat(): void {
 
 export function resetClaraChatOnConfigClear(): void {
   activeStreamGeneration += 1;
+  cancelPendingStreamFrame();
   stopClaraChatStream();
   setStoreState(
     () => ({

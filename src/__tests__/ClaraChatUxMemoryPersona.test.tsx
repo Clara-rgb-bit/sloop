@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClaraLlmPilotPanel } from '../components/ClaraLlmPilotPanel';
 import { VirtualOfficeStage } from '../components/VirtualOfficeStage';
+import * as claraMarkdown from '../components/claraMarkdown';
 import { renderClaraMarkdown } from '../components/claraMarkdown';
 import { layoutProjectedOverlays } from '../components/office3d/overlayLayout';
 import { CLARA_LOOP_ID } from '../data/officeCharacters';
@@ -19,6 +20,7 @@ import {
   sendClaraChatMessage,
   startNewClaraChat,
   stopClaraChatStream,
+  subscribeClaraChatStore,
   syncClaraChatStoreFromStorage,
 } from '../services/claraChatStore';
 import {
@@ -32,6 +34,7 @@ import {
   clearClaraMemoryBook,
   distillConversationMemories,
   extractExplicitMemoryCandidates,
+  formatClaraLlmBubble,
   formatLocalTimeContext,
   getLocalTimePeriodZh,
   loadClaraMemoryBook,
@@ -39,6 +42,7 @@ import {
   removeClaraMemoryEntry,
   saveClaraLlmConfig,
   saveClaraPersonaPrefs,
+  streamClaraChatCompletion,
   testClaraLlmConnection,
   updateClaraMemoryEntry,
   upsertClaraMemoryEntries,
@@ -885,6 +889,241 @@ describe('Clara Two-Tab Drawer, Ergonomics, Editable Dispatch & Background Strea
     const assistantMsg = snap.messages.find((m) => m.role === 'assistant');
     expect(assistantMsg?.isStreaming).toBe(false);
     expect(assistantMsg?.content).toBe('（已停止生成）');
+    expect(getClaraLlmActivity()).toEqual({ status: 'idle' });
+  });
+
+  it('avoids redundant renderClaraMarkdown parses on composer keystrokes and parses only the active row during streaming', async () => {
+    const user = userEvent.setup();
+    saveClaraLlmConfig({
+      baseUrl: 'http://localhost:11434/v1',
+      model: 'qwen2.5',
+      apiKey: '',
+    });
+
+    // Seed multi-message history (2 historical assistant Markdown replies)
+    window.localStorage.setItem(
+      CLARA_CHAT_HISTORY_STORAGE_KEY,
+      JSON.stringify([
+        { id: 'hist-u-1', role: 'user', content: '第一个问题' },
+        { id: 'hist-a-1', role: 'assistant', content: '历史回复 **一**，包含 `code1`。' },
+        { id: 'hist-u-2', role: 'user', content: '第二个问题' },
+        { id: 'hist-a-2', role: 'assistant', content: '历史回复 **二**，包含 `code2`。' },
+      ]),
+    );
+    syncClaraChatStoreFromStorage();
+
+    const mdSpy = vi.spyOn(claraMarkdown, 'renderClaraMarkdown');
+
+    render(<ClaraLlmPilotPanel workflow={makeWorkflowFixture()} tasks={SEED_TASKS} />);
+    expect(mdSpy).toHaveBeenCalledTimes(2);
+    mdSpy.mockClear();
+
+    // 1) Typing in composer must trigger ZERO renderClaraMarkdown parses
+    const input = screen.getByTestId('clara-llm-chat-input');
+    await user.click(input);
+    await user.type(input, '检查研发进度');
+    expect(mdSpy).toHaveBeenCalledTimes(0);
+
+    // 2) Toggling copied state on an assistant row must NOT reparse Markdown
+    const copyButtons = screen.getAllByTestId('clara-llm-copy-btn');
+    await user.click(copyButtons[0]);
+    expect(copyButtons[0]).toHaveTextContent('已复制');
+    expect(mdSpy).toHaveBeenCalledTimes(0);
+
+    // 3) Streaming a new reply must parse ONLY the active assistant row per frame
+    const encoder = new TextEncoder();
+    let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const controlledStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamController = controller;
+      },
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(controlledStream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+      ),
+    );
+
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    await user.click(screen.getByTestId('clara-llm-send-btn'));
+    expect(mdSpy).toHaveBeenCalledTimes(0);
+
+    // Frame 1: enqueue chunk 1 and flush rAF
+    await act(async () => {
+      streamController?.enqueue(
+        encoder.encode('data: {"choices":[{"delta":{"content":"第一段流式回复"}}]}\n\n'),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      const cb = rafQueue.shift();
+      cb?.(16);
+    });
+    expect(mdSpy).toHaveBeenCalledTimes(1);
+    expect(mdSpy).toHaveBeenLastCalledWith('第一段流式回复');
+
+    // Frame 2: enqueue chunk 2 and flush rAF
+    mdSpy.mockClear();
+    await act(async () => {
+      streamController?.enqueue(
+        encoder.encode('data: {"choices":[{"delta":{"content":"，第二段内容。"}}]}\n\n'),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      const cb = rafQueue.shift();
+      cb?.(32);
+    });
+    expect(mdSpy).toHaveBeenCalledTimes(1);
+    expect(mdSpy).toHaveBeenLastCalledWith('第一段流式回复，第二段内容。');
+
+    // Complete stream cleanly
+    await act(async () => {
+      streamController?.enqueue(encoder.encode('data: [DONE]\n\n'));
+      streamController?.close();
+    });
+    await waitFor(() => {
+      expect(getClaraChatStoreSnapshot().isStreaming).toBe(false);
+    });
+  });
+
+  it('coalesces SSE deltas per chunk, batches store frames, flushes buffered text on abort/completion, deduplicates activity bus, and preserves formatClaraLlmBubble edge cases', async () => {
+    const config = {
+      baseUrl: 'http://localhost:11434/v1',
+      model: 'qwen2.5',
+      apiKey: '',
+    };
+    const snapshot = {
+      workflow: makeWorkflowFixture(),
+      tasks: SEED_TASKS,
+    };
+
+    // 1) SSE chunk coalescing: 4 deltas in one network chunk -> 1 onToken call
+    const onTokenSpy = vi.fn();
+    const multiDeltaChunk = [
+      'data: {"choices":[{"delta":{"content":"你"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"好"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"，"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"Clara"}}]}\n\n',
+      'data: [DONE]\n\n',
+    ].join('');
+    const coalescedResult = await streamClaraChatCompletion({
+      config,
+      messages: [{ role: 'user', content: 'hi' }],
+      onToken: onTokenSpy,
+      fetchImpl: vi.fn().mockResolvedValue(makeSseResponse([multiDeltaChunk])),
+    });
+    expect(coalescedResult.displayText).toBe('你好，Clara');
+    expect(onTokenSpy).toHaveBeenCalledTimes(1);
+    expect(onTokenSpy).toHaveBeenCalledWith('你好，Clara', '你好，Clara');
+
+    // 2) Activity bus shallow equality deduplication
+    const busEvents: Array<{ status: string; bubbleText?: string }> = [];
+    const unsubBus = subscribeClaraLlmActivity((state) => {
+      busEvents.push(state);
+    });
+    emitClaraLlmActivity({ status: 'idle' }); // already idle -> ignored
+    expect(busEvents).toHaveLength(0);
+    emitClaraLlmActivity({ status: 'streaming', bubbleText: '相同预览文本' });
+    emitClaraLlmActivity({ status: 'streaming', bubbleText: '相同预览文本' });
+    expect(busEvents).toHaveLength(1);
+    emitClaraLlmActivity({ status: 'streaming', bubbleText: '更新后的预览文本' });
+    expect(busEvents).toHaveLength(2);
+    emitClaraLlmActivity({ status: 'idle' });
+    emitClaraLlmActivity({ status: 'idle' });
+    expect(busEvents).toHaveLength(3);
+    unsubBus();
+
+    // 3) formatClaraLlmBubble exact edge cases
+    expect(formatClaraLlmBubble('thinking')).toBe('Clara 正在思考…');
+    expect(formatClaraLlmBubble('streaming', '')).toBe('Clara 正在回复…');
+    expect(formatClaraLlmBubble('streaming', '   \n\t  ')).toBe('Clara 正在回复…');
+    expect(formatClaraLlmBubble('streaming', '   ```json\n{"action":"dispatch_task"}\n```  ')).toBe(
+      'Clara 正在回复…',
+    );
+    expect(
+      formatClaraLlmBubble('streaming', '```ts\nconst x = 1;\n```\n  实际回复\n第二行'),
+    ).toBe('实际回复 第二行');
+    expect(formatClaraLlmBubble('streaming', '前缀```hidden```后缀')).toBe('前缀后缀');
+    expect(formatClaraLlmBubble('streaming', '```ts\nconst a = 1')).toBe('```ts const a = 1');
+    expect(formatClaraLlmBubble('streaming', `${'a'.repeat(22)}   `)).toBe('a'.repeat(22));
+    expect(formatClaraLlmBubble('streaming', `${'a'.repeat(22)} b`)).toBe(`${'a'.repeat(21)}…`);
+    expect(
+      formatClaraLlmBubble('streaming', `这是一段很长的实时流式回复内容${'x'.repeat(20000)}`),
+    ).toBe('这是一段很长的实时流式回复内容xxxxxx…');
+
+    // 4) rAF batching + abort flush with zero lost buffered characters
+    const encoder = new TextEncoder();
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let rafSeq = 0;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafSeq += 1;
+      rafCallbacks.set(rafSeq, cb);
+      return rafSeq;
+    });
+    const cafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafCallbacks.delete(id);
+    });
+
+    let abortStreamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+    const abortStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        abortStreamController = controller;
+      },
+    });
+    const storeNotifySpy = vi.fn();
+    const unsubStore = subscribeClaraChatStore(storeNotifySpy);
+
+    const abortPromise = sendClaraChatMessage({
+      config,
+      text: '测试中止刷新',
+      snapshot,
+      fetchImpl: vi.fn().mockResolvedValue(
+        new Response(abortStream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+      ),
+    });
+    storeNotifySpy.mockClear();
+
+    // Enqueue 3 separate chunks before any rAF fires -> 0 synchronous store commits
+    abortStreamController!.enqueue(
+      encoder.encode('data: {"choices":[{"delta":{"content":"第一"}}]}\n\n'),
+    );
+    abortStreamController!.enqueue(
+      encoder.encode('data: {"choices":[{"delta":{"content":"第二"}}]}\n\n'),
+    );
+    abortStreamController!.enqueue(
+      encoder.encode('data: {"choices":[{"delta":{"content":"第三"}}]}\n\n'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(storeNotifySpy).toHaveBeenCalledTimes(0);
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+
+    // Abort while text is still buffered in pending rAF -> must flush all 3 chunks synchronously
+    stopClaraChatStream();
+    await abortPromise;
+    unsubStore();
+
+    expect(cafSpy).toHaveBeenCalled();
+    const snapAfterAbort = getClaraChatStoreSnapshot();
+    expect(snapAfterAbort.isStreaming).toBe(false);
+    const assistantAfterAbort = snapAfterAbort.messages.find((m) => m.role === 'assistant');
+    expect(assistantAfterAbort?.content).toBe('第一第二第三');
+    expect(assistantAfterAbort?.isStreaming).toBe(false);
     expect(getClaraLlmActivity()).toEqual({ status: 'idle' });
   });
 });

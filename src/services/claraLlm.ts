@@ -1464,6 +1464,14 @@ export async function streamClaraChatCompletion({
       });
     };
 
+    const emitChunkDeltas = (deltas: readonly string[]) => {
+      if (deltas.length === 0) return;
+      const batch = deltas.length === 1 ? deltas[0] : deltas.join('');
+      if (!batch) return;
+      accumulatedText += batch;
+      onToken?.(batch, accumulatedText);
+    };
+
     try {
       while (true) {
         const { value, done } = await readChunkWithIdleTimeout();
@@ -1473,27 +1481,18 @@ export async function streamClaraChatCompletion({
         }
         const chunkText = decoder.decode(value, { stream: true });
         const parsed = parser.push(chunkText);
-        for (const delta of parsed.contentDeltas) {
-          accumulatedText += delta;
-          onToken?.(delta, accumulatedText);
-        }
+        emitChunkDeltas(parsed.contentDeltas);
         if (parsed.done) break;
       }
 
       const tailText = decoder.decode();
       if (tailText) {
         const tailParsed = parser.push(tailText);
-        for (const delta of tailParsed.contentDeltas) {
-          accumulatedText += delta;
-          onToken?.(delta, accumulatedText);
-        }
+        emitChunkDeltas(tailParsed.contentDeltas);
       }
 
       const flushed = parser.flush();
-      for (const delta of flushed.contentDeltas) {
-        accumulatedText += delta;
-        onToken?.(delta, accumulatedText);
-      }
+      emitChunkDeltas(flushed.contentDeltas);
     } catch (err) {
       if (timeoutReason !== null) {
         throw new Error(formatClaraLlmError(null, makeTimeoutError(timeoutReason)));
@@ -1529,6 +1528,8 @@ export async function streamClaraChatCompletion({
   }
 }
 
+const SINGLE_WHITESPACE_RE = /\s/;
+
 export function formatClaraLlmBubble(
   status: 'thinking' | 'streaming',
   text?: string,
@@ -1536,10 +1537,46 @@ export function formatClaraLlmBubble(
   if (status === 'thinking') {
     return 'Clara 正在思考…';
   }
-  const compact = (text ?? '')
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const raw = text ?? '';
+  const len = raw.length;
+  let i = 0;
+  let compact = '';
+  let pendingSpace = false;
+
+  while (i < len && compact.length <= 22) {
+    const ch = raw[i];
+    if (ch === '`' && raw.startsWith('```', i)) {
+      const closeIdx = raw.indexOf('```', i + 3);
+      if (closeIdx !== -1) {
+        i = closeIdx + 3;
+        continue;
+      }
+    }
+
+    const code = raw.charCodeAt(i);
+    const isWs =
+      code === 32 ||
+      (code >= 9 && code <= 13) ||
+      (code >= 160 && SINGLE_WHITESPACE_RE.test(ch));
+    if (isWs) {
+      if (compact.length > 0) {
+        pendingSpace = true;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (pendingSpace) {
+      compact += ' ';
+      pendingSpace = false;
+      if (compact.length > 22) {
+        break;
+      }
+    }
+    compact += ch;
+    i += 1;
+  }
+
   if (!compact) {
     return 'Clara 正在回复…';
   }
