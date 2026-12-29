@@ -35,11 +35,11 @@ export const FURNITURE_GLB_FILES = [
   'mech-keyboard.glb',
 ];
 
-const MAX_CHARACTER_BYTES = 750 * 1024; // 750 KiB per character
-const MAX_FURNITURE_BYTES = 300 * 1024; // 300 KiB per furniture asset
-const MAX_TOTAL_MODELS_BYTES = 4.5 * 1024 * 1024; // 4.5 MiB total public/models/
-const MAX_CHARACTER_TRIANGLES = 45_000;
-const MAX_FURNITURE_TRIANGLES = 15_000;
+export const MAX_CHARACTER_BYTES = 750 * 1024; // 750 KiB per character
+export const MAX_FURNITURE_BYTES = 300 * 1024; // 300 KiB per furniture asset
+export const MAX_TOTAL_MODELS_BYTES = 4.5 * 1024 * 1024; // 4.5 MiB total public/models/
+export const MAX_CHARACTER_TRIANGLES = 45_000;
+export const MAX_FURNITURE_TRIANGLES = 15_000;
 const MIN_SKIN_JOINTS = 44; // Supports both standard 52-joint and 4-finger 44–46-joint Mixamo rigs
 
 // Explicit per-asset allowlist for skirted female character GLBs whose skirt/body
@@ -63,7 +63,7 @@ const FURNITURE_DOUBLE_SIDED_ALLOWLIST = {
 const MAX_BASE_COLOR_DIMENSION = 1024;
 const MAX_NORMAL_DIMENSION = 512;
 const MAX_METALLIC_ROUGHNESS_DIMENSION = 512;
-const MAX_FURNITURE_TEXTURE_DIMENSION = 256;
+export const MAX_FURNITURE_TEXTURE_DIMENSION = 256;
 
 const REQUIRED_MIXAMO_CORE_NODES = [
   'mixamorigHips',

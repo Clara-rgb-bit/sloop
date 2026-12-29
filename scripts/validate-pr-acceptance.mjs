@@ -25,28 +25,12 @@ export const PM_ACCEPTANCE_GATES = [
   },
 ];
 
-export const PROTECTED_PATH_PREFIXES = [
-  'src/components/',
-  'src/three/',
-  'src/styles/',
-  'src/App.tsx',
-  'src/services/',
-  'src/hooks/',
-  'public/models/',
-  'shared/',
-  'functions/',
-  'index.html',
-  'src/main.tsx',
-  'src/data/',
-  'src/utils/',
-  'src/config/',
-  'public/_headers',
-  'public/_routes.json',
-  'public/workflow-state.json',
-  'vite.config.ts',
-  'package.json',
-  'scripts/webgl-smoke.mjs',
-  'scripts/validate-character-glbs.mjs',
+export const NA_EXEMPT_PATH_PREFIXES = [
+  'README.md',
+  'LICENSE',
+  'docs/',
+  '.github/ISSUE_TEMPLATE/',
+  '.github/PULL_REQUEST_TEMPLATE.md',
 ];
 
 const CHECKBOX_LINE_RE = /^\s*[-*]\s+\[([ xX])\]\s+(.+)$/;
@@ -168,14 +152,30 @@ function extractPmAcceptanceGatesSection(cleanedLines) {
 }
 
 function normalizeFilePath(filePath) {
-  return String(filePath ?? '')
-    .trim()
-    .replace(/\\/g, '/')
+  const raw = String(filePath ?? '').trim();
+  if (!raw) return '';
+  const normalized = path.posix
+    .normalize(raw.replace(/\\/g, '/'))
     .replace(/^\.\//, '');
+  return normalized === '.' ? '' : normalized;
 }
 
 /**
- * Returns changed files matching any protected UI/3D/model/shared path prefix.
+ * Returns true only when a changed file falls inside the explicit documentation
+ * and GitHub template allowlist where `N/A` gate exemptions are permitted.
+ */
+export function isNaExemptPath(filePath) {
+  const file = normalizeFilePath(filePath);
+  if (!file) return false;
+  return NA_EXEMPT_PATH_PREFIXES.some((prefix) =>
+    prefix.endsWith('/') ? file.startsWith(prefix) : file === prefix,
+  );
+}
+
+/**
+ * Fail-closed path check: returns all changed files outside the explicit
+ * documentation/template `NA_EXEMPT_PATH_PREFIXES` allowlist. Any file outside
+ * the allowlist is protected and disallows `N/A` gate exemptions.
  */
 export function getMatchedProtectedPaths(changedFiles) {
   if (!Array.isArray(changedFiles) || changedFiles.length === 0) {
@@ -186,10 +186,7 @@ export function getMatchedProtectedPaths(changedFiles) {
   for (const rawFile of changedFiles) {
     const file = normalizeFilePath(rawFile);
     if (!file || seen.has(file)) continue;
-    const isProtected = PROTECTED_PATH_PREFIXES.some((prefix) =>
-      prefix.endsWith('/') ? file.startsWith(prefix) : file === prefix,
-    );
-    if (isProtected) {
+    if (!isNaExemptPath(file)) {
       seen.add(file);
       matched.push(file);
     }
@@ -288,12 +285,26 @@ export function validatePrAcceptanceBody(rawBody, options = {}) {
     };
   }
 
+  const annotatedEntries = checkboxEntries.map((entry, index) => {
+    const matchedGateIds = PM_ACCEPTANCE_GATES.filter((gate) =>
+      gate.pattern.test(entry.text),
+    ).map((gate) => gate.id);
+    return {
+      ...entry,
+      index,
+      matchedGateIds,
+    };
+  });
+
   const gates = [];
   const warnings = [];
 
   for (const gate of PM_ACCEPTANCE_GATES) {
-    const matched = checkboxEntries.find((entry) => gate.pattern.test(entry.text));
-    if (!matched) {
+    const matchingEntries = annotatedEntries.filter((entry) =>
+      entry.matchedGateIds.includes(gate.id),
+    );
+
+    if (matchingEntries.length === 0) {
       gates.push({
         id: gate.id,
         label: gate.label,
@@ -301,6 +312,38 @@ export function validatePrAcceptanceBody(rawBody, options = {}) {
         detail: 'Checklist item not found in PR body.',
       });
       warnings.push(`Missing acceptance gate checklist item: ${gate.label}`);
+      continue;
+    }
+
+    if (matchingEntries.length > 1) {
+      gates.push({
+        id: gate.id,
+        label: gate.label,
+        status: 'duplicate_gate_entry',
+        detail: `Multiple checklist items (${matchingEntries.length}) matched this gate. Keep exactly one checkbox line per gate.`,
+      });
+      warnings.push(
+        `Duplicate acceptance gate entries for ${gate.label} (${matchingEntries.length} matching checkbox lines). Keep exactly one checkbox line per gate.`,
+      );
+      continue;
+    }
+
+    const matched = matchingEntries[0];
+
+    if (matched.matchedGateIds.length > 1) {
+      const collidingLabels = PM_ACCEPTANCE_GATES.filter(
+        (other) =>
+          other.id !== gate.id && matched.matchedGateIds.includes(other.id),
+      ).map((other) => other.label);
+      gates.push({
+        id: gate.id,
+        label: gate.label,
+        status: 'ambiguous_gate_line',
+        detail: `Single checkbox line matches multiple gates (also matches: ${collidingLabels.join(', ')}). Use one dedicated checkbox line per gate.`,
+      });
+      warnings.push(
+        `Ambiguous acceptance gate line for ${gate.label}: single checkbox matches multiple gates (${collidingLabels.join(', ')}). Use one dedicated checkbox line per gate.`,
+      );
       continue;
     }
 
@@ -324,10 +367,10 @@ export function validatePrAcceptanceBody(rawBody, options = {}) {
           id: gate.id,
           label: gate.label,
           status: 'na_disallowed_for_paths',
-          detail: `N/A is not allowed when protected paths are modified: ${pathList}`,
+          detail: `N/A is not allowed when non-exempt paths are modified: ${pathList}`,
         });
         warnings.push(
-          `${gate.label} cannot be marked N/A because protected paths were modified: ${pathList}`,
+          `${gate.label} cannot be marked N/A because non-exempt paths were modified: ${pathList}`,
         );
       } else if (hasNaRationale(matched.text)) {
         gates.push({
@@ -378,6 +421,8 @@ export function formatJobSummary(result, options = {}) {
     na: '➖ N/A (with rationale)',
     na_missing_rationale: '⚠️ N/A (missing rationale)',
     na_disallowed_for_paths: '❌ N/A disallowed (protected paths)',
+    ambiguous_gate_line: '❌ Ambiguous (multi-gate line)',
+    duplicate_gate_entry: '❌ Duplicate gate entry',
     unchecked: '⚠️ Unchecked',
     missing: '⚠️ Missing',
   };
@@ -395,15 +440,15 @@ export function formatJobSummary(result, options = {}) {
     result.overallStatus === 'complete'
       ? 'All 4 PM acceptance gates are satisfied.'
       : strict
-        ? 'Blocking check failed: one or more PM acceptance gates are missing, unchecked, or improperly marked N/A.'
-        : 'Advisory check: one or more PM acceptance gates are missing or unchecked (non-blocking).';
+        ? 'Blocking check failed: one or more PM acceptance gates are missing, unchecked, duplicated, ambiguous, or improperly marked N/A.'
+        : 'Advisory check: one or more PM acceptance gates are missing, unchecked, duplicated, or ambiguous (non-blocking).';
 
   const protectedPathsSection =
     Array.isArray(result.matchedProtectedPaths) &&
     result.matchedProtectedPaths.length > 0
       ? [
           '',
-          `Protected runtime/UI/3D/model/backend/shared paths modified (\`N/A\` disallowed): ${result.matchedProtectedPaths.map((p) => `\`${p}\``).join(', ')}`,
+          `Non-exempt paths modified (\`N/A\` disallowed; only docs/templates are exempt): ${result.matchedProtectedPaths.map((p) => `\`${p}\``).join(', ')}`,
         ]
       : [];
 

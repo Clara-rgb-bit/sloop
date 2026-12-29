@@ -8,6 +8,8 @@ interface GateResult {
     | 'na'
     | 'na_missing_rationale'
     | 'na_disallowed_for_paths'
+    | 'ambiguous_gate_line'
+    | 'duplicate_gate_entry'
     | 'unchecked'
     | 'missing';
   detail: string;
@@ -22,7 +24,8 @@ interface ValidationResult {
 }
 
 interface ValidatorModule {
-  PROTECTED_PATH_PREFIXES: string[];
+  NA_EXEMPT_PATH_PREFIXES: string[];
+  isNaExemptPath(filePath: string): boolean;
   getMatchedProtectedPaths(changedFiles?: string[]): string[];
   validatePrAcceptanceBody(
     rawBody: string | null | undefined,
@@ -98,11 +101,11 @@ Implement Step 5 UX cleanup.
 
 const VALID_ALL_NA_BODY = `
 ## Summary
-Documentation and workflow updates only.
+Documentation and template updates only.
 
 ## PM Acceptance Gates
 - [x] **Gate 1 — 5-Stage Transitions**: N/A — docs-only change
-- [x] **Gate 2 — Flicker-Free 3D Orbit**: N/A (workflow YAML only)
+- [x] **Gate 2 — Flicker-Free 3D Orbit**: N/A (template documentation only)
 - [x] **Gate 3 — Deadlock-Free Navigation**: N/A: no navigation edits
 - [x] **Gate 4 — Zero Console Errors**: N/A — no runtime code modified
 `;
@@ -184,10 +187,25 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
     expect(result.warnings[0]).toContain('Unchecked acceptance gate');
   });
 
-  it('accepts checked N/A exemptions with rationale on docs/workflow-only PRs and rejects bare N/A', async () => {
-    const { validatePrAcceptanceBody } = await loadValidator();
+  it('accepts checked N/A exemptions with rationale on docs/template-only PRs and rejects bare N/A', async () => {
+    const { validatePrAcceptanceBody, NA_EXEMPT_PATH_PREFIXES } =
+      await loadValidator();
+    expect(NA_EXEMPT_PATH_PREFIXES).toEqual([
+      'README.md',
+      'LICENSE',
+      'docs/',
+      '.github/ISSUE_TEMPLATE/',
+      '.github/PULL_REQUEST_TEMPLATE.md',
+    ]);
+
     const validResult = validatePrAcceptanceBody(VALID_ALL_NA_BODY, {
-      changedFiles: ['README.md', 'docs/product-acceptance-gates.md', '.github/workflows/ci.yml'],
+      changedFiles: [
+        'README.md',
+        'LICENSE',
+        'docs/product-acceptance-gates.md',
+        '.github/ISSUE_TEMPLATE/feature-spec.yml',
+        '.github/PULL_REQUEST_TEMPLATE.md',
+      ],
     });
     expect(validResult.overallStatus).toBe('complete');
     expect(validResult.matchedProtectedPaths).toEqual([]);
@@ -211,41 +229,19 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
     expect(bareResult.warnings).toHaveLength(1);
   });
 
-  it('rejects N/A gates when any protected UI/3D/model/data/routing/build/shared path is modified', async () => {
-    const { validatePrAcceptanceBody, formatJobSummary, PROTECTED_PATH_PREFIXES } =
+  it('rejects N/A gates for any non-exempt path (fail-closed default protection)', async () => {
+    const { validatePrAcceptanceBody, formatJobSummary, isNaExemptPath } =
       await loadValidator();
 
-    expect(PROTECTED_PATH_PREFIXES).toEqual([
-      'src/components/',
-      'src/three/',
-      'src/styles/',
-      'src/App.tsx',
-      'src/services/',
-      'src/hooks/',
-      'public/models/',
-      'shared/',
-      'functions/',
-      'index.html',
-      'src/main.tsx',
-      'src/data/',
-      'src/utils/',
-      'src/config/',
-      'public/_headers',
-      'public/_routes.json',
-      'public/workflow-state.json',
-      'vite.config.ts',
-      'package.json',
-      'scripts/webgl-smoke.mjs',
-      'scripts/validate-character-glbs.mjs',
-    ]);
-
-    const protectedSamples = [
+    const nonExemptSamples = [
       'src/components/Office3DCanvas.tsx',
       'src/three/rigAdapter.ts',
       'src/styles/app.css',
       'src/App.tsx',
       'src/services/workflowState.ts',
       'src/hooks/useWorkflowEngine.ts',
+      'src/types/workflow.ts',
+      'src/config/features.ts',
       'public/models/characters/clara.glb',
       'shared/loopRoster.ts',
       'functions/api/workflow.ts',
@@ -258,9 +254,17 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
       'public/workflow-state.json',
       'vite.config.ts',
       'package.json',
+      '.github/workflows/ci.yml',
+      '.github/workflows/auto-merge.yml',
+      'scripts/validate-pr-acceptance.mjs',
+      'scripts/webgl-smoke.mjs',
+      'scripts/validate-character-glbs.mjs',
+      'scripts/optimize-character-glbs.mjs',
+      'packages/future-module/index.ts',
     ];
 
-    for (const samplePath of protectedSamples) {
+    for (const samplePath of nonExemptSamples) {
+      expect(isNaExemptPath(samplePath)).toBe(false);
       const result = validatePrAcceptanceBody(VALID_ALL_NA_BODY, {
         changedFiles: ['README.md', samplePath],
       });
@@ -276,6 +280,105 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
       expect(summary).toContain('❌ N/A disallowed (protected paths)');
       expect(summary).toContain(samplePath);
     }
+
+    // Path traversal attempting to spoof docs/ allowlist must be treated as non-exempt
+    const traversalResult = validatePrAcceptanceBody(VALID_ALL_NA_BODY, {
+      changedFiles: ['docs/../src/App.tsx'],
+    });
+    expect(traversalResult.overallStatus).toBe('incomplete');
+    expect(traversalResult.matchedProtectedPaths).toEqual(['src/App.tsx']);
+    expect(
+      traversalResult.gates.every((g) => g.status === 'na_disallowed_for_paths'),
+    ).toBe(true);
+  });
+
+  it('rejects single-line multi-gate stuffing (ambiguous_gate_line bypass regression)', async () => {
+    const { validatePrAcceptanceBody, formatJobSummary } = await loadValidator();
+    const stuffedSingleLineBody = `
+## PM Acceptance Gates
+- [x] Verified 5-stage transitions, flicker-free 3D orbit, deadlock-free navigation, and zero console errors.
+`;
+
+    const result = validatePrAcceptanceBody(stuffedSingleLineBody, {
+      changedFiles: ['src/App.tsx'],
+    });
+    expect(result.overallStatus).toBe('incomplete');
+    expect(
+      result.gates.every((g) => g.status === 'ambiguous_gate_line'),
+    ).toBe(true);
+    expect(result.warnings).toHaveLength(4);
+    expect(result.warnings[0]).toContain('Ambiguous acceptance gate line');
+
+    const summary = formatJobSummary(result, { strict: true });
+    expect(summary).toContain('❌ Ambiguous (multi-gate line)');
+    expect(summary).toContain('Blocking check failed');
+
+    // Partial collision: 1 line matches Gate 1 & Gate 2 while Gates 3 & 4 are distinct
+    const partialCollisionBody = `
+## PM Acceptance Gates
+- [x] **Gate 1 & Gate 2**: Verified 5-stage transitions and 3D orbit.
+- [x] **Gate 3 — Deadlock-Free Navigation**: Verified corridor pathing.
+- [x] **Gate 4 — Zero Console Errors**: Verified 0 console errors.
+`;
+    const partialResult = validatePrAcceptanceBody(partialCollisionBody, {
+      changedFiles: ['src/App.tsx'],
+    });
+    expect(partialResult.overallStatus).toBe('incomplete');
+    expect(
+      partialResult.gates.find((g) => g.id === 'five_stage_transitions')?.status,
+    ).toBe('ambiguous_gate_line');
+    expect(
+      partialResult.gates.find((g) => g.id === 'flicker_free_3d_orbit')?.status,
+    ).toBe('ambiguous_gate_line');
+    expect(
+      partialResult.gates.find((g) => g.id === 'deadlock_free_navigation')?.status,
+    ).toBe('passed');
+    expect(
+      partialResult.gates.find((g) => g.id === 'zero_console_errors')?.status,
+    ).toBe('passed');
+  });
+
+  it('rejects duplicate gate entries (checked-before-unchecked and double-checked bypass regressions)', async () => {
+    const { validatePrAcceptanceBody, formatJobSummary } = await loadValidator();
+
+    // Checked line ahead of an unchecked duplicate for Gate 1
+    const checkedBeforeUncheckedBody = `
+## PM Acceptance Gates
+- [x] **Gate 1 — 5-Stage Transitions**: Verified 5-stage transitions.
+- [ ] **Gate 1 — 5-Stage Transitions**: Still pending lifecycle phase check.
+- [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified 3D orbit smoke test.
+- [x] **Gate 3 — Deadlock-Free Navigation**: Verified corridor pathfinding.
+- [x] **Gate 4 — Zero Console Errors**: Verified 0 console errors.
+`;
+    const dupResult = validatePrAcceptanceBody(checkedBeforeUncheckedBody, {
+      changedFiles: ['src/App.tsx'],
+    });
+    expect(dupResult.overallStatus).toBe('incomplete');
+    expect(
+      dupResult.gates.find((g) => g.id === 'five_stage_transitions')?.status,
+    ).toBe('duplicate_gate_entry');
+    expect(dupResult.warnings).toHaveLength(1);
+    expect(dupResult.warnings[0]).toContain('Duplicate acceptance gate entries');
+
+    const summary = formatJobSummary(dupResult, { strict: true });
+    expect(summary).toContain('❌ Duplicate gate entry');
+
+    // Two checked lines for Gate 2 must also fail as duplicate_gate_entry
+    const doubleCheckedBody = `
+## PM Acceptance Gates
+- [x] **Gate 1 — 5-Stage Transitions**: Verified 5-stage transitions.
+- [x] **Gate 2 — Flicker-Free 3D Orbit**: Verified 3D orbit smoke test.
+- [x] **Gate 2 — WebGL Follow-up**: Verified WebGL orbit again.
+- [x] **Gate 3 — Deadlock-Free Navigation**: Verified corridor pathfinding.
+- [x] **Gate 4 — Zero Console Errors**: Verified 0 console errors.
+`;
+    const doubleResult = validatePrAcceptanceBody(doubleCheckedBody, {
+      changedFiles: ['src/App.tsx'],
+    });
+    expect(doubleResult.overallStatus).toBe('incomplete');
+    expect(
+      doubleResult.gates.find((g) => g.id === 'flicker_free_3d_orbit')?.status,
+    ).toBe('duplicate_gate_entry');
   });
 
   it('ignores ## Verification WebGL checkboxes when Gate 2 is missing from ## PM Acceptance Gates', async () => {
@@ -491,6 +594,59 @@ Update docs.
     expect(failNewProtectedRun.stdout).toContain('::error::');
     expect(failNewProtectedRun.stdout).toContain('vite.config.ts');
 
+    // Strict mode fails (exit 1) when CI workflows, validator, types, or 3D scripts have N/A gates
+    const failWorkflowRun = childProcess.spawnSync(
+      execPath,
+      [scriptPath, '--strict'],
+      {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          PR_BODY: VALID_ALL_NA_BODY,
+          PR_CHANGED_FILES:
+            '.github/workflows/ci.yml\nscripts/validate-pr-acceptance.mjs\nsrc/types/workflow.ts',
+        },
+      },
+    );
+    expect(failWorkflowRun.status).toBe(1);
+    expect(failWorkflowRun.stdout).toContain('::error::');
+    expect(failWorkflowRun.stdout).toContain('.github/workflows/ci.yml');
+
+    // Strict mode fails (exit 1) on single-line multi-gate stuffing
+    const failStuffedRun = childProcess.spawnSync(
+      execPath,
+      [scriptPath, '--strict'],
+      {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          PR_BODY:
+            '## PM Acceptance Gates\n- [x] Verified 5-stage transitions, 3D orbit, navigation, and console.error.\n',
+          PR_CHANGED_FILES: 'src/App.tsx',
+        },
+      },
+    );
+    expect(failStuffedRun.status).toBe(1);
+    expect(failStuffedRun.stdout).toContain('::error::');
+    expect(failStuffedRun.stdout).toContain('❌ Ambiguous (multi-gate line)');
+
+    // Strict mode fails (exit 1) on duplicate gate entries
+    const failDuplicateRun = childProcess.spawnSync(
+      execPath,
+      [scriptPath, '--strict'],
+      {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          PR_BODY: `${VALID_ALL_CHECKED_BODY}\n- [ ] **Gate 1 — 5-Stage Transitions**: Pending.\n`,
+          PR_CHANGED_FILES: 'src/App.tsx',
+        },
+      },
+    );
+    expect(failDuplicateRun.status).toBe(1);
+    expect(failDuplicateRun.stdout).toContain('::error::');
+    expect(failDuplicateRun.stdout).toContain('❌ Duplicate gate entry');
+
     // Strict mode passes (exit 0) on protected-path PR with all 4 gates checked
     const passProtectedRun = childProcess.spawnSync(execPath, [scriptPath], {
       cwd,
@@ -593,23 +749,42 @@ Update docs.
     expect(autoMergeWorkflow).not.toMatch(/^concurrency:/m);
   });
 
-  it('disallows N/A gates for PRs touching src/config/ or QA validation scripts', async () => {
-    const { validatePrAcceptanceBody, PROTECTED_PATH_PREFIXES } = await loadValidator();
-    expect(PROTECTED_PATH_PREFIXES).toContain('src/config/');
-    expect(PROTECTED_PATH_PREFIXES).toContain('scripts/webgl-smoke.mjs');
-    expect(PROTECTED_PATH_PREFIXES).toContain('scripts/validate-character-glbs.mjs');
+  it('disallows N/A gates for PRs touching src/config/, CI workflows, or QA/validator scripts and validates real PR template cleanly', async () => {
+    const { validatePrAcceptanceBody, getMatchedProtectedPaths } =
+      await loadValidator();
+    const { fs, path, cwd } = await loadNodeModules();
 
     for (const file of [
       'src/config/features.ts',
+      '.github/workflows/ci.yml',
+      '.github/workflows/auto-merge.yml',
+      'scripts/validate-pr-acceptance.mjs',
       'scripts/webgl-smoke.mjs',
       'scripts/validate-character-glbs.mjs',
+      'scripts/optimize-character-glbs.mjs',
+      'src/types/workflow.ts',
     ]) {
+      expect(getMatchedProtectedPaths([file])).toEqual([file]);
       const result = validatePrAcceptanceBody(VALID_ALL_NA_BODY, {
         changedFiles: [file],
       });
       expect(result.overallStatus).toBe('incomplete');
       expect(result.matchedProtectedPaths).toEqual([file]);
-      expect(result.gates.every((g) => g.status === 'na_disallowed_for_paths')).toBe(true);
+      expect(
+        result.gates.every((g) => g.status === 'na_disallowed_for_paths'),
+      ).toBe(true);
     }
+
+    // Checking all 4 gates in .github/PULL_REQUEST_TEMPLATE.md must satisfy strict 1-to-1 matching
+    const prTemplate = fs.readFileSync(
+      path.resolve(cwd, '.github/PULL_REQUEST_TEMPLATE.md'),
+      'utf8',
+    );
+    const checkedTemplate = prTemplate.replace(/- \[ \] \*\*Gate /g, '- [x] **Gate ');
+    const templateResult = validatePrAcceptanceBody(checkedTemplate, {
+      changedFiles: ['scripts/validate-pr-acceptance.mjs'],
+    });
+    expect(templateResult.overallStatus).toBe('complete');
+    expect(templateResult.gates.every((g) => g.status === 'passed')).toBe(true);
   });
 });

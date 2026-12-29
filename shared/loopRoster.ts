@@ -231,7 +231,7 @@ export const PERMANENT_LOOP_ROSTER: readonly PermanentLoopRosterEntry[] = [
     accentColor: 'cyan',
     metrics: [
       { label: '调度 P95 延迟', value: '14.2ms', trend: 'down' },
-      { label: '首屏 JS 体积', value: '118KB', trend: 'down' },
+      { label: '首屏 JS 体积', value: '86 KiB', trend: 'down' },
     ],
     aliases: [
       'perf',
