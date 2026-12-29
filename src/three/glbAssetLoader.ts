@@ -868,6 +868,7 @@ let sharedGltfLoader: GLTFLoader | null = null;
 
 const glbTemplateCache = new Map<string, BoundedGlbCacheEntry<GLTF>>();
 const characterGlbTemplateCache = new Map<string, BoundedGlbCacheEntry<THREE.Group>>();
+const activeCharacterTemplateClones = new Map<string, Set<THREE.Object3D>>();
 
 let activeGlbLoads = 0;
 let glbQueueSeq = 0;
@@ -1183,8 +1184,10 @@ export interface SharedAnimationLibrary {
 /**
  * Balances standard PBR character materials for the cyber-obsidian studio lights:
  * - Applies crisp anisotropic texture filtering (`anisotropy = 8` by default) for close-ups
- * - Ensures baseColor maps use sRGB color space while preventing highlight blowout on light fabrics
- *   (e.g. Clara's white blazer) and keeping dark outfits rich and never crushed to black
+ * - Ensures baseColor maps use sRGB color space with mipmaps preserved, keeps mipmaps enabled
+ *   on normal maps, and disables mipmaps on scalar `roughnessMap`/`metalnessMap` textures
+ *   (`generateMipmaps = false`, `minFilter = THREE.LinearFilter`) to eliminate 33% auxiliary VRAM
+ *   overhead while preventing highlight blowout on light fabrics (e.g. Clara's white blazer)
  * - Clamps excessive `emissiveIntensity` and strips unstable `transmission`
  * Deduplicates shared materials & textures so each instance is adjusted once.
  */
@@ -1197,10 +1200,17 @@ export function normalizeCharacterPbrMaterials(
   const visitedMaterials = new Set<THREE.Material>();
   const visitedTextures = new Set<THREE.Texture>();
 
-  const applyTextureFiltering = (tex: THREE.Texture | null | undefined) => {
+  const applyTextureFiltering = (
+    tex: THREE.Texture | null | undefined,
+    opts: { disableMipmaps?: boolean } = {},
+  ) => {
     if (!tex || visitedTextures.has(tex)) return;
     visitedTextures.add(tex);
     tex.anisotropy = Math.max(tex.anisotropy, anisotropy);
+    if (opts.disableMipmaps) {
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
+    }
     tex.needsUpdate = true;
   };
 
@@ -1222,8 +1232,8 @@ export function normalizeCharacterPbrMaterials(
         }
         applyTextureFiltering(mat.map);
         applyTextureFiltering(mat.normalMap);
-        applyTextureFiltering(mat.roughnessMap);
-        applyTextureFiltering(mat.metalnessMap);
+        applyTextureFiltering(mat.roughnessMap, { disableMipmaps: true });
+        applyTextureFiltering(mat.metalnessMap, { disableMipmaps: true });
         applyTextureFiltering(mat.aoMap);
 
         // Gently tame pure-white albedo multiplier so white garments retain lapel/fold detail
@@ -1334,6 +1344,13 @@ export async function loadCharacterGlb(
   }
 
   const cloned = SkeletonUtils.clone(template) as THREE.Group;
+  cloned.userData.characterTemplateCacheUrl = url;
+  let clonesForUrl = activeCharacterTemplateClones.get(url);
+  if (!clonesForUrl) {
+    clonesForUrl = new Set();
+    activeCharacterTemplateClones.set(url, clonesForUrl);
+  }
+  clonesForUrl.add(cloned);
   cloned.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       obj.userData.sharedTemplateResource = true;
@@ -1362,6 +1379,16 @@ export function disposeObject3DResources(
   const instancedMeshes: THREE.InstancedMesh[] = [];
 
   root.traverse((obj) => {
+    const templateUrl = obj.userData?.characterTemplateCacheUrl;
+    if (typeof templateUrl === 'string') {
+      const clonesForUrl = activeCharacterTemplateClones.get(templateUrl);
+      if (clonesForUrl) {
+        clonesForUrl.delete(obj);
+        if (clonesForUrl.size === 0) {
+          activeCharacterTemplateClones.delete(templateUrl);
+        }
+      }
+    }
     if (obj instanceof THREE.InstancedMesh) {
       instancedMeshes.push(obj);
     }
@@ -1409,6 +1436,84 @@ export function disposeObject3DResources(
   });
 }
 
+export interface EvictCharacterGlbTemplatesOptions {
+  /** Optional relative paths or resolved URLs to target; omits to inspect all cached character templates. */
+  urls?: Iterable<string>;
+  /** When true, evicts matching templates even if active clones remain (use only for unrecoverable teardown). */
+  force?: boolean;
+}
+
+/**
+ * Targeted eviction helper for `characterGlbTemplateCache`.
+ * Disposes GPU resources (geometries, materials, textures) for cached character templates that
+ * have no active clones and no in-flight callers (unless `force: true`), allowing WebGL context
+ * loss or scene teardown to release unused VRAM without breaking active character clones.
+ * Returns the number of evicted template entries.
+ */
+export async function evictUnusedCharacterGlbTemplates(
+  options: EvictCharacterGlbTemplatesOptions = {},
+): Promise<number> {
+  const { urls, force = false } = options;
+  let targetUrls: Set<string> | null = null;
+  if (urls) {
+    targetUrls = new Set<string>();
+    for (const raw of urls) {
+      targetUrls.add(raw);
+      targetUrls.add(resolvePublicAssetUrl(raw));
+    }
+  }
+
+  const evictedEntries: BoundedGlbCacheEntry<THREE.Group>[] = [];
+  for (const [url, entry] of Array.from(characterGlbTemplateCache.entries())) {
+    if (targetUrls && !targetUrls.has(url)) continue;
+    const activeCloneCount = activeCharacterTemplateClones.get(url)?.size ?? 0;
+    if (!force && (entry.activeCallers > 0 || activeCloneCount > 0)) {
+      continue;
+    }
+    characterGlbTemplateCache.delete(url);
+    if (force) {
+      activeCharacterTemplateClones.delete(url);
+    }
+    if (!entry.parseStarted) {
+      entry.cancel();
+    }
+    evictedEntries.push(entry);
+  }
+
+  if (evictedEntries.length === 0) {
+    return 0;
+  }
+
+  const settled = await Promise.allSettled(evictedEntries.map((entry) => entry.promise));
+  for (const result of settled) {
+    if (result.status === 'fulfilled' && result.value) {
+      disposeObject3DResources(result.value, true);
+    }
+  }
+
+  return evictedEntries.length;
+}
+
+/**
+ * Returns the current count of live cloned character instances referencing cached templates
+ * (globally or for a specific relative asset path / resolved URL).
+ */
+export function getActiveCharacterCloneCount(relativePath?: string): number {
+  if (relativePath !== undefined) {
+    const resolved = resolvePublicAssetUrl(relativePath);
+    return (
+      activeCharacterTemplateClones.get(resolved)?.size ??
+      activeCharacterTemplateClones.get(relativePath)?.size ??
+      0
+    );
+  }
+  let total = 0;
+  for (const clones of activeCharacterTemplateClones.values()) {
+    total += clones.size;
+  }
+  return total;
+}
+
 /**
  * Explicitly disposes all cached GLB template GPU resources (geometries, materials, textures)
  * owned by `glbTemplateCache` and `characterGlbTemplateCache` and clears both caches.
@@ -1419,6 +1524,7 @@ export async function disposeGlbTemplateCache(): Promise<void> {
   const characterEntries = Array.from(characterGlbTemplateCache.values()).map((e) => e.promise);
   glbTemplateCache.clear();
   characterGlbTemplateCache.clear();
+  activeCharacterTemplateClones.clear();
   for (const mergedGeo of ownedMergedTemplateGeometries) {
     mergedGeo.dispose();
   }

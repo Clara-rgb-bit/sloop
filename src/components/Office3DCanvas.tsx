@@ -17,6 +17,7 @@ import {
   type RigPoseUpdateOptions,
 } from '../three/rigAdapter';
 import {
+  evictUnusedCharacterGlbTemplates,
   GLB_LOAD_PRIORITY_CHARACTER,
   GLB_LOAD_PRIORITY_PRIMARY_CHARACTER,
 } from '../three/glbAssetLoader';
@@ -1992,6 +1993,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
       if (isDisposed) return;
       isContextLost = true;
       stopAllScheduledFrames();
+      void evictUnusedCharacterGlbTemplates();
       if (contextLostTimerId !== 0) {
         window.clearTimeout(contextLostTimerId);
       }
@@ -2099,6 +2101,7 @@ export const Office3DCanvas = memo(function Office3DCanvas({
         sim.rig.dispose();
       }
       simMap.clear();
+      void evictUnusedCharacterGlbTemplates();
       scene.remove(contactShadows.mesh);
       contactShadows.dispose();
       officeScene.dispose();
