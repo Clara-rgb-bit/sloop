@@ -544,6 +544,60 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         }
       }
     });
+
+    it('keeps @keyframes holo-cube-bob and holo-cube-glow compositor-only without box-shadow or filter repaints', async () => {
+      const fsSpecifier = 'node:fs';
+      const pathSpecifier = 'node:path';
+      const [fs, path] = (await Promise.all([
+        import(/* @vite-ignore */ fsSpecifier),
+        import(/* @vite-ignore */ pathSpecifier),
+      ])) as [
+        { readFileSync(filePath: string, encoding: string): string },
+        { resolve(...parts: string[]): string },
+      ];
+      const proc = (globalThis as { process?: { cwd?: () => string } }).process;
+      const cwd = proc?.cwd?.() ?? '.';
+      const stageCss = fs.readFileSync(
+        path.resolve(cwd, 'src/styles/virtualOfficeStage.css'),
+        'utf8',
+      );
+
+      const extractKeyframesBlock = (name: string): string => {
+        const marker = `@keyframes ${name}`;
+        const start = stageCss.indexOf(marker);
+        expect(start, `${marker} should exist in virtualOfficeStage.css`).toBeGreaterThan(-1);
+        const openBrace = stageCss.indexOf('{', start);
+        let depth = 0;
+        for (let i = openBrace; i < stageCss.length; i += 1) {
+          if (stageCss[i] === '{') depth += 1;
+          else if (stageCss[i] === '}') {
+            depth -= 1;
+            if (depth === 0) {
+              return stageCss.slice(openBrace + 1, i);
+            }
+          }
+        }
+        return '';
+      };
+
+      const bobBody = extractKeyframesBlock('holo-cube-bob');
+      expect(bobBody).toMatch(/transform\s*:/i);
+      expect(bobBody).not.toMatch(/box-shadow\s*:/i);
+      expect(bobBody).not.toMatch(/filter\s*:/i);
+
+      const glowBody = extractKeyframesBlock('holo-cube-glow');
+      expect(glowBody).toMatch(/opacity\s*:/i);
+      expect(glowBody).not.toMatch(/box-shadow\s*:/i);
+      expect(glowBody).not.toMatch(/filter\s*:/i);
+
+      expect(stageCss).toContain('.room-handoff-artifact::after');
+      expect(stageCss).toContain('.room-pr-cube-beacon.is-arc-active::after');
+      expect(stageCss).toContain('.virtual-office-stage.is-motion-paused .room-pr-cube-beacon::after');
+      expect(stageCss).toContain('.virtual-office-stage.is-motion-paused .room-handoff-artifact::after');
+      expect(stageCss).toMatch(
+        /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.room-pr-cube-beacon::after[^}]*\.room-handoff-artifact::after/s,
+      );
+    });
   });
 
   describe('6. Strip embedded GLB lights and cameras', () => {

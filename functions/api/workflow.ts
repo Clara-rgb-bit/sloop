@@ -519,6 +519,7 @@ async function fetchLatestClosedSignalFallback(
     includeQueuedTasks?: boolean;
     hasActiveOpenPull?: boolean;
     prefetchedClosedIssues?: RawGitHubIssue[] | null;
+    commentsCache?: Map<number, RawGitHubIssueComment[] | null>;
   } = {},
 ): Promise<ClosedSignalFallbackResult> {
   const {
@@ -526,6 +527,7 @@ async function fetchLatestClosedSignalFallback(
     includeQueuedTasks = false,
     hasActiveOpenPull = false,
     prefetchedClosedIssues,
+    commentsCache,
   } = options;
   const closedIssues =
     prefetchedClosedIssues !== undefined
@@ -560,7 +562,13 @@ async function fetchLatestClosedSignalFallback(
       hasActiveOpenPull,
     });
     if (!parsed?.gateway && !(includeQueuedTasks && parsed?.queuedTasks?.length)) {
-      const comments = await fetchTrustedSignalComments(issue, headers, budget);
+      const comments =
+        commentsCache && commentsCache.has(issue.number)
+          ? commentsCache.get(issue.number) ?? null
+          : await fetchTrustedSignalComments(issue, headers, budget);
+      if (commentsCache && !commentsCache.has(issue.number)) {
+        commentsCache.set(issue.number, comments);
+      }
       if (comments) {
         parsed = resolveSignalFromIssueAndComments(issue, comments, nowMs, {
           hasActiveOpenPull,
@@ -996,10 +1004,68 @@ async function computeWorkflowGetOutcome(
     remainingCommentPages: 1,
   };
 
-  // Attempt lightweight live GitHub sync via shared snapshot helper + concurrent open signal query
-  const [snapshotResult, openSignalRaw] = await Promise.all([
-    getSharedGitHubSnapshot(context, { parsePayloadOnCacheHit: true }),
-    fetchLatestPrePrSignalRaw(headers, commentBudget),
+  // Wave 1: launch shared GitHub snapshot, open signal query, and conditional closed-issues prefetch concurrently
+  const snapshotPromise = getSharedGitHubSnapshot(context, {
+    parsePayloadOnCacheHit: true,
+  });
+  const openSignalPromise = fetchLatestPrePrSignalRaw(headers, commentBudget);
+  const closedIssuesPromise = fetchJsonSafe<RawGitHubIssue[]>(
+    WORKFLOW_GITHUB_CLOSED_SIGNAL_ISSUES_URL,
+    headers,
+  ).catch(() => null);
+
+  // Decouple closed-signal fallback comment fetches from snapshot completion so Wave 2 starts immediately
+  const closedCommentsCache = new Map<number, RawGitHubIssueComment[] | null>();
+  const signalPipelinePromise = Promise.all([
+    openSignalPromise,
+    closedIssuesPromise,
+  ]).then(async ([openSignalRaw, prefetchedClosedIssues]) => {
+    const previewSignal = openSignalRaw
+      ? resolveSignalFromIssueAndComments(
+          openSignalRaw.issue,
+          openSignalRaw.comments,
+          nowMs,
+          { hasActiveOpenPull: false },
+        )
+      : null;
+
+    const openIssueBodySignal = openSignalRaw
+      ? extractSignalFromMarkdown(openSignalRaw.issue.body)
+      : null;
+    const openIssueExplicitlyClearedQueue = Boolean(
+      previewSignal?.queuedTasksExplicitlyCleared ||
+        (Array.isArray(openIssueBodySignal?.queuedTasks) &&
+          openIssueBodySignal.queuedTasks.length === 0),
+    );
+
+    const needsClosedSignalFallback = !hasFullGatewayMetrics(
+      previewSignal?.gateway,
+    );
+    const closedFallback = needsClosedSignalFallback
+      ? await fetchLatestClosedSignalFallback(headers, nowMs, commentBudget, {
+          isGatewayComplete: hasFullGatewayMetrics,
+          includeQueuedTasks:
+            !previewSignal?.queuedTasks?.length &&
+            !openIssueExplicitlyClearedQueue,
+          hasActiveOpenPull: false,
+          prefetchedClosedIssues,
+          commentsCache: closedCommentsCache,
+        })
+      : { gateway: null, queuedTasks: null };
+
+    return {
+      openSignalRaw,
+      prefetchedClosedIssues,
+      previewSignal,
+      openIssueExplicitlyClearedQueue,
+      needsClosedSignalFallback,
+      closedFallback,
+    };
+  });
+
+  const [snapshotResult, signalPipeline] = await Promise.all([
+    snapshotPromise,
+    signalPipelinePromise,
   ]);
 
   if (
@@ -1041,36 +1107,42 @@ async function computeWorkflowGetOutcome(
         !pr.merged_at,
     );
 
-  const prePrSignal = openSignalRaw
-    ? resolveSignalFromIssueAndComments(
-        openSignalRaw.issue,
-        openSignalRaw.comments,
-        nowMs,
-        { hasActiveOpenPull },
-      )
-    : null;
+  // Re-evaluate pull-request-dependent queue TTL rules once snapshot pulls resolve (pure in-memory, 0 extra requests)
+  const prePrSignal = hasActiveOpenPull
+    ? signalPipeline.openSignalRaw
+      ? resolveSignalFromIssueAndComments(
+          signalPipeline.openSignalRaw.issue,
+          signalPipeline.openSignalRaw.comments,
+          nowMs,
+          { hasActiveOpenPull: true },
+        )
+      : null
+    : signalPipeline.previewSignal;
 
-  const openIssueBodySignal = openSignalRaw
-    ? extractSignalFromMarkdown(openSignalRaw.issue.body)
-    : null;
-  const openIssueExplicitlyClearedQueue = Boolean(
-    prePrSignal?.queuedTasksExplicitlyCleared ||
-      (Array.isArray(openIssueBodySignal?.queuedTasks) &&
-        openIssueBodySignal.queuedTasks.length === 0),
-  );
-
-  const needsClosedSignalFallback = !hasFullGatewayMetrics(prePrSignal?.gateway);
-  const closedFallback = needsClosedSignalFallback
-    ? await fetchLatestClosedSignalFallback(headers, nowMs, commentBudget, {
+  const fallbackGateway = signalPipeline.closedFallback.gateway;
+  let fallbackQueuedTasks = signalPipeline.closedFallback.queuedTasks;
+  if (
+    hasActiveOpenPull &&
+    signalPipeline.needsClosedSignalFallback &&
+    !prePrSignal?.queuedTasks?.length &&
+    !signalPipeline.openIssueExplicitlyClearedQueue &&
+    Array.isArray(signalPipeline.prefetchedClosedIssues)
+  ) {
+    const zeroBudget: CommentFetchBudget = { remainingCommentPages: 0 };
+    const reevaluated = await fetchLatestClosedSignalFallback(
+      headers,
+      nowMs,
+      zeroBudget,
+      {
         isGatewayComplete: hasFullGatewayMetrics,
-        includeQueuedTasks:
-          !prePrSignal?.queuedTasks?.length && !openIssueExplicitlyClearedQueue,
-        hasActiveOpenPull,
-      })
-    : { gateway: null, queuedTasks: null };
-
-  const fallbackGateway = closedFallback.gateway;
-  const fallbackQueuedTasks = closedFallback.queuedTasks;
+        includeQueuedTasks: true,
+        hasActiveOpenPull: true,
+        prefetchedClosedIssues: signalPipeline.prefetchedClosedIssues,
+        commentsCache: closedCommentsCache,
+      },
+    );
+    fallbackQueuedTasks = reevaluated.queuedTasks;
+  }
 
   const recentCommit = parseLatestCommit(rawCommits);
   const isDegradedSnapshot =

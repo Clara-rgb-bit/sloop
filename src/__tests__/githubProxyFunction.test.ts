@@ -1427,4 +1427,232 @@ describe('Cloudflare Pages Function: functions/api/github.ts', () => {
     expect(body.actions.workflow_runs[0]?.failure_summary?.source).toBe('workflow_job');
     expect(body.actions.workflow_runs[0]?.failure_summary?.stepName).toBe('Run unit tests');
   });
+
+  it('dispatches failed-run check-runs concurrently in a single wave (3 total waves instead of 5)', async () => {
+    vi.stubGlobal('caches', undefined);
+
+    const checkRunResolvers = new Map<string, () => void>();
+    const startedCheckRunShas: string[] = [];
+    const annotationUrls: string[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9601,
+                  name: 'CI-A',
+                  status: 'completed',
+                  conclusion: 'failure',
+                  head_branch: 'feat/a',
+                  head_sha: 'sha_parallel_a',
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'push',
+                  actor: { login: 'Clara-rgb-bit' },
+                },
+                {
+                  id: 9602,
+                  name: 'CI-B',
+                  status: 'completed',
+                  conclusion: 'failure',
+                  head_branch: 'feat/b',
+                  head_sha: 'sha_parallel_b',
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'push',
+                  actor: { login: 'Clara-rgb-bit' },
+                },
+              ],
+            }),
+          );
+        }
+        if (url.includes('/commits/sha_parallel_a/check-runs')) {
+          startedCheckRunShas.push('sha_parallel_a');
+          return new Promise<Response>((resolve) => {
+            checkRunResolvers.set('sha_parallel_a', () =>
+              resolve(
+                jsonResponse({
+                  check_runs: [
+                    {
+                      id: 71001,
+                      name: 'verify-a',
+                      conclusion: 'failure',
+                      output: { title: '', summary: '', text: '' },
+                    },
+                  ],
+                }),
+              ),
+            );
+          });
+        }
+        if (url.includes('/commits/sha_parallel_b/check-runs')) {
+          startedCheckRunShas.push('sha_parallel_b');
+          return new Promise<Response>((resolve) => {
+            checkRunResolvers.set('sha_parallel_b', () =>
+              resolve(
+                jsonResponse({
+                  check_runs: [
+                    {
+                      id: 71002,
+                      name: 'verify-b',
+                      conclusion: 'failure',
+                      output: { title: '', summary: '', text: '' },
+                    },
+                  ],
+                }),
+              ),
+            );
+          });
+        }
+        if (url.includes('/check-runs/71001/annotations')) {
+          annotationUrls.push(url);
+          return Promise.resolve(
+            jsonResponse([{ annotation_level: 'failure', message: 'Assertion A failed' }]),
+          );
+        }
+        if (url.includes('/check-runs/71002/annotations')) {
+          annotationUrls.push(url);
+          return Promise.resolve(
+            jsonResponse([{ annotation_level: 'failure', message: 'Assertion B failed' }]),
+          );
+        }
+        return Promise.resolve(jsonResponse({ message: 'Not Found' }, 404));
+      }),
+    );
+
+    const pendingRes = onRequestGet(createContext().context);
+
+    // Wait for Wave 1 to settle and Wave 2 check-runs to start concurrently
+    await vi.waitFor(() => {
+      expect(startedCheckRunShas).toEqual(['sha_parallel_a', 'sha_parallel_b']);
+    });
+
+    // Both check-run requests are in-flight simultaneously before either resolves
+    checkRunResolvers.get('sha_parallel_a')?.();
+    checkRunResolvers.get('sha_parallel_b')?.();
+
+    const res = await pendingRes;
+    expect(res.status).toBe(200);
+    expect(annotationUrls).toHaveLength(2);
+    const body = (await res.json()) as {
+      actions: {
+        workflow_runs: Array<{
+          id: number;
+          failure_summary?: { summary?: string; source?: string } | null;
+        }>;
+      };
+    };
+    expect(body.actions.workflow_runs.find((r) => r.id === 9601)?.failure_summary?.summary).toContain(
+      'Assertion A failed',
+    );
+    expect(body.actions.workflow_runs.find((r) => r.id === 9602)?.failure_summary?.summary).toContain(
+      'Assertion B failed',
+    );
+  });
+
+  it('coalesces in-flight check-run and annotation fetches for concurrent failed runs sharing head_sha without double-counting budget', async () => {
+    vi.stubGlobal('caches', undefined);
+
+    let checkRunsFetchCount = 0;
+    let annotationFetchCount = 0;
+    let resolveSharedCheckRuns!: () => void;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === GITHUB_PULLS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === GITHUB_API_BASE) {
+          return Promise.resolve(jsonResponse({ full_name: 'Clara-rgb-bit/sloop' }));
+        }
+        if (url === GITHUB_COMMITS_URL) return Promise.resolve(jsonResponse([]));
+        if (url === GITHUB_ACTIONS_RUNS_URL) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9701,
+                  name: 'CI-1',
+                  status: 'completed',
+                  conclusion: 'failure',
+                  head_branch: 'feat/shared',
+                  head_sha: 'sha_shared_commit',
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'push',
+                  actor: { login: 'Clara-rgb-bit' },
+                },
+                {
+                  id: 9702,
+                  name: 'CI-2',
+                  status: 'completed',
+                  conclusion: 'failure',
+                  head_branch: 'feat/shared',
+                  head_sha: 'sha_shared_commit',
+                  head_repository: { full_name: 'Clara-rgb-bit/sloop' },
+                  event: 'push',
+                  actor: { login: 'Clara-rgb-bit' },
+                },
+              ],
+            }),
+          );
+        }
+        if (url.includes('/commits/sha_shared_commit/check-runs')) {
+          checkRunsFetchCount += 1;
+          return new Promise<Response>((resolve) => {
+            resolveSharedCheckRuns = () =>
+              resolve(
+                jsonResponse({
+                  check_runs: [
+                    {
+                      id: 72001,
+                      name: 'verify',
+                      conclusion: 'failure',
+                      output: { title: '', summary: '', text: '' },
+                    },
+                  ],
+                }),
+              );
+          });
+        }
+        if (url.includes('/check-runs/72001/annotations')) {
+          annotationFetchCount += 1;
+          return Promise.resolve(
+            jsonResponse([{ annotation_level: 'failure', message: 'Shared lint failure' }]),
+          );
+        }
+        return Promise.resolve(jsonResponse({ message: 'Not Found' }, 404));
+      }),
+    );
+
+    const pendingRes = onRequestGet(createContext().context);
+
+    await vi.waitFor(() => {
+      expect(checkRunsFetchCount).toBe(1);
+    });
+    resolveSharedCheckRuns();
+
+    const res = await pendingRes;
+    expect(res.status).toBe(200);
+    // Both runs share 1 check-runs fetch and 1 annotations fetch
+    expect(checkRunsFetchCount).toBe(1);
+    expect(annotationFetchCount).toBe(1);
+    const body = (await res.json()) as {
+      actions: {
+        workflow_runs: Array<{
+          id: number;
+          failure_summary?: { summary?: string; source?: string } | null;
+        }>;
+      };
+    };
+    expect(body.actions.workflow_runs[0]?.failure_summary?.summary).toContain('Shared lint failure');
+    expect(body.actions.workflow_runs[1]?.failure_summary?.summary).toContain('Shared lint failure');
+  });
 });
