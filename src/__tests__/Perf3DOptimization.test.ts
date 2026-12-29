@@ -44,7 +44,10 @@ import {
   updateArticulatedHumanPose,
 } from '../three/humanCharacterBuilder';
 import {
+  computeContactShadowOpacity,
+  computeContactShadowScale,
   CONTACT_SHADOW_Y,
+  createInstancedCharacterContactShadows,
   FLAGSHIP_CHARACTER_CONFIGS,
   getSharedContactShadowRefCount,
   GlbSkinnedRigAdapter,
@@ -1193,7 +1196,7 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       }
     });
 
-    it('attaches shared contact shadow discs at y=0.008 with depthWrite=false, modulates with sitWeight, and disposes cleanly', () => {
+    it('renders all 11 character contact shadows via a single InstancedMesh at CONTACT_SHADOW_Y with depthWrite=false, modulates with sitWeight, and disposes cleanly', () => {
       const refBefore = getSharedContactShadowRefCount();
       const procRig = new ProceduralRigAdapter('shadow-proc', 'permanent', 'pm');
       const mockModel = new THREE.Group();
@@ -1210,38 +1213,60 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         mockModel,
       );
 
-      expect(getSharedContactShadowRefCount()).toBe(refBefore + 2);
+      // Neither rig adapter allocates its own per-character contact-shadow mesh anymore
+      expect(procRig.root.getObjectByName('contact-shadow')).toBeUndefined();
+      expect(glbRig.root.getObjectByName('contact-shadow')).toBeUndefined();
+      expect(getSharedContactShadowRefCount()).toBe(refBefore);
 
-      const procShadow = procRig.root.getObjectByName('contact-shadow') as THREE.Mesh;
-      const glbShadow = glbRig.root.getObjectByName('contact-shadow') as THREE.Mesh;
-      expect(procShadow).toBeInstanceOf(THREE.Mesh);
-      expect(glbShadow).toBeInstanceOf(THREE.Mesh);
-
-      // Shared CircleGeometry across both rig adapters
-      expect(procShadow.geometry).toBe(glbShadow.geometry);
-
+      const instancedShadows = createInstancedCharacterContactShadows(24);
+      expect(getSharedContactShadowRefCount()).toBe(refBefore + 1);
+      expect(instancedShadows.mesh).toBeInstanceOf(THREE.InstancedMesh);
       expect(CONTACT_SHADOW_Y).toBe(0.02);
-      for (const shadow of [procShadow, glbShadow]) {
-        expect(shadow.position.y).toBeCloseTo(CONTACT_SHADOW_Y, 4);
-        expect(shadow.castShadow).toBe(false);
-        expect(shadow.receiveShadow).toBe(false);
-        const mat = shadow.material as THREE.MeshBasicMaterial;
-        expect(mat.transparent).toBe(true);
-        expect(mat.depthWrite).toBe(false);
-      }
+      expect(instancedShadows.mesh.position.y).toBeCloseTo(CONTACT_SHADOW_Y, 4);
+      expect(instancedShadows.mesh.castShadow).toBe(false);
+      expect(instancedShadows.mesh.receiveShadow).toBe(false);
+      expect(instancedShadows.mesh.renderOrder).toBe(1);
+      expect(instancedShadows.material.transparent).toBe(true);
+      expect(instancedShadows.material.depthWrite).toBe(false);
+      expect(instancedShadows.material.polygonOffset).toBe(true);
 
-      // Standing vs seated smoothly scales down and fades opacity
+      // Standing vs seated smoothly scales down and fades per-instance opacity across 11 characters
       glbRig.updatePose('idle', 0, 0, 0, false, false, { isSeated: false, reducedMotion: true });
-      const standingScale = glbShadow.scale.x;
-      const standingOpacity = (glbShadow.material as THREE.MeshBasicMaterial).opacity;
-
+      const standingSitWeight = glbRig.sitWeight;
       glbRig.updatePose('sit_type', 0, 0, 0, false, false, { isSeated: true, reducedMotion: true });
-      const seatedScale = glbShadow.scale.x;
-      const seatedOpacity = (glbShadow.material as THREE.MeshBasicMaterial).opacity;
+      const seatedSitWeight = glbRig.sitWeight;
 
-      expect(seatedScale).toBeLessThan(standingScale);
+      for (let i = 0; i < 11; i += 1) {
+        const sitW = i % 2 === 0 ? standingSitWeight : seatedSitWeight;
+        instancedShadows.setInstance(i, i * 0.8 - 4, 1.5, sitW);
+      }
+      instancedShadows.commit(11);
+      expect(instancedShadows.mesh.count).toBe(11);
+      expect(instancedShadows.mesh.visible).toBe(true);
+
+      const matStanding = new THREE.Matrix4();
+      const matSeated = new THREE.Matrix4();
+      const posStanding = new THREE.Vector3();
+      const posSeated = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scaleStanding = new THREE.Vector3();
+      const scaleSeated = new THREE.Vector3();
+      instancedShadows.mesh.getMatrixAt(0, matStanding);
+      instancedShadows.mesh.getMatrixAt(1, matSeated);
+      matStanding.decompose(posStanding, quat, scaleStanding);
+      matSeated.decompose(posSeated, quat, scaleSeated);
+
+      expect(scaleStanding.x).toBeCloseTo(computeContactShadowScale(standingSitWeight), 5);
+      expect(scaleSeated.x).toBeCloseTo(computeContactShadowScale(seatedSitWeight), 5);
+      expect(scaleSeated.x).toBeLessThan(scaleStanding.x);
+
+      const standingOpacity = instancedShadows.opacityAttribute.getX(0);
+      const seatedOpacity = instancedShadows.opacityAttribute.getX(1);
+      expect(standingOpacity).toBeCloseTo(computeContactShadowOpacity(standingSitWeight), 5);
+      expect(seatedOpacity).toBeCloseTo(computeContactShadowOpacity(seatedSitWeight), 5);
       expect(seatedOpacity).toBeLessThan(standingOpacity);
 
+      instancedShadows.dispose();
       procRig.dispose();
       glbRig.dispose();
       expect(getSharedContactShadowRefCount()).toBe(refBefore);
@@ -2043,6 +2068,129 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
         boxSpy.mockRestore();
         rig.dispose();
       }
+    });
+  });
+
+  describe('12. Q-08 Runtime-Only Static Mesh Vertex-Color Batching, Instanced Contact Shadows & GLB Material Normalization', () => {
+    it('merges untextured opaque flat-color static meshes via vertexColors while preserving bounds proxies and animated/interactive exclusions', () => {
+      const textures = createOfficeScreenTextures();
+      const built = buildOfficeScene(textures);
+      try {
+        let vertexColorMergedMeshes = 0;
+        let visibleStaticMeshes = 0;
+        let boundsProxies = 0;
+
+        built.root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            if (obj.userData?.isBoundsProxy) {
+              boundsProxies += 1;
+              expect(obj.visible).toBe(false);
+              return;
+            }
+            if (!obj.visible) return;
+            visibleStaticMeshes += 1;
+            const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+            if (mat && 'vertexColors' in mat && mat.vertexColors) {
+              expect(obj.geometry.getAttribute('color')).toBeDefined();
+              vertexColorMergedMeshes += 1;
+            }
+          }
+        });
+
+        // Flat-color static meshes merged into vertex-colored batches
+        expect(vertexColorMergedMeshes).toBeGreaterThanOrEqual(4);
+        // Total visible meshes in officeScene.root (including procedural fallbacks) drops well below 75
+        expect(visibleStaticMeshes).toBeLessThanOrEqual(75);
+        // Named architectural/desk meshes preserved as non-rendering bounds proxies
+        expect(boundsProxies).toBeGreaterThan(0);
+
+        // Animated emissive material still updates independently in updateAmbient
+        const beforeIntensity = built.entranceGlowMat.emissiveIntensity;
+        built.updateAmbient(1.25, true, true, false);
+        expect(built.entranceGlowMat.emissiveIntensity).not.toBe(beforeIntensity);
+
+        // Interactive props remain excluded and visible
+        expect(built.interactivePropMeshes.length).toBeGreaterThan(0);
+        for (const prop of built.interactivePropMeshes) {
+          expect(prop.visible).toBe(true);
+        }
+      } finally {
+        built.dispose();
+        textures.dispose();
+      }
+    });
+
+    it('strips redundant no-op GLB material maps/vertexColors, deduplicates identical materials, and consolidates untextured template submeshes via vertex colors', () => {
+      const dummyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+      const dupMatA = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.7,
+        metalness: 0.1,
+        emissive: 0x000000,
+        emissiveMap: dummyTex,
+        aoMap: dummyTex,
+        aoMapIntensity: 0,
+        normalMap: dummyTex,
+        normalScale: new THREE.Vector2(0, 0),
+        vertexColors: true,
+      });
+      const dupMatB = new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        roughness: 0.7,
+        metalness: 0.1,
+      });
+      const compatColorMat = new THREE.MeshStandardMaterial({
+        color: 0x4ade80,
+        roughness: 0.75,
+        metalness: 0.05,
+      });
+
+      const template = new THREE.Group();
+      const m1 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), dupMatA);
+      const m2 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), dupMatB);
+      const m3 = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2), compatColorMat);
+      m2.position.x = 0.5;
+      m3.position.x = 1.0;
+      template.add(m1, m2, m3);
+
+      normalizeGlbMaterials(template);
+
+      // No-op texture bindings and unused vertexColors stripped
+      const normM1 = m1.material as THREE.MeshStandardMaterial;
+      expect(normM1.emissiveMap).toBeNull();
+      expect(normM1.aoMap).toBeNull();
+      expect(normM1.normalMap).toBeNull();
+      expect(normM1.vertexColors).toBe(false);
+
+      // Structurally identical materials deduplicated to the exact same instance
+      expect(m2.material).toBe(m1.material);
+
+      // Compatible untextured submeshes consolidate into 1 vertex-colored InstancedMesh
+      const batch = buildInstancedGlbBatch(
+        template,
+        [
+          { targetAABB: { minX: 0, maxX: 0.5, minZ: 0, maxZ: 0.5 }, groundY: 0 },
+          { targetAABB: { minX: 1, maxX: 1.5, minZ: 0, maxZ: 0.5 }, groundY: 0 },
+        ],
+        { name: 'q08-vc-template-batch' },
+      );
+      expect(batch.children).toHaveLength(1);
+      const im = batch.children[0] as THREE.InstancedMesh;
+      expect(im).toBeInstanceOf(THREE.InstancedMesh);
+      expect(im.geometry.getAttribute('color')).toBeDefined();
+      expect((im.material as THREE.MeshStandardMaterial).vertexColors).toBe(true);
+
+      disposeObject3DResources(batch);
+      disposeObject3DResources(template, true);
+      dummyTex.dispose();
+    });
+
+    it('wires createInstancedCharacterContactShadows and shader-variant setOpaqueSort into Office3DCanvas', () => {
+      expect(office3DCanvasRaw).toContain('createInstancedCharacterContactShadows');
+      expect(office3DCanvasRaw).toContain('contactShadows.setInstance');
+      expect(office3DCanvasRaw).toContain('contactShadows.commit');
+      expect(office3DCanvasRaw).toContain('contactShadows.dispose');
+      expect(office3DCanvasRaw).toContain('renderer.setOpaqueSort');
     });
   });
 });

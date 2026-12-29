@@ -419,6 +419,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     trackGeo(new THREE.BoxGeometry(OFFICE_BOUNDS.width + 0.6, 0.34, OFFICE_BOUNDS.depth + 0.6)),
     plinthMat,
   );
+  plinth.name = 'office-floor-plinth';
   plinth.position.set(0, -0.21, 0);
   plinth.receiveShadow = true;
   root.add(plinth);
@@ -2934,6 +2935,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     trackGeo(new THREE.CylinderGeometry(0.11, 0.11, 0.09, 12)),
     festiveCrimsonMatteMat,
   );
+  pantryTin.name = 'newyear-pantry-tin';
   pantryTin.position.y = 0.045;
   pantryTin.castShadow = false;
   pantryFestiveGroup.add(pantryTin);
@@ -2942,6 +2944,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     trackGeo(new THREE.CylinderGeometry(0.114, 0.114, 0.016, 12)),
     titaniumGoldMat,
   );
+  pantryTinLid.name = 'newyear-pantry-tin-lid';
   pantryTinLid.position.y = 0.092;
   pantryTinLid.castShadow = false;
   pantryFestiveGroup.add(pantryTinLid);
@@ -2953,12 +2956,89 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   const environmentalLife = createEnvironmentalLife();
   root.add(environmentalLife.root);
 
-  // 6. Static Geometry Draw-Call Batching by (material, castShadow, receiveShadow, renderOrder)
-  //    Strictly excludes dynamic objects, InstancedMesh, named meshes, and GLB-swappable placeholders.
+  // 6. Static Geometry Draw-Call Batching by (material / compatible PBR bucket, castShadow, receiveShadow, renderOrder)
+  //    Strictly excludes dynamic objects, InstancedMesh, named bounds proxies, emissive-animated materials, and GLB-swappable placeholders.
+  const animatedMaterials = new Set<THREE.Material>([
+    entranceGlowMat,
+    amberLedMat,
+    fairyBulbMat,
+    festiveCrimsonMat,
+  ]);
+
+  const isVertexColorBatchableStandardMaterial = (
+    mat: THREE.Material,
+  ): mat is THREE.MeshStandardMaterial => {
+    if (!(mat instanceof THREE.MeshStandardMaterial) || mat instanceof THREE.MeshPhysicalMaterial) {
+      return false;
+    }
+    if (animatedMaterials.has(mat)) return false;
+    if (
+      mat.map ||
+      mat.normalMap ||
+      mat.roughnessMap ||
+      mat.metalnessMap ||
+      mat.aoMap ||
+      mat.emissiveMap ||
+      mat.alphaMap ||
+      mat.bumpMap ||
+      mat.displacementMap ||
+      mat.lightMap ||
+      mat.envMap
+    ) {
+      return false;
+    }
+    return (
+      !mat.transparent &&
+      mat.opacity === 1 &&
+      mat.alphaTest === 0 &&
+      mat.depthWrite &&
+      mat.depthTest &&
+      mat.blending === THREE.NormalBlending &&
+      !mat.wireframe &&
+      !mat.flatShading &&
+      !mat.vertexColors
+    );
+  };
+
+  const getPbrSurfaceClass = (mat: THREE.MeshStandardMaterial): string => {
+    return mat.metalness >= 0.35 ? 'metal' : 'dielectric';
+  };
+
+  const isStaticEmissiveLedMaterial = (mat: THREE.MeshStandardMaterial): boolean => {
+    return (
+      mat.emissive.getHex() !== 0 &&
+      mat.emissiveIntensity >= 1.0 &&
+      mat.side === THREE.FrontSide &&
+      !mat.polygonOffset
+    );
+  };
+
+  const getVertexColorPbrBucketKey = (
+    mat: THREE.MeshStandardMaterial,
+    castShadow: boolean,
+    receiveShadow: boolean,
+    renderOrder: number,
+  ): string => {
+    const hasEmissive = mat.emissive.getHex() !== 0 && mat.emissiveIntensity > 0;
+    if (hasEmissive && !castShadow && !receiveShadow && isStaticEmissiveLedMaterial(mat)) {
+      return `vc-led|ro${renderOrder}|f${mat.fog ? 1 : 0}|t${mat.toneMapped ? 1 : 0}`;
+    }
+    const pbrClass = getPbrSurfaceClass(mat);
+    const emissiveKey = hasEmissive
+      ? `${mat.emissive.getHex().toString(16)}:${mat.emissiveIntensity.toFixed(2)}`
+      : '0';
+    const polyKey = mat.polygonOffset
+      ? `${mat.polygonOffsetFactor}:${mat.polygonOffsetUnits}`
+      : '0';
+    const envKey = mat.envMapIntensity.toFixed(2);
+    return `vc|c${pbrClass}|e${emissiveKey}|s${mat.side}|p${polyKey}|env${envKey}|f${mat.fog ? 1 : 0}|t${mat.toneMapped ? 1 : 0}|d${mat.dithering ? 1 : 0}|cs${castShadow ? 1 : 0}|rs${receiveShadow ? 1 : 0}|ro${renderOrder}`;
+  };
+
   const normalizeForStaticMerge = (
     sourceGeo: THREE.BufferGeometry,
     localMatrix: THREE.Matrix4,
     includeUv: boolean,
+    vertexColor: THREE.Color | null = null,
   ): THREE.BufferGeometry => {
     const geo = sourceGeo.index ? sourceGeo.toNonIndexed() : sourceGeo.clone();
     geo.applyMatrix4(localMatrix);
@@ -2976,11 +3056,25 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     } else if (geo.getAttribute('uv')) {
       geo.deleteAttribute('uv');
     }
+    if (vertexColor && posAttr) {
+      const colorArray = new Float32Array(posAttr.count * 3);
+      const r = vertexColor.r;
+      const g = vertexColor.g;
+      const b = vertexColor.b;
+      for (let i = 0; i < posAttr.count; i += 1) {
+        const o = i * 3;
+        colorArray[o] = r;
+        colorArray[o + 1] = g;
+        colorArray[o + 2] = b;
+      }
+      geo.setAttribute('color', new THREE.BufferAttribute(colorArray, 3));
+    }
     for (const attrName of Object.keys(geo.attributes)) {
       if (
         attrName !== 'position' &&
         attrName !== 'normal' &&
-        !(includeUv && attrName === 'uv')
+        !(includeUv && attrName === 'uv') &&
+        !(vertexColor && attrName === 'color')
       ) {
         geo.deleteAttribute(attrName);
       }
@@ -3029,7 +3123,6 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     holoRingMesh,
     serverLeds,
     environmentalLife.root,
-    pantryFestiveGroup,
     snackGroup,
     ...interactivePropMeshes,
     ...(proceduralKeyboardsMesh
@@ -3047,7 +3140,12 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
     type MergeEntry = { mesh: THREE.Mesh; parent: THREE.Object3D };
     const bucketsByMat = new Map<THREE.Material, Map<string, MergeEntry[]>>();
+    const vertexColorBuckets = new Map<string, MergeEntry[]>();
     const visitedUnnamedGroups: THREE.Group[] = [];
+    const instanceLocalMat = new THREE.Matrix4();
+    const instanceWorldMat = new THREE.Matrix4();
+    const instanceColorScratch = new THREE.Color();
+    const emissiveColorScratch = new THREE.Color();
 
     const collectEligible = (node: THREE.Object3D): void => {
       for (const child of node.children) {
@@ -3060,12 +3158,46 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
         ) {
           continue;
         }
-        if (child instanceof THREE.InstancedMesh) continue;
+        if (child instanceof THREE.InstancedMesh) {
+          // Flatten unnamed static flat-color InstancedMeshes into vertex-color static batches
+          // (named InstancedMeshes like ergonomic-chairs-* and workstation-monitor-* stay intact).
+          if (child.name || Array.isArray(child.material) || !child.material) continue;
+          const instMat = child.material;
+          if (!isVertexColorBatchableStandardMaterial(instMat)) continue;
+          const vcKey = getVertexColorPbrBucketKey(
+            instMat,
+            child.castShadow,
+            child.receiveShadow,
+            child.renderOrder,
+          );
+          let vcList = vertexColorBuckets.get(vcKey);
+          if (!vcList) {
+            vcList = [];
+            vertexColorBuckets.set(vcKey, vcList);
+          }
+          vcList.push({ mesh: child, parent: node });
+          continue;
+        }
         if (child instanceof THREE.Mesh) {
           if (Array.isArray(child.material) || !child.material) {
             continue;
           }
           const mat = child.material;
+          if (isVertexColorBatchableStandardMaterial(mat)) {
+            const vcKey = getVertexColorPbrBucketKey(
+              mat,
+              child.castShadow,
+              child.receiveShadow,
+              child.renderOrder,
+            );
+            let vcList = vertexColorBuckets.get(vcKey);
+            if (!vcList) {
+              vcList = [];
+              vertexColorBuckets.set(vcKey, vcList);
+            }
+            vcList.push({ mesh: child, parent: node });
+            continue;
+          }
           const stateKey = `${child.castShadow ? 1 : 0}|${child.receiveShadow ? 1 : 0}|${child.renderOrder}`;
           let byState = bucketsByMat.get(mat);
           if (!byState) {
@@ -3089,39 +3221,142 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
 
     collectEligible(container);
 
+    const finalizeMergedBucket = (
+      entries: MergeEntry[],
+      targetMaterial: THREE.Material,
+      includeUv: boolean,
+      useVertexColors: boolean,
+      bakeEmissiveLed = false,
+    ): void => {
+      if (entries.length < 2) return;
+      const firstMesh = entries[0].mesh;
+      const bucketCastShadow = firstMesh.castShadow;
+      const bucketReceiveShadow = firstMesh.receiveShadow;
+      const bucketRenderOrder = firstMesh.renderOrder;
+      const prepared: THREE.BufferGeometry[] = [];
+      for (const { mesh } of entries) {
+        const stdMat = mesh.material as THREE.MeshStandardMaterial;
+        if (mesh instanceof THREE.InstancedMesh) {
+          for (let idx = 0; idx < mesh.count; idx += 1) {
+            mesh.getMatrixAt(idx, instanceLocalMat);
+            instanceWorldMat.multiplyMatrices(mesh.matrixWorld, instanceLocalMat);
+            localMat.multiplyMatrices(containerInvMatrix, instanceWorldMat);
+            let bakedColor: THREE.Color | null = null;
+            if (useVertexColors) {
+              if (bakeEmissiveLed) {
+                emissiveColorScratch.copy(stdMat.emissive).multiplyScalar(stdMat.emissiveIntensity);
+                bakedColor = emissiveColorScratch;
+              } else {
+                instanceColorScratch.copy(stdMat.color);
+                if (mesh.instanceColor) {
+                  mesh.getColorAt(idx, emissiveColorScratch);
+                  instanceColorScratch.multiply(emissiveColorScratch);
+                }
+                bakedColor = instanceColorScratch;
+              }
+            }
+            prepared.push(normalizeForStaticMerge(mesh.geometry, localMat, includeUv, bakedColor));
+          }
+          continue;
+        }
+        localMat.multiplyMatrices(containerInvMatrix, mesh.matrixWorld);
+        let meshColor: THREE.Color | null = null;
+        if (useVertexColors) {
+          if (bakeEmissiveLed) {
+            emissiveColorScratch.copy(stdMat.emissive).multiplyScalar(stdMat.emissiveIntensity);
+            meshColor = emissiveColorScratch;
+          } else {
+            meshColor = stdMat.color;
+          }
+        }
+        prepared.push(normalizeForStaticMerge(mesh.geometry, localMat, includeUv, meshColor));
+      }
+      const merged = mergeGeometries(prepared, false);
+      prepared.forEach((g) => g.dispose());
+      if (!merged) return;
+
+      for (const { mesh, parent } of entries) {
+        if (mesh.name) {
+          // Preserve non-rendering bounding proxy so named layout & geometry checks remain intact
+          // while WebGLRenderer skips visible=false meshes completely (0 draw calls, 0 shadow passes).
+          mesh.visible = false;
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+          mesh.userData.isBoundsProxy = true;
+        } else {
+          parent.remove(mesh);
+        }
+      }
+      const mergedMesh = new THREE.Mesh(trackGeo(merged), targetMaterial);
+      mergedMesh.castShadow = bucketCastShadow;
+      mergedMesh.receiveShadow = bucketReceiveShadow;
+      mergedMesh.renderOrder = bucketRenderOrder;
+      container.add(mergedMesh);
+    };
+
+    // 6a. Merge compatible untextured opaque MeshStandardMaterial buckets via baked vertex colors
+    for (const [vcKey, entries] of vertexColorBuckets.entries()) {
+      if (entries.length < 2) continue;
+      const firstMat = entries[0].mesh.material as THREE.MeshStandardMaterial;
+      const isLedBucket = vcKey.startsWith('vc-led|');
+      const hasInstanceColors = entries.some(
+        ({ mesh }) => mesh instanceof THREE.InstancedMesh && Boolean(mesh.instanceColor),
+      );
+      const hasDistinctMaterials = entries.some(({ mesh }) => mesh.material !== firstMat);
+      if (!hasDistinctMaterials && !hasInstanceColors && !isLedBucket) {
+        finalizeMergedBucket(entries, firstMat, false, false, false);
+        continue;
+      }
+
+      if (isLedBucket) {
+        const sharedLedMat = trackMat(
+          new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            fog: firstMat.fog,
+            toneMapped: firstMat.toneMapped,
+          }),
+        );
+        finalizeMergedBucket(entries, sharedLedMat, false, true, true);
+        continue;
+      }
+
+      let roughnessSum = 0;
+      let metalnessSum = 0;
+      for (const { mesh } of entries) {
+        const m = mesh.material as THREE.MeshStandardMaterial;
+        roughnessSum += m.roughness;
+        metalnessSum += m.metalness;
+      }
+      const sharedVcMat = trackMat(
+        new THREE.MeshStandardMaterial({
+          color: 0xffffff,
+          vertexColors: true,
+          roughness: roughnessSum / entries.length,
+          metalness: metalnessSum / entries.length,
+          emissive: firstMat.emissive.clone(),
+          emissiveIntensity: firstMat.emissiveIntensity,
+          side: firstMat.side,
+          envMapIntensity: firstMat.envMapIntensity,
+          polygonOffset: firstMat.polygonOffset,
+          polygonOffsetFactor: firstMat.polygonOffsetFactor,
+          polygonOffsetUnits: firstMat.polygonOffsetUnits,
+          fog: firstMat.fog,
+          toneMapped: firstMat.toneMapped,
+          dithering: firstMat.dithering,
+        }),
+      );
+      finalizeMergedBucket(entries, sharedVcMat, false, true, false);
+    }
+
+    // 6b. Merge remaining exact-material buckets (textured, transparent, emissive-animated, etc.)
     for (const [mat, byState] of bucketsByMat.entries()) {
       for (const entries of byState.values()) {
         if (entries.length < 2) continue;
-        const firstMesh = entries[0].mesh;
         const includeUv = entries.some(({ mesh }) =>
           Boolean(mesh.geometry.getAttribute('uv')),
         );
-        const prepared: THREE.BufferGeometry[] = [];
-        for (const { mesh } of entries) {
-          localMat.multiplyMatrices(containerInvMatrix, mesh.matrixWorld);
-          prepared.push(normalizeForStaticMerge(mesh.geometry, localMat, includeUv));
-        }
-        const merged = mergeGeometries(prepared, false);
-        prepared.forEach((g) => g.dispose());
-        if (!merged) continue;
-
-        for (const { mesh, parent } of entries) {
-          if (mesh.name) {
-            // Preserve non-rendering bounding proxy so named layout & geometry checks remain intact
-            // while WebGLRenderer skips visible=false meshes completely (0 draw calls, 0 shadow passes).
-            mesh.visible = false;
-            mesh.castShadow = false;
-            mesh.receiveShadow = false;
-            mesh.userData.isBoundsProxy = true;
-          } else {
-            parent.remove(mesh);
-          }
-        }
-        const mergedMesh = new THREE.Mesh(trackGeo(merged), mat);
-        mergedMesh.castShadow = firstMesh.castShadow;
-        mergedMesh.receiveShadow = firstMesh.receiveShadow;
-        mergedMesh.renderOrder = firstMesh.renderOrder;
-        container.add(mergedMesh);
+        finalizeMergedBucket(entries, mat, includeUv, false);
       }
     }
 

@@ -40,6 +40,7 @@ import {
 import { computeAnalyticGlbPlacement } from '../three/glbAssetLoader';
 import {
   CONTACT_SHADOW_Y,
+  createInstancedCharacterContactShadows,
   FLAGSHIP_CHARACTER_CONFIGS,
   GlbSkinnedRigAdapter,
 } from '../three/rigAdapter';
@@ -1478,26 +1479,25 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
       mockModel,
     );
 
-    const procShadow = procRig.root.getObjectByName('contact-shadow') as THREE.Mesh;
-    const flagshipShadow = flagshipRig.root.getObjectByName('contact-shadow') as THREE.Mesh;
+    // Per-character contact shadows are consolidated into a single InstancedMesh at CONTACT_SHADOW_Y
+    expect(procRig.root.getObjectByName('contact-shadow')).toBeUndefined();
+    expect(flagshipRig.root.getObjectByName('contact-shadow')).toBeUndefined();
+    const instancedShadows = createInstancedCharacterContactShadows(11);
     const flagshipSelectionRing = flagshipRig.root.getObjectByName('selection-ring') as THREE.Mesh;
     const flagshipSyncPulseRing = flagshipRig.root.getObjectByName('sync-pulse-ring') as THREE.Mesh;
 
     expect(CONTACT_SHADOW_Y).toBeGreaterThanOrEqual(0.018);
     expect(CONTACT_SHADOW_Y).toBeGreaterThan(maxRugY);
 
-    for (const shadow of [procShadow, flagshipShadow]) {
-      expect(shadow).toBeInstanceOf(THREE.Mesh);
-      expect(shadow.position.y).toBeGreaterThanOrEqual(0.018);
-      expect(shadow.position.y).toBeGreaterThan(maxRugY);
-      expect(shadow.renderOrder).toBe(1);
-      const shadowMat = shadow.material as THREE.MeshBasicMaterial;
-      expect(shadowMat.depthWrite).toBe(false);
-      expect(shadowMat.polygonOffset).toBe(true);
-    }
+    expect(instancedShadows.mesh).toBeInstanceOf(THREE.InstancedMesh);
+    expect(instancedShadows.mesh.position.y).toBeGreaterThanOrEqual(0.018);
+    expect(instancedShadows.mesh.position.y).toBeGreaterThan(maxRugY);
+    expect(instancedShadows.mesh.renderOrder).toBe(1);
+    expect(instancedShadows.material.depthWrite).toBe(false);
+    expect(instancedShadows.material.polygonOffset).toBe(true);
 
     expect(claraRig.selectionRing.position.y).toBeGreaterThanOrEqual(0.02);
-    expect(claraRig.selectionRing.position.y).toBeGreaterThan(procShadow.position.y);
+    expect(claraRig.selectionRing.position.y).toBeGreaterThan(instancedShadows.mesh.position.y);
     expect((claraRig.selectionRing.material as THREE.Material).depthWrite).toBe(false);
     expect(claraRig.syncPulseRing?.position.y).toBeGreaterThanOrEqual(0.024);
     expect(claraRig.syncPulseRing!.position.y).toBeGreaterThan(claraRig.selectionRing.position.y);
@@ -1505,7 +1505,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
 
     expect(flagshipSelectionRing).toBeInstanceOf(THREE.Mesh);
     expect(flagshipSelectionRing.position.y).toBeGreaterThanOrEqual(0.02);
-    expect(flagshipSelectionRing.position.y).toBeGreaterThan(flagshipShadow.position.y);
+    expect(flagshipSelectionRing.position.y).toBeGreaterThan(instancedShadows.mesh.position.y);
     expect(flagshipSelectionRing.renderOrder).toBe(2);
     const flagshipSelMat = flagshipSelectionRing.material as THREE.MeshBasicMaterial;
     expect(flagshipSelMat.depthWrite).toBe(false);
@@ -1519,6 +1519,7 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     expect(flagshipPulseMat.depthWrite).toBe(false);
     expect(flagshipPulseMat.polygonOffset).toBe(true);
 
+    instancedShadows.dispose();
     flagshipRig.dispose();
     procRig.dispose();
     claraRig.dispose();
