@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClaraLlmPilotPanel } from '../components/ClaraLlmPilotPanel';
@@ -16,6 +16,9 @@ import {
   confirmClaraDispatchCard,
   getClaraChatStoreSnapshot,
   resetClaraChatOnConfigClear,
+  sendClaraChatMessage,
+  startNewClaraChat,
+  stopClaraChatStream,
   syncClaraChatStoreFromStorage,
 } from '../services/claraChatStore';
 import {
@@ -334,6 +337,7 @@ describe('Clara Two-Tab Drawer, Ergonomics, Editable Dispatch & Background Strea
   });
 
   afterEach(() => {
+    cleanup();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     window.localStorage.clear();
@@ -701,6 +705,186 @@ describe('Clara Two-Tab Drawer, Ergonomics, Editable Dispatch & Background Strea
 
     // Sanity check activity bus direct emit
     emitClaraLlmActivity({ status: 'idle' });
+    expect(getClaraLlmActivity()).toEqual({ status: 'idle' });
+  });
+
+  it('guards active streams with generation tokens when startNewClaraChat or resetClaraChatOnConfigClear interrupts an in-flight stream', async () => {
+    const config = {
+      baseUrl: 'http://localhost:11434/v1',
+      model: 'qwen2.5',
+      apiKey: '',
+    };
+    const snapshot = {
+      workflow: makeWorkflowFixture(),
+      tasks: SEED_TASKS,
+    };
+
+    const makeDeferredFetch = () => {
+      let rejectOld!: (err: unknown) => void;
+      let resolveNew!: (res: Response) => void;
+      let callIdx = 0;
+
+      const fetchImpl = vi.fn((_input: RequestInfo | URL) => {
+        callIdx += 1;
+        if (callIdx === 1) {
+          return new Promise<Response>((_resolve, reject) => {
+            rejectOld = reject;
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveNew = resolve;
+        });
+      }) as unknown as typeof fetch;
+
+      return {
+        fetchImpl,
+        rejectOld: (err: unknown) => rejectOld(err),
+        resolveNew: (res: Response) => resolveNew(res),
+      };
+    };
+
+    // Case A: startNewClaraChat interrupts stream 1, then stream 2 starts immediately
+    const caseA = makeDeferredFetch();
+    const observedA: string[] = [];
+    const unsubA = subscribeClaraLlmActivity((actState) => {
+      observedA.push(actState.status);
+    });
+
+    const oldStreamA = sendClaraChatMessage({
+      config,
+      text: '旧会话消息',
+      snapshot,
+      fetchImpl: caseA.fetchImpl,
+    });
+    expect(getClaraChatStoreSnapshot().isStreaming).toBe(true);
+
+    startNewClaraChat();
+    observedA.length = 0;
+
+    const newStreamA = sendClaraChatMessage({
+      config,
+      text: '新会话消息',
+      snapshot,
+      fetchImpl: caseA.fetchImpl,
+    });
+    expect(getClaraChatStoreSnapshot().isStreaming).toBe(true);
+    expect(getClaraChatStoreSnapshot().messages[0]?.content).toBe('新会话消息');
+
+    // Old aborted stream settles asynchronously AFTER new stream started
+    caseA.rejectOld(new DOMException('Aborted', 'AbortError'));
+    await oldStreamA;
+
+    // New stream state and 3D activity must remain undisturbed (no stale 'idle' broadcast)
+    expect(getClaraChatStoreSnapshot().isStreaming).toBe(true);
+    expect(getClaraChatStoreSnapshot().messages[0]?.content).toBe('新会话消息');
+    expect(observedA).not.toContain('idle');
+
+    // Finish new stream cleanly
+    const encoder = new TextEncoder();
+    caseA.resolveNew(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"新会话回复"}}]}\n\n'),
+            );
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      ),
+    );
+    await newStreamA;
+    unsubA();
+
+    expect(getClaraChatStoreSnapshot().isStreaming).toBe(false);
+    expect(getClaraChatStoreSnapshot().messages[1]?.content).toBe('新会话回复');
+
+    // Case B: resetClaraChatOnConfigClear interrupts stream 1, then stream 2 starts
+    const caseB = makeDeferredFetch();
+    const observedB: string[] = [];
+    const unsubB = subscribeClaraLlmActivity((actState) => {
+      observedB.push(actState.status);
+    });
+
+    const oldStreamB = sendClaraChatMessage({
+      config,
+      text: '清理前消息',
+      snapshot,
+      fetchImpl: caseB.fetchImpl,
+    });
+    resetClaraChatOnConfigClear();
+    observedB.length = 0;
+
+    const newStreamB = sendClaraChatMessage({
+      config,
+      text: '重配后消息',
+      snapshot,
+      fetchImpl: caseB.fetchImpl,
+    });
+
+    caseB.rejectOld(new DOMException('Aborted', 'AbortError'));
+    await oldStreamB;
+
+    expect(getClaraChatStoreSnapshot().isStreaming).toBe(true);
+    expect(getClaraChatStoreSnapshot().messages[0]?.content).toBe('重配后消息');
+    expect(observedB).not.toContain('idle');
+
+    caseB.resolveNew(
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              encoder.encode('data: {"choices":[{"delta":{"content":"重配后回复"}}]}\n\n'),
+            );
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+      ),
+    );
+    await newStreamB;
+    unsubB();
+    expect(getClaraChatStoreSnapshot().messages[1]?.content).toBe('重配后回复');
+  });
+
+  it('finalizes assistant message with isStreaming: false when user manually calls stopClaraChatStream', async () => {
+    const config = {
+      baseUrl: 'http://localhost:11434/v1',
+      model: 'qwen2.5',
+      apiKey: '',
+    };
+    const snapshot = {
+      workflow: makeWorkflowFixture(),
+      tasks: SEED_TASKS,
+    };
+
+    const fetchImpl = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'));
+        });
+      });
+    }) as unknown as typeof fetch;
+
+    const streamPromise = sendClaraChatMessage({
+      config,
+      text: '帮我写一份长报告',
+      snapshot,
+      fetchImpl,
+    });
+    expect(getClaraChatStoreSnapshot().isStreaming).toBe(true);
+
+    stopClaraChatStream();
+    await streamPromise;
+
+    const snap = getClaraChatStoreSnapshot();
+    expect(snap.isStreaming).toBe(false);
+    const assistantMsg = snap.messages.find((m) => m.role === 'assistant');
+    expect(assistantMsg?.isStreaming).toBe(false);
+    expect(assistantMsg?.content).toBe('（已停止生成）');
     expect(getClaraLlmActivity()).toEqual({ status: 'idle' });
   });
 });

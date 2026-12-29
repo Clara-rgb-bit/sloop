@@ -159,6 +159,7 @@ type StoreListener = () => void;
 
 const listeners = new Set<StoreListener>();
 let activeAbortController: AbortController | null = null;
+let activeStreamGeneration = 0;
 let activeActivityCallback: ((activity: ClaraLlmActivityState) => void) | null = null;
 
 let storeState: ClaraChatStoreSnapshot = {
@@ -256,17 +257,21 @@ async function executeClaraStreamTurn(params: {
   skipUserAppend?: boolean;
 }): Promise<void> {
   const { config, userText, snapshot, fetchImpl, now } = params;
+  const generation = ++activeStreamGeneration;
+  stopClaraChatStream();
   activeActivityCallback = params.onLlmActivityChange ?? null;
 
-  const explicitCandidates = extractExplicitMemoryCandidates(userText);
   let memoryNotice = '';
-  if (explicitCandidates.length > 0) {
-    const res = upsertClaraMemoryEntries(explicitCandidates, 'auto');
-    if (res.addedCount > 0 || res.updatedCount > 0) {
-      memoryNotice =
-        res.addedCount > 0
-          ? `已自动记入记忆本（+${res.addedCount}）`
-          : '已更新记忆本中的偏好';
+  if (!params.skipUserAppend) {
+    const explicitCandidates = extractExplicitMemoryCandidates(userText);
+    if (explicitCandidates.length > 0) {
+      const res = upsertClaraMemoryEntries(explicitCandidates, 'auto');
+      if (res.addedCount > 0 || res.updatedCount > 0) {
+        memoryNotice =
+          res.addedCount > 0
+            ? `已自动记入记忆本（+${res.addedCount}）`
+            : '已更新记忆本中的偏好';
+      }
     }
   }
 
@@ -285,9 +290,15 @@ async function executeClaraStreamTurn(params: {
 
   const memoryEntries = loadClaraMemoryBook();
   const personaPrefs = params.personaPrefs ?? loadClaraPersonaPrefs();
+  const requestHistory =
+    params.skipUserAppend &&
+    params.baseMessages.length > 0 &&
+    params.baseMessages[params.baseMessages.length - 1].role === 'user'
+      ? params.baseMessages.slice(0, -1)
+      : params.baseMessages;
   const requestMessages = buildClaraRequestMessages({
     snapshot,
-    history: params.baseMessages,
+    history: requestHistory,
     userMessage: userText,
     memoryEntries,
     personaPrefs,
@@ -314,7 +325,6 @@ async function executeClaraStreamTurn(params: {
     bubbleText: formatClaraLlmBubble('thinking'),
   });
 
-  stopClaraChatStream();
   const controller = new AbortController();
   activeAbortController = controller;
 
@@ -325,6 +335,7 @@ async function executeClaraStreamTurn(params: {
       signal: controller.signal,
       fetchImpl,
       onToken: (_delta, accumulated) => {
+        if (generation !== activeStreamGeneration) return;
         setStoreState((prev) => ({
           ...prev,
           messages: prev.messages.map((m) =>
@@ -337,6 +348,8 @@ async function executeClaraStreamTurn(params: {
         });
       },
     });
+
+    if (generation !== activeStreamGeneration) return;
 
     const finalContent =
       result.displayText ||
@@ -369,7 +382,13 @@ async function executeClaraStreamTurn(params: {
       distillConversationMemories(storeState.messages);
     }
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
+    if (generation !== activeStreamGeneration) return;
+    const isAbort =
+      typeof err === 'object' &&
+      err !== null &&
+      'name' in err &&
+      (err as { name?: unknown }).name === 'AbortError';
+    if (isAbort) {
       setStoreState(
         (prev) => ({
           ...prev,
@@ -397,9 +416,11 @@ async function executeClaraStreamTurn(params: {
           isStreaming: false,
           chatError: message,
           lastFailedPrompt: userText,
-          messages: prev.messages.filter(
-            (m) => !(m.id === assistantMsgId && !m.content),
-          ),
+          messages: prev.messages
+            .filter((m) => !(m.id === assistantMsgId && !m.content))
+            .map((m) =>
+              m.id === assistantMsgId ? { ...m, isStreaming: false } : m,
+            ),
         }),
         true,
       );
@@ -408,7 +429,9 @@ async function executeClaraStreamTurn(params: {
     if (activeAbortController === controller) {
       activeAbortController = null;
     }
-    broadcastActivity({ status: 'idle' });
+    if (generation === activeStreamGeneration) {
+      broadcastActivity({ status: 'idle' });
+    }
   }
 }
 
@@ -472,6 +495,7 @@ export async function regenerateLastClaraReply(options: {
  * then clears ONLY the active thread while preserving the Long-Term Memory Book.
  */
 export function startNewClaraChat(): void {
+  activeStreamGeneration += 1;
   stopClaraChatStream();
   if (storeState.messages.length >= 2) {
     distillConversationMemories(storeState.messages);
@@ -490,6 +514,7 @@ export function startNewClaraChat(): void {
 }
 
 export function resetClaraChatOnConfigClear(): void {
+  activeStreamGeneration += 1;
   stopClaraChatStream();
   setStoreState(
     () => ({

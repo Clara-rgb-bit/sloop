@@ -282,14 +282,18 @@ describe('Workstream 2: Client/Edge Workflow Engine Parity & Live-Data Resilienc
       },
     );
 
+    vi.useFakeTimers();
+
     const { result } = renderHook(() =>
       useGitHubLiveData({ enableAutoPolling: true, pollIntervalMs: 60 }),
     );
 
-    await waitFor(() => {
-      expect(result.current.source).toBe('live');
-      expect(result.current.loading).toBe(false);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
     });
+    expect(result.current.source).toBe('live');
+    expect(result.current.loading).toBe(false);
 
     // 1. Trigger manual refresh; silent interval polls firing while it is active must be skipped
     let manualPromise!: Promise<unknown>;
@@ -298,7 +302,9 @@ describe('Workstream 2: Client/Edge Workflow Engine Parity & Live-Data Resilienc
     });
     expect(result.current.loading).toBe(true);
 
-    await new Promise((resolve) => setTimeout(resolve, 140));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180);
+    });
     expect(callCount).toBe(2);
     expect(firstManualAborted).toBe(false);
     expect(result.current.loading).toBe(true);
@@ -316,12 +322,10 @@ describe('Workstream 2: Client/Edge Workflow Engine Parity & Live-Data Resilienc
     expect(result.current.loading).toBe(false);
 
     // 2. Next silent interval poll returns demo fallback -> prior live snapshot must be preserved
-    await waitFor(
-      () => {
-        expect(callCount).toBeGreaterThanOrEqual(3);
-      },
-      { timeout: 1000 },
-    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    expect(callCount).toBeGreaterThanOrEqual(3);
     expect(result.current.source).toBe('live');
     expect(result.current.data.fetchedAt).toBe(liveSnapshot.fetchedAt);
   });

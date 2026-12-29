@@ -1438,6 +1438,7 @@ export function VirtualOfficeStage({
         selectedCollaboratorId,
         officeModeOverride,
         isActiveHandoff,
+        hasCustomHandoffExchange: Boolean(customHandoffExchange),
         claraLlmActivity,
         claraQueuedTaskCount: claraQueuedTasks.length,
       }),
@@ -1465,6 +1466,7 @@ export function VirtualOfficeStage({
       selectedCollaboratorId,
       officeModeOverride,
       isActiveHandoff,
+      customHandoffExchange,
       claraLlmActivity,
       claraQueuedTasks.length,
     ],
@@ -3220,10 +3222,9 @@ export function VirtualOfficeStage({
 
             const isClaraLlmActive2D =
               isClara && claraLlmActivity.status !== 'idle';
-            const customBeatBubble2D =
-              customHandoffExchange && !isBreakMode
-                ? activeBeatBubbles[loop.id]
-                : undefined;
+            const customBeatBubble2D = customHandoffExchange
+              ? activeBeatBubbles[loop.id]
+              : undefined;
             const claraQueueHint2D =
               isClara && !isBreakMode && !isReleaseBeat && claraQueuedTasks.length > 0
                 ? `排期中 ${claraQueuedTasks.length} 项`

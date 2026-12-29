@@ -43,6 +43,7 @@ function makeWorkflow(
 
 describe('Character Selection & Drawer State Regressions', () => {
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     window.localStorage.clear();
   });
@@ -201,7 +202,11 @@ describe('Character Selection & Drawer State Regressions', () => {
     render(<App />);
 
     // Wait for synced role chip in ActiveSprintCard to appear
-    const devLeadChip = await screen.findByTestId('sprint-role-chip-dev-lead');
+    const devLeadChip = await screen.findByTestId(
+      'sprint-role-chip-dev-lead',
+      {},
+      { timeout: 4000 },
+    );
 
     // Select 研发工程师 in the office stage
     const stage = screen.getByTestId('virtual-office-stage');

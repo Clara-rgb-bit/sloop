@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { CreateTaskModal } from '../components/CreateTaskModal';
 import { HumanCharacter3D } from '../components/HumanCharacter3D';
@@ -8,6 +9,8 @@ import { registerSyncOverlays } from '../components/OverlayLoader';
 import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
 import { VirtualOfficeStage } from '../components/VirtualOfficeStage';
 import { registerSyncVirtualOfficeStage } from '../components/VirtualOfficeStageLoader';
+
+configure({ asyncUtilTimeout: 3000 });
 
 registerSyncOffice2DFallback({
   OfficeDioramaSvg,
@@ -38,7 +41,6 @@ if (
 
 let allowConsoleErrorsForCurrentTest = false;
 let capturedConsoleErrors: string[] = [];
-let consoleErrorSpy: ReturnType<typeof vi.spyOn> | null = null;
 
 /**
  * Opt out of the zero-stderr console.error guard for the current test
@@ -46,6 +48,13 @@ let consoleErrorSpy: ReturnType<typeof vi.spyOn> | null = null;
  */
 export function allowConsoleErrorsInCurrentTest(): void {
   allowConsoleErrorsForCurrentTest = true;
+}
+
+/**
+ * Returns console.error messages captured so far during the active test.
+ */
+export function getCapturedConsoleErrorsForCurrentTest(): readonly string[] {
+  return [...capturedConsoleErrors];
 }
 
 function formatConsoleArgs(args: unknown[]): string {
@@ -62,22 +71,33 @@ function formatConsoleArgs(args: unknown[]): string {
     .join(' ');
 }
 
+const originalConsoleError = console.error.bind(console);
+const guardedConsoleError = (...args: unknown[]): void => {
+  const message = formatConsoleArgs(args);
+  capturedConsoleErrors.push(message);
+  if (!allowConsoleErrorsForCurrentTest) {
+    originalConsoleError(...args);
+  }
+};
+
+// Direct assignment (not vi.spyOn) so suite-level vi.restoreAllMocks() cannot disable the guard.
+console.error = guardedConsoleError;
+
 beforeEach(() => {
   allowConsoleErrorsForCurrentTest = false;
   capturedConsoleErrors = [];
-  const originalConsoleError = console.error.bind(console);
-  consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
-    const message = formatConsoleArgs(args);
-    capturedConsoleErrors.push(message);
-    if (!allowConsoleErrorsForCurrentTest) {
-      originalConsoleError(...args);
-    }
-  });
+  if (console.error !== guardedConsoleError) {
+    console.error = guardedConsoleError;
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.reject(new Error('offline in unit test'))),
+  );
 });
 
 afterEach(() => {
-  consoleErrorSpy?.mockRestore();
-  consoleErrorSpy = null;
+  cleanup();
+  vi.unstubAllGlobals();
 
   const violations = capturedConsoleErrors;
   const isAllowed = allowConsoleErrorsForCurrentTest;

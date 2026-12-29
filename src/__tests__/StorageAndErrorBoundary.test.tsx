@@ -21,6 +21,10 @@ import {
   DEFAULT_WORKFLOW_STATE,
   deriveLiveWorkflowState,
 } from '../services/workflowState';
+import {
+  allowConsoleErrorsInCurrentTest,
+  getCapturedConsoleErrorsForCurrentTest,
+} from '../test/setup';
 
 function createValidBaseTask() {
   return {
@@ -234,7 +238,7 @@ describe('Layered React Error Boundaries (Root, Bento Card Isolation, 2D Fallbac
   });
 
   it('supports root recovery with Retry and Reset local cache clearing all three localStorage keys', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    allowConsoleErrorsInCurrentTest();
     let shouldThrow = true;
 
     function Bomb() {
@@ -275,7 +279,7 @@ describe('Layered React Error Boundaries (Root, Bento Card Isolation, 2D Fallbac
   });
 
   it('isolates a throwing Bento card inside its card-level ErrorBoundary while sibling cards stay interactive', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    allowConsoleErrorsInCurrentTest();
     let cardShouldThrow = true;
     const siblingClicks = vi.fn();
 
@@ -325,7 +329,7 @@ describe('Layered React Error Boundaries (Root, Bento Card Isolation, 2D Fallbac
   });
 
   it('isolates a failing OfficeDioramaSvg chunk inside VirtualOfficeStage without unmounting the dashboard', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+    allowConsoleErrorsInCurrentTest();
 
     const loader = await import('../components/Office2DFallbackLoader');
     const prevRegistry = loader.getSyncOffice2DFallback();
@@ -380,5 +384,23 @@ describe('Layered React Error Boundaries (Root, Bento Card Isolation, 2D Fallbac
         loader.registerSyncOffice2DFallback(prevRegistry);
       }
     }
+  });
+});
+
+describe('Global console.error guard resilience', () => {
+  let capturedDuringTeardown: readonly string[] = [];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    console.error('post-restoreAllMocks teardown error');
+    capturedDuringTeardown = getCapturedConsoleErrorsForCurrentTest();
+    expect(capturedDuringTeardown).toContain('post-restoreAllMocks teardown error');
+  });
+
+  it('keeps console.error wrapper active after suite-level vi.restoreAllMocks() during teardown', () => {
+    allowConsoleErrorsInCurrentTest();
+    const wrapperRef = console.error;
+    vi.restoreAllMocks();
+    expect(console.error).toBe(wrapperRef);
   });
 });

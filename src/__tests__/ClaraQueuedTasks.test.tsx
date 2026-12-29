@@ -177,6 +177,7 @@ describe('Shared queuedTasks normalization & privacy sanitization', () => {
 
 describe('Workflow API & MCP push_workflow_signal queuedTasks support', () => {
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     resetWorkflowEdgeCachesForTests();
   });

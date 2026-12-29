@@ -1004,12 +1004,21 @@ export function createSseChunkParser() {
   };
 }
 
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'AbortError'
+  );
+}
+
 export function classifyClaraLlmError(
   status: number | null,
   err?: unknown,
   responseText?: string,
 ): { category: ClaraLlmErrorCategory; message: string } {
-  if (err instanceof Error && err.name === 'AbortError') {
+  if (isAbortError(err)) {
     return { category: 'aborted', message: '已停止生成。' };
   }
   if (status === 401 || status === 403) {
@@ -1127,7 +1136,7 @@ export async function testClaraLlmConnection(
       message: `连接成功（${config.model} · ${latencyMs}ms）`,
     };
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
+    if (isAbortError(err)) {
       return {
         ok: false,
         category: 'cors_network',
@@ -1191,7 +1200,7 @@ export async function streamClaraChatCompletion({
       }),
     });
   } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
+    if (isAbortError(err)) {
       throw err;
     }
     throw new Error(formatClaraLlmError(null, err));

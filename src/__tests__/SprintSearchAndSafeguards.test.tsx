@@ -123,6 +123,7 @@ describe('Sprint search, draft safeguards, honest clipboard feedback & live draf
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     clearGitHubCache();
     window.localStorage.clear();
