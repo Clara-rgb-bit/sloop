@@ -63,7 +63,7 @@ export interface OfficeScreenTextures {
 }
 
 export const DEFAULT_WALL_SCREENS_SNAPSHOT: WallScreensSnapshot = {
-  requirementId: 'SLOOP',
+  requirementId: 'AI-OFFICE',
   requirementTitle: '',
   overallProgress: 0,
   prMergeRate: 0,
@@ -224,7 +224,7 @@ function drawProductWall(
   ctx.stroke();
 
   const hasReq = Boolean(snapshot.requirementTitle.trim());
-  const reqIdLabel = snapshot.requirementId ? `[${snapshot.requirementId}]` : '[SLOOP]';
+  const reqIdLabel = snapshot.requirementId ? `[${snapshot.requirementId}]` : '[AI-OFFICE]';
   ctx.fillStyle = '#94a3b8';
   ctx.font = '600 15px ui-monospace, SFMono-Regular, monospace';
   ctx.fillText(`CURRENT REQUIREMENT  ${reqIdLabel}`, 44, 108);
@@ -657,7 +657,7 @@ function drawCodeMonitor(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.fillRect(0, 0, w, 28);
   ctx.fillStyle = '#38bdf8';
   ctx.font = 'bold 13px ui-monospace, monospace';
-  ctx.fillText('officeSceneBuilder.ts — Sloop 3D', 14, 19);
+  ctx.fillText('officeSceneBuilder.ts — AI Office 3D', 14, 19);
 
   const lines: [string, string][] = [
     ['export function', ' buildOfficeScene() {'],

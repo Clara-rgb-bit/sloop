@@ -131,6 +131,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
     workflow,
     isReplaying,
     toggleReplay,
+    selectLifecyclePhase,
     selectStageOverride,
     clearManualOverride,
     hasManualOverride,
@@ -361,7 +362,17 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
 
   const collaboratorTask =
     inspectedCollaborator && isInspectedCollaboratorActive
-      ? tasks.find((t) => t.id === inspectedCollaborator.taskId) ?? null
+      ? tasks.find((t) => t.id === inspectedCollaborator.taskId) ??
+        tasks.find(
+          (t) =>
+            t.loopId === inspectedCollaborator.dispatchedByLoopId &&
+            t.stage !== 'done',
+        ) ??
+        tasks.find(
+          (t) => t.loopId === inspectedCollaborator.dispatchedByLoopId,
+        ) ??
+        activePrTask ??
+        null
       : null;
 
   const activeInspectedTask = inspectedCollaborator
@@ -405,6 +416,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
     activePrCiTone: handoffTelemetry.ciTone,
     githubActionsSummary: handoffTelemetry.actionsSummary,
     onToggleReplay: toggleReplay,
+    onSelectLifecyclePhase: selectLifecyclePhase,
     onSelectStage: selectStageOverride,
     onClearStageOverride: clearManualOverride,
     singleKeyShortcutsEnabled,

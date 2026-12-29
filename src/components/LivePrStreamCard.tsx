@@ -12,7 +12,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { formatCiFailureSingleLine } from '../../shared/ciFailureSummary';
-import { SHOW_GITHUB_UI, sanitizeDemoIdentity } from '../config/features';
+import {
+  SHOW_GITHUB_UI,
+  sanitizeDemoCopy,
+  sanitizeDemoIdentity,
+} from '../config/features';
 import { formatRelativeTime } from '../services/github';
 import {
   getRoleDisplayName,
@@ -206,7 +210,7 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
         lineNumber: 2,
         content: showGitHubUi
           ? `Branch: ${pipeline?.branch ?? 'main'} · Status: ${pipeline?.prStatus ?? 'open'}`
-          : `状态: ${pipeline?.prStatus === 'merged' ? '已合入' : pipeline?.prStatus === 'draft' ? '草稿' : '审查中'}`,
+          : `状态: ${pipeline?.prStatus === 'merged' ? '已合入' : pipeline?.prStatus === 'closed' ? '已关闭（未合入）' : pipeline?.prStatus === 'draft' ? '草稿' : '审查中'}`,
       },
       {
         type: 'add' as const,
@@ -409,7 +413,9 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
                     <span className="diff-sep" aria-hidden="true">
                       |
                     </span>
-                    <span className="diff-code">{line.content}</span>
+                    <span className="diff-code">
+                      {showGitHubUi ? line.content : sanitizeDemoCopy(line.content)}
+                    </span>
                   </div>
                 );
               })}
@@ -619,17 +625,43 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
               const safePrUrl = isSafeHttpUrl(pr.url);
               const prRoles = activeRolesByPr.get(pr.number) ?? [];
               const prCi = resolveRecentPullCi(pr, workflowRuns, prTasksByNumber);
+              const matchedTask = prTasksByNumber.get(pr.number);
+              const displayTitle = sanitizeDemoCopy(pr.title);
               const stateClass =
                 pr.state === 'MERGED'
                   ? 'is-merged'
                   : pr.state === 'CLOSED'
                     ? 'is-closed'
                     : 'is-open';
+              const handleOpenRecentPr = () => {
+                if (!matchedTask) return;
+                onSelectPrTask(matchedTask.id);
+                onInspectTask(matchedTask);
+              };
               return (
                 <div
                   key={pr.number}
                   role="listitem"
-                  className={`github-pr-row${prRoles.length > 0 ? ' is-role-referenced' : ''}`}
+                  data-testid={`github-pr-row-${pr.number}`}
+                  className={`github-pr-row${prRoles.length > 0 ? ' is-role-referenced' : ''}${matchedTask ? ' is-interactive' : ''}`}
+                  tabIndex={matchedTask ? 0 : undefined}
+                  aria-label={
+                    matchedTask
+                      ? `查看 PR #${pr.number} ${displayTitle} 详情`
+                      : undefined
+                  }
+                  onClick={matchedTask ? handleOpenRecentPr : undefined}
+                  onKeyDown={
+                    matchedTask
+                      ? (event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
+                            handleOpenRecentPr();
+                          }
+                        }
+                      : undefined
+                  }
+                  style={matchedTask ? { cursor: 'pointer' } : undefined}
                 >
                   <div className="github-pr-row-top">
                     <span className="github-pr-number mono-value">
@@ -658,9 +690,9 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
                     </span>
                     <span
                       className="github-pr-title"
-                      title={sanitizeDemoIdentity(pr.title)}
+                      title={displayTitle}
                     >
-                      {sanitizeDemoIdentity(pr.title)}
+                      {displayTitle}
                     </span>
                     {prRoles[0] && (
                       <span
@@ -678,6 +710,7 @@ export const LivePrStreamCard = memo(function LivePrStreamCard({
                         className="github-pr-ext-link"
                         aria-label={`在 GitHub 打开 PR #${pr.number} ${pr.title}`}
                         title="在 GitHub 查看此 PR"
+                        onClick={(event) => event.stopPropagation()}
                       >
                         <ExternalLink size={12} aria-hidden="true" />
                       </a>

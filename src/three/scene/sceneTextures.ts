@@ -135,7 +135,7 @@ export function createVisitorCheckinTexture(): THREE.CanvasTexture {
     ctx.fillRect(0, 0, 512, 54);
     ctx.fillStyle = '#22d3ee';
     ctx.font = 'bold 20px ui-monospace, SFMono-Regular, monospace';
-    ctx.fillText('SLOOP · ACCESS CONTROL', 22, 34);
+    ctx.fillText('AI OFFICE · ACCESS CONTROL', 22, 34);
 
     // Online green dot
     ctx.fillStyle = '#34d399';

@@ -82,6 +82,7 @@ const PR_STATUS_LABEL: Record<string, string> = {
   open: 'Open · 待评审',
   changes_requested: 'Changes Requested · 待修改',
   merged: 'Merged · 已合入',
+  closed: 'Closed · 未合入关闭',
 };
 
 function CheckIcon({ status }: { status: CICheckStatus }) {
@@ -474,11 +475,11 @@ export function TaskDetailDrawer({
             <h3 className="detail-label">任务说明与洞察背景</h3>
             <div className="detail-box">
               <p className="detail-paragraph">
-                {sanitizeDemoIdentity(task.description)}
+                {sanitizeDemoCopy(task.description)}
               </p>
               <p className="detail-insight-line">
                 <strong>智能体洞察摘要：</strong>
-                {sanitizeDemoIdentity(task.insightSummary)}
+                {sanitizeDemoCopy(task.insightSummary)}
               </p>
             </div>
           </div>
@@ -488,7 +489,7 @@ export function TaskDetailDrawer({
               <h3 className="detail-label">技术方案评估</h3>
               <div className="detail-box">
                 <p className="detail-paragraph">
-                  {sanitizeDemoIdentity(task.solutionProposal)}
+                  {sanitizeDemoCopy(task.solutionProposal)}
                 </p>
               </div>
             </div>
@@ -516,10 +517,12 @@ export function TaskDetailDrawer({
                   </span>
                 </div>
 
-                <div className="detail-branch-row mono-value">
-                  <GitBranch size={14} aria-hidden="true" />
-                  <span>{task.pipeline.branch}</span>
-                </div>
+                {SHOW_GITHUB_UI && task.pipeline.branch && (
+                  <div className="detail-branch-row mono-value">
+                    <GitBranch size={14} aria-hidden="true" />
+                    <span>{task.pipeline.branch}</span>
+                  </div>
+                )}
 
                 {task.pipeline.prNumber && (
                   <div className="detail-pr-row">
@@ -556,7 +559,7 @@ export function TaskDetailDrawer({
 
                 {task.pipeline.prTitle && (
                   <div className="detail-muted-text">
-                    {sanitizeDemoIdentity(task.pipeline.prTitle)}
+                    {sanitizeDemoCopy(task.pipeline.prTitle)}
                   </div>
                 )}
 

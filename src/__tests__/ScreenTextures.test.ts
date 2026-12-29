@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { buildWallScreensSnapshot } from '../components/virtualOffice/officeStageHelpers';
+import { WORKFLOW_STAGES } from '../data/officeCharacters';
+import { createVisitorCheckinTexture } from '../three/scene/sceneTextures';
 import {
   computeMeetingTvSignature,
   computePerfWallSignature,
@@ -155,5 +158,42 @@ describe('screenTextures 2D canvas drawing & signature caching', () => {
     );
 
     expect(() => bundle.dispose()).not.toThrow();
+
+    // Assert zero legacy SLOOP or Sloop 3D branding across all rendered 3D screen textures
+    const renderedTexts = (mockCtx.fillText as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => String(call[0] ?? ''),
+    );
+    expect(DEFAULT_WALL_SCREENS_SNAPSHOT.requirementId).toBe('AI-OFFICE');
+    expect(renderedTexts.some((t) => /\bSLOOP\b|Sloop 3D/i.test(t))).toBe(false);
+    expect(renderedTexts.some((t) => t.includes('AI Office 3D'))).toBe(true);
+    expect(renderedTexts.some((t) => t.includes('[AI-OFFICE]'))).toBe(true);
+  });
+
+  it('uses AI Office branding on visitor kiosk texture and sanitizes requirementTitle in buildWallScreensSnapshot', () => {
+    const kioskTex = createVisitorCheckinTexture();
+    expect(kioskTex).toBeDefined();
+    kioskTex.dispose();
+
+    const snapshot = buildWallScreensSnapshot({
+      workflow: {
+        stage: 'pr_review',
+        stageIndex: 3,
+        stageLabel: 'PR 代码审查',
+        lifecyclePhase: 'working',
+        roles: undefined,
+        activeRoles: ['bJ12_be9kYk'],
+        source: 'live_github',
+        requirementId: '',
+        requirementTitle: '同步 GitHub Actions 与 Clara-rgb-bit/sloop 流水线',
+        ciStatus: 'passing',
+      },
+      stageDef: WORKFLOW_STAGES[3],
+      activePrCiTone: 'emerald',
+      activePrCiLabel: '通过',
+      isBreakMode: false,
+    });
+    expect(snapshot.requirementId).toBe('AI-OFFICE');
+    expect(snapshot.requirementTitle).not.toMatch(/GitHub/i);
+    expect(snapshot.requirementTitle).not.toMatch(/Clara-rgb-bit\/sloop/i);
   });
 });

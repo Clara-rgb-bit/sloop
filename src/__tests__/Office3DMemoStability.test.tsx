@@ -53,6 +53,7 @@ function createStableWorkflowEngine(): UseWorkflowEngineResult {
     }),
     isReplaying: false,
     toggleReplay: vi.fn(),
+    selectLifecyclePhase: vi.fn(),
     selectStageOverride: vi.fn(),
     clearManualOverride: vi.fn(),
     hasManualOverride: false,

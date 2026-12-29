@@ -753,10 +753,13 @@ export function App() {
     setAnnouncement('已清除所有筛选条件');
   }, []);
 
-  const handlePreviewPr = useCallback((taskId: string) => {
-    setActivePrTaskId(taskId);
-    setActiveSection('pr-stream');
-  }, []);
+  const handlePreviewPr = useCallback(
+    (taskId: string) => {
+      setActivePrTaskId(taskId);
+      handleNavigateSection('pr-stream');
+    },
+    [handleNavigateSection],
+  );
 
   const isAnyModalOpen = isCreateModalOpen || Boolean(selectedTask);
   const isBackgroundInert = isAnyModalOpen && mountedModalCount > 0;

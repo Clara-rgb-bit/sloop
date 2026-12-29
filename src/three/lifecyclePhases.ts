@@ -12,7 +12,7 @@ export const RELEASE_WRAPUP_DURATION_MS = 4200;
 export interface BreakModeResolutionInput {
   override: OfficeModeOverride;
   stage: WorkflowStageId;
-  workflowMode: ResolvedWorkflowState['mode'];
+  workflowMode: ResolvedWorkflowState['mode'] | 'manual';
   isReplaying: boolean;
   isIssueAlert: boolean;
   /**
@@ -33,6 +33,7 @@ export interface BreakModeResolutionInput {
  * - Manual override ('work' | 'break') takes immediate effect.
  * - During replay, enters 'break' mode only on the explicit Phase 5 idle step (isReplayIdle)
  *   when there is no active issue alert; phases 1-4 remain in 'work' mode.
+ * - During manual stage preview ('manual'), stays pinned in 'work' mode without auto-transitioning.
  * - In 'auto' mode, enters Break/Social Mode once workflow reaches completed state
  *   ('deploy_release') AND the release wrap-up celebration beat finishes (including after
  *   task-driven runs complete), with no active alert.
@@ -45,6 +46,9 @@ export function resolveOfficeBreakMode(
   }
   if (input.isReplaying) {
     return input.isReplayIdle && !input.isIssueAlert ? 'break' : 'work';
+  }
+  if (input.workflowMode === 'manual') {
+    return 'work';
   }
   const wrapupDone = input.releaseWrapupComplete ?? true;
   if (

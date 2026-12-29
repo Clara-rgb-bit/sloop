@@ -243,6 +243,11 @@
   color: var(--accent-amber-bright);
 }
 
+.pr-state-badge.pr-closed {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+}
+
 .ci-list {
   list-style: none;
   margin: 0;

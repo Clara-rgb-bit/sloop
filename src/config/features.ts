@@ -42,8 +42,11 @@ export function sanitizeDemoCopy(value: string): string {
   if (SHOW_GITHUB_UI) return value;
   return sanitizeDemoIdentity(value)
     .replace(/同步\s*GitHub\s*与工作流/gi, '同步工作流')
+    .replace(/轮询\s*GitHub\s*与工作流/gi, '轮询工作流')
     .replace(/GitHub\s*Actions/gi, '自动流水线')
     .replace(/GitHub\s*PR/gi, 'PR')
     .replace(/GitHub\s*CI/gi, 'CI')
-    .replace(/GitHub/gi, '云端');
+    .replace(/GitHub/gi, '云端')
+    .replace(/sloop_dashboard_tasks_v\d+/gi, 'ai_office_tasks_v3')
+    .replace(/sloop_user_tasks_v\d+/gi, 'ai_office_user_tasks_v1');
 }

@@ -2,7 +2,13 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
-import { SHOW_GITHUB_UI, sanitizeDemoIdentity } from '../config/features';
+import { TaskDetailDrawer } from '../components/TaskDetailDrawer';
+import {
+  SHOW_GITHUB_UI,
+  sanitizeDemoCopy,
+  sanitizeDemoIdentity,
+} from '../config/features';
+import { SEED_LOOPS, SEED_TASKS } from '../data/seedData';
 import {
   clearGitHubCache,
   GITHUB_ACTIONS_RUNS_URL,
@@ -11,6 +17,8 @@ import {
   GITHUB_PULLS_URL,
 } from '../services/github';
 import { DISPATCH_TOKEN_STORAGE_KEY } from '../components/CreateTaskModal';
+import { deriveLiveTasksFromGitHubAndWorkflow } from '../utils/liveTasks';
+import { buildTaskDispatchTemplate } from '../utils/storage';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -210,5 +218,107 @@ describe('SHOW_GITHUB_UI feature flag regression guard', () => {
       within(createModal).getByTestId('create-modal-submit-btn'),
     ).toHaveTextContent('创建任务');
     assertZeroGitHubExposure(createModal);
+  });
+
+  it('hides branch rows, GH-PR/GH-RUN prefixes, GitHub wording, and internal storage keys in TaskDetailDrawer and buildTaskDispatchTemplate when SHOW_GITHUB_UI is false', () => {
+    expect(sanitizeDemoCopy('存储键 sloop_dashboard_tasks_v3 与 GitHub Actions')).not.toContain(
+      'sloop_dashboard_tasks_v3',
+    );
+    expect(sanitizeDemoCopy('存储键 sloop_dashboard_tasks_v3 与 GitHub Actions')).not.toMatch(
+      /GitHub/i,
+    );
+
+    // Live PR and Workflow Run tasks emit neutral PR-*/RUN-* codingTaskId and omit raw branch names
+    const liveTasks = deriveLiveTasksFromGitHubAndWorkflow({
+      githubSnapshot: {
+        repo: {
+          fullName: 'Clara-rgb-bit/sloop',
+          defaultBranch: 'main',
+          stargazersCount: 1,
+          openIssuesCount: 0,
+          pushedAt: new Date().toISOString(),
+          htmlUrl: 'https://github.com/Clara-rgb-bit/sloop',
+        },
+        pulls: [
+          {
+            number: 305,
+            title: 'feat(demo): unify branding',
+            state: 'OPEN',
+            isDraft: false,
+            branch: 'stitch/internal-branch-305',
+            author: 'google-labs-stitch[bot]',
+            updatedAt: new Date().toISOString(),
+            url: 'https://github.com/Clara-rgb-bit/sloop/pull/305',
+          },
+        ],
+        workflowRuns: [
+          {
+            id: 9901,
+            name: 'CI',
+            status: 'in_progress',
+            conclusion: 'in_progress',
+            branch: 'stitch/run-only-branch-9901',
+            updatedAt: new Date().toISOString(),
+            url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/9901',
+          },
+        ],
+        latestCommit: null,
+        fetchedAt: Date.now(),
+      },
+    });
+    const prTask = liveTasks.find((t) => t.id === 'PR-305');
+    const runTask = liveTasks.find((t) => t.id === 'RUN-9901');
+    expect(prTask?.pipeline?.codingTaskId).toBe('PR-305');
+    expect(prTask?.description).not.toContain('stitch/internal-branch-305');
+    expect(prTask?.insightSummary).not.toContain('stitch/internal-branch-305');
+    expect(runTask?.pipeline?.codingTaskId).toBe('RUN-9901');
+    expect(runTask?.title).not.toContain('stitch/internal-branch-305');
+    expect(runTask?.description).not.toContain('stitch/internal-branch-305');
+
+    // TaskDetailDrawer hides branch rows and neutralizes seed tasks SL-412, SL-414, SL-415
+    const targets = [
+      prTask!,
+      ...SEED_TASKS.filter((t) => ['SL-412', 'SL-414', 'SL-415'].includes(t.id)),
+    ];
+    for (const task of targets) {
+      const loop = SEED_LOOPS.find((l) => l.id === task.loopId);
+      const { container, unmount } = render(
+        <TaskDetailDrawer
+          task={task}
+          loop={loop}
+          onClose={vi.fn()}
+          onMoveStage={vi.fn()}
+          onMergePr={vi.fn()}
+        />,
+      );
+      const text = container.textContent ?? '';
+      expect(container.querySelector('.detail-branch-row')).toBeNull();
+      expect(text).not.toContain('stitch/');
+      expect(text).not.toContain('GH-PR-');
+      expect(text).not.toContain('GH-RUN-');
+      expect(text).not.toMatch(/GitHub/i);
+      expect(text).not.toContain('sloop_dashboard_tasks_v3');
+      unmount();
+    }
+
+    // buildTaskDispatchTemplate hides internal loop.id in demo mode and restores it when showGitHubUi is true
+    const clara = SEED_LOOPS.find((l) => l.id === 'nOMWV1Hacco')!;
+    const draftTask = {
+      id: 'DRAFT-1',
+      title: '演示草稿',
+      description: '验证模板中立性',
+      priority: 'P1' as const,
+      altitude: 'MEDIUM' as const,
+      stage: 'discovery' as const,
+      loopId: clara.id,
+    };
+    const demoTemplate = buildTaskDispatchTemplate(draftTask, clara, false);
+    expect(demoTemplate).toContain(`- **归属角色**: ${clara.name}`);
+    expect(demoTemplate).not.toContain(clara.id);
+
+    const internalTemplate = buildTaskDispatchTemplate(draftTask, clara, true);
+    expect(internalTemplate).toContain(
+      `- **归属角色**: ${clara.name} (${clara.id})`,
+    );
   });
 });
