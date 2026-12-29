@@ -596,6 +596,12 @@ export function App() {
     setAnnouncement(`已更新本地草稿「${normalized.title}」`);
   }, []);
 
+  const handleRemoveLocalDraft = useCallback((taskId: string) => {
+    setUserTasks((prev) => prev.filter((task) => task.id !== taskId));
+    setSelectedTaskId((prev) => (prev === taskId ? null : prev));
+    setDrivenTask((prev) => (prev?.id === taskId ? null : prev));
+  }, []);
+
   const handleDeleteDraft = useCallback(
     (taskId: string) => {
       const deletedIndex = userTasks.findIndex((t) => t.id === taskId);
@@ -618,7 +624,6 @@ export function App() {
             const next = [...prev];
             const insertAt = Math.min(deletedIndex, next.length);
             next.splice(insertAt, 0, targetDraft);
-            saveUserTasksToStorage(next);
             return next;
           });
           if (previousDrivenTask?.id === taskId) {
@@ -655,8 +660,11 @@ export function App() {
         tone: 'warning',
         undoLabel: '撤销重置',
         onUndo: () => {
-          setUserTasks(previousUserTasks);
-          saveUserTasksToStorage(previousUserTasks);
+          setUserTasks((current) => {
+            const seen = new Set(previousUserTasks.map((task) => task.id));
+            const addedDuringWindow = current.filter((task) => !seen.has(task.id));
+            return [...previousUserTasks, ...addedDuringWindow];
+          });
           setFilters(previousFilters);
           setDrivenTask(previousDrivenTask);
           dismissActionToast();
@@ -681,9 +689,11 @@ export function App() {
       undoLabel: '撤销重置',
       onUndo: () => {
         setOfflineTasks(previousOfflineTasks);
-        saveTasksToStorage(previousOfflineTasks);
-        setUserTasks(previousUserTasks);
-        saveUserTasksToStorage(previousUserTasks);
+        setUserTasks((current) => {
+          const seen = new Set(previousUserTasks.map((task) => task.id));
+          const addedDuringWindow = current.filter((task) => !seen.has(task.id));
+          return [...previousUserTasks, ...addedDuringWindow];
+        });
         setFilters(previousFilters);
         setDrivenTask(previousDrivenTask);
         dismissActionToast();
@@ -1040,6 +1050,7 @@ export function App() {
               onOpenTaskDetail={handleSelectTaskRow}
               onJumpToPrStream={handleJumpToPrStream}
               onCreateLocalDraft={handleCreateTask}
+              onRemoveLocalDraft={handleRemoveLocalDraft}
               onTaskDispatched={handleTaskDispatched}
             />
           </ErrorBoundary>

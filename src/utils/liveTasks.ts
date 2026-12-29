@@ -404,6 +404,22 @@ function mapCommitToTask(commit: GitHubCommitSummary): KanbanTask {
   };
 }
 
+function extractIssueNumberFromText(value?: string): number | null {
+  if (!value) return null;
+  const match = /(?:ISSUE\s*#|#)(\d+)/i.exec(value);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function normalizeTaskTitleForDedup(value?: string): string {
+  if (!value) return '';
+  return value
+    .replace(/^\s*(?:ISSUE\s*#\d+|#\d+)\s*[-:·]?\s*/i, '')
+    .trim()
+    .toLowerCase();
+}
+
 /**
  * Derives Sprint / Kanban tasks purely from live GitHub PRs, Actions workflow runs,
  * recent commit, and any active pre-PR `/api/workflow` signal (e.g. `ISSUE #xx`).
@@ -415,6 +431,8 @@ export function deriveLiveTasksFromGitHubAndWorkflow({
 }: DeriveLiveTasksInput): KanbanTask[] {
   const tasks: KanbanTask[] = [];
   const seenIds = new Set<string>();
+  const seenSignalIssueNumbers = new Set<number>();
+  const seenSignalTitles = new Set<string>();
 
   const activeRoles = Object.values(workflow?.roles ?? {}).filter(
     (role): role is RoleTaskState =>
@@ -432,6 +450,14 @@ export function deriveLiveTasksFromGitHubAndWorkflow({
     if (signalTask) {
       tasks.push(signalTask);
       seenIds.add(signalTask.id);
+      const idIssueNum = extractIssueNumberFromText(signalTask.id);
+      if (idIssueNum !== null) seenSignalIssueNumbers.add(idIssueNum);
+      const titleIssueNum = extractIssueNumberFromText(signalTask.title);
+      if (titleIssueNum !== null) seenSignalIssueNumbers.add(titleIssueNum);
+      const metaIssueNum = extractIssueNumberFromText(workflow.signalMeta?.task);
+      if (metaIssueNum !== null) seenSignalIssueNumbers.add(metaIssueNum);
+      const normalizedTitle = normalizeTaskTitleForDedup(signalTask.title);
+      if (normalizedTitle) seenSignalTitles.add(normalizedTitle);
     }
   }
 
@@ -441,10 +467,22 @@ export function deriveLiveTasksFromGitHubAndWorkflow({
       continue;
     }
     const roleTask = mapRoleStateToTask(role);
-    if (roleTask && !seenIds.has(roleTask.id)) {
-      tasks.push(roleTask);
-      seenIds.add(roleTask.id);
+    if (!roleTask || seenIds.has(roleTask.id)) {
+      continue;
     }
+    const roleIssueNum =
+      extractIssueNumberFromText(roleTask.id) ??
+      extractIssueNumberFromText(role.taskTitle);
+    const roleNormalizedTitle = normalizeTaskTitleForDedup(roleTask.title);
+    if (
+      (roleIssueNum !== null && seenSignalIssueNumbers.has(roleIssueNum)) ||
+      (roleNormalizedTitle.length > 0 && seenSignalTitles.has(roleNormalizedTitle))
+    ) {
+      seenIds.add(roleTask.id);
+      continue;
+    }
+    tasks.push(roleTask);
+    seenIds.add(roleTask.id);
   }
 
   const prBranches = new Set<string>();

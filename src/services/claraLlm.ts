@@ -166,6 +166,21 @@ export interface StreamClaraChatOptions {
   signal?: AbortSignal;
   onToken?: (delta: string, accumulatedText: string) => void;
   fetchImpl?: typeof fetch;
+  connectTimeoutMs?: number;
+  idleTimeoutMs?: number;
+}
+
+export const CLARA_STREAM_CONNECT_TIMEOUT_MS = 20_000;
+export const CLARA_STREAM_IDLE_TIMEOUT_MS = 30_000;
+
+const nonToolCapableEndpoints = new Set<string>();
+
+function buildToolCapabilityCacheKey(endpoint: string, model: string): string {
+  return `${endpoint.trim().toLowerCase()}::${model.trim().toLowerCase()}`;
+}
+
+export function resetClaraToolCapabilityCacheForTests(): void {
+  nonToolCapableEndpoints.clear();
 }
 
 export interface StreamClaraChatResult {
@@ -216,7 +231,7 @@ export const CLARA_DISPATCH_TASK_TOOL = {
         },
         priority: {
           type: 'string',
-          enum: ['P0', 'P1', 'P2'],
+          enum: ['P0', 'P1', 'P2', 'P3'],
           description: '任务优先级，默认 P1',
         },
       },
@@ -658,11 +673,14 @@ export function buildClaraSystemPrompt(
     },
   );
 
-  const activeSprintLines = tasks.slice(0, 6).map((task) => {
-    const ownerEntry = PERMANENT_LOOP_ROSTER.find((r) => r.loopId === task.loopId);
-    const ownerName = ownerEntry?.name ?? task.loopId;
-    return `- [${task.priority}] ${clean(task.title)}（负责人：${ownerName}，阶段：${task.stage}，进度：${task.progress}%）`;
-  });
+  const activeSprintLines = tasks
+    .filter((task) => !task.isLocalDraft)
+    .slice(0, 6)
+    .map((task) => {
+      const ownerEntry = PERMANENT_LOOP_ROSTER.find((r) => r.loopId === task.loopId);
+      const ownerName = ownerEntry?.name ?? task.loopId;
+      return `- [${task.priority}] ${clean(task.title)}（负责人：${ownerName}，阶段：${task.stage}，进度：${task.progress}%）`;
+    });
 
   const normalizedQueuedTasks = normalizeQueuedTasks(workflow.queuedTasks);
   const queuedTaskLines = normalizedQueuedTasks.map((item, idx) => {
@@ -686,15 +704,26 @@ export function buildClaraSystemPrompt(
   });
 
   const gateway = workflow.gateway;
+  const gatewayLoopLines = gateway?.loops
+    ? Object.entries(gateway.loops).map(([loopKey, info]) => {
+        const canonical = normalizeCanonicalRoleId(loopKey);
+        const displayName = canonical ? ROSTER_ROLE_DISPLAY_NAMES[canonical] : clean(loopKey);
+        return `${displayName}: ${clean(info.value)} (${info.status})`;
+      })
+    : [];
   const wcagLabel =
     gateway?.wcag?.complianceRate !== undefined
       ? `${gateway.wcag.complianceRate}% (${gateway.wcag.status})`
-      : (gateway?.wcag?.status ?? 'pass');
+      : (gateway?.wcag?.status ?? 'pending');
   const secAlerts = gateway?.security?.blockingAlerts ?? 0;
-  const secLabel = `${gateway?.security?.status ?? 'pass'} / 阻断告警 ${secAlerts}`;
+  const secLabel = `${gateway?.security?.status ?? 'pending'} / 阻断告警 ${secAlerts}`;
   const gatewaySummary = gateway
-    ? `门禁状态：无障碍 ${wcagLabel} / 安全 ${secLabel}`
-    : '门禁状态：正常巡检中（0 阻断告警）';
+    ? `门禁状态：无障碍 ${wcagLabel} / 安全 ${secLabel}${gatewayLoopLines.length > 0 ? `；专项门禁：${gatewayLoopLines.join('，')}` : ''}`
+    : '门禁状态：暂无实时遥测数据（等待同步）';
+
+  const recentCommitLine = workflow.recentCommit
+    ? `- 最近提交：${workflow.recentCommit.shortSha} ${clean(workflow.recentCommit.message)}（${clean(workflow.recentCommit.author)}）`
+    : null;
 
   const activeRoleNames = workflow.activeRoles
     .map((id) => {
@@ -744,6 +773,7 @@ export function buildClaraSystemPrompt(
     `- 当前主线需求：${clean(workflow.requirementTitle || workflow.activeTaskSummary || '日常巡检与待命')}`,
     `- 当前活跃角色：${activeRoleNames.length > 0 ? activeRoleNames.join('、') : 'Clara'}`,
     `- ${clean(gatewaySummary)}`,
+    ...(recentCommitLine ? [recentCommitLine] : []),
     ...(roleProgressEntries.length > 0
       ? ['- 角色实时进度：', ...roleProgressEntries]
       : []),
@@ -808,7 +838,7 @@ export function buildClaraRequestMessages(params: {
 function normalizePriority(value: unknown): Priority {
   if (typeof value === 'string') {
     const upper = value.trim().toUpperCase();
-    if (upper === 'P0' || upper === 'P1' || upper === 'P2') {
+    if (upper === 'P0' || upper === 'P1' || upper === 'P2' || upper === 'P3') {
       return upper;
     }
   }
@@ -1013,13 +1043,35 @@ function isAbortError(err: unknown): boolean {
   );
 }
 
+function isTimeoutError(err: unknown): boolean {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'TimeoutError'
+  );
+}
+
 export function classifyClaraLlmError(
   status: number | null,
   err?: unknown,
   responseText?: string,
 ): { category: ClaraLlmErrorCategory; message: string } {
+  if (isTimeoutError(err)) {
+    const detail = err instanceof Error && err.message ? err.message : '';
+    return {
+      category: 'cors_network',
+      message: detail || '模型响应超时：请检查目标端点是否在线或稍后重试。',
+    };
+  }
   if (isAbortError(err)) {
     return { category: 'aborted', message: '已停止生成。' };
+  }
+  if (responseText === '__INVALID_JSON__' || err instanceof SyntaxError) {
+    return {
+      category: 'server',
+      message: '模型接口返回了无法解析的 JSON 响应：请确认 Base URL 指向标准 OpenAI 兼容接口。',
+    };
   }
   if (status === 401 || status === 403) {
     return {
@@ -1077,6 +1129,7 @@ export function formatClaraLlmError(
 export async function testClaraLlmConnection(
   input: Partial<ClaraLlmConfig>,
   fetchImpl: typeof fetch = fetch,
+  signal?: AbortSignal,
 ): Promise<ClaraConnectionTestResult> {
   const validation = validateClaraLlmConfig(input);
   if (!validation.valid || !validation.normalized) {
@@ -1084,6 +1137,14 @@ export async function testClaraLlmConnection(
       ok: false,
       category: 'bad_request',
       message: validation.error ?? '配置校验失败，请检查 Base URL、Model 与 API Key。',
+    };
+  }
+
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      category: 'aborted',
+      message: '已取消连接测试。',
     };
   }
 
@@ -1098,7 +1159,13 @@ export async function testClaraLlmConnection(
 
   const startedAt = Date.now();
   const controller = new AbortController();
-  const timeoutId = window.setTimeout(() => controller.abort(), 12_000);
+  let timedOut = false;
+  const onCallerAbort = () => controller.abort();
+  signal?.addEventListener('abort', onCallerAbort, { once: true });
+  const timeoutId = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, 12_000);
 
   try {
     const response = await fetchImpl(endpoint, {
@@ -1137,6 +1204,13 @@ export async function testClaraLlmConnection(
     };
   } catch (err) {
     if (isAbortError(err)) {
+      if (signal?.aborted && !timedOut) {
+        return {
+          ok: false,
+          category: 'aborted',
+          message: '已取消连接测试。',
+        };
+      }
       return {
         ok: false,
         category: 'cors_network',
@@ -1151,6 +1225,7 @@ export async function testClaraLlmConnection(
     };
   } finally {
     window.clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', onCallerAbort);
   }
 }
 
@@ -1176,8 +1251,11 @@ export async function streamClaraChatCompletion({
   signal,
   onToken,
   fetchImpl = fetch,
+  connectTimeoutMs = CLARA_STREAM_CONNECT_TIMEOUT_MS,
+  idleTimeoutMs = CLARA_STREAM_IDLE_TIMEOUT_MS,
 }: StreamClaraChatOptions): Promise<StreamClaraChatResult> {
   const endpoint = resolveChatCompletionsUrl(config.baseUrl);
+  const capabilityKey = buildToolCapabilityCacheKey(endpoint, config.model);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
@@ -1185,126 +1263,270 @@ export async function streamClaraChatCompletion({
     headers.Authorization = `Bearer ${config.apiKey.trim()}`;
   }
 
-  let response: Response;
-  try {
-    response = await fetchImpl(endpoint, {
-      method: 'POST',
-      headers,
-      signal,
-      body: JSON.stringify({
-        model: config.model,
-        messages,
-        stream: true,
-        tools: [CLARA_DISPATCH_TASK_TOOL],
-        tool_choice: 'auto',
-      }),
-    });
-  } catch (err) {
-    if (isAbortError(err)) {
-      throw err;
-    }
-    throw new Error(formatClaraLlmError(null, err));
-  }
+  const internalController = new AbortController();
+  let timeoutReason: 'connect' | 'idle' | null = null;
+  let connectTimerId: number | null = null;
+  let idleTimerId: number | null = null;
 
-  if (!response.ok) {
-    let errorBody = '';
+  const clearConnectTimer = () => {
+    if (connectTimerId !== null) {
+      window.clearTimeout(connectTimerId);
+      connectTimerId = null;
+    }
+  };
+  const clearIdleTimer = () => {
+    if (idleTimerId !== null) {
+      window.clearTimeout(idleTimerId);
+      idleTimerId = null;
+    }
+  };
+
+  const makeTimeoutError = (reason: 'connect' | 'idle'): Error => {
+    const err = new Error(
+      reason === 'connect'
+        ? '模型连接超时：目标服务在限定时间内未响应，请检查网络或重试。'
+        : '流式输出长时间无响应（已自动中止）：请检查网络后重试。',
+    );
+    err.name = 'TimeoutError';
+    return err;
+  };
+
+  const onCallerAbort = () => {
+    internalController.abort();
+  };
+  if (signal?.aborted) {
+    const abortErr = new DOMException('The operation was aborted.', 'AbortError');
+    throw abortErr;
+  }
+  signal?.addEventListener('abort', onCallerAbort, { once: true });
+
+  const executeFetch = async (includeTools: boolean): Promise<Response> => {
+    clearConnectTimer();
+    if (connectTimeoutMs > 0) {
+      connectTimerId = window.setTimeout(() => {
+        timeoutReason = 'connect';
+        internalController.abort();
+      }, connectTimeoutMs);
+    }
+
+    const bodyPayload: Record<string, unknown> = {
+      model: config.model,
+      messages,
+      stream: true,
+    };
+    if (includeTools) {
+      bodyPayload.tools = [CLARA_DISPATCH_TASK_TOOL];
+      bodyPayload.tool_choice = 'auto';
+    }
+
     try {
-      errorBody = (await response.text()).slice(0, 400);
-    } catch {
-      errorBody = '';
+      return await fetchImpl(endpoint, {
+        method: 'POST',
+        headers,
+        signal: internalController.signal,
+        body: JSON.stringify(bodyPayload),
+      });
+    } finally {
+      clearConnectTimer();
     }
-    throw new Error(formatClaraLlmError(response.status, undefined, errorBody));
-  }
+  };
 
-  const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+  try {
+    let sentWithTools = !nonToolCapableEndpoints.has(capabilityKey);
+    let response: Response;
+    try {
+      response = await executeFetch(sentWithTools);
+      if (sentWithTools && (response.status === 400 || response.status === 422)) {
+        nonToolCapableEndpoints.add(capabilityKey);
+        sentWithTools = false;
+        response = await executeFetch(false);
+      }
+    } catch (err) {
+      if (timeoutReason !== null) {
+        throw new Error(formatClaraLlmError(null, makeTimeoutError(timeoutReason)));
+      }
+      if (isAbortError(err)) {
+        throw err;
+      }
+      throw new Error(formatClaraLlmError(null, err));
+    }
 
-  // Graceful fallback for non-streaming JSON responses
-  if (contentType.includes('application/json') || !response.body) {
-    const json = (await response.json()) as Record<string, unknown>;
-    const choices = Array.isArray(json.choices) ? json.choices : [];
-    const first = choices[0] as Record<string, unknown> | undefined;
-    const message = first?.message as Record<string, unknown> | undefined;
-    const rawText = typeof message?.content === 'string' ? message.content : '';
-    const rawToolCalls = Array.isArray(message?.tool_calls)
-      ? message.tool_calls
-      : [];
+    if (!response.ok) {
+      let errorBody = '';
+      try {
+        errorBody = (await response.text()).slice(0, 400);
+      } catch {
+        errorBody = '';
+      }
+      throw new Error(formatClaraLlmError(response.status, undefined, errorBody));
+    }
 
-    const toolCalls: AccumulatedToolCall[] = rawToolCalls.map((item, idx) => {
-      const tc = (item ?? {}) as Record<string, unknown>;
-      const fn = (tc.function ?? {}) as Record<string, unknown>;
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+
+    // Graceful fallback for non-streaming JSON responses
+    if (contentType.includes('application/json') || !response.body) {
+      let json: Record<string, unknown>;
+      try {
+        const parsedJson = (await response.json()) as unknown;
+        if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
+          throw new SyntaxError('Invalid JSON payload');
+        }
+        json = parsedJson as Record<string, unknown>;
+      } catch (err) {
+        if (timeoutReason !== null) {
+          throw new Error(formatClaraLlmError(null, makeTimeoutError(timeoutReason)));
+        }
+        if (isAbortError(err)) {
+          throw err;
+        }
+        throw new Error(formatClaraLlmError(null, err, '__INVALID_JSON__'));
+      }
+      const choices = Array.isArray(json.choices) ? json.choices : [];
+      const first = choices[0] as Record<string, unknown> | undefined;
+      const message = first?.message as Record<string, unknown> | undefined;
+      const rawText = typeof message?.content === 'string' ? message.content : '';
+      const rawToolCalls = Array.isArray(message?.tool_calls)
+        ? message.tool_calls
+        : [];
+
+      const toolCalls: AccumulatedToolCall[] = rawToolCalls.map((item, idx) => {
+        const tc = (item ?? {}) as Record<string, unknown>;
+        const fn = (tc.function ?? {}) as Record<string, unknown>;
+        return {
+          index: idx,
+          id: typeof tc.id === 'string' ? tc.id : `call_${idx}`,
+          name: typeof fn.name === 'string' ? fn.name : '',
+          argumentsText:
+            typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments ?? {}),
+        };
+      });
+
+      if (rawText) {
+        onToken?.(rawText, rawText);
+      }
+
+      const extracted = extractDispatchIntentFromText(rawText);
+      const toolIntent = resolveDispatchIntentFromToolCalls(toolCalls);
+
       return {
-        index: idx,
-        id: typeof tc.id === 'string' ? tc.id : `call_${idx}`,
-        name: typeof fn.name === 'string' ? fn.name : '',
-        argumentsText:
-          typeof fn.arguments === 'string' ? fn.arguments : JSON.stringify(fn.arguments ?? {}),
+        rawText,
+        displayText: extracted.cleanText,
+        dispatchIntent: toolIntent ?? extracted.intent,
+        toolCalls,
+        usedFallbackJsonResponse: true,
       };
-    });
-
-    if (rawText) {
-      onToken?.(rawText, rawText);
     }
 
-    const extracted = extractDispatchIntentFromText(rawText);
+    // Standard SSE streaming path with idle timeout and guaranteed reader cleanup
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    const parser = createSseChunkParser();
+    let accumulatedText = '';
+    let streamExhausted = false;
+
+    const readChunkWithIdleTimeout = (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+      clearIdleTimer();
+      const readPromise = reader.read();
+      if (idleTimeoutMs <= 0) {
+        return readPromise;
+      }
+      return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+        const onInternalAbort = () => {
+          clearIdleTimer();
+          if (timeoutReason !== null) {
+            reject(makeTimeoutError(timeoutReason));
+          } else {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          }
+        };
+        if (internalController.signal.aborted) {
+          onInternalAbort();
+          return;
+        }
+        internalController.signal.addEventListener('abort', onInternalAbort, { once: true });
+        idleTimerId = window.setTimeout(() => {
+          timeoutReason = 'idle';
+          internalController.abort();
+        }, idleTimeoutMs);
+
+        readPromise.then(
+          (result) => {
+            clearIdleTimer();
+            internalController.signal.removeEventListener('abort', onInternalAbort);
+            resolve(result);
+          },
+          (err) => {
+            clearIdleTimer();
+            internalController.signal.removeEventListener('abort', onInternalAbort);
+            reject(err);
+          },
+        );
+      });
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await readChunkWithIdleTimeout();
+        if (done) {
+          streamExhausted = true;
+          break;
+        }
+        const chunkText = decoder.decode(value, { stream: true });
+        const parsed = parser.push(chunkText);
+        for (const delta of parsed.contentDeltas) {
+          accumulatedText += delta;
+          onToken?.(delta, accumulatedText);
+        }
+        if (parsed.done) break;
+      }
+
+      const tailText = decoder.decode();
+      if (tailText) {
+        const tailParsed = parser.push(tailText);
+        for (const delta of tailParsed.contentDeltas) {
+          accumulatedText += delta;
+          onToken?.(delta, accumulatedText);
+        }
+      }
+
+      const flushed = parser.flush();
+      for (const delta of flushed.contentDeltas) {
+        accumulatedText += delta;
+        onToken?.(delta, accumulatedText);
+      }
+    } catch (err) {
+      if (timeoutReason !== null) {
+        throw new Error(formatClaraLlmError(null, makeTimeoutError(timeoutReason)));
+      }
+      throw err;
+    } finally {
+      clearIdleTimer();
+      if (!streamExhausted) {
+        try {
+          await reader.cancel();
+        } catch {
+          // Ignore cancellation errors on already-closed streams
+        }
+      }
+      reader.releaseLock();
+    }
+
+    const toolCalls = parser.getToolCalls();
+    const extracted = extractDispatchIntentFromText(accumulatedText);
     const toolIntent = resolveDispatchIntentFromToolCalls(toolCalls);
 
     return {
-      rawText,
+      rawText: accumulatedText,
       displayText: extracted.cleanText,
       dispatchIntent: toolIntent ?? extracted.intent,
       toolCalls,
-      usedFallbackJsonResponse: true,
+      usedFallbackJsonResponse: false,
     };
-  }
-
-  // Standard SSE streaming path
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8');
-  const parser = createSseChunkParser();
-  let accumulatedText = '';
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      const chunkText = decoder.decode(value, { stream: true });
-      const parsed = parser.push(chunkText);
-      for (const delta of parsed.contentDeltas) {
-        accumulatedText += delta;
-        onToken?.(delta, accumulatedText);
-      }
-      if (parsed.done) break;
-    }
-
-    const tailText = decoder.decode();
-    if (tailText) {
-      const tailParsed = parser.push(tailText);
-      for (const delta of tailParsed.contentDeltas) {
-        accumulatedText += delta;
-        onToken?.(delta, accumulatedText);
-      }
-    }
-
-    const flushed = parser.flush();
-    for (const delta of flushed.contentDeltas) {
-      accumulatedText += delta;
-      onToken?.(delta, accumulatedText);
-    }
   } finally {
-    reader.releaseLock();
+    clearConnectTimer();
+    clearIdleTimer();
+    signal?.removeEventListener('abort', onCallerAbort);
   }
-
-  const toolCalls = parser.getToolCalls();
-  const extracted = extractDispatchIntentFromText(accumulatedText);
-  const toolIntent = resolveDispatchIntentFromToolCalls(toolCalls);
-
-  return {
-    rawText: accumulatedText,
-    displayText: extracted.cleanText,
-    dispatchIntent: toolIntent ?? extracted.intent,
-    toolCalls,
-    usedFallbackJsonResponse: false,
-  };
 }
 
 export function formatClaraLlmBubble(

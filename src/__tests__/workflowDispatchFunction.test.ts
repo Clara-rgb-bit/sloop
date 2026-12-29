@@ -391,11 +391,11 @@ describe('Authenticated Web Task Dispatch API: functions/api/workflow/dispatch.t
       expect(String(taskIssuePost.body)).toContain('bJ12_be9kYk');
       expect(String(taskIssuePost.body)).toContain('@Clara-rgb-bit');
 
-      // Verify live workflow-signal push used intake_translate and Clara accepted (15%)
+      // Verify live workflow-signal push used intake_translate, canonical taskId, and Clara accepted (15%)
       const signalIssuePost = createdPayloads[1].body;
       expect(signalIssuePost.labels).toEqual(['workflow-signal']);
       expect(String(signalIssuePost.body)).toContain('"stage": "intake_translate"');
-      expect(String(signalIssuePost.body)).toContain('"ISSUE #412"');
+      expect(String(signalIssuePost.body)).toContain('"taskId": "ISSUE #412"');
       expect(String(signalIssuePost.body)).toContain('"progress": 15');
     });
 

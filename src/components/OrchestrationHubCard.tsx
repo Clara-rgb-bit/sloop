@@ -70,6 +70,7 @@ interface OrchestrationHubCardProps {
   onOpenTaskDetail?: (task: KanbanTask) => void;
   onJumpToPrStream?: () => void;
   onCreateLocalDraft?: (task: KanbanTask) => void;
+  onRemoveLocalDraft?: (taskId: string) => void;
   onTaskDispatched?: () => void;
 }
 
@@ -97,6 +98,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
   onOpenTaskDetail,
   onJumpToPrStream,
   onCreateLocalDraft,
+  onRemoveLocalDraft,
   onTaskDispatched,
 }: OrchestrationHubCardProps) {
   const [selectedCollaboratorId, setSelectedCollaboratorId] = useState<
@@ -414,6 +416,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
     inspectedTaskId: activeInspectedTask?.id ?? null,
     onInspectPrHandoff: onJumpToPrStream,
     onCreateLocalDraft,
+    onRemoveLocalDraft,
     onTaskDispatched,
     isMobileViewport,
     mobileTelemetryDrawerOpen,

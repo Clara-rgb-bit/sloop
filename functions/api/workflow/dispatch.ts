@@ -493,6 +493,7 @@ export async function onRequestPost(
 
       const signalBody: Record<string, unknown> = {
         stage: 'intake_translate',
+        taskId: `ISSUE #${issueNumber}`,
         task: taskText,
         summary: summaryText,
         ...(payload.requestedBy ? { requestedBy: payload.requestedBy } : {}),

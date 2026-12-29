@@ -138,11 +138,11 @@ export function useWorkflowEngine({
     activeControllerRef.current?.abort();
     const controller = new AbortController();
     activeControllerRef.current = controller;
-    lastPollAtRef.current = Date.now();
 
     try {
       const snapshot = await fetchWorkflowState(controller.signal);
       if (mountedRef.current && !controller.signal.aborted) {
+        lastPollAtRef.current = Date.now();
         setFallbackState((prev) => {
           if (prev.source === 'live_github' && snapshot.source !== 'live_github') {
             return prev;
@@ -186,6 +186,9 @@ export function useWorkflowEngine({
 
   // Passive focus/visibility/3m fallback sync
   useEffect(() => {
+    if (deferInitialLoad) {
+      return;
+    }
     const shouldEnablePassiveSync =
       enablePassiveFallback ?? shouldTryEdgeWorkflowApi();
     if (!shouldEnablePassiveSync) {
@@ -220,7 +223,7 @@ export function useWorkflowEngine({
       document.removeEventListener('visibilitychange', refreshIfStale);
       window.removeEventListener('focus', refreshIfStale);
     };
-  }, [loadWorkflowSnapshot, enablePassiveFallback, pollIntervalMs]);
+  }, [deferInitialLoad, loadWorkflowSnapshot, enablePassiveFallback, pollIntervalMs]);
 
   // When a new task is submitted via "+ 新建研发任务", kick off the 7-stage progression
   useEffect(() => {

@@ -332,4 +332,46 @@ describe('Sprint search, draft safeguards, honest clipboard feedback & live draf
     expect(updatedTask.stage).toBe('discovery');
     expect(updatedTask.solutionProposal).toBe(SAMPLE_DRAFT.solutionProposal);
   });
+
+  it('merges drafts created during the undo-reset window when clicking Undo reset', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(
+      'sloop_user_tasks_v1',
+      JSON.stringify([SAMPLE_DRAFT]),
+    );
+
+    render(<App />);
+
+    // Existing draft is visible
+    expect(await screen.findByText(SAMPLE_DRAFT.title)).toBeInTheDocument();
+
+    // Two-step reset
+    const resetBtn = screen.getByTestId('sprint-reset-data-btn');
+    await user.click(resetBtn);
+    await user.click(resetBtn);
+
+    // Undo toast is visible; create a brand-new draft before clicking Undo
+    expect(screen.getByTestId('app-toast-undo-btn')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '+ 新建研发任务' }));
+    const modal = await screen.findByRole('dialog', { name: '新建研发任务' });
+    await user.type(within(modal).getByLabelText(/任务标题/), '撤销窗口内新建草稿');
+    await user.click(within(modal).getByRole('button', { name: '创建任务' }));
+
+    await waitFor(() => {
+      expect(
+        loadUserTasksFromStorage().some((t) => t.title === '撤销窗口内新建草稿'),
+      ).toBe(true);
+    });
+
+    // Click Undo reset -> BOTH the restored draft and the newly created draft must remain
+    await user.click(screen.getByTestId('app-toast-undo-btn'));
+    await waitFor(() => {
+      const titles = loadUserTasksFromStorage().map((t) => t.title);
+      expect(titles).toContain(SAMPLE_DRAFT.title);
+      expect(titles).toContain('撤销窗口内新建草稿');
+    });
+    expect(screen.getByTestId('sprint-local-drafts-section')).toHaveTextContent('2');
+    expect(screen.getAllByText(SAMPLE_DRAFT.title).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('撤销窗口内新建草稿').length).toBeGreaterThanOrEqual(1);
+  });
 });

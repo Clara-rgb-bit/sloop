@@ -424,4 +424,62 @@ describe('Live GitHub & Workflow Dashboard Data + Task Title + Calm Cadence', ()
       expect(githubCallsAfter).toBeGreaterThan(githubCallsBefore);
     });
   });
+
+  it('preserves live GitHub data on manual refresh failure instead of overwriting with DEMO_GITHUB_SNAPSHOT', async () => {
+    let failRefresh = false;
+    const baseFetch = createLiveGitHubFetchMock();
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      if (failRefresh) {
+        return Promise.reject(new Error('transient upstream 503'));
+      }
+      return baseFetch(input);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() =>
+      useGitHubLiveData({ enableAutoPolling: false }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.source).toBe('live');
+      expect(result.current.loading).toBe(false);
+    });
+    const liveDataBefore = result.current.data;
+
+    failRefresh = true;
+    await act(async () => {
+      await result.current.refresh(true);
+    });
+
+    expect(result.current.source).toBe('live');
+    expect(result.current.data).toBe(liveDataBefore);
+    expect(result.current.fallbackReason).toBe('network_error');
+    expect(result.current.loading).toBe(false);
+  });
+
+  it('blocks focus and visibilitychange workflow fetches while deferInitialLoad is true', async () => {
+    const fetchMock = vi.fn(() => Promise.reject(new Error('should not fire')));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { useWorkflowEngine } = await import('../hooks/useWorkflowEngine');
+    const { unmount } = renderHook(() =>
+      useWorkflowEngine({
+        githubSource: 'demo',
+        githubPulls: [],
+        workflowRuns: [],
+        drivenTask: null,
+        enablePassiveFallback: true,
+        deferInitialLoad: true,
+      }),
+    );
+
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    unmount();
+  });
 });

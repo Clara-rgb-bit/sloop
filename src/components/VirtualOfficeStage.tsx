@@ -140,7 +140,10 @@ import {
   saveMotionPausePreference,
 } from '../utils/motionPreference';
 import { CharacterAvatarBadge } from './CharacterAvatarBadge';
-import { LazyClaraLlmPilotPanel } from './ClaraLlmPilotLoader';
+import {
+  createLazyClaraLlmPilotPanel,
+  getClaraLlmPilotPanel,
+} from './ClaraLlmPilotLoader';
 import { ErrorBoundary } from './ErrorBoundary';
 import type { HumanPosture } from './HumanCharacter3D';
 import {
@@ -363,7 +366,9 @@ export interface VirtualOfficeStageProps {
   inspectedTaskId?: string | null;
   onInspectPrHandoff?: () => void;
   onCreateLocalDraft?: (task: KanbanTask) => void;
+  onRemoveLocalDraft?: (taskId: string) => void;
   onTaskDispatched?: () => void;
+  enableRemoteDispatch?: boolean;
   isMobileViewport?: boolean;
   mobileTelemetryDrawerOpen?: boolean;
   onCloseMobileTelemetryDrawer?: () => void;
@@ -749,7 +754,9 @@ export function VirtualOfficeStage({
   inspectedTaskId = null,
   onInspectPrHandoff,
   onCreateLocalDraft,
+  onRemoveLocalDraft,
   onTaskDispatched,
+  enableRemoteDispatch = SHOW_GITHUB_UI,
   isMobileViewport = false,
   mobileTelemetryDrawerOpen = false,
   onCloseMobileTelemetryDrawer,
@@ -829,6 +836,16 @@ export function VirtualOfficeStage({
     height: number;
   }>({ width: 0, height: 0 });
   const [cameraResetNonce, setCameraResetNonce] = useState(0);
+  const [claraPilotLazyState, setClaraPilotLazyState] = useState(() => ({
+    Component: getClaraLlmPilotPanel(),
+    attempt: 0,
+  }));
+  const handleRetryClaraPilot = useCallback(() => {
+    setClaraPilotLazyState((prev) => ({
+      Component: createLazyClaraLlmPilotPanel(),
+      attempt: prev.attempt + 1,
+    }));
+  }, []);
   const [stageAnnouncement, setStageAnnouncement] = useState('');
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -1320,7 +1337,7 @@ export function VirtualOfficeStage({
         `Clara 已向 ${intent.targetRoleName} 派发任务「${intent.title}」并触发 3D 交接动画`,
       );
 
-      if (SHOW_GITHUB_UI) {
+      if (enableRemoteDispatch) {
         let dispatchToken = '';
         try {
           dispatchToken =
@@ -1346,15 +1363,50 @@ export function VirtualOfficeStage({
               }),
             });
             if (response.status === 201) {
+              let issueNumber: number | null = null;
+              try {
+                const payload = (await response.json()) as { issueNumber?: unknown };
+                if (
+                  typeof payload?.issueNumber === 'number' &&
+                  Number.isFinite(payload.issueNumber)
+                ) {
+                  issueNumber = payload.issueNumber;
+                }
+              } catch {
+                // Ignore response body parse errors after HTTP 201
+              }
+              onRemoveLocalDraft?.(localDraftId);
               onTaskDispatched?.();
               return {
-                localDraftId,
                 remoteDispatched: true,
-                note: `已触发 3D 交接并同步派发（草稿 ${localDraftId}）`,
+                note: issueNumber
+                  ? `已触发 3D 交接并同步派发（任务 #${issueNumber}）`
+                  : '已触发 3D 交接并同步派发',
               };
             }
+            if (response.status === 401) {
+              try {
+                window.sessionStorage?.removeItem('sloop_dispatch_token_v1');
+              } catch {
+                // Ignore sessionStorage errors in restricted browser environments
+              }
+              return {
+                localDraftId,
+                remoteDispatched: false,
+                note: `远端派发失败（HTTP 401：派发令牌已失效并清除），已保留本地草稿 ${localDraftId}，请重新验证后重试`,
+              };
+            }
+            return {
+              localDraftId,
+              remoteDispatched: false,
+              note: `远端派发失败（HTTP ${response.status}），已保留本地草稿 ${localDraftId} 供重试`,
+            };
           } catch {
-            // Fall back cleanly to local draft + 3D handoff
+            return {
+              localDraftId,
+              remoteDispatched: false,
+              note: `远端派发网络异常，已保留本地草稿 ${localDraftId} 供重试`,
+            };
           }
         }
       }
@@ -1365,7 +1417,13 @@ export function VirtualOfficeStage({
         note: `已触发 3D 交接并记录本地草稿 ${localDraftId}`,
       };
     },
-    [onCreateLocalDraft, onTaskDispatched, soundEnabled],
+    [
+      enableRemoteDispatch,
+      onCreateLocalDraft,
+      onRemoveLocalDraft,
+      onTaskDispatched,
+      soundEnabled,
+    ],
   );
 
   useEffect(() => {
@@ -2791,9 +2849,47 @@ export function VirtualOfficeStage({
                 aria-labelledby="clara-tab-chat"
                 className="office-drawer-clara-chat-panel"
               >
-                <ErrorBoundary fallback={null}>
-                  <Suspense fallback={null}>
-                    <LazyClaraLlmPilotPanel
+                <ErrorBoundary
+                  key={`clara-chat-boundary-${claraPilotLazyState.attempt}`}
+                  fallbackRender={({ retry }) => (
+                    <div
+                      className="office-drawer-clara-fallback"
+                      role="alert"
+                      data-testid="clara-chat-error-fallback"
+                    >
+                      <p className="office-drawer-clara-fallback-title">
+                        Clara 对话面板加载失败
+                      </p>
+                      <p className="office-drawer-clara-fallback-desc">
+                        网络波动或模块加载异常，点击下方按钮即可重新加载。
+                      </p>
+                      <button
+                        type="button"
+                        className="error-boundary-btn error-boundary-btn-primary"
+                        data-testid="clara-chat-retry-btn"
+                        onClick={() => {
+                          handleRetryClaraPilot();
+                          retry();
+                        }}
+                      >
+                        重试加载对话
+                      </button>
+                    </div>
+                  )}
+                >
+                  <Suspense
+                    fallback={
+                      <div
+                        className="office-drawer-clara-loading"
+                        role="status"
+                        aria-live="polite"
+                        data-testid="clara-chat-loading"
+                      >
+                        正在加载 Clara 对话面板…
+                      </div>
+                    }
+                  >
+                    <claraPilotLazyState.Component
                       workflow={workflow}
                       tasks={tasks}
                       onLlmActivityChange={setClaraLlmActivity}

@@ -355,6 +355,7 @@ function tryParseSignalObject(rawJson: string): ExtractedRawSignal | null {
     return {
       ...(stage ? { stage } : {}),
       summary: sanitizeShortText(obj.summary, MAX_SUMMARY_LENGTH),
+      taskId: sanitizeShortText(obj.taskId, 48),
       task: sanitizeShortText(obj.task, MAX_TASK_LENGTH),
       requestedBy: sanitizeGitHubHandle(obj.requestedBy),
       updatedAt,
@@ -784,6 +785,7 @@ export function resolveSignalFromIssueAndComments(
     issueTitle: cleanIssueTitle(issue.title),
     ...(validStage ? { stage: validStage } : {}),
     summary: chosenStageSignal?.summary ?? bodySignal?.summary,
+    taskId: chosenStageSignal?.taskId ?? bodySignal?.taskId,
     task: chosenStageSignal?.task ?? bodySignal?.task,
     requestedBy: chosenStageSignal?.requestedBy ?? bodySignal?.requestedBy,
     updatedAt: effectiveUpdatedAt,
@@ -875,6 +877,14 @@ export function validateWritePayload(
       return { ok: false, error: "'summary' must be a string." };
     }
     summary = sanitizeShortText(obj.summary, MAX_SUMMARY_LENGTH);
+  }
+
+  let taskId: string | undefined;
+  if (obj.taskId !== undefined && obj.taskId !== null) {
+    if (typeof obj.taskId !== 'string') {
+      return { ok: false, error: "'taskId' must be a string." };
+    }
+    taskId = sanitizeShortText(obj.taskId, 48);
   }
 
   let task: string | undefined;
@@ -1024,6 +1034,7 @@ export function validateWritePayload(
     value: {
       ...(stage ? { stage } : {}),
       summary,
+      ...(taskId ? { taskId } : {}),
       task,
       requestedBy,
       ttlMinutes,

@@ -131,6 +131,7 @@ export interface ParsedWorkflowSignal {
   issueTitle: string;
   stage?: PrePrWorkflowStageId;
   summary?: string;
+  taskId?: string;
   task?: string;
   requestedBy?: string;
   updatedAt: string;
@@ -171,6 +172,7 @@ export interface ExtractedRawHandoffInput {
 export interface ExtractedRawSignal {
   stage?: string;
   summary?: string;
+  taskId?: string;
   task?: string;
   requestedBy?: string;
   updatedAt?: string;
@@ -184,6 +186,7 @@ export interface ExtractedRawSignal {
 export interface ValidatedWritePayload {
   stage?: WorkflowSignalWriteStageId;
   summary?: string;
+  taskId?: string;
   task?: string;
   requestedBy?: string;
   ttlMinutes: number;

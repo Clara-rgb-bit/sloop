@@ -16,7 +16,14 @@ import {
   isValidSnapshot,
   readGitHubCache,
 } from '../services/github';
-import { ErrorBoundary } from '../components/ErrorBoundary';
+import { ErrorBoundary, clearAllSloopLocalCache } from '../components/ErrorBoundary';
+import {
+  CLARA_CHAT_HISTORY_STORAGE_KEY,
+  CLARA_LLM_CONFIG_STORAGE_KEY,
+  CLARA_MEMORY_STORAGE_KEY,
+  CLARA_PERSONA_PREFS_STORAGE_KEY,
+} from '../services/claraLlm';
+import { SINGLE_KEY_SHORTCUTS_STORAGE_KEY } from '../utils/shortcutPreference';
 import {
   DEFAULT_WORKFLOW_STATE,
   deriveLiveWorkflowState,
@@ -270,13 +277,43 @@ describe('Layered React Error Boundaries (Root, Bento Card Isolation, 2D Fallbac
     expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem(USER_TASKS_STORAGE_KEY)).toBeNull();
     expect(window.localStorage.getItem(GITHUB_CACHE_KEY)).toBeNull();
-    expect(onResetCache).toHaveBeenCalledTimes(1);
+      expect(onResetCache).toHaveBeenCalledTimes(1);
 
-    // Retry recovers once the child stops throwing
-    shouldThrow = false;
-    fireEvent.click(screen.getByTestId('root-error-retry-btn'));
-    expect(screen.getByTestId('root-recovered')).toBeInTheDocument();
-  });
+      // Retry recovers once the child stops throwing
+      shouldThrow = false;
+      fireEvent.click(screen.getByTestId('root-error-retry-btn'));
+      expect(screen.getByTestId('root-recovered')).toBeInTheDocument();
+    });
+
+    it('clearAllSloopLocalCache clears Clara and single-key shortcut storage keys and continues past per-key errors', () => {
+      const keys = [
+        CLARA_CHAT_HISTORY_STORAGE_KEY,
+        CLARA_LLM_CONFIG_STORAGE_KEY,
+        CLARA_MEMORY_STORAGE_KEY,
+        CLARA_PERSONA_PREFS_STORAGE_KEY,
+        SINGLE_KEY_SHORTCUTS_STORAGE_KEY,
+      ];
+      for (const key of keys) {
+        window.localStorage.setItem(key, 'persisted-value');
+      }
+
+      const originalRemoveItem = Storage.prototype.removeItem;
+      const removeSpy = vi
+        .spyOn(Storage.prototype, 'removeItem')
+        .mockImplementation(function (this: Storage, key: string) {
+          if (key === CLARA_LLM_CONFIG_STORAGE_KEY) {
+            throw new Error('Quota / private browsing error');
+          }
+          return originalRemoveItem.call(this, key);
+        });
+
+      expect(() => clearAllSloopLocalCache()).not.toThrow();
+      expect(window.localStorage.getItem(CLARA_CHAT_HISTORY_STORAGE_KEY)).toBeNull();
+      expect(window.localStorage.getItem(CLARA_MEMORY_STORAGE_KEY)).toBeNull();
+      expect(window.localStorage.getItem(CLARA_PERSONA_PREFS_STORAGE_KEY)).toBeNull();
+      expect(window.localStorage.getItem(SINGLE_KEY_SHORTCUTS_STORAGE_KEY)).toBeNull();
+      removeSpy.mockRestore();
+    });
 
   it('isolates a throwing Bento card inside its card-level ErrorBoundary while sibling cards stay interactive', () => {
     allowConsoleErrorsInCurrentTest();

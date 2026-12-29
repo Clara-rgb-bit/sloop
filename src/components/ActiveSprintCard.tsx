@@ -174,13 +174,19 @@ export const ActiveSprintCard = memo(function ActiveSprintCard({
     workflow &&
       workflow.prNumber === null &&
       workflow.lifecyclePhase !== 'idle' &&
-      (workflow.stage === 'pm_analysis' ||
+      (workflow.stage === 'intake_translate' ||
+        workflow.stage === 'pm_analysis' ||
         workflow.stage === 'dev_dispatch' ||
+        workflow.lifecyclePhase === 'intake' ||
         workflow.lifecyclePhase === 'dispatch' ||
         workflow.lifecyclePhase === 'working'),
   );
   const prePrStatusLabel =
-    workflow?.stage === 'pm_analysis' ? '正在需求分析中' : '正在开发中';
+    workflow?.stage === 'intake_translate'
+      ? '正在接单转译中'
+      : workflow?.stage === 'pm_analysis'
+        ? '正在需求分析中'
+        : '正在开发中';
   const prePrTitle = sanitizeDemoIdentity(
     workflow?.signalMeta?.task?.trim() ||
       workflow?.requirementTitle?.trim() ||
@@ -196,7 +202,11 @@ export const ActiveSprintCard = memo(function ActiveSprintCard({
   const prePrDepartment = workflow?.activeDepartment?.trim() || '';
   const prePrStageLabel =
     workflow?.stageLabel?.trim() ||
-    (workflow?.stage === 'pm_analysis' ? '需求分析拆解' : '派发与协同开发');
+    (workflow?.stage === 'intake_translate'
+      ? '需求接单转译'
+      : workflow?.stage === 'pm_analysis'
+        ? '需求分析拆解'
+        : '派发与协同开发');
   const prePrBroadcast = sanitizeDemoIdentity(
     workflow?.broadcast?.trim() || workflow?.activeTaskSummary?.trim() || '',
   );
