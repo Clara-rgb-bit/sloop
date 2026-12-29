@@ -420,6 +420,7 @@ describe('Dashboard workflow visibility & Chinese copy cleanup (Q-01)', () => {
       workflow,
       isReplaying: false,
       toggleReplay: vi.fn(),
+      selectLifecyclePhase: vi.fn(),
       selectStageOverride: vi.fn(),
       clearManualOverride: vi.fn(),
       hasManualOverride: false,

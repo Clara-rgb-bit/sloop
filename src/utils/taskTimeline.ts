@@ -114,6 +114,9 @@ export function buildTaskStageTimeline(
   const hasPr = Boolean(pipeline?.prNumber);
   const isMerged =
     pipeline?.prStatus === 'merged' || githubPull?.state === 'MERGED';
+  const isClosedUnmerged =
+    !isMerged &&
+    (pipeline?.prStatus === 'closed' || githubPull?.state === 'CLOSED');
   const isCommitTask = task.id.startsWith('COMMIT-');
   const hasFailedCheck =
     checks.some((c) => c.status === 'failed') ||
@@ -122,7 +125,7 @@ export function buildTaskStageTimeline(
     checks.length > 0 && checks.every((c) => c.status === 'passed');
 
   const isDeployed =
-    (isMerged || task.stage === 'done' || isCommitTask) &&
+    (isMerged || isCommitTask) &&
     (workflow?.stage === 'deploy_release' ||
       workflow?.lifecyclePhase === 'release' ||
       Boolean(workflow?.recentCommit?.shortSha) ||
@@ -139,13 +142,28 @@ export function buildTaskStageTimeline(
     deploy: 'pending',
   };
 
-  if (isMerged || task.stage === 'done' || isCommitTask) {
+  if (isMerged || isCommitTask) {
     statuses.intake = 'completed';
     statuses.coding = 'completed';
     statuses.pr = 'completed';
     statuses.verify = 'completed';
     statuses.merge = 'completed';
     statuses.deploy = isDeployed ? 'completed' : 'current';
+  } else if (isClosedUnmerged) {
+    statuses.intake = 'completed';
+    statuses.coding = 'completed';
+    statuses.pr = 'completed';
+    statuses.verify = hasFailedCheck
+      ? 'failed'
+      : allChecksPassed
+        ? 'completed'
+        : 'pending';
+    statuses.merge = 'failed';
+    statuses.deploy = 'pending';
+  } else if (task.stage === 'done' && !hasPr) {
+    // Local drafts or non-PR tasks moved to done have no verified PR/merge/deploy pipeline
+    statuses.intake = 'completed';
+    statuses.coding = 'completed';
   } else if (
     task.stage === 'review_qa' ||
     (hasPr && pipeline?.prStatus !== 'draft')
@@ -181,11 +199,15 @@ export function buildTaskStageTimeline(
   const roleTime = formatRealRelativeTime(matchedRole?.updatedAt, now);
   const taskUpdatedTime = cleanTaskUpdatedAt(task.updatedAt);
   const pullUpdatedTime = formatRealRelativeTime(githubPull?.updatedAt, now);
-  const mergedTime = formatRealRelativeTime(githubPull?.mergedAt, now);
-  const deployCommitDate =
-    workflow?.recentCommit?.date ?? latestCommit?.date ?? null;
+  const mergedTime = isMerged
+    ? formatRealRelativeTime(githubPull?.mergedAt, now)
+    : undefined;
+  const allowGlobalDeployCommit = isMerged || isCommitTask;
+  const deployCommitDate = allowGlobalDeployCommit
+    ? (workflow?.recentCommit?.date ?? latestCommit?.date ?? null)
+    : null;
   const deployTime =
-    statuses.deploy === 'completed'
+    allowGlobalDeployCommit && statuses.deploy === 'completed'
       ? formatRealRelativeTime(deployCommitDate, now) ??
         (isCommitTask ? taskUpdatedTime : undefined)
       : undefined;

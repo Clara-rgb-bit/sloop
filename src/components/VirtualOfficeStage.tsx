@@ -355,6 +355,7 @@ export interface VirtualOfficeStageProps {
   activePrCiTone: 'emerald' | 'cyan' | 'amber' | 'red';
   githubActionsSummary: string;
   onToggleReplay: () => void;
+  onSelectLifecyclePhase?: (phaseId: LifecyclePhaseId) => void;
   onSelectStage: (stage: WorkflowStageId) => void;
   onClearStageOverride: () => void;
   singleKeyShortcutsEnabled?: boolean;
@@ -743,6 +744,7 @@ export function VirtualOfficeStage({
   activePrCiTone,
   githubActionsSummary,
   onToggleReplay,
+  onSelectLifecyclePhase,
   onSelectStage,
   onClearStageOverride,
   singleKeyShortcutsEnabled = true,
@@ -964,16 +966,20 @@ export function VirtualOfficeStage({
 
   const handleSelectLifecyclePhase = (phaseId: LifecyclePhaseId) => {
     setShowSubstepPopover(false);
+    if (onSelectLifecyclePhase) {
+      onSelectLifecyclePhase(phaseId);
+      return;
+    }
     if (phaseId === 'idle') {
       onSetOfficeModeOverride?.('break');
       return;
     }
+    if (phaseId === lifecyclePhase && !isReplaying && !isBreakMode) {
+      return;
+    }
     onSetOfficeModeOverride?.('auto');
     const targetDef = LIFECYCLE_PHASES.find((p) => p.id === phaseId);
-    if (
-      targetDef?.targetStage &&
-      (targetDef.targetStage !== workflow.stage || isBreakMode)
-    ) {
+    if (targetDef?.targetStage) {
       onSelectStage(targetDef.targetStage);
     }
   };

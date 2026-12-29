@@ -27,6 +27,7 @@ const VALID_PR_STATUSES = new Set([
   'open',
   'changes_requested',
   'merged',
+  'closed',
 ]);
 const VALID_CI_CHECK_STATUSES = new Set([
   'passed',
@@ -307,10 +308,15 @@ export function buildTaskDispatchTemplate(
     'id' | 'title' | 'description' | 'priority' | 'altitude' | 'stage' | 'loopId'
   >,
   loop?: LoopAgent,
+  showGitHubUi: boolean = SHOW_GITHUB_UI,
 ): string {
   const stageLabel =
     KANBAN_STAGES.find((s) => s.id === task.stage)?.label ?? task.stage;
-  const loopLabel = loop ? `${loop.name} (${loop.id})` : task.loopId;
+  const loopLabel = loop
+    ? showGitHubUi
+      ? `${loop.name} (${loop.id})`
+      : loop.name
+    : task.loopId;
   return [
     `## [Feature Spec] ${task.title}`,
     '',
@@ -322,7 +328,7 @@ export function buildTaskDispatchTemplate(
     '### 需求说明与验收目标',
     task.description || '待补充具体业务背景与验收标准。',
     '',
-    SHOW_GITHUB_UI
+    showGitHubUi
       ? '### 5 阶段验收检查（提交至 GitHub Issue / Clara 派发）'
       : '### 5 阶段验收检查（提交至 Clara 派发）',
     '- [ ] 5 阶段流转（派活 → 分发 → 工作 → 上线 → 待机）状态一致',

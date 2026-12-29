@@ -44,7 +44,12 @@ export type Altitude = 'HIGH' | 'MEDIUM' | 'LOW';
 
 export type CodingTaskStatus = 'queued' | 'running' | 'completed' | 'failed';
 
-export type PRStatus = 'draft' | 'open' | 'changes_requested' | 'merged';
+export type PRStatus =
+  | 'draft'
+  | 'open'
+  | 'changes_requested'
+  | 'merged'
+  | 'closed';
 
 export type CICheckStatus = 'passed' | 'running' | 'failed' | 'pending';
 

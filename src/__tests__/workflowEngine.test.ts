@@ -317,7 +317,7 @@ describe('useWorkflowEngine — five-stage alignment across idle, preview & repl
     };
   }
 
-  it('enters idle break mode immediately on settled load (>15m) without a 4.2s release flash, while still playing wrap-up on manual deploy_release preview', () => {
+  it('enters idle break mode immediately on settled load (>15m) without a 4.2s release flash, while keeping manual deploy_release preview pinned indefinitely', () => {
     vi.useFakeTimers();
     const settledRun = makeLiveRun({
       updatedAt: new Date(Date.now() - SHARED_WORKFLOW_IDLE_SETTLE_MS - 10 * 60 * 1000).toISOString(),
@@ -340,10 +340,41 @@ describe('useWorkflowEngine — five-stage alignment across idle, preview & repl
     expect(result.current.officeActivityMode).toBe('break');
     expect(result.current.workflow.broadcast).toContain('待机休整');
 
-    // Manual deploy_release preview still plays the 4200ms release wrap-up beat before transitioning to idle
+    // Manual deploy_release preview stays pinned in release/work past 4200ms until user exits manually
     act(() => {
-      result.current.selectStageOverride('deploy_release');
+      result.current.selectLifecyclePhase('release');
     });
+    expect(result.current.workflow.stage).toBe('deploy_release');
+    expect(result.current.workflow.lifecyclePhase).toBe('release');
+    expect(result.current.officeActivityMode).toBe('work');
+
+    act(() => {
+      vi.advanceTimersByTime(RELEASE_WRAPUP_DURATION_MS + 2000);
+    });
+    expect(result.current.workflow.stage).toBe('deploy_release');
+    expect(result.current.workflow.lifecyclePhase).toBe('release');
+    expect(result.current.officeActivityMode).toBe('work');
+  });
+
+  it('still transitions fresh live deploy_release runs to idle break mode after 4200ms when isIssueAlert is false', () => {
+    vi.useFakeTimers();
+    const freshRun = makeLiveRun({
+      updatedAt: new Date(Date.now() - 60 * 1000).toISOString(),
+    });
+
+    const { result } = renderHook(() =>
+      useWorkflowEngine({
+        githubSource: 'live',
+        githubPulls: [],
+        workflowRuns: [freshRun],
+        drivenTask: null,
+        isIssueAlert: false,
+        deferInitialLoad: true,
+        enablePassiveFallback: false,
+      }),
+    );
+
+    expect(result.current.workflow.stage).toBe('deploy_release');
     expect(result.current.workflow.lifecyclePhase).toBe('release');
     expect(result.current.officeActivityMode).toBe('work');
 
@@ -352,6 +383,70 @@ describe('useWorkflowEngine — five-stage alignment across idle, preview & repl
     });
     expect(result.current.workflow.lifecyclePhase).toBe('idle');
     expect(result.current.officeActivityMode).toBe('break');
+  });
+
+  it('stops replay immediately when selecting Phase 5 idle and preserves sub-steps on active parent phase clicks', () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() =>
+      useWorkflowEngine({
+        githubSource: 'demo',
+        githubPulls: [],
+        workflowRuns: [],
+        drivenTask: null,
+        stepIntervalMs: 1000,
+        deferInitialLoad: true,
+        enablePassiveFallback: false,
+      }),
+    );
+
+    // Start replay, then click Phase 5 idle -> replay stops immediately and manual break banner appears
+    act(() => {
+      result.current.toggleReplay();
+    });
+    expect(result.current.isReplaying).toBe(true);
+
+    act(() => {
+      result.current.selectLifecyclePhase('idle');
+    });
+    expect(result.current.isReplaying).toBe(false);
+    expect(result.current.officeActivityMode).toBe('break');
+    expect(result.current.workflow.lifecyclePhase).toBe('idle');
+    expect(result.current.workflow.broadcast).toContain('预览模式');
+
+    // Advancing timers does not resume replay or advance stages
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(result.current.isReplaying).toBe(false);
+    expect(result.current.workflow.lifecyclePhase).toBe('idle');
+
+    // Selecting non-default sub-step pm_analysis, then clicking parent 'intake' is a no-op
+    act(() => {
+      result.current.selectStageOverride('pm_analysis');
+    });
+    expect(result.current.workflow.stage).toBe('pm_analysis');
+    act(() => {
+      result.current.selectLifecyclePhase('intake');
+    });
+    expect(result.current.workflow.stage).toBe('pm_analysis');
+    expect(result.current.hasManualOverride).toBe(true);
+
+    // Same for qa_ci and gate_audit under parent 'working'
+    act(() => {
+      result.current.selectStageOverride('qa_ci');
+    });
+    act(() => {
+      result.current.selectLifecyclePhase('working');
+    });
+    expect(result.current.workflow.stage).toBe('qa_ci');
+
+    act(() => {
+      result.current.selectStageOverride('gate_audit');
+    });
+    act(() => {
+      result.current.selectLifecyclePhase('working');
+    });
+    expect(result.current.workflow.stage).toBe('gate_audit');
   });
 
   it('synthesizes break-mode broadcast copy on manual Phase 5 idle override with zero live broadcast leakage', async () => {
@@ -540,6 +635,18 @@ describe('useWorkflowEngine — five-stage alignment across idle, preview & repl
         isReplaying: true,
         isReplayIdle: true,
         isIssueAlert: true,
+      }),
+    ).toBe('work');
+
+    // Manual preview stays in work mode even when releaseWrapupComplete is true
+    expect(
+      resolveOfficeBreakMode({
+        override: 'auto',
+        stage: 'deploy_release',
+        workflowMode: 'manual',
+        isReplaying: false,
+        isIssueAlert: false,
+        releaseWrapupComplete: true,
       }),
     ).toBe('work');
   });

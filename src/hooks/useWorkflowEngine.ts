@@ -12,9 +12,11 @@ import {
   WORKFLOW_STAGE_ORDER,
 } from '../services/workflowState';
 import {
+  getLifecyclePhaseById,
   RELEASE_WRAPUP_DURATION_MS,
   resolveLifecyclePhase,
   resolveOfficeBreakMode,
+  type LifecyclePhaseId,
   type OfficeActivityMode,
   type OfficeModeOverride,
 } from '../three/lifecyclePhases';
@@ -48,6 +50,7 @@ export interface UseWorkflowEngineResult {
   workflow: ResolvedWorkflowState;
   isReplaying: boolean;
   toggleReplay: () => void;
+  selectLifecyclePhase: (phaseId: LifecyclePhaseId) => void;
   selectStageOverride: (stage: WorkflowStageId) => void;
   clearManualOverride: () => void;
   hasManualOverride: boolean;
@@ -58,6 +61,13 @@ export interface UseWorkflowEngineResult {
   claraSyncSeq: number;
   refreshWorkflow: () => Promise<void>;
 }
+
+type WorkflowControlMode =
+  | { kind: 'live' }
+  | { kind: 'replay'; replayIndex: number }
+  | { kind: 'manual_stage'; stage: WorkflowStageId }
+  | { kind: 'manual_idle' }
+  | { kind: 'manual_work' };
 
 const DEFAULT_STEP_INTERVAL_MS = 2600;
 const CLARA_SYNC_PULSE_MS = 1800;
@@ -116,16 +126,28 @@ export function useWorkflowEngine({
   const [fallbackState, setFallbackState] = useState<WorkflowStateSnapshot>(
     DEFAULT_WORKFLOW_STATE,
   );
-  const [isReplaying, setIsReplaying] = useState(false);
-  const [replayIndex, setReplayIndex] = useState(0);
+  const [controlMode, setControlMode] = useState<WorkflowControlMode>({
+    kind: 'live',
+  });
   const [taskStageIndex, setTaskStageIndex] = useState<number | null>(null);
-  const [manualStage, setManualStage] = useState<WorkflowStageId | null>(null);
-  const [officeModeOverride, setOfficeModeOverride] =
-    useState<OfficeModeOverride>('auto');
   const [releaseWrapupComplete, setReleaseWrapupComplete] = useState(false);
-  const [releaseBeatNonce, setReleaseBeatNonce] = useState(0);
   const [claraSyncPulse, setClaraSyncPulse] = useState(false);
   const [claraSyncSeq, setClaraSyncSeq] = useState(0);
+
+  const isReplaying = controlMode.kind === 'replay';
+  const replayIndex = controlMode.kind === 'replay' ? controlMode.replayIndex : 0;
+  const manualStage =
+    controlMode.kind === 'manual_stage' ? controlMode.stage : null;
+  const officeModeOverride: OfficeModeOverride =
+    controlMode.kind === 'manual_idle'
+      ? 'break'
+      : controlMode.kind === 'manual_work'
+        ? 'work'
+        : 'auto';
+  const hasManualOverride =
+    controlMode.kind === 'manual_stage' ||
+    controlMode.kind === 'manual_idle' ||
+    controlMode.kind === 'manual_work';
 
   const mountedRef = useRef(true);
   const activeControllerRef = useRef<AbortController | null>(null);
@@ -231,16 +253,14 @@ export function useWorkflowEngine({
       return;
     }
     lastDrivenTaskIdRef.current = drivenTask.id;
-    setIsReplaying(false);
-    setManualStage(null);
-    setOfficeModeOverride('auto');
+    setControlMode({ kind: 'live' });
     setReleaseWrapupComplete(false);
     setTaskStageIndex(0);
   }, [drivenTask]);
 
   // Advance task-driven 7-stage pipeline automatically from stage 0 -> 6
   useEffect(() => {
-    if (taskStageIndex === null || isReplaying || manualStage !== null) {
+    if (taskStageIndex === null || controlMode.kind !== 'live') {
       return;
     }
     if (taskStageIndex >= WORKFLOW_STAGE_ORDER.length - 1) {
@@ -256,7 +276,7 @@ export function useWorkflowEngine({
     }, stepIntervalMs);
 
     return () => window.clearTimeout(timer);
-  }, [taskStageIndex, isReplaying, manualStage, stepIntervalMs]);
+  }, [taskStageIndex, controlMode.kind, stepIntervalMs]);
 
   // Subtle 5-phase Replay loop when user enables "流程回放"
   // Steps 0..6 cover the 7 work stages across phases 1-4; step 7 enters Phase 5 idle break mode.
@@ -265,7 +285,11 @@ export function useWorkflowEngine({
     if (!isReplaying) return;
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      setReplayIndex((prev) => (prev + 1) % replayCycleLength);
+      setControlMode((prev) =>
+        prev.kind === 'replay'
+          ? { kind: 'replay', replayIndex: (prev.replayIndex + 1) % replayCycleLength }
+          : prev,
+      );
     }, stepIntervalMs);
     return () => window.clearInterval(timer);
   }, [isReplaying, stepIntervalMs, replayCycleLength]);
@@ -440,22 +464,26 @@ export function useWorkflowEngine({
 
   // When shared/workflowEngine already settled the run into 'idle' (>15m since last main deploy),
   // enter idle break mode immediately without flashing a 4.2s release wrap-up beat on load.
-  // Fresh deploy_release transitions or manual deploy_release preview still play the wrap-up beat.
+  // Manual previews never auto-transition to idle.
   const isSettledIdle =
+    controlMode.kind === 'live' &&
     baseWorkflow.stage === 'deploy_release' &&
     baseWorkflow.lifecyclePhase === 'idle' &&
-    manualStage !== 'deploy_release' &&
-    !isReplaying &&
     !isIssueAlert;
 
-  // Play a smooth "上线 (Release / Live)" wrap-up celebration beat on deploy_release
+  // Play a smooth "上线 (Release / Live)" wrap-up celebration beat on live deploy_release
   // before smoothly transitioning into "待机 (Idle / Social Break Mode)".
+  // Restricted strictly to live mode so manual Phase 4 previews stay pinned indefinitely.
   useEffect(() => {
-    if (baseWorkflow.stage !== 'deploy_release' || isIssueAlert) {
+    if (
+      controlMode.kind !== 'live' ||
+      baseWorkflow.stage !== 'deploy_release' ||
+      isIssueAlert
+    ) {
       setReleaseWrapupComplete(false);
       return;
     }
-    if (officeModeOverride === 'break' || isSettledIdle) {
+    if (isSettledIdle) {
       setReleaseWrapupComplete(true);
       return;
     }
@@ -465,11 +493,10 @@ export function useWorkflowEngine({
     }, RELEASE_WRAPUP_DURATION_MS);
     return () => window.clearTimeout(timer);
   }, [
+    controlMode.kind,
     baseWorkflow.stage,
     isIssueAlert,
-    officeModeOverride,
     isSettledIdle,
-    releaseBeatNonce,
   ]);
 
   const officeActivityMode = useMemo<OfficeActivityMode>(
@@ -477,7 +504,8 @@ export function useWorkflowEngine({
       resolveOfficeBreakMode({
         override: officeModeOverride,
         stage: baseWorkflow.stage,
-        workflowMode: baseWorkflow.mode,
+        workflowMode:
+          controlMode.kind === 'manual_stage' ? 'manual' : baseWorkflow.mode,
         isReplaying,
         isReplayIdle: isReplayIdleStep,
         isIssueAlert,
@@ -487,6 +515,7 @@ export function useWorkflowEngine({
       officeModeOverride,
       baseWorkflow.stage,
       baseWorkflow.mode,
+      controlMode.kind,
       isReplaying,
       isReplayIdleStep,
       isIssueAlert,
@@ -546,50 +575,76 @@ export function useWorkflowEngine({
   }, [syncSignature]);
 
   const toggleReplay = useCallback(() => {
-    setManualStage(null);
-    setOfficeModeOverride('auto');
     setReleaseWrapupComplete(false);
-    setIsReplaying((prev) => {
-      if (!prev) {
-        setReplayIndex(0);
-      }
-      return !prev;
-    });
+    setControlMode((prev) =>
+      prev.kind === 'replay'
+        ? { kind: 'live' }
+        : { kind: 'replay', replayIndex: 0 },
+    );
   }, []);
 
   const selectStageOverride = useCallback((stage: WorkflowStageId) => {
-    setIsReplaying(false);
-    setOfficeModeOverride('auto');
-    if (stage === 'deploy_release') {
-      setReleaseWrapupComplete(false);
-      setReleaseBeatNonce((prev) => prev + 1);
-    }
-    setManualStage(stage);
+    setReleaseWrapupComplete(false);
+    setControlMode({ kind: 'manual_stage', stage });
   }, []);
 
   const clearManualOverride = useCallback(() => {
-    setManualStage(null);
-    setOfficeModeOverride('auto');
-    setIsReplaying(false);
+    setControlMode({ kind: 'live' });
   }, []);
 
   const handleSetOfficeModeOverride = useCallback(
     (override: OfficeModeOverride) => {
       if (override === 'break') {
-        setManualStage(null);
+        setReleaseWrapupComplete(false);
+        setControlMode({ kind: 'manual_idle' });
+        return;
       }
-      setOfficeModeOverride(override);
+      if (override === 'work') {
+        setReleaseWrapupComplete(false);
+        setControlMode({ kind: 'manual_work' });
+        return;
+      }
+      // 'auto': exit break/work override back to live while preserving manual_stage if active
+      setControlMode((prev) =>
+        prev.kind === 'manual_idle' || prev.kind === 'manual_work'
+          ? { kind: 'live' }
+          : prev,
+      );
     },
     [],
   );
 
-  const hasManualOverride = manualStage !== null || officeModeOverride !== 'auto';
+  const currentLifecyclePhase = workflow.lifecyclePhase;
+  const selectLifecyclePhase = useCallback(
+    (phaseId: LifecyclePhaseId) => {
+      if (phaseId === 'idle') {
+        setReleaseWrapupComplete(false);
+        setControlMode({ kind: 'manual_idle' });
+        return;
+      }
+      const targetDef = getLifecyclePhaseById(phaseId);
+      if (!targetDef.targetStage) {
+        return;
+      }
+      setControlMode((prev) => {
+        if (
+          (prev.kind === 'live' || prev.kind === 'manual_stage') &&
+          currentLifecyclePhase === phaseId
+        ) {
+          return prev;
+        }
+        return { kind: 'manual_stage', stage: targetDef.targetStage! };
+      });
+    },
+    [currentLifecyclePhase],
+  );
 
   return useMemo(
     () => ({
       workflow,
       isReplaying,
       toggleReplay,
+      selectLifecyclePhase,
       selectStageOverride,
       clearManualOverride,
       hasManualOverride,
@@ -604,6 +659,7 @@ export function useWorkflowEngine({
       workflow,
       isReplaying,
       toggleReplay,
+      selectLifecyclePhase,
       selectStageOverride,
       clearManualOverride,
       hasManualOverride,

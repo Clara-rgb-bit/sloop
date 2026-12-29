@@ -765,7 +765,7 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
       expect(stage).toHaveAttribute('data-stage', 'pr_review');
       expect(stage).toHaveAttribute('data-lifecycle-phase', 'working');
 
-      // 4. 上线 (Release) — plays Release wrap-up celebration beat first before transitioning to Idle
+      // 4. 上线 (Release) — manual Phase 4 preview stays pinned past 4.2s until user leaves manually
       await user.click(screen.getByTestId('lifecycle-phase-release'));
       expect(stage).toHaveAttribute('data-stage', 'deploy_release');
       expect(stage).toHaveAttribute('data-lifecycle-phase', 'release');
@@ -774,27 +774,24 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
         '上线收尾',
       );
 
-      // 5. After Release wrap-up beat (4.2s), smoothly transitions to 待机 (Idle / Break Mode)
+      // 5. Advancing past 4.2s keeps manual Phase 4 preview pinned in release/work
       act(() => {
         vi.advanceTimersByTime(4400);
       });
-      expect(stage).toHaveAttribute('data-lifecycle-phase', 'idle');
+      expect(stage).toHaveAttribute('data-stage', 'deploy_release');
+      expect(stage).toHaveAttribute('data-lifecycle-phase', 'release');
+      expect(stage).toHaveAttribute('data-office-mode', 'work');
+
+      // 6. Clicking 待机 directly enters break mode, and clicking 派活 returns to work mode
+      await user.click(screen.getByTestId('lifecycle-phase-idle'));
       expect(stage).toHaveAttribute('data-office-mode', 'break');
+      expect(stage).toHaveAttribute('data-lifecycle-phase', 'idle');
       expect(screen.getByTestId('lifecycle-phase-idle')).toHaveAttribute(
         'aria-current',
         'step',
       );
-
-      // 6. Returning to a new 派活 (Intake) round smoothly exits Break Mode back to work
       await user.click(screen.getByTestId('lifecycle-phase-intake'));
       expect(stage).toHaveAttribute('data-lifecycle-phase', 'intake');
-      expect(stage).toHaveAttribute('data-office-mode', 'work');
-
-      // Clicking 待机 directly enters break mode, and clicking 派活 returns to work mode
-      await user.click(screen.getByTestId('lifecycle-phase-idle'));
-      expect(stage).toHaveAttribute('data-office-mode', 'break');
-      expect(stage).toHaveAttribute('data-lifecycle-phase', 'idle');
-      await user.click(screen.getByTestId('lifecycle-phase-intake'));
       expect(stage).toHaveAttribute('data-office-mode', 'work');
     } finally {
       vi.useRealTimers();
@@ -897,12 +894,12 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
     }
   });
 
-  it('syncs hub-active-badge and bottom bar to 阶段 5/5 · 待机 after 4200ms release wrap-up and exposes 恢复实时 on manual idle click', async () => {
+  it('keeps manual Phase 4 pinned past 4200ms, stops replay on Phase 5 click, and exposes 恢复实时 on manual idle click', async () => {
     vi.useFakeTimers();
     try {
       await renderApp();
 
-      // Click 上线 (release) phase pill -> both header badge and bottom bar enter 阶段 4/5 · 上线
+      // Click 上线 (release) phase pill -> both header badge and bottom bar stay in 阶段 4/5 · 上线 past 4200ms
       act(() => {
         screen.getByTestId('lifecycle-phase-release').click();
       });
@@ -914,10 +911,30 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
         'step',
       );
 
-      // After RELEASE_WRAPUP_DURATION_MS (4200ms), both header badge and bottom bar settle to 阶段 5/5 · 待机
       act(() => {
         vi.advanceTimersByTime(4300);
       });
+      expect(screen.getByTestId('hub-active-badge')).toHaveTextContent(
+        '阶段 4/5 · 上线',
+      );
+      expect(screen.getByTestId('lifecycle-phase-release')).toHaveAttribute(
+        'aria-current',
+        'step',
+      );
+
+      // Start replay, then click Phase 5 idle -> replay button reverts to 流程回放 and banner shows manual preview
+      act(() => {
+        screen.getByTestId('office-replay-toggle').click();
+      });
+      expect(screen.getByTestId('office-replay-toggle')).toHaveTextContent(
+        '停止回放',
+      );
+      act(() => {
+        screen.getByTestId('lifecycle-phase-idle').click();
+      });
+      expect(screen.getByTestId('office-replay-toggle')).toHaveTextContent(
+        '流程回放',
+      );
       expect(screen.getByTestId('hub-active-badge')).toHaveTextContent(
         '阶段 5/5 · 待机',
       );
@@ -925,26 +942,14 @@ describe('Live Workflow-Driven Unified 2.5D Virtual Office', () => {
         'aria-current',
         'step',
       );
-
-      // Clear manual stage override first, then manually click 待机 -> 恢复实时 must appear
-      const restoreBtn = screen.getByRole('button', { name: '恢复实时' });
-      act(() => {
-        restoreBtn.click();
-      });
-      expect(
-        screen.queryByRole('button', { name: '恢复实时' }),
-      ).not.toBeInTheDocument();
-
-      act(() => {
-        screen.getByTestId('lifecycle-phase-idle').click();
-      });
-      expect(screen.getByTestId('hub-active-badge')).toHaveTextContent(
-        '阶段 5/5 · 待机',
+      expect(screen.getByTestId('workflow-broadcast')).toHaveTextContent(
+        '待机休整 · 预览模式',
       );
+
       const restoreAfterIdle = screen.getByRole('button', { name: '恢复实时' });
       expect(restoreAfterIdle).toBeInTheDocument();
 
-      // Clicking 恢复实时 resets both manualStage and officeModeOverride back to live stage
+      // Clicking 恢复实时 resets back to live stage
       act(() => {
         restoreAfterIdle.click();
       });

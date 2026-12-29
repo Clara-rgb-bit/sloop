@@ -250,11 +250,13 @@ function mapPullRequestToTask(
   const prStatus =
     pr.state === 'MERGED'
       ? 'merged'
-      : pr.isDraft
-        ? 'draft'
-        : checks.some((c) => c.status === 'failed')
-          ? 'changes_requested'
-          : 'open';
+      : pr.state === 'CLOSED'
+        ? 'closed'
+        : pr.isDraft
+          ? 'draft'
+          : checks.some((c) => c.status === 'failed')
+            ? 'changes_requested'
+            : 'open';
 
   const codingStatus =
     pr.state === 'MERGED' || pr.state === 'CLOSED'
@@ -283,23 +285,27 @@ function mapPullRequestToTask(
     title: displayTitle,
     description: SHOW_GITHUB_UI
       ? `来自 GitHub 实时 Pull Request #${pr.number}（作者 @${displayAuthor}，分支 ${pr.branch}，当前状态 ${pr.state}）。`
-      : `来自实时 Pull Request #${pr.number}（作者 @${displayAuthor}，分支 ${pr.branch}，当前状态 ${pr.state}）。`,
+      : `来自实时 Pull Request #${pr.number}（作者 @${displayAuthor}，当前状态 ${pr.state}）。`,
     stage,
     priority: inferPriorityFromText(combinedText),
     altitude: inferAltitudeFromText(combinedText),
     loopId: resolvedLoopId,
     insightSummary: matchedRole
       ? `${getRoleDisplayName(matchedRole.roleId)} · ${matchedRole.stageLabel} (${matchedRole.progress}%) · ${SHOW_GITHUB_UI ? 'GitHub ' : ''}PR #${pr.number}`
-      : `${SHOW_GITHUB_UI ? 'GitHub ' : ''}实时 PR #${pr.number} · 分支 ${pr.branch} · 由 @${displayAuthor} 维护。`,
+      : SHOW_GITHUB_UI
+        ? `GitHub 实时 PR #${pr.number} · 分支 ${pr.branch} · 由 @${displayAuthor} 维护。`
+        : `实时 PR #${pr.number} · 由 @${displayAuthor} 维护。`,
     solutionProposal:
       pr.state === 'MERGED'
         ? `PR #${pr.number} 已合入主分支，相关变更已纳入当前交付闭环。`
-        : matchedRole?.statusText ||
-          `PR #${pr.number} 正在 ${pr.isDraft ? '草稿开发' : '代码审查与 CI 验证'} 阶段。`,
+        : pr.state === 'CLOSED'
+          ? `PR #${pr.number} 已关闭且未合入主分支，未进入发布部署流程。`
+          : matchedRole?.statusText ||
+            `PR #${pr.number} 正在 ${pr.isDraft ? '草稿开发' : '代码审查与 CI 验证'} 阶段。`,
     progress: resolvedProgress,
     updatedAt: formatRelativeTime(pr.updatedAt),
     pipeline: {
-      codingTaskId: `GH-PR-${pr.number}`,
+      codingTaskId: SHOW_GITHUB_UI ? `GH-PR-${pr.number}` : `PR-${pr.number}`,
       codingStatus,
       branch: pr.branch,
       prNumber: pr.number,
@@ -351,10 +357,10 @@ function mapWorkflowRunToTask(run: GitHubWorkflowRun): KanbanTask {
     id: `RUN-${run.id}`,
     title: SHOW_GITHUB_UI
       ? `Actions: ${run.name} (${run.branch})`
-      : `流水线: ${run.name} (${run.branch})`,
+      : `流水线: ${run.name}`,
     description: SHOW_GITHUB_UI
       ? `GitHub Actions 工作流「${run.name}」在分支 ${run.branch} 上执行，当前结论：${run.conclusion}。`
-      : `自动流水线「${run.name}」在分支 ${run.branch} 上执行，当前结论：${run.conclusion}。`,
+      : `自动流水线「${run.name}」已执行，当前结论：${run.conclusion}。`,
     stage,
     priority: run.conclusion === 'failure' ? 'P0' : 'P1',
     altitude: 'LOW',
@@ -365,7 +371,7 @@ function mapWorkflowRunToTask(run: GitHubWorkflowRun): KanbanTask {
     progress: getStageProgress(stage),
     updatedAt: formatRelativeTime(run.updatedAt),
     pipeline: {
-      codingTaskId: `GH-RUN-${run.id}`,
+      codingTaskId: SHOW_GITHUB_UI ? `GH-RUN-${run.id}` : `RUN-${run.id}`,
       codingStatus:
         run.conclusion === 'failure'
           ? 'failed'

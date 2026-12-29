@@ -179,8 +179,8 @@ export function buildWallScreensSnapshot({
           : 'idle';
 
   return {
-    requirementId: workflow.requirementId || 'SLOOP',
-    requirementTitle: workflow.requirementTitle || '',
+    requirementId: sanitizeDemoCopy(workflow.requirementId || 'AI-OFFICE') || 'AI-OFFICE',
+    requirementTitle: sanitizeDemoCopy(workflow.requirementTitle || ''),
     overallProgress,
     prMergeRate: metrics?.prMergeRate ?? 0,
     openPrCount: metrics?.openPrCount ?? 0,
