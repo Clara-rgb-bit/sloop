@@ -1193,4 +1193,151 @@ describe('Cloudflare Pages Function: functions/api/github.ts', () => {
     expect(pr300?.ci_status).toBe('running');
     expect(pr299?.ci_status).toBe('passed');
   });
+
+  it('assigns ci_status="unknown" to closed unmerged pulls without matched or conclusive runs while preserving open/merged/matched behaviors', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string | URL) => {
+        const url = String(input);
+        if (url.includes('/pulls')) {
+          return Promise.resolve(
+            jsonResponse([
+              {
+                number: 405,
+                title: 'Closed unmerged PR without recent runs',
+                state: 'closed',
+                draft: false,
+                merged_at: null,
+                updated_at: '2026-04-01T10:00:00Z',
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/405',
+                head: {
+                  ref: 'feat/closed-unmerged',
+                  sha: 'sha4050000',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'dev' },
+              },
+              {
+                number: 404,
+                title: 'Closed unmerged PR with cancelled run',
+                state: 'closed',
+                draft: false,
+                merged_at: null,
+                updated_at: '2026-04-01T09:50:00Z',
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/404',
+                head: {
+                  ref: 'feat/closed-cancelled',
+                  sha: 'sha4040000',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'dev' },
+              },
+              {
+                number: 403,
+                title: 'Closed unmerged PR with matched passed run',
+                state: 'closed',
+                draft: false,
+                merged_at: null,
+                updated_at: '2026-04-01T09:40:00Z',
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/403',
+                head: {
+                  ref: 'feat/closed-passed',
+                  sha: 'sha4030000',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'dev' },
+              },
+              {
+                number: 402,
+                title: 'Open PR without recent runs',
+                state: 'open',
+                draft: false,
+                merged_at: null,
+                updated_at: '2026-04-01T09:30:00Z',
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/402',
+                head: {
+                  ref: 'feat/open-no-runs',
+                  sha: 'sha4020000',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'dev' },
+              },
+              {
+                number: 401,
+                title: 'Merged PR without recent runs',
+                state: 'closed',
+                draft: false,
+                merged_at: '2026-04-01T09:20:00Z',
+                updated_at: '2026-04-01T09:20:00Z',
+                html_url: 'https://github.com/Clara-rgb-bit/sloop/pull/401',
+                head: {
+                  ref: 'feat/merged-no-runs',
+                  sha: 'sha4010000',
+                  repo: { full_name: 'Clara-rgb-bit/sloop' },
+                },
+                user: { login: 'dev' },
+              },
+            ]),
+          );
+        }
+        if (url.includes('/actions/runs')) {
+          return Promise.resolve(
+            jsonResponse({
+              workflow_runs: [
+                {
+                  id: 9404,
+                  name: 'CI',
+                  status: 'completed',
+                  conclusion: 'cancelled',
+                  head_branch: 'feat/closed-cancelled',
+                  head_sha: 'sha4040000',
+                  updated_at: '2026-04-01T09:50:00Z',
+                  html_url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/9404',
+                },
+                {
+                  id: 9403,
+                  name: 'CI',
+                  status: 'completed',
+                  conclusion: 'success',
+                  head_branch: 'feat/closed-passed',
+                  head_sha: 'sha4030000',
+                  updated_at: '2026-04-01T09:40:00Z',
+                  html_url: 'https://github.com/Clara-rgb-bit/sloop/actions/runs/9403',
+                },
+              ],
+            }),
+          );
+        }
+        if (url.includes('/commits')) {
+          return Promise.resolve(jsonResponse([]));
+        }
+        if (url.endsWith('/repos/Clara-rgb-bit/sloop')) {
+          return Promise.resolve(
+            jsonResponse({
+              full_name: 'Clara-rgb-bit/sloop',
+              default_branch: 'main',
+              stargazers_count: 1,
+              open_issues_count: 1,
+              pushed_at: '2026-04-01T10:00:00Z',
+              html_url: 'https://github.com/Clara-rgb-bit/sloop',
+            }),
+          );
+        }
+        return Promise.resolve(jsonResponse({ message: 'Not Found' }, 404));
+      }),
+    );
+
+    const res = await onRequestGet(createContext().context);
+    expect(res.status).toBe(200);
+
+    const body = (await res.json()) as {
+      pulls: Array<{ number: number; ci_status?: string }>;
+    };
+
+    expect(body.pulls.find((p) => p.number === 405)?.ci_status).toBe('unknown');
+    expect(body.pulls.find((p) => p.number === 404)?.ci_status).toBe('unknown');
+    expect(body.pulls.find((p) => p.number === 403)?.ci_status).toBe('passed');
+    expect(body.pulls.find((p) => p.number === 402)?.ci_status).toBe('running');
+    expect(body.pulls.find((p) => p.number === 401)?.ci_status).toBe('passed');
+  });
 });

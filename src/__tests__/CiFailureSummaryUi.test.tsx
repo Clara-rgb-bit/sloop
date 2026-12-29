@@ -237,4 +237,148 @@ describe('CI failure summary UI (LivePrStreamCard & TaskDetailDrawer)', () => {
       expect(copyBtn).toHaveTextContent('复制失败');
     });
   });
+
+  it('renders neutral non-spinning unknown CI badge for closed unmerged pulls without matched runs', () => {
+    const { container } = render(
+      <LivePrStreamCard
+        prTasks={[]}
+        activePrTask={null}
+        loopMap={new Map([[SAMPLE_LOOP.id, SAMPLE_LOOP]])}
+        githubSource="live"
+        githubPulls={[
+          {
+            number: 510,
+            title: 'Closed unmerged PR without runs',
+            state: 'CLOSED',
+            isDraft: false,
+            branch: 'feat/closed-unmerged',
+            author: 'dev',
+            updatedAt: '2026-04-01T10:00:00Z',
+            mergedAt: null,
+            url: 'https://github.com/Clara-rgb-bit/sloop/pull/510',
+          },
+          {
+            number: 509,
+            title: 'Open PR without runs',
+            state: 'OPEN',
+            isDraft: false,
+            branch: 'feat/open-pr',
+            author: 'dev',
+            updatedAt: '2026-04-01T09:50:00Z',
+            mergedAt: null,
+            url: 'https://github.com/Clara-rgb-bit/sloop/pull/509',
+          },
+          {
+            number: 508,
+            title: 'Merged PR without runs',
+            state: 'MERGED',
+            isDraft: false,
+            branch: 'feat/merged-pr',
+            author: 'dev',
+            updatedAt: '2026-04-01T09:40:00Z',
+            mergedAt: '2026-04-01T09:40:00Z',
+            url: 'https://github.com/Clara-rgb-bit/sloop/pull/508',
+          },
+        ]}
+        workflowRuns={[]}
+        onSelectPrTask={vi.fn()}
+        onMergePr={vi.fn()}
+        onInspectTask={vi.fn()}
+      />,
+    );
+
+    const closedBadge = screen.getByTestId('github-pr-ci-badge-510');
+    expect(closedBadge).toHaveClass('ci-unknown');
+    expect(closedBadge).toHaveTextContent('未运行');
+    expect(closedBadge.querySelector('.spin-icon')).toBeNull();
+
+    const openBadge = screen.getByTestId('github-pr-ci-badge-509');
+    expect(openBadge).toHaveClass('ci-running');
+    expect(openBadge).toHaveTextContent('验证中');
+    expect(openBadge.querySelector('.spin-icon')).not.toBeNull();
+
+    const mergedBadge = screen.getByTestId('github-pr-ci-badge-508');
+    expect(mergedBadge).toHaveClass('ci-passed');
+    expect(mergedBadge).toHaveTextContent('通过');
+
+    assertZeroGitHubExposure(container);
+  });
+
+  it('honors showGitHubUi={true} prop override across LivePrStreamCard render branches', () => {
+    const task = makeFailedPrTask(null);
+    const pr = {
+      number: 511,
+      title: 'Prop override PR',
+      state: 'OPEN' as const,
+      isDraft: false,
+      branch: 'feat/show-gh-ui',
+      author: 'dev',
+      updatedAt: '2026-04-01T10:00:00Z',
+      mergedAt: null,
+      url: 'https://github.com/Clara-rgb-bit/sloop/pull/511',
+      ciStatus: 'unknown' as const,
+    };
+
+    const { rerender, container } = render(
+      <LivePrStreamCard
+        prTasks={[task]}
+        activePrTask={task}
+        loopMap={new Map([[SAMPLE_LOOP.id, SAMPLE_LOOP]])}
+        githubSource="live"
+        githubPulls={[pr]}
+        showGitHubUi={true}
+        onSelectPrTask={vi.fn()}
+        onMergePr={vi.fn()}
+        onInspectTask={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('pr-github-review-link')).toHaveAttribute(
+      'href',
+      task.pipeline!.prUrl,
+    );
+    expect(screen.getByTestId('pr-auto-merge-badge')).toHaveTextContent(
+      'auto-merge.yml',
+    );
+    expect(screen.getByText('GitHub 仓库 PR 实时流')).toBeInTheDocument();
+    expect(
+      screen.getByRole('list', { name: 'GitHub 仓库 Pull Requests 列表' }),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelector('a.github-pr-ext-link[href="https://github.com/Clara-rgb-bit/sloop/pull/511"]'),
+    ).not.toBeNull();
+
+    // Empty state with showGitHubUi={true}
+    rerender(
+      <LivePrStreamCard
+        prTasks={[]}
+        activePrTask={null}
+        loopMap={new Map([[SAMPLE_LOOP.id, SAMPLE_LOOP]])}
+        githubSource="live"
+        githubPulls={[]}
+        showGitHubUi={true}
+        onSelectPrTask={vi.fn()}
+        onMergePr={vi.fn()}
+        onInspectTask={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/当前暂无关联的 GitHub PR 代码流/)).toBeInTheDocument();
+
+    // Default (SHOW_GITHUB_UI = false) hides all GitHub links & labels
+    rerender(
+      <LivePrStreamCard
+        prTasks={[task]}
+        activePrTask={task}
+        loopMap={new Map([[SAMPLE_LOOP.id, SAMPLE_LOOP]])}
+        githubSource="live"
+        githubPulls={[pr]}
+        onSelectPrTask={vi.fn()}
+        onMergePr={vi.fn()}
+        onInspectTask={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('pr-github-review-link')).toBeNull();
+    expect(container.querySelector('a.github-pr-ext-link')).toBeNull();
+    assertZeroGitHubExposure(container);
+  });
 });

@@ -111,7 +111,7 @@ interface CachedGitHubEntry {
 let memoryCache: CachedGitHubEntry | null = null;
 
 const VALID_PR_STATES = new Set<string>(['OPEN', 'MERGED', 'CLOSED']);
-const VALID_PR_CI_STATUSES = new Set<string>(['passed', 'running', 'failed']);
+const VALID_PR_CI_STATUSES = new Set<string>(['passed', 'running', 'failed', 'unknown']);
 const VALID_RUN_CONCLUSIONS = new Set<string>([
   'success',
   'failure',

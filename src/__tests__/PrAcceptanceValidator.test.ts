@@ -229,11 +229,14 @@ describe('PR acceptance validator (scripts/validate-pr-acceptance.mjs)', () => {
       'src/main.tsx',
       'src/data/',
       'src/utils/',
+      'src/config/',
       'public/_headers',
       'public/_routes.json',
       'public/workflow-state.json',
       'vite.config.ts',
       'package.json',
+      'scripts/webgl-smoke.mjs',
+      'scripts/validate-character-glbs.mjs',
     ]);
 
     const protectedSamples = [
@@ -547,6 +550,9 @@ Update docs.
     expect(gatesDoc).toContain('shared/');
     expect(gatesDoc).toContain('pr-acceptance');
     expect(gatesDoc).toContain('N/A');
+    expect(gatesDoc).toContain('src/config/');
+    expect(gatesDoc).toContain('scripts/webgl-smoke.mjs');
+    expect(gatesDoc).toContain('scripts/validate-character-glbs.mjs');
 
     // Standalone advisory workflow has been retired in favor of blocking CI job
     expect(
@@ -564,6 +570,8 @@ Update docs.
     expect(ciWorkflow).toContain('pull-requests: read');
     expect(ciWorkflow).toContain('scripts/validate-pr-acceptance.mjs --strict');
     expect(ciWorkflow).toContain('npm run validate:characters');
+    expect(ciWorkflow).toContain('Verify entry CSS bundle raw size (< 70 KiB)');
+    expect(ciWorkflow).toContain('CSS_LIMIT_BYTES=71680');
     expect(ciWorkflow).toContain('timeout-minutes:');
 
     const autoMergeWorkflow = fs.readFileSync(
@@ -578,5 +586,25 @@ Update docs.
     expect(autoMergeWorkflow).toContain('uses: ./.github/workflows/ci.yml');
     // Concurrency must be scoped to jobs rather than workflow top level
     expect(autoMergeWorkflow).not.toMatch(/^concurrency:/m);
+  });
+
+  it('disallows N/A gates for PRs touching src/config/ or QA validation scripts', async () => {
+    const { validatePrAcceptanceBody, PROTECTED_PATH_PREFIXES } = await loadValidator();
+    expect(PROTECTED_PATH_PREFIXES).toContain('src/config/');
+    expect(PROTECTED_PATH_PREFIXES).toContain('scripts/webgl-smoke.mjs');
+    expect(PROTECTED_PATH_PREFIXES).toContain('scripts/validate-character-glbs.mjs');
+
+    for (const file of [
+      'src/config/features.ts',
+      'scripts/webgl-smoke.mjs',
+      'scripts/validate-character-glbs.mjs',
+    ]) {
+      const result = validatePrAcceptanceBody(VALID_ALL_NA_BODY, {
+        changedFiles: [file],
+      });
+      expect(result.overallStatus).toBe('incomplete');
+      expect(result.matchedProtectedPaths).toEqual([file]);
+      expect(result.gates.every((g) => g.status === 'na_disallowed_for_paths')).toBe(true);
+    }
   });
 });

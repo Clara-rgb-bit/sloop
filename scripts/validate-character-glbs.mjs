@@ -27,7 +27,7 @@ export const FLAGSHIP_CHARACTER_FILES = [
   'ops.glb',
 ];
 
-const FURNITURE_GLB_FILES = [
+export const FURNITURE_GLB_FILES = [
   'glam-velvet-sofa.glb',
   'sheen-chair.glb',
   'potted-plant.glb',
@@ -556,13 +556,71 @@ function validateFurnitureFile(fileName) {
   };
 }
 
+export function discoverModelGlbs(modelsDir = MODELS_DIR) {
+  const charactersDir = path.join(modelsDir, 'characters');
+  const furnitureDir = path.join(modelsDir, 'furniture');
+
+  const discoveredCharacters = new Set(FLAGSHIP_CHARACTER_FILES);
+  const discoveredFurniture = new Set(FURNITURE_GLB_FILES);
+  const unexpectedGlbs = [];
+
+  function walk(dir, relPrefix = '') {
+    if (!fs.existsSync(dir)) return;
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
+      a.name.localeCompare(b.name),
+    );
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      const relPath = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        walk(fullPath, relPath);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith('.glb')) {
+        if (dir === charactersDir) {
+          discoveredCharacters.add(entry.name);
+        } else if (dir === furnitureDir) {
+          discoveredFurniture.add(entry.name);
+        } else {
+          unexpectedGlbs.push(relPath);
+        }
+      }
+    }
+  }
+
+  walk(modelsDir);
+
+  const orderedCharacters = [
+    ...FLAGSHIP_CHARACTER_FILES,
+    ...[...discoveredCharacters]
+      .filter((f) => !FLAGSHIP_CHARACTER_FILES.includes(f))
+      .sort(),
+  ];
+  const orderedFurniture = [
+    ...FURNITURE_GLB_FILES,
+    ...[...discoveredFurniture]
+      .filter((f) => !FURNITURE_GLB_FILES.includes(f))
+      .sort(),
+  ];
+
+  return {
+    characterFiles: orderedCharacters,
+    furnitureFiles: orderedFurniture,
+    unexpectedGlbs: unexpectedGlbs.sort(),
+  };
+}
+
 function main() {
-  const results = FLAGSHIP_CHARACTER_FILES.map(validateCharacterFile);
-  const furnitureResults = FURNITURE_GLB_FILES.map(validateFurnitureFile);
+  const { characterFiles, furnitureFiles, unexpectedGlbs } = discoverModelGlbs(MODELS_DIR);
+  const results = characterFiles.map(validateCharacterFile);
+  const furnitureResults = furnitureFiles.map(validateFurnitureFile);
   const totalModelsBytes = computeDirectoryBytes(MODELS_DIR);
   const totalModelsMiB = totalModelsBytes / (1024 * 1024);
 
   const globalErrors = [];
+  if (unexpectedGlbs.length > 0) {
+    globalErrors.push(
+      `unexpected .glb file(s) outside public/models/characters/ and public/models/furniture/: ${unexpectedGlbs.join(', ')}`,
+    );
+  }
   if (totalModelsBytes > MAX_TOTAL_MODELS_BYTES) {
     globalErrors.push(
       `public/models/ total size ${totalModelsMiB.toFixed(2)} MiB exceeds budget ${(MAX_TOTAL_MODELS_BYTES / (1024 * 1024)).toFixed(2)} MiB`,
@@ -613,7 +671,7 @@ function main() {
     process.exit(1);
   }
   console.log(
-    `All ${FLAGSHIP_CHARACTER_FILES.length} flagship character GLBs and ${FURNITURE_GLB_FILES.length} furniture GLBs passed validation.`,
+    `All ${characterFiles.length} character GLBs (${FLAGSHIP_CHARACTER_FILES.length} required flagship) and ${furnitureFiles.length} furniture GLBs (${FURNITURE_GLB_FILES.length} required) passed validation.`,
   );
 }
 

@@ -4,7 +4,7 @@ export type { CiFailureSummary };
 
 export type GitHubPRState = 'OPEN' | 'MERGED' | 'CLOSED';
 
-export type GitHubPRCiStatus = 'passed' | 'running' | 'failed';
+export type GitHubPRCiStatus = 'passed' | 'running' | 'failed' | 'unknown';
 
 export interface GitHubPullRequest {
   number: number;

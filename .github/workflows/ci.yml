@@ -114,6 +114,18 @@ jobs:
             exit 1
           fi
 
+      - name: Verify entry CSS bundle raw size (< 70 KiB)
+        run: |
+          set -euo pipefail
+          CSS_FILE=$(ls dist/assets/index-*.css | head -n 1)
+          CSS_BYTES=$(wc -c < "${CSS_FILE}")
+          CSS_LIMIT_BYTES=71680
+          echo "Entry CSS ${CSS_FILE}: ${CSS_BYTES} bytes raw (limit: ${CSS_LIMIT_BYTES} bytes)"
+          if [ "${CSS_BYTES}" -ge "${CSS_LIMIT_BYTES}" ]; then
+            echo "::error::Entry CSS ${CSS_FILE} exceeds 70 KiB raw (${CSS_BYTES} >= ${CSS_LIMIT_BYTES})"
+            exit 1
+          fi
+
       - name: Validate character GLBs
         run: npm run validate:characters
 
