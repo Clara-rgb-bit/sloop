@@ -340,7 +340,7 @@ describe('Workstream 2: Client/Edge Workflow Engine Parity & Live-Data Resilienc
       fetchedAt: Date.parse('2026-12-23T09:00:00.000Z'),
     };
 
-    let shouldFail = false;
+    let shouldFail = true;
     vi.spyOn(githubService, 'fetchGitHubLiveSnapshot').mockImplementation(() => {
       if (shouldFail) {
         return Promise.reject(new Error('network down'));
@@ -357,22 +357,16 @@ describe('Workstream 2: Client/Edge Workflow Engine Parity & Live-Data Resilienc
       useGitHubLiveData({ enableAutoPolling: true, pollIntervalMs: 80 }),
     );
 
+    // Cold-boot fetch fails before any live data exists -> falls back to DEMO_GITHUB_SNAPSHOT
     await waitFor(() => {
-      expect(result.current.source).toBe('live');
-      expect(result.current.data.repo.pushedAt).toBe('2026-12-23T09:00:00.000Z');
+      expect(result.current.initialLoadComplete).toBe(true);
+      expect(result.current.source).toBe('demo');
     });
-
-    // Manual refresh fails -> falls back to DEMO_GITHUB_SNAPSHOT
-    shouldFail = true;
-    await act(async () => {
-      await result.current.refresh(true);
-    });
-    expect(result.current.source).toBe('demo');
     expect(result.current.data.repo.pushedAt).toBe(
       DEMO_GITHUB_SNAPSHOT.repo.pushedAt,
     );
 
-    // Silent background poll recovers with identical liveSnapshot signature
+    // Silent background poll recovers to live snapshot
     shouldFail = false;
     await waitFor(
       () => {

@@ -94,7 +94,6 @@ export function useGitHubLiveData(
       const controller = new AbortController();
       abortRef.current = controller;
       const requestId = ++nextRequestIdRef.current;
-      lastPollAtRef.current = Date.now();
 
       if (!silent) {
         activeManualRequestIdRef.current = requestId;
@@ -123,11 +122,16 @@ export function useGitHubLiveData(
           return result.source;
         }
 
-        // Preserve existing live data when a silent background poll degrades to demo fallback
-        if (silent && result.source === 'demo' && sourceRef.current === 'live') {
+        // Preserve existing live data when a refresh or background poll degrades to demo fallback
+        if (result.source === 'demo' && sourceRef.current === 'live') {
+          setFallbackReason(result.reason ?? 'network_error');
+          setErrorMessage(result.errorMessage);
+          setInitialLoadComplete(true);
+          releaseManualLoadingIfOwner();
           return sourceRef.current;
         }
 
+        lastPollAtRef.current = Date.now();
         const nextSig = getGitHubSnapshotSignature(result.data);
         const hasChanged = nextSig !== lastSignatureRef.current;
         const sourceChanged = sourceRef.current !== result.source;
@@ -155,11 +159,23 @@ export function useGitHubLiveData(
         if (mountedRef.current) {
           setInitialLoadComplete(true);
           if (!silent) {
-            sourceRef.current = 'demo';
-            lastSignatureRef.current = getGitHubSnapshotSignature(DEMO_GITHUB_SNAPSHOT);
-            setSource('demo');
-            setData(DEMO_GITHUB_SNAPSHOT);
-            setFallbackReason('network_error');
+            if (sourceRef.current === 'live') {
+              setFallbackReason('network_error');
+              setErrorMessage(
+                error instanceof Error && error.message
+                  ? error.message
+                  : '网络请求失败，已保留当前实时数据',
+              );
+            } else {
+              sourceRef.current = 'demo';
+              lastSignatureRef.current = getGitHubSnapshotSignature(DEMO_GITHUB_SNAPSHOT);
+              setSource('demo');
+              setData(DEMO_GITHUB_SNAPSHOT);
+              setFallbackReason('network_error');
+              setErrorMessage(
+                error instanceof Error && error.message ? error.message : undefined,
+              );
+            }
             releaseManualLoadingIfOwner();
           }
         }

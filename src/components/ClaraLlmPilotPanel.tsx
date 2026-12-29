@@ -76,7 +76,7 @@ import type { ResolvedWorkflowState } from '../types/workflow';
 import { renderClaraMarkdown } from './claraMarkdown';
 
 export interface ClaraDispatchResult {
-  localDraftId: string;
+  localDraftId?: string;
   remoteDispatched?: boolean;
   note?: string;
 }
@@ -163,6 +163,8 @@ export function ClaraLlmPilotPanel({
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
+  const connectionTestAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef<boolean>(true);
   const latestWorkflowRef = useRef(workflow);
   const latestTasksRef = useRef(tasks);
   latestWorkflowRef.current = workflow;
@@ -181,9 +183,13 @@ export function ClaraLlmPilotPanel({
     }
   }, [memoryNotice]);
 
-  // Cleanup copy feedback timer only — never abort background stream on unmount
+  // Cleanup copy feedback timer and any in-flight connection test on unmount — never abort background stream
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
+      connectionTestAbortRef.current?.abort();
+      connectionTestAbortRef.current = null;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -252,9 +258,18 @@ export function ClaraLlmPilotPanel({
     setConnectionTestResult(null);
   };
 
+  const abortPendingConnectionTest = useCallback(() => {
+    if (connectionTestAbortRef.current) {
+      connectionTestAbortRef.current.abort();
+      connectionTestAbortRef.current = null;
+      setIsTestingConnection(false);
+    }
+  }, []);
+
   const handleApplyPreset = (presetId: string) => {
     const preset = CLARA_PROVIDER_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
+    abortPendingConnectionTest();
     setBaseUrlInput(preset.baseUrl);
     setModelInput(preset.model);
     setConfigError('');
@@ -262,19 +277,35 @@ export function ClaraLlmPilotPanel({
   };
 
   const handleTestConnection = async () => {
-    if (isTestingConnection) return;
+    abortPendingConnectionTest();
+    const controller = new AbortController();
+    connectionTestAbortRef.current = controller;
     setIsTestingConnection(true);
     setConfigError('');
     setConnectionTestResult(null);
     try {
-      const result = await testClaraLlmConnection({
-        baseUrl: baseUrlInput,
-        model: modelInput,
-        apiKey: apiKeyInput,
-      });
+      const result = await testClaraLlmConnection(
+        {
+          baseUrl: baseUrlInput,
+          model: modelInput,
+          apiKey: apiKeyInput,
+        },
+        fetch,
+        controller.signal,
+      );
+      if (
+        !mountedRef.current ||
+        controller.signal.aborted ||
+        connectionTestAbortRef.current !== controller
+      ) {
+        return;
+      }
       setConnectionTestResult(result);
     } finally {
-      setIsTestingConnection(false);
+      if (mountedRef.current && connectionTestAbortRef.current === controller) {
+        connectionTestAbortRef.current = null;
+        setIsTestingConnection(false);
+      }
     }
   };
 
@@ -308,6 +339,7 @@ export function ClaraLlmPilotPanel({
   };
 
   const handleClearConfig = () => {
+    abortPendingConnectionTest();
     clearClaraLlmConfig();
     resetClaraChatOnConfigClear();
     setSavedConfig(null);
@@ -565,7 +597,10 @@ export function ClaraLlmPilotPanel({
                   className="clara-llm-input mono-value"
                   data-testid="clara-llm-base-url-input"
                   value={baseUrlInput}
-                  onChange={(e) => setBaseUrlInput(e.target.value)}
+                  onChange={(e) => {
+                    abortPendingConnectionTest();
+                    setBaseUrlInput(e.target.value);
+                  }}
                   placeholder="https://api.openai.com/v1 或 http://localhost:11434/v1"
                   autoComplete="off"
                   aria-invalid={configError ? 'true' : undefined}
@@ -580,7 +615,10 @@ export function ClaraLlmPilotPanel({
                   className="clara-llm-input mono-value"
                   data-testid="clara-llm-model-input"
                   value={modelInput}
-                  onChange={(e) => setModelInput(e.target.value)}
+                  onChange={(e) => {
+                    abortPendingConnectionTest();
+                    setModelInput(e.target.value);
+                  }}
                   placeholder="gpt-4o-mini / deepseek-chat / qwen2.5"
                   autoComplete="off"
                   aria-invalid={configError ? 'true' : undefined}
@@ -598,7 +636,10 @@ export function ClaraLlmPilotPanel({
                     className="clara-llm-input mono-value"
                     data-testid="clara-llm-api-key-input"
                     value={apiKeyInput}
-                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    onChange={(e) => {
+                      abortPendingConnectionTest();
+                      setApiKeyInput(e.target.value);
+                    }}
                     placeholder="sk-..."
                     autoComplete="off"
                     spellCheck={false}

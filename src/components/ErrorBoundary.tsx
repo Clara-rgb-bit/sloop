@@ -1,6 +1,13 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { AlertTriangle, RotateCcw, Trash2 } from 'lucide-react';
 import { clearGitHubCache } from '../services/github';
+import {
+  CLARA_CHAT_HISTORY_STORAGE_KEY,
+  CLARA_LLM_CONFIG_STORAGE_KEY,
+  CLARA_MEMORY_STORAGE_KEY,
+  CLARA_PERSONA_PREFS_STORAGE_KEY,
+} from '../services/claraLlm';
+import { SINGLE_KEY_SHORTCUTS_STORAGE_KEY } from '../utils/shortcutPreference';
 import { clearTasksStorage, clearUserTasksStorage } from '../utils/storage';
 
 export type ErrorBoundaryMode = 'root' | 'card';
@@ -29,10 +36,25 @@ interface ErrorBoundaryState {
   error: Error | null;
 }
 
+const EXTRA_SLOOP_STORAGE_KEYS: readonly string[] = [
+  CLARA_CHAT_HISTORY_STORAGE_KEY,
+  CLARA_LLM_CONFIG_STORAGE_KEY,
+  CLARA_MEMORY_STORAGE_KEY,
+  CLARA_PERSONA_PREFS_STORAGE_KEY,
+  SINGLE_KEY_SHORTCUTS_STORAGE_KEY,
+];
+
 export function clearAllSloopLocalCache(): void {
   clearTasksStorage();
   clearUserTasksStorage();
   clearGitHubCache();
+  for (const key of EXTRA_SLOOP_STORAGE_KEYS) {
+    try {
+      window.localStorage?.removeItem(key);
+    } catch {
+      // Ignore per-key storage errors in private browsing / restricted environments
+    }
+  }
 }
 
 export class ErrorBoundary extends Component<

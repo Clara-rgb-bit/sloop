@@ -38,7 +38,7 @@ export interface ClaraChatMessage {
 }
 
 export interface ClaraDispatchOutcome {
-  localDraftId: string;
+  localDraftId?: string;
   remoteDispatched?: boolean;
   note?: string;
 }
@@ -210,11 +210,35 @@ export function getClaraChatStoreSnapshot(): ClaraChatStoreSnapshot {
 export function syncClaraChatStoreFromStorage(): void {
   if (storeState.isStreaming) return;
   const persisted = loadPersistedClaraChatHistory();
+  const dispatchingById = new Map<string, ClaraChatMessage>();
+  for (const msg of storeState.messages) {
+    if (msg.dispatchStatus === 'dispatching') {
+      dispatchingById.set(msg.id, msg);
+    }
+  }
+
+  const mergedMessages: ClaraChatMessage[] =
+    dispatchingById.size === 0
+      ? persisted
+      : (() => {
+          const seenIds = new Set<string>();
+          const result = persisted.map((msg) => {
+            seenIds.add(msg.id);
+            return dispatchingById.get(msg.id) ?? msg;
+          });
+          for (const [id, msg] of dispatchingById.entries()) {
+            if (!seenIds.has(id)) {
+              result.push(msg);
+            }
+          }
+          return result;
+        })();
+
   const prevSerialized = JSON.stringify(storeState.messages);
-  const nextSerialized = JSON.stringify(persisted);
-  if (prevSerialized !== nextSerialized || (persisted.length === 0 && storeState.chatError)) {
+  const nextSerialized = JSON.stringify(mergedMessages);
+  if (prevSerialized !== nextSerialized || (mergedMessages.length === 0 && storeState.chatError)) {
     setStoreState(() => ({
-      messages: persisted,
+      messages: mergedMessages,
       isStreaming: false,
       chatError: '',
       lastFailedPrompt: null,

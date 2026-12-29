@@ -655,8 +655,11 @@ function buildPrePrSignalPayload(
     nowMs,
   );
 
+  const canonicalRequirementId =
+    signal.taskId || `ISSUE #${signal.issueNumber}`;
+
   return {
-    requirementId: `ISSUE #${signal.issueNumber}`,
+    requirementId: canonicalRequirementId,
     requirementTitle,
     stage: signal.stage,
     lifecyclePhase: meta.lifecyclePhase,
@@ -1719,6 +1722,11 @@ export async function onRequestPost(
       ? { summary: payload.summary }
       : existingParsed?.summary
         ? { summary: existingParsed.summary }
+        : {}),
+    ...(payload.taskId
+      ? { taskId: payload.taskId }
+      : existingParsed?.taskId
+        ? { taskId: existingParsed.taskId }
         : {}),
     ...(payload.task
       ? { task: payload.task }
