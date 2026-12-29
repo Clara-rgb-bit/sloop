@@ -433,7 +433,7 @@ export const OrchestrationHubCard = memo(function OrchestrationHubCard({
     isMobileViewport,
     mobileTelemetryDrawerOpen,
     onCloseMobileTelemetryDrawer: handleCloseMobileTelemetryDrawer,
-    mobileHeroMeta,
+    mobileHeroMeta: isMobileViewport ? mobileHeroMeta : undefined,
   };
 
   return (

@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -47,6 +48,7 @@ import {
   subscribeClaraChatStore,
   syncClaraChatStoreFromStorage,
   updatePendingClaraDispatchIntent,
+  type ClaraChatMessage,
 } from '../services/claraChatStore';
 import {
   CLARA_PROVIDER_PRESETS,
@@ -101,6 +103,339 @@ export const CLARA_QUICK_PROMPTS: readonly string[] = [
 const TEXTAREA_MAX_HEIGHT_PX = 88;
 const SCROLL_LOCK_THRESHOLD_PX = 36;
 
+interface ClaraMarkdownContentProps {
+  content: string;
+}
+
+const ClaraMarkdownContent = memo(function ClaraMarkdownContent({
+  content,
+}: ClaraMarkdownContentProps) {
+  return <>{renderClaraMarkdown(content)}</>;
+});
+
+interface ClaraChatMessageRowProps {
+  msg: ClaraChatMessage;
+  isCopied: boolean;
+  canRegenerate: boolean;
+  isEditingDispatch: boolean;
+  onCopyReply: (messageId: string, content: string) => void;
+  onRegenerate: () => void;
+  onConfirmDispatchCard: (messageId: string) => void;
+  onToggleEditDispatch: (messageId: string) => void;
+  onCancelDispatchCard: (messageId: string) => void;
+}
+
+const ClaraChatMessageRow = memo(function ClaraChatMessageRow({
+  msg,
+  isCopied,
+  canRegenerate,
+  isEditingDispatch,
+  onCopyReply,
+  onRegenerate,
+  onConfirmDispatchCard,
+  onToggleEditDispatch,
+  onCancelDispatchCard,
+}: ClaraChatMessageRowProps) {
+  return (
+    <div
+      className={`clara-llm-msg is-${msg.role}`}
+      data-testid={`clara-llm-msg-${msg.role}`}
+    >
+      <div className="clara-llm-msg-bubble">
+        {msg.role === 'assistant' ? (
+          msg.content ? (
+            <div className="clara-md-content">
+              <ClaraMarkdownContent content={msg.content} />
+            </div>
+          ) : msg.isStreaming ? (
+            <span>正在思考…</span>
+          ) : null
+        ) : (
+          msg.content
+        )}
+        {msg.isStreaming && (
+          <span className="clara-llm-stream-cursor" aria-hidden="true" />
+        )}
+      </div>
+
+      {msg.role === 'assistant' && !msg.isStreaming && msg.content && (
+        <div className="clara-llm-msg-actions">
+          <button
+            type="button"
+            className="clara-llm-msg-action-btn"
+            data-testid="clara-llm-copy-btn"
+            onClick={() => onCopyReply(msg.id, msg.content)}
+          >
+            {isCopied ? (
+              <>
+                <Check size={10} aria-hidden="true" />
+                <span>已复制</span>
+              </>
+            ) : (
+              <>
+                <Copy size={10} aria-hidden="true" />
+                <span>一键复制</span>
+              </>
+            )}
+          </button>
+          {canRegenerate && (
+            <button
+              type="button"
+              className="clara-llm-msg-action-btn"
+              data-testid="clara-llm-regenerate-btn"
+              onClick={onRegenerate}
+            >
+              <RefreshCw size={10} aria-hidden="true" />
+              <span>重新生成</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {msg.dispatchIntent && (
+        <div
+          className={`clara-llm-dispatch-card is-${msg.dispatchStatus ?? 'pending'}`}
+          data-testid="clara-llm-dispatch-card"
+        >
+          <div className="clara-llm-dispatch-head">
+            <span className="clara-llm-dispatch-title">
+              确认派发给 {msg.dispatchIntent.targetRoleName}:{' '}
+              {msg.dispatchIntent.title}
+            </span>
+            <span className="clara-llm-dispatch-priority mono-value">
+              {msg.dispatchIntent.priority}
+            </span>
+          </div>
+          <p className="clara-llm-dispatch-summary">
+            {msg.dispatchIntent.summary}
+          </p>
+
+          {msg.dispatchStatus === 'pending' && isEditingDispatch && (
+            <div
+              id={`clara-dispatch-editor-${msg.id}`}
+              className="clara-llm-dispatch-editor"
+              data-testid="clara-llm-dispatch-editor"
+            >
+              <div className="clara-llm-dispatch-editor-row">
+                <label className="clara-llm-dispatch-editor-field">
+                  <span>目标角色</span>
+                  <select
+                    className="clara-llm-input"
+                    data-testid="clara-llm-dispatch-role-select"
+                    value={msg.dispatchIntent.targetRoleId}
+                    onChange={(e) =>
+                      updatePendingClaraDispatchIntent(msg.id, {
+                        targetRoleId: e.target.value as CanonicalRoleId,
+                      })
+                    }
+                  >
+                    {ALL_DISPATCHABLE_ROLES.map((role) => (
+                      <option key={role.roleId} value={role.roleId}>
+                        {role.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="clara-llm-dispatch-editor-field is-priority">
+                  <span>优先级</span>
+                  <select
+                    className="clara-llm-input mono-value"
+                    data-testid="clara-llm-dispatch-priority-select"
+                    value={msg.dispatchIntent.priority}
+                    onChange={(e) =>
+                      updatePendingClaraDispatchIntent(msg.id, {
+                        priority: e.target.value as Priority,
+                      })
+                    }
+                  >
+                    <option value="P0">P0</option>
+                    <option value="P1">P1</option>
+                    <option value="P2">P2</option>
+                  </select>
+                </label>
+              </div>
+              <label className="clara-llm-dispatch-editor-field">
+                <span>任务标题</span>
+                <input
+                  type="text"
+                  className="clara-llm-input"
+                  data-testid="clara-llm-dispatch-title-input"
+                  value={msg.dispatchIntent.title}
+                  onChange={(e) =>
+                    updatePendingClaraDispatchIntent(msg.id, {
+                      title: e.target.value,
+                    })
+                  }
+                  maxLength={80}
+                />
+              </label>
+            </div>
+          )}
+
+          {msg.dispatchStatus === 'pending' && (
+            <div className="clara-llm-dispatch-actions">
+              <button
+                type="button"
+                className="clara-llm-dispatch-confirm"
+                data-testid="clara-llm-dispatch-confirm-btn"
+                onClick={() => onConfirmDispatchCard(msg.id)}
+              >
+                <Check size={11} aria-hidden="true" />
+                <span>确认派发</span>
+              </button>
+              <button
+                type="button"
+                className="clara-llm-dispatch-cancel"
+                data-testid="clara-llm-dispatch-edit-btn"
+                aria-expanded={isEditingDispatch}
+                aria-controls={`clara-dispatch-editor-${msg.id}`}
+                onClick={() => onToggleEditDispatch(msg.id)}
+              >
+                <Edit3 size={11} aria-hidden="true" />
+                <span>{isEditingDispatch ? '收起' : '调整'}</span>
+              </button>
+              <button
+                type="button"
+                className="clara-llm-dispatch-cancel"
+                data-testid="clara-llm-dispatch-cancel-btn"
+                onClick={() => onCancelDispatchCard(msg.id)}
+              >
+                <X size={11} aria-hidden="true" />
+                <span>取消</span>
+              </button>
+            </div>
+          )}
+          {msg.dispatchStatus === 'dispatching' && (
+            <div className="clara-llm-dispatch-status">
+              <Loader2 size={11} className="spin-icon" aria-hidden="true" />
+              <span>正在派发…</span>
+            </div>
+          )}
+          {msg.dispatchStatus === 'confirmed' && (
+            <div
+              className="clara-llm-dispatch-status is-confirmed"
+              data-testid="clara-llm-dispatch-confirmed"
+            >
+              <Check size={11} aria-hidden="true" />
+              <span>{msg.dispatchNote ?? '已派发'}</span>
+            </div>
+          )}
+          {msg.dispatchStatus === 'cancelled' && (
+            <div
+              className="clara-llm-dispatch-status is-cancelled"
+              data-testid="clara-llm-dispatch-cancelled"
+            >
+              已取消派发
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+interface ClaraChatComposerProps {
+  isStreaming: boolean;
+  disabled: boolean;
+  onSendText: (text: string) => void | Promise<void>;
+  onStopStream: () => void;
+}
+
+const ClaraChatComposer = memo(function ClaraChatComposer({
+  isStreaming,
+  disabled,
+  onSendText,
+  onStopStream,
+}: ClaraChatComposerProps) {
+  const [chatInput, setChatInput] = useState<string>('');
+  const isComposingRef = useRef<boolean>(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  // Auto-resize textarea smoothly between 1 and 4 lines
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const nextHeight = Math.min(el.scrollHeight || 34, TEXTAREA_MAX_HEIGHT_PX);
+    el.style.height = `${Math.max(34, nextHeight)}px`;
+  }, [chatInput]);
+
+  const handleChatSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const toSend = chatInput.trim();
+    if (!toSend || disabled || isStreaming) return;
+    setChatInput('');
+    void onSendText(toSend);
+  };
+
+  const handleChatKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    const nativeEvent = event.nativeEvent as unknown as {
+      isComposing?: boolean;
+      keyCode?: number;
+    };
+    if (
+      isComposingRef.current ||
+      nativeEvent?.isComposing ||
+      event.keyCode === 229 ||
+      nativeEvent?.keyCode === 229
+    ) {
+      return;
+    }
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      const toSend = chatInput.trim();
+      if (!toSend || disabled || isStreaming) return;
+      setChatInput('');
+      void onSendText(toSend);
+    }
+  };
+
+  return (
+    <form className="clara-llm-input-row" onSubmit={handleChatSubmit}>
+      <textarea
+        ref={textareaRef}
+        className="clara-llm-textarea"
+        data-testid="clara-llm-chat-input"
+        aria-label="给 Clara 发消息"
+        rows={1}
+        value={chatInput}
+        onChange={(e) => setChatInput(e.target.value)}
+        onKeyDown={handleChatKeyDown}
+        onCompositionStart={() => {
+          isComposingRef.current = true;
+        }}
+        onCompositionEnd={() => {
+          isComposingRef.current = false;
+        }}
+        placeholder="给 Clara 发消息（Enter 发送，Shift+Enter 换行）"
+        disabled={isStreaming}
+      />
+      {isStreaming ? (
+        <button
+          type="button"
+          className="clara-llm-stop-btn"
+          data-testid="clara-llm-stop-btn"
+          aria-label="停止生成"
+          title="停止生成"
+          onClick={onStopStream}
+        >
+          <Square size={11} aria-hidden="true" />
+        </button>
+      ) : (
+        <button
+          type="submit"
+          className="clara-llm-send-btn"
+          data-testid="clara-llm-send-btn"
+          aria-label="发送消息给 Clara"
+          disabled={!chatInput.trim()}
+        >
+          <Send size={12} aria-hidden="true" />
+        </button>
+      )}
+    </form>
+  );
+});
+
 export function ClaraLlmPilotPanel({
   workflow,
   tasks,
@@ -154,14 +489,11 @@ export function ClaraLlmPilotPanel({
   );
   const { messages, isStreaming, chatError, lastFailedPrompt, memoryNotice } = chatStore;
 
-  const [chatInput, setChatInput] = useState<string>('');
   const [isUserScrolledUp, setIsUserScrolledUp] = useState<boolean>(false);
   const [copiedMessageId, setCopiedMessageId] = useState<string | null>(null);
   const [editingDispatchId, setEditingDispatchId] = useState<string | null>(null);
 
-  const isComposingRef = useRef<boolean>(false);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const copyTimerRef = useRef<number | null>(null);
   const connectionTestAbortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef<boolean>(true);
@@ -195,15 +527,6 @@ export function ClaraLlmPilotPanel({
       }
     };
   }, []);
-
-  // Auto-resize textarea smoothly between 1 and 4 lines
-  useEffect(() => {
-    const el = textareaRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    const nextHeight = Math.min(el.scrollHeight || 34, TEXTAREA_MAX_HEIGHT_PX);
-    el.style.height = `${Math.max(34, nextHeight)}px`;
-  }, [chatInput]);
 
   // Smart scroll lock: only follow stream to bottom if user has NOT scrolled up
   const lastMessageContentLen =
@@ -357,7 +680,7 @@ export function ClaraLlmPilotPanel({
 
   const handleSendText = useCallback(
     async (textToSend: string) => {
-      if (!savedConfig || isStreaming) return;
+      if (!savedConfig || getClaraChatStoreSnapshot().isStreaming) return;
       const trimmed = textToSend.trim();
       if (!trimmed) return;
       setConfigNotice('');
@@ -373,38 +696,8 @@ export function ClaraLlmPilotPanel({
         onLlmActivityChange,
       });
     },
-    [savedConfig, isStreaming, personaPrefs, onLlmActivityChange],
+    [savedConfig, personaPrefs, onLlmActivityChange],
   );
-
-  const handleChatSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    const toSend = chatInput.trim();
-    if (!toSend || !savedConfig || isStreaming) return;
-    setChatInput('');
-    void handleSendText(toSend);
-  };
-
-  const handleChatKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    const nativeEvent = event.nativeEvent as unknown as {
-      isComposing?: boolean;
-      keyCode?: number;
-    };
-    if (
-      isComposingRef.current ||
-      nativeEvent?.isComposing ||
-      event.keyCode === 229 ||
-      nativeEvent?.keyCode === 229
-    ) {
-      return;
-    }
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      const toSend = chatInput.trim();
-      if (!toSend || !savedConfig || isStreaming) return;
-      setChatInput('');
-      void handleSendText(toSend);
-    }
-  };
 
   const handleNewChat = () => {
     startNewClaraChat();
@@ -414,8 +707,8 @@ export function ClaraLlmPilotPanel({
     setConfigNotice('');
   };
 
-  const handleRegenerate = () => {
-    if (!savedConfig || isStreaming) return;
+  const handleRegenerate = useCallback(() => {
+    if (!savedConfig || getClaraChatStoreSnapshot().isStreaming) return;
     setIsUserScrolledUp(false);
     void regenerateLastClaraReply({
       config: savedConfig,
@@ -426,9 +719,9 @@ export function ClaraLlmPilotPanel({
       personaPrefs,
       onLlmActivityChange,
     });
-  };
+  }, [savedConfig, personaPrefs, onLlmActivityChange]);
 
-  const handleCopyReply = async (messageId: string, content: string) => {
+  const handleCopyReply = useCallback(async (messageId: string, content: string) => {
     try {
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
         await navigator.clipboard.writeText(content);
@@ -444,7 +737,24 @@ export function ClaraLlmPilotPanel({
       setCopiedMessageId(null);
       copyTimerRef.current = null;
     }, 1800);
-  };
+  }, []);
+
+  const handleConfirmDispatchCard = useCallback(
+    (messageId: string) => {
+      setEditingDispatchId(null);
+      void confirmClaraDispatchCard(messageId, onConfirmDispatch);
+    },
+    [onConfirmDispatch],
+  );
+
+  const handleToggleEditDispatch = useCallback((messageId: string) => {
+    setEditingDispatchId((prev) => (prev === messageId ? null : messageId));
+  }, []);
+
+  const handleCancelDispatchCard = useCallback((messageId: string) => {
+    setEditingDispatchId(null);
+    cancelClaraDispatchCard(messageId);
+  }, []);
 
   // Memory Book handlers
   const handleAddMemory = () => {
@@ -972,7 +1282,7 @@ export function ClaraLlmPilotPanel({
                       data-testid="clara-llm-local-greeting"
                     >
                       <div className="clara-llm-msg-bubble">
-                        {renderClaraMarkdown(localGreeting)}
+                        <ClaraMarkdownContent content={localGreeting} />
                       </div>
                     </div>
                     <div
@@ -994,226 +1304,20 @@ export function ClaraLlmPilotPanel({
                     </div>
                   </div>
                 ) : (
-                  messages.map((msg) => {
-                    const isEditingDispatch = editingDispatchId === msg.id;
-                    return (
-                      <div
-                        key={msg.id}
-                        className={`clara-llm-msg is-${msg.role}`}
-                        data-testid={`clara-llm-msg-${msg.role}`}
-                      >
-                        <div className="clara-llm-msg-bubble">
-                          {msg.role === 'assistant' ? (
-                            msg.content ? (
-                              <div className="clara-md-content">
-                                {renderClaraMarkdown(msg.content)}
-                              </div>
-                            ) : msg.isStreaming ? (
-                              <span>正在思考…</span>
-                            ) : null
-                          ) : (
-                            msg.content
-                          )}
-                          {msg.isStreaming && (
-                            <span
-                              className="clara-llm-stream-cursor"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </div>
-
-                        {msg.role === 'assistant' && !msg.isStreaming && msg.content && (
-                          <div className="clara-llm-msg-actions">
-                            <button
-                              type="button"
-                              className="clara-llm-msg-action-btn"
-                              data-testid="clara-llm-copy-btn"
-                              onClick={() => void handleCopyReply(msg.id, msg.content)}
-                            >
-                              {copiedMessageId === msg.id ? (
-                                <>
-                                  <Check size={10} aria-hidden="true" />
-                                  <span>已复制</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy size={10} aria-hidden="true" />
-                                  <span>一键复制</span>
-                                </>
-                              )}
-                            </button>
-                            {msg.id === lastAssistantId && !isStreaming && (
-                              <button
-                                type="button"
-                                className="clara-llm-msg-action-btn"
-                                data-testid="clara-llm-regenerate-btn"
-                                onClick={handleRegenerate}
-                              >
-                                <RefreshCw size={10} aria-hidden="true" />
-                                <span>重新生成</span>
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        {msg.dispatchIntent && (
-                          <div
-                            className={`clara-llm-dispatch-card is-${msg.dispatchStatus ?? 'pending'}`}
-                            data-testid="clara-llm-dispatch-card"
-                          >
-                            <div className="clara-llm-dispatch-head">
-                              <span className="clara-llm-dispatch-title">
-                                确认派发给 {msg.dispatchIntent.targetRoleName}:{' '}
-                                {msg.dispatchIntent.title}
-                              </span>
-                              <span className="clara-llm-dispatch-priority mono-value">
-                                {msg.dispatchIntent.priority}
-                              </span>
-                            </div>
-                            <p className="clara-llm-dispatch-summary">
-                              {msg.dispatchIntent.summary}
-                            </p>
-
-                            {msg.dispatchStatus === 'pending' && isEditingDispatch && (
-                              <div
-                                id={`clara-dispatch-editor-${msg.id}`}
-                                className="clara-llm-dispatch-editor"
-                                data-testid="clara-llm-dispatch-editor"
-                              >
-                                <div className="clara-llm-dispatch-editor-row">
-                                  <label className="clara-llm-dispatch-editor-field">
-                                    <span>目标角色</span>
-                                    <select
-                                      className="clara-llm-input"
-                                      data-testid="clara-llm-dispatch-role-select"
-                                      value={msg.dispatchIntent.targetRoleId}
-                                      onChange={(e) =>
-                                        updatePendingClaraDispatchIntent(msg.id, {
-                                          targetRoleId: e.target.value as CanonicalRoleId,
-                                        })
-                                      }
-                                    >
-                                      {ALL_DISPATCHABLE_ROLES.map((role) => (
-                                        <option key={role.roleId} value={role.roleId}>
-                                          {role.name}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </label>
-                                  <label className="clara-llm-dispatch-editor-field is-priority">
-                                    <span>优先级</span>
-                                    <select
-                                      className="clara-llm-input mono-value"
-                                      data-testid="clara-llm-dispatch-priority-select"
-                                      value={msg.dispatchIntent.priority}
-                                      onChange={(e) =>
-                                        updatePendingClaraDispatchIntent(msg.id, {
-                                          priority: e.target.value as Priority,
-                                        })
-                                      }
-                                    >
-                                      <option value="P0">P0</option>
-                                      <option value="P1">P1</option>
-                                      <option value="P2">P2</option>
-                                    </select>
-                                  </label>
-                                </div>
-                                <label className="clara-llm-dispatch-editor-field">
-                                  <span>任务标题</span>
-                                  <input
-                                    type="text"
-                                    className="clara-llm-input"
-                                    data-testid="clara-llm-dispatch-title-input"
-                                    value={msg.dispatchIntent.title}
-                                    onChange={(e) =>
-                                      updatePendingClaraDispatchIntent(msg.id, {
-                                        title: e.target.value,
-                                      })
-                                    }
-                                    maxLength={80}
-                                  />
-                                </label>
-                              </div>
-                            )}
-
-                            {msg.dispatchStatus === 'pending' && (
-                              <div className="clara-llm-dispatch-actions">
-                                <button
-                                  type="button"
-                                  className="clara-llm-dispatch-confirm"
-                                  data-testid="clara-llm-dispatch-confirm-btn"
-                                  onClick={() => {
-                                    setEditingDispatchId(null);
-                                    void confirmClaraDispatchCard(
-                                      msg.id,
-                                      onConfirmDispatch,
-                                    );
-                                  }}
-                                >
-                                  <Check size={11} aria-hidden="true" />
-                                  <span>确认派发</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="clara-llm-dispatch-cancel"
-                                  data-testid="clara-llm-dispatch-edit-btn"
-                                  aria-expanded={isEditingDispatch}
-                                  aria-controls={`clara-dispatch-editor-${msg.id}`}
-                                  onClick={() =>
-                                    setEditingDispatchId((prev) =>
-                                      prev === msg.id ? null : msg.id,
-                                    )
-                                  }
-                                >
-                                  <Edit3 size={11} aria-hidden="true" />
-                                  <span>{isEditingDispatch ? '收起' : '调整'}</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="clara-llm-dispatch-cancel"
-                                  data-testid="clara-llm-dispatch-cancel-btn"
-                                  onClick={() => {
-                                    setEditingDispatchId(null);
-                                    cancelClaraDispatchCard(msg.id);
-                                  }}
-                                >
-                                  <X size={11} aria-hidden="true" />
-                                  <span>取消</span>
-                                </button>
-                              </div>
-                            )}
-                            {msg.dispatchStatus === 'dispatching' && (
-                              <div className="clara-llm-dispatch-status">
-                                <Loader2
-                                  size={11}
-                                  className="spin-icon"
-                                  aria-hidden="true"
-                                />
-                                <span>正在派发…</span>
-                              </div>
-                            )}
-                            {msg.dispatchStatus === 'confirmed' && (
-                              <div
-                                className="clara-llm-dispatch-status is-confirmed"
-                                data-testid="clara-llm-dispatch-confirmed"
-                              >
-                                <Check size={11} aria-hidden="true" />
-                                <span>{msg.dispatchNote ?? '已派发'}</span>
-                              </div>
-                            )}
-                            {msg.dispatchStatus === 'cancelled' && (
-                              <div
-                                className="clara-llm-dispatch-status is-cancelled"
-                                data-testid="clara-llm-dispatch-cancelled"
-                              >
-                                已取消派发
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })
+                  messages.map((msg) => (
+                    <ClaraChatMessageRow
+                      key={msg.id}
+                      msg={msg}
+                      isCopied={copiedMessageId === msg.id}
+                      canRegenerate={msg.id === lastAssistantId && !isStreaming}
+                      isEditingDispatch={editingDispatchId === msg.id}
+                      onCopyReply={handleCopyReply}
+                      onRegenerate={handleRegenerate}
+                      onConfirmDispatchCard={handleConfirmDispatchCard}
+                      onToggleEditDispatch={handleToggleEditDispatch}
+                      onCancelDispatchCard={handleCancelDispatchCard}
+                    />
+                  ))
                 )}
               </div>
 
@@ -1251,48 +1355,12 @@ export function ClaraLlmPilotPanel({
               </div>
             )}
 
-            <form className="clara-llm-input-row" onSubmit={handleChatSubmit}>
-              <textarea
-                ref={textareaRef}
-                className="clara-llm-textarea"
-                data-testid="clara-llm-chat-input"
-                aria-label="给 Clara 发消息"
-                rows={1}
-                value={chatInput}
-                onChange={(e) => setChatInput(e.target.value)}
-                onKeyDown={handleChatKeyDown}
-                onCompositionStart={() => {
-                  isComposingRef.current = true;
-                }}
-                onCompositionEnd={() => {
-                  isComposingRef.current = false;
-                }}
-                placeholder="给 Clara 发消息（Enter 发送，Shift+Enter 换行）"
-                disabled={isStreaming}
-              />
-              {isStreaming ? (
-                <button
-                  type="button"
-                  className="clara-llm-stop-btn"
-                  data-testid="clara-llm-stop-btn"
-                  aria-label="停止生成"
-                  title="停止生成"
-                  onClick={stopClaraChatStream}
-                >
-                  <Square size={11} aria-hidden="true" />
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  className="clara-llm-send-btn"
-                  data-testid="clara-llm-send-btn"
-                  aria-label="发送消息给 Clara"
-                  disabled={!chatInput.trim()}
-                >
-                  <Send size={12} aria-hidden="true" />
-                </button>
-              )}
-            </form>
+            <ClaraChatComposer
+              isStreaming={isStreaming}
+              disabled={!savedConfig}
+              onSendText={handleSendText}
+              onStopStream={stopClaraChatStream}
+            />
 
             <div className="clara-llm-chat-footer">
               <span className="clara-llm-footer-hint">

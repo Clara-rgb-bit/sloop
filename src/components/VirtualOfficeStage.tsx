@@ -2,6 +2,7 @@ import '../styles/virtualOfficeStage.css';
 import {
   Component,
   lazy,
+  memo,
   Suspense,
   useCallback,
   useEffect,
@@ -723,7 +724,7 @@ function TempCollaboratorSprite({
   );
 }
 
-export function VirtualOfficeStage({
+export const VirtualOfficeStage = memo(function VirtualOfficeStage({
   loops,
   tasks = [],
   selectedLoopId,
@@ -2898,7 +2899,6 @@ export function VirtualOfficeStage({
                     <claraPilotLazyState.Component
                       workflow={workflow}
                       tasks={tasks}
-                      onLlmActivityChange={setClaraLlmActivity}
                       onConfirmDispatch={handleConfirmClaraDispatch}
                       openSettingsInitially={claraOpenSettingsInitially}
                     />
@@ -3623,4 +3623,4 @@ export function VirtualOfficeStage({
       </nav>
     </div>
   );
-}
+});
