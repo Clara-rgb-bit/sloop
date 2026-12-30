@@ -1379,16 +1379,20 @@ export function computeSittingWorkstationCalibration(
 
   const rootObj = hipsFrame.node.parent ?? hipsFrame.node;
   const boneLookup = buildBoneLookup(rootObj);
-  const lFingerNode =
-    boneLookup.get('mixamorigLeftHandMiddle3') ??
-    boneLookup.get('mixamorigLeftHandMiddle2') ??
-    boneLookup.get('mixamorigLeftHandMiddle1') ??
-    null;
-  const rFingerNode =
-    boneLookup.get('mixamorigRightHandMiddle3') ??
-    boneLookup.get('mixamorigRightHandMiddle2') ??
-    boneLookup.get('mixamorigRightHandMiddle1') ??
-    null;
+  const collectFingerNodes = (side: 'Left' | 'Right'): THREE.Object3D[] => {
+    const out: THREE.Object3D[] = [];
+    for (const finger of ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky']) {
+      const node =
+        boneLookup.get(`mixamorig${side}Hand${finger}3`) ??
+        boneLookup.get(`mixamorig${side}Hand${finger}2`) ??
+        boneLookup.get(`mixamorig${side}Hand${finger}1`) ??
+        null;
+      if (node) out.push(node);
+    }
+    return out;
+  };
+  const lFingerNodes = collectFingerNodes('Left');
+  const rFingerNodes = collectFingerNodes('Right');
 
   const tmpElbow = new THREE.Vector3();
   const tmpHand = new THREE.Vector3();
@@ -1412,11 +1416,11 @@ export function computeSittingWorkstationCalibration(
     let minForeOverDeskY = Infinity;
     let minFingerY = Infinity;
 
-    const pairs: Array<[THREE.Object3D, THREE.Object3D, THREE.Object3D | null]> = [
-      [lFore, lHand, lFingerNode],
-      [rFore, rHand, rFingerNode],
+    const pairs: Array<[THREE.Object3D, THREE.Object3D, THREE.Object3D[]]> = [
+      [lFore, lHand, lFingerNodes],
+      [rFore, rHand, rFingerNodes],
     ];
-    for (const [foreNode, handNode, fingerNode] of pairs) {
+    for (const [foreNode, handNode, fingerNodes] of pairs) {
       foreNode.getWorldPosition(tmpElbow);
       handNode.getWorldPosition(tmpHand);
       if (tmpHand.y < minHandY) minHandY = tmpHand.y;
@@ -1429,8 +1433,11 @@ export function computeSittingWorkstationCalibration(
         }
       }
 
-      if (fingerNode) {
-        fingerNode.getWorldPosition(tmpFinger);
+      if (fingerNodes.length > 0) {
+        for (const fn of fingerNodes) {
+          fn.getWorldPosition(tmpFinger);
+          if (tmpFinger.y < minFingerY) minFingerY = tmpFinger.y;
+        }
       } else {
         tmpFinger.subVectors(tmpHand, tmpElbow);
         if (tmpFinger.lengthSq() > 1e-6) {
@@ -1438,8 +1445,8 @@ export function computeSittingWorkstationCalibration(
         } else {
           tmpFinger.copy(tmpHand);
         }
+        if (tmpFinger.y < minFingerY) minFingerY = tmpFinger.y;
       }
-      if (tmpFinger.y < minFingerY) minFingerY = tmpFinger.y;
     }
 
     if (!Number.isFinite(minForeOverDeskY)) {
@@ -1449,12 +1456,12 @@ export function computeSittingWorkstationCalibration(
   };
 
   // Desk top surface is at y = 0.775 m (keyboard top ~0.785–0.815 m).
-  // Targeting wrist bone y = 0.822 m, forearm over desk >= 0.818 m, and curled fingertip bone
-  // y = 0.814 m clears ~30–35 mm palm/sleeve thickness + typing oscillation cleanly above 0.775 m
-  // while keeping forearms horizontal and hands close to the keyboard keys.
-  const targetHandY = 0.844;
-  const targetForeOverDeskY = 0.842;
-  const targetFingerY = 0.844;
+  // Targeting wrist bone y = 0.822 m, forearm over desk >= 0.841 m (clears blazer/sweater sleeve
+  // cuffs at the desk front edge), and curled fingertip bones >= 0.814 m keeps hands close to the
+  // keyboard keys with level wrists and zero desk-surface clipping across all 11 GLBs.
+  const targetHandY = 0.822;
+  const targetForeOverDeskY = 0.841;
+  const targetFingerY = 0.814;
 
   // 1. First raise upper-arm forward pitch (more negative armRxDeg) so elbows reach desk height
   // and forearms stay horizontal rather than angling steeply upward.
@@ -1499,7 +1506,7 @@ export function computeSittingWorkstationCalibration(
   // hover cleanly over keyboard keys instead of pitching downward into the desk slab.
   const beforeHand = evalWorkstationHeights(armRxDeg, foreArmRxDeg, handRxDeg);
   if (beforeHand.minFingerY < targetFingerY) {
-    let hLo = -14.0; // subtle level wrist
+    let hLo = -6.0; // subtle level wrist without upturned fingers
     let hHi = Math.min(8.0, handRxDeg);
     for (let iter = 0; iter < 8; iter++) {
       const hMid = (hLo + hHi) * 0.5;

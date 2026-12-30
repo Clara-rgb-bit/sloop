@@ -2,7 +2,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { OFFICE_BOUNDS } from './officeLayout';
 import type { OfficeScreenTextures } from './screenTextures';
-import { disposeObject3DResources, freezeStaticMatrices } from './glbAssetLoader';
+import {
+  classifyPbrSurfaceBucket,
+  disposeObject3DResources,
+  freezeStaticMatrices,
+} from './glbAssetLoader';
 import {
   createClaraNameplateTexture,
   createCurvedCounterUShape,
@@ -897,6 +901,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   // Top perimeter steel header beams (side beams butt cleanly inside front/back beams with zero corner Z-fighting)
   const mrHeaderXGeo = trackGeo(new THREE.BoxGeometry(mrW + 0.14, 0.14, 0.14));
   const beamFront = new THREE.Mesh(mrHeaderXGeo, brushedMetalMat);
+  beamFront.name = 'meeting-beam-front';
   beamFront.position.set(mrCX, mrH, mrMaxZ);
   root.add(beamFront);
   const beamBack = new THREE.Mesh(mrHeaderXGeo, brushedMetalMat);
@@ -2012,9 +2017,10 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     root.add(rack);
   }
 
-  // Overhead cyan strip light in server room
-  const serverTopLed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.8, 0.05, 0.06)), cyanLedMat);
-  serverTopLed.position.set(9.05, 2.85, -4.75);
+  // Top-mounted cyan strip light grounded cleanly along the front top edge of the 3 server racks (X ∈ [7.77, 10.33], Y top = 2.45)
+  const serverTopLed = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(2.56, 0.05, 0.06)), cyanLedMat);
+  serverTopLed.name = 'server-top-led';
+  serverTopLed.position.set(9.05, 2.476, -4.82);
   root.add(serverTopLed);
 
   // InstancedMesh for glowing server LEDs (3 racks × 12 rows × 3 LEDs = 108 LEDs)
@@ -2061,6 +2067,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   // =========================================================================
   // Glass entrance door frame on right wall at Z ∈ [1.7, 3.3]
   const doorGlass = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.06, 2.5, 1.56)), glassMat);
+  doorGlass.name = 'entrance-door-glass';
   doorGlass.position.set(10.95, 1.25, 2.5);
   root.add(doorGlass);
 
@@ -2071,6 +2078,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
     root.add(strip);
   }
   const doorTopStrip = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.07, 0.05, 1.6)), entranceGlowMat);
+  doorTopStrip.name = 'entrance-door-top-strip';
   doorTopStrip.position.set(10.88, 2.54, 2.5);
   root.add(doorTopStrip);
 
@@ -2792,6 +2800,28 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   ownedInstancedMeshes.push(lanternBodiesInstanced, lanternTrimInstanced);
   newYearGroup.add(lanternBodiesInstanced, lanternTrimInstanced);
 
+  // Horizontal titanium-gold mounting brackets anchoring each lantern cord top cleanly into
+  // beamFront (colonnade lanterns 0..3) and doorTopStrip (entrance lanterns 4..5) while keeping
+  // the 0.11 m lantern bodies clear of glassFrontRight and doorGlass (0 extra draw calls after static batching).
+  const colonnadeBracketGeo = trackGeo(new THREE.BoxGeometry(0.024, 0.016, 0.13));
+  for (let i = 0; i < 4; i++) {
+    const [lx] = lanternPositions[i];
+    const bracket = new THREE.Mesh(colonnadeBracketGeo, titaniumGoldMat);
+    bracket.name = `lantern-bracket-colonnade-${i}`;
+    bracket.position.set(lx, 3.045, -0.495);
+    bracket.castShadow = false;
+    newYearGroup.add(bracket);
+  }
+  const entranceBracketGeo = trackGeo(new THREE.BoxGeometry(0.14, 0.016, 0.024));
+  for (let i = 4; i < 6; i++) {
+    const [, , lz] = lanternPositions[i];
+    const bracket = new THREE.Mesh(entranceBracketGeo, titaniumGoldMat);
+    bracket.name = `lantern-bracket-entrance-${i - 4}`;
+    bracket.position.set(10.82, 2.548, lz);
+    bracket.castShadow = false;
+    newYearGroup.add(bracket);
+  }
+
   // 4B. Delicate Warm Fairy-Light String along upper back cove & lounge/reception walls (18 bulbs, 1 InstancedMesh)
   const fairyCoords: Array<readonly [number, number, number]> = [];
   // 10 gently draped bulbs along back wood-slat cove (X ∈ [-9.6, -2.4], Z = -6.28)
@@ -3001,7 +3031,7 @@ export function buildOfficeScene(textures: OfficeScreenTextures): BuiltOfficeSce
   };
 
   const getPbrSurfaceClass = (mat: THREE.MeshStandardMaterial): string => {
-    return mat.metalness >= 0.35 ? 'metal' : 'dielectric';
+    return classifyPbrSurfaceBucket(mat.roughness, mat.metalness);
   };
 
   const isStaticEmissiveLedMaterial = (mat: THREE.MeshStandardMaterial): boolean => {
