@@ -6,6 +6,7 @@ import {
   DISPATCH_TOKEN_STORAGE_KEY,
 } from '../components/CreateTaskModal';
 import { SEED_LOOPS } from '../data/seedData';
+import overlaysCssRaw from '../styles/overlays.css?raw';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -251,5 +252,34 @@ describe('CreateTaskModal authenticated real-dispatch UX', () => {
 
       unmount();
     }
+  });
+
+  it('wraps .panel-body and .panel-footer in a flex-column .modal-form so mobile viewports scroll body without clipping submit button', () => {
+    const { container } = render(
+      <CreateTaskModal
+        isOpen
+        enableGitHubDispatch
+        loops={SEED_LOOPS}
+        onClose={vi.fn()}
+        onCreate={vi.fn()}
+      />,
+    );
+
+    const modalPanel = container.querySelector('.modal-panel');
+    expect(modalPanel).not.toBeNull();
+    const form = modalPanel!.querySelector(':scope > form.modal-form');
+    expect(form).not.toBeNull();
+    expect(form!.querySelector('.panel-body')).not.toBeNull();
+    const footer = form!.querySelector('.panel-footer');
+    expect(footer).not.toBeNull();
+    expect(footer!.querySelector('[data-testid="create-modal-submit-btn"]')).not.toBeNull();
+
+    // Verify overlays.css flex-column chain keeps .panel-footer pinned and .panel-body scrollable
+    expect(overlaysCssRaw).toMatch(
+      /\.modal-panel\s*>\s*form,\s*\.modal-form\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*flex:\s*1;[^}]*min-height:\s*0;[^}]*overflow:\s*hidden;/,
+    );
+    expect(overlaysCssRaw).toMatch(/\.panel-header\s*\{[^}]*flex-shrink:\s*0;/);
+    expect(overlaysCssRaw).toMatch(/\.panel-body\s*\{[^}]*overflow-y:\s*auto;[^}]*flex:\s*1;[^}]*min-height:\s*0;/);
+    expect(overlaysCssRaw).toMatch(/\.panel-footer\s*\{[^}]*flex-shrink:\s*0;/);
   });
 });

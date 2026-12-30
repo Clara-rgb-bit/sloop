@@ -691,7 +691,7 @@ export function CreateTaskModal({
             </div>
           </div>
         ) : (
-          <form onSubmit={(e) => void handleSubmit(e)}>
+          <form className="modal-form" onSubmit={(e) => void handleSubmit(e)}>
             <div className="panel-body">
               {isEditMode || !enableGitHubDispatch ? (
                 <div

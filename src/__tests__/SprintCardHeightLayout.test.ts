@@ -37,4 +37,14 @@ describe('Active Sprint & Live PR Bento card height caps', () => {
     expect(mobileSlice).toMatch(/\.sprint-task-list\s*\{\s*max-height:\s*320px;\s*\}/);
     expect(mobileSlice).not.toMatch(/\.sprint-task-list\s*\{\s*max-height:\s*440px;\s*\}/);
   });
+
+  it('aligns wrapped .sprint-toolbar-right controls flush left instead of justify-content: flex-end', () => {
+    const toolbarRightRule = globalCssRaw.match(
+      /(?:^|\n)\.sprint-toolbar-right\s*\{([^}]*)\}/,
+    );
+    expect(toolbarRightRule, 'Expected base .sprint-toolbar-right rule').not.toBeNull();
+    const body = toolbarRightRule![1];
+    expect(body).not.toContain('justify-content: flex-end');
+    expect(body).toMatch(/justify-content:\s*(?:space-between|flex-start);/);
+  });
 });

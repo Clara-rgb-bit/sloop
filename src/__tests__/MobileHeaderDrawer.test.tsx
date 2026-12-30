@@ -133,4 +133,38 @@ describe('Compact mobile header & collapsible telemetry drawer (<= 768px)', () =
     expect(stageMobileSlice).toContain('@media (prefers-reduced-motion: reduce)');
     expect(stageMobileSlice).toContain('.office-telemetry-drawer.is-open');
   });
+
+  it('renders .ghost-pill-btn alongside title when a character is selected and enforces mobile header wrap and title ellipsis rules', async () => {
+    restoreMatchMedia = mockMobileMatchMedia(true);
+    const user = userEvent.setup();
+    await renderApp();
+
+    // Select Clara from the roster so selectedLoopId !== 'ALL' and .ghost-pill-btn appears
+    const claraBtn = screen.getByTestId('hub-roster-item-001');
+    await user.click(claraBtn);
+
+    const hubCard = document.getElementById('orchestration-hub');
+    expect(hubCard).not.toBeNull();
+    const header = hubCard!.querySelector('.office-hub-header');
+    expect(header).not.toBeNull();
+    expect(header!.querySelector('.bento-title')).not.toBeNull();
+    const resetPill = header!.querySelector('.ghost-pill-btn');
+    expect(resetPill).not.toBeNull();
+    expect(resetPill).toHaveTextContent(/显示全部/);
+
+    // Verify mobile CSS wraps header/actions, clips title overflow, and keeps touch target height
+    const globalMobileIdx = globalCssRaw.indexOf('@media (max-width: 768px)');
+    expect(globalMobileIdx).toBeGreaterThan(-1);
+    const globalMobileSlice = globalCssRaw.slice(globalMobileIdx, globalMobileIdx + 2400);
+    expect(globalMobileSlice).toMatch(/\.office-hub-header\s*\{[^}]*flex-wrap:\s*wrap;/);
+    expect(globalMobileSlice).toMatch(
+      /\.office-hub-header\s+\.bento-title\s*\{[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;[^}]*max-width:\s*100%;/,
+    );
+    expect(globalMobileSlice).toMatch(
+      /\.office-hub-header\s+\.bento-header-actions\s*\{[^}]*flex-wrap:\s*wrap;[^}]*max-width:\s*100%;/,
+    );
+    expect(globalMobileSlice).toMatch(
+      /\.office-hub-header\s+\.ghost-pill-btn\s*\{[^}]*min-height:\s*var\(--a11y-target-min\);/,
+    );
+  });
 });

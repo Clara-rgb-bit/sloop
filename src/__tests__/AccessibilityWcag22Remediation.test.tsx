@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import globalCss from '../styles/global.css?raw';
 import claraLlmPilotCss from '../styles/claraLlmPilot.css?raw';
 import overlaysCss from '../styles/overlays.css?raw';
+import virtualOfficeStageCss from '../styles/virtualOfficeStage.css?raw';
 import { ActiveSprintCard } from '../components/ActiveSprintCard';
 import { ClaraLlmPilotPanel } from '../components/ClaraLlmPilotPanel';
 import { CreateTaskModal } from '../components/CreateTaskModal';
@@ -705,12 +706,16 @@ describe('WCAG 2.2 Accessibility Remediations (Scroll Regions, Clara Panel, Over
         '\\.clara-llm-msg-action-btn',
         '\\.clara-llm-text-btn',
         '\\.clara-llm-preset-btn',
-        '\\.clara-llm-configure-pill',
       ]) {
         expect(claraLlmPilotCss).toMatch(
           new RegExp(`${selector}\\s*\\{[^}]*min-height:\\s*var\\(--a11y-target-min`),
         );
       }
+
+      // virtualOfficeStage.css (relocated .clara-llm-configure-pill)
+      expect(virtualOfficeStageCss).toMatch(
+        /\.clara-llm-configure-pill\s*\{[^}]*min-height:\s*var\(--a11y-target-min/,
+      );
 
       // overlays.css
       expect(overlaysCss).toMatch(
