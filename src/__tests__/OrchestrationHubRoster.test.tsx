@@ -7,6 +7,7 @@ import {
   TEMP_COLLABORATOR_ROSTER,
 } from '../../shared/loopRoster';
 import globalCssRaw from '../styles/global.css?raw';
+import virtualOfficeCssRaw from '../styles/virtualOfficeStage.css?raw';
 import { renderApp } from '../test/renderApp';
 
 const EXPECTED_11_ROLES = [
@@ -145,5 +146,18 @@ describe('OrchestrationHubCard 3-digit employee codes (001–011) & 2-row scroll
     const mobileSlice = globalCssRaw.slice(mobileBlockIndex, mobileBlockIndex + 2500);
     expect(mobileSlice).toContain('.hub-roster-scroll');
     expect(mobileSlice).toContain('grid-template-columns: minmax(0, 1fr);');
+  });
+
+  it('sizes .office-roster-popover max-height >= 480px on desktop so all 11 members fit without bottom clipping', () => {
+    const popoverRule = virtualOfficeCssRaw.match(
+      /(?:^|\n)\.office-roster-popover\s*\{([^}]*)\}/,
+    );
+    expect(popoverRule, 'Expected .office-roster-popover CSS rule').not.toBeNull();
+    const body = popoverRule![1];
+    expect(body).toContain('overflow-y: auto;');
+    const maxHeightMatch = body.match(/max-height:\s*min\((\d+)px,\s*(\d+)vh\);/);
+    expect(maxHeightMatch, 'Expected min(<px>, <vh>) max-height on .office-roster-popover').not.toBeNull();
+    expect(Number(maxHeightMatch![1])).toBeGreaterThanOrEqual(480);
+    expect(Number(maxHeightMatch![2])).toBeGreaterThanOrEqual(70);
   });
 });

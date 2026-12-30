@@ -10,6 +10,9 @@ import {
 import { TEMPORARY_COLLABORATORS } from '../data/officeCharacters';
 import { SEED_LOOPS } from '../data/seedData';
 import { DEFAULT_WORKFLOW_STATE } from '../services/workflowState';
+import claraLlmPilotCssRaw from '../styles/claraLlmPilot.css?raw';
+import globalCssRaw from '../styles/global.css?raw';
+import virtualOfficeCssRaw from '../styles/virtualOfficeStage.css?raw';
 import type { ResolvedWorkflowState, RoleTaskState } from '../types/workflow';
 
 const NOW_ISO = new Date().toISOString();
@@ -326,5 +329,20 @@ describe('Character Selection & Drawer State Regressions', () => {
     expect(screen.getByTestId('drawer-task-info')).toHaveTextContent(
       'SL-777 · 修复虚拟办公室角色选中与抽屉状态',
     );
+  });
+
+  it('defines .clara-llm-configure-pill and .office-drawer-clara-loading in virtualOfficeStage.css without duplicating in claraLlmPilot.css or global.css', () => {
+    expect(virtualOfficeCssRaw).toMatch(
+      /\.clara-llm-configure-pill\s*\{[^}]*border-radius:\s*999px;[^}]*background:/,
+    );
+    expect(virtualOfficeCssRaw).toMatch(/\.clara-llm-configure-pill:hover\s*\{/);
+    expect(virtualOfficeCssRaw).toMatch(
+      /\.office-drawer-clara-loading\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;[^}]*justify-content:\s*center;/,
+    );
+    expect(virtualOfficeCssRaw).toMatch(
+      /\.office-3d-detail-drawer\s*\{[^}]*overflow-y:\s*auto;/,
+    );
+    expect(claraLlmPilotCssRaw).not.toMatch(/\.clara-llm-configure-pill\s*\{/);
+    expect(globalCssRaw).not.toMatch(/\.clara-llm-configure-pill\s*\{/);
   });
 });

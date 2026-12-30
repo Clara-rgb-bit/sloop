@@ -70,28 +70,6 @@
   color: #f8fafc;
 }
 
-.clara-llm-configure-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: var(--a11y-target-min, 24px);
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(34, 211, 238, 0.35);
-  background: rgba(6, 182, 212, 0.14);
-  color: #67e8f9;
-  font-size: 0.64rem;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-.clara-llm-configure-pill:hover {
-  background: rgba(6, 182, 212, 0.24);
-  border-color: rgba(103, 232, 249, 0.6);
-}
-
 .clara-llm-status-pill {
   max-width: 148px;
   padding: 2px 7px;
