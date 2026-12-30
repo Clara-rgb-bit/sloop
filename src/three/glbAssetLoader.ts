@@ -262,8 +262,20 @@ function isVertexColorBatchableTemplateMaterial(
   );
 }
 
+/**
+ * Quantizes untextured opaque PBR surfaces into 3 roughness bands × 2 metallic tiers (+ dielectric)
+ * so vertex-color batching preserves specular contrast across glossy stone/ceramic, satin wood,
+ * matte fabric, satin metal, and polished titanium gold without custom GLSL shaders.
+ */
+export function classifyPbrSurfaceBucket(roughness: number, metalness: number): string {
+  const metalTier =
+    metalness >= 0.8 ? 'polished-metal' : metalness >= 0.35 ? 'satin-metal' : 'dielectric';
+  const roughBand = roughness < 0.35 ? 'glossy' : roughness < 0.65 ? 'satin' : 'matte';
+  return `${metalTier}-${roughBand}`;
+}
+
 function getTemplateVertexColorBucketKey(mat: THREE.MeshStandardMaterial): string {
-  const pbrClass = mat.metalness >= 0.35 ? 'metal' : 'dielectric';
+  const pbrClass = classifyPbrSurfaceBucket(mat.roughness, mat.metalness);
   const hasEmissive = mat.emissive.getHex() !== 0 && mat.emissiveIntensity > 0;
   const emissiveKey = hasEmissive
     ? `${mat.emissive.getHexString()}:${mat.emissiveIntensity.toFixed(2)}`

@@ -16,6 +16,8 @@ import {
   computeFacingAngle,
   SOCIAL_BREAK_ZONES,
 } from '../three/socialBreakMode';
+import { buildOfficeScene } from '../three/officeSceneBuilder';
+import { createOfficeScreenTextures } from '../three/screenTextures';
 
 const RAD2DEG = 180 / Math.PI;
 
@@ -428,6 +430,12 @@ describe('Post-Queue Pass 1 — Deep 3D Clipping, Floating & Joint-Twist Audit (
       if (handMinYOverDesk < 0.770) {
         issues.push(`[WS-HAND-DESK] ${role}: handMinY=${handMinYOverDesk.toFixed(3)}m clips desk surface (0.775m)`);
       }
+      if (handMinYOverDesk > 0.855) {
+        issues.push(`[WS-HAND-HOVER] ${role}: handMinY=${handMinYOverDesk.toFixed(3)}m hovers >80mm above desk (limit 0.855m)`);
+      }
+      if (handMaxYOverDesk > 1.00) {
+        issues.push(`[WS-HAND-HIGH] ${role}: handMaxY=${handMaxYOverDesk.toFixed(3)}m hovers too high above desk (limit 1.000m)`);
+      }
       if (foreMinYOverDesk < 0.765) {
         issues.push(`[WS-FORE-DESK] ${role}: foreMinY=${foreMinYOverDesk.toFixed(3)}m clips desk surface (0.775m)`);
       }
@@ -580,4 +588,113 @@ describe('Post-Queue Pass 1 — Deep 3D Clipping, Floating & Joint-Twist Audit (
 
     expect(issues, `3D clipping/floating/twist audit failures:\n${issues.join('\n')}`).toEqual([]);
   }, 60_000);
+
+  it('grounds all 6 hanging lantern brackets to header beams/doorTopStrip and seats serverTopLed onto server racks without glass clipping', () => {
+    const textures = createOfficeScreenTextures();
+    const built = buildOfficeScene(textures);
+    try {
+      built.root.updateMatrixWorld(true);
+
+      const beamFront = built.root.getObjectByName('meeting-beam-front');
+      const doorTopStrip = built.root.getObjectByName('entrance-door-top-strip');
+      const doorGlass = built.root.getObjectByName('entrance-door-glass');
+      const serverTopLed = built.root.getObjectByName('server-top-led');
+      const bodies = built.root.getObjectByName('newyear-lanterns-instanced') as THREE.InstancedMesh;
+      const trims = built.root.getObjectByName('newyear-lantern-trims-instanced') as THREE.InstancedMesh;
+
+      expect(beamFront).toBeDefined();
+      expect(doorTopStrip).toBeDefined();
+      expect(doorGlass).toBeDefined();
+      expect(serverTopLed).toBeDefined();
+      expect(bodies).toBeInstanceOf(THREE.InstancedMesh);
+      expect(trims).toBeInstanceOf(THREE.InstancedMesh);
+
+      const beamFrontBox = new THREE.Box3().setFromObject(beamFront!);
+      const doorTopStripBox = new THREE.Box3().setFromObject(doorTopStrip!);
+      const doorGlassBox = new THREE.Box3().setFromObject(doorGlass!);
+      const glassFrontRightBox = new THREE.Box3(
+        new THREE.Vector3(0.27, 0.02, -0.625),
+        new THREE.Vector3(4.28, 3.01, -0.575),
+      );
+
+      bodies.geometry.computeBoundingBox();
+      trims.geometry.computeBoundingBox();
+      const bodyLocalBox = bodies.geometry.boundingBox!;
+      const trimLocalBox = trims.geometry.boundingBox!;
+      const instMat = new THREE.Matrix4();
+      const worldMat = new THREE.Matrix4();
+
+      // 1. Colonnade lanterns (0..3): cord top connects to bracket, bracket anchors into beamFront, body clears glassFrontRight
+      for (let i = 0; i < 4; i++) {
+        const bracket = built.root.getObjectByName(`lantern-bracket-colonnade-${i}`);
+        expect(bracket, `Missing colonnade bracket ${i}`).toBeDefined();
+        const bracketBox = new THREE.Box3().setFromObject(bracket!);
+        expect(
+          bracketBox.intersectsBox(beamFrontBox),
+          `Colonnade bracket ${i} does not anchor into beamFront`,
+        ).toBe(true);
+
+        trims.getMatrixAt(i, instMat);
+        worldMat.multiplyMatrices(trims.matrixWorld, instMat);
+        const trimBox = trimLocalBox.clone().applyMatrix4(worldMat);
+        expect(
+          trimBox.intersectsBox(bracketBox),
+          `Colonnade lantern ${i} cord does not connect to its bracket`,
+        ).toBe(true);
+
+        bodies.getMatrixAt(i, instMat);
+        worldMat.multiplyMatrices(bodies.matrixWorld, instMat);
+        const bodyBox = bodyLocalBox.clone().applyMatrix4(worldMat);
+        expect(
+          bodyBox.intersectsBox(glassFrontRightBox),
+          `Colonnade lantern ${i} body clips glassFrontRight`,
+        ).toBe(false);
+      }
+
+      // 2. Entrance lanterns (4..5): cord top connects to bracket, bracket anchors into doorTopStrip, body & bracket clear doorGlass
+      for (let i = 4; i < 6; i++) {
+        const bracket = built.root.getObjectByName(`lantern-bracket-entrance-${i - 4}`);
+        expect(bracket, `Missing entrance bracket ${i - 4}`).toBeDefined();
+        const bracketBox = new THREE.Box3().setFromObject(bracket!);
+        expect(
+          bracketBox.intersectsBox(doorTopStripBox),
+          `Entrance bracket ${i - 4} does not anchor into doorTopStrip`,
+        ).toBe(true);
+        expect(
+          bracketBox.intersectsBox(doorGlassBox),
+          `Entrance bracket ${i - 4} clips doorGlass`,
+        ).toBe(false);
+
+        trims.getMatrixAt(i, instMat);
+        worldMat.multiplyMatrices(trims.matrixWorld, instMat);
+        const trimBox = trimLocalBox.clone().applyMatrix4(worldMat);
+        expect(
+          trimBox.intersectsBox(bracketBox),
+          `Entrance lantern ${i} cord does not connect to its bracket`,
+        ).toBe(true);
+
+        bodies.getMatrixAt(i, instMat);
+        worldMat.multiplyMatrices(bodies.matrixWorld, instMat);
+        const bodyBox = bodyLocalBox.clone().applyMatrix4(worldMat);
+        expect(
+          bodyBox.intersectsBox(doorGlassBox),
+          `Entrance lantern ${i} body clips doorGlass`,
+        ).toBe(false);
+      }
+
+      // 3. serverTopLed sits grounded cleanly on top of the 3 server racks (X ∈ [7.77, 10.33], Y top = 2.45, Z ∈ [-5.61, -4.79])
+      const ledBox = new THREE.Box3().setFromObject(serverTopLed!);
+      expect(ledBox.min.y).toBeGreaterThanOrEqual(2.45);
+      expect(ledBox.min.y).toBeLessThanOrEqual(2.46);
+      expect(ledBox.min.x).toBeGreaterThanOrEqual(7.76);
+      expect(ledBox.max.x).toBeLessThanOrEqual(10.34);
+      expect(ledBox.min.z).toBeGreaterThanOrEqual(-5.61);
+      expect(ledBox.max.z).toBeLessThanOrEqual(-4.78);
+      // Clear of top row of serverLeds (max.y = 2.246)
+      expect(ledBox.min.y).toBeGreaterThan(2.26);
+    } finally {
+      built.dispose();
+      textures.dispose();
+    }
+  });
 });

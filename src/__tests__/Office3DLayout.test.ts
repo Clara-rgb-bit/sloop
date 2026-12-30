@@ -2614,4 +2614,83 @@ describe('3D Virtual Office Spatial Layout & Articulated Rig Invariants', () => 
     built.dispose();
     textures.dispose();
   });
+
+  it('keeps Dev Lead meeting waypoints and south meeting aisle clear of SheenChair backrest and front-right glass wall', () => {
+    const sheenChairBackrestZ = -1.6;
+    const frontRightWall = FURNITURE_AABBS.find((b) => b.id === 'meeting-wall-front-right');
+    expect(frontRightWall).toBeDefined();
+
+    for (const stage of ['pm_analysis', 'pr_review', 'deploy_release'] as const) {
+      const wp = PERMANENT_STATIONS_3D.bJ12_be9kYk[stage];
+      expect(wp.facingY).toBeCloseTo(Math.PI, 4);
+      // Standing at z = -1.10 provides >= 0.45 m clearance from SheenChair backrest (z = -1.60)
+      expect(
+        wp.z - sheenChairBackrestZ,
+        `Dev Lead ${stage} waypoint too close to SheenChair backrest`,
+      ).toBeGreaterThanOrEqual(0.45);
+      // And >= 0.35 m clearance north of meeting-wall-front-right (minZ = -0.70)
+      expect(
+        frontRightWall!.minZ - wp.z,
+        `Dev Lead ${stage} waypoint too close to meeting-wall-front-right`,
+      ).toBeGreaterThanOrEqual(0.35);
+      expect(pointIntersectsFurniture(wp, 0.15)).toBe(false);
+    }
+
+    const nSouth = CORRIDOR_NODES.find((n) => n.id === 'n_meeting_south');
+    const nDoor = CORRIDOR_NODES.find((n) => n.id === 'n_meeting_door');
+    expect(nSouth).toBeDefined();
+    expect(nDoor).toBeDefined();
+    expect(nSouth!.z - sheenChairBackrestZ).toBeGreaterThanOrEqual(0.45);
+    expect(frontRightWall!.minZ - nSouth!.z).toBeGreaterThanOrEqual(0.35);
+    expect(segmentIntersectsObstacles(nSouth!, nDoor!, 0.08)).toBe(false);
+
+    // Sample the exit segment over chair-s1/s2 X span [0.42, 1.78] and confirm clearance from z = -1.60
+    for (let i = 0; i <= 10; i++) {
+      const t = i / 10;
+      const sx = nSouth!.x + (nDoor!.x - nSouth!.x) * t;
+      const sz = nSouth!.z + (nDoor!.z - nSouth!.z) * t;
+      if (sx >= 0.42 && sx <= 1.78) {
+        expect(
+          sz - sheenChairBackrestZ,
+          `Exit segment at x=${sx.toFixed(2)} clips SheenChair backrest`,
+        ).toBeGreaterThanOrEqual(0.3);
+      }
+    }
+  });
+
+  it('frames entrance doorway, reception counter, and server racks cleanly inside the gates camera preset frustum at 1440x900', () => {
+    const gatesPreset = CAMERA_PRESETS.find((p) => p.id === 'gates');
+    expect(gatesPreset).toBeDefined();
+
+    const aspect = 1440 / 900;
+    const camera = new THREE.PerspectiveCamera(42, aspect, 0.25, 90);
+    camera.position.set(
+      gatesPreset!.position.x,
+      gatesPreset!.position.y,
+      gatesPreset!.position.z,
+    );
+    camera.lookAt(gatesPreset!.target.x, gatesPreset!.target.y, gatesPreset!.target.z);
+    camera.updateMatrixWorld(true);
+    camera.updateProjectionMatrix();
+
+    const landmarks: Array<{ name: string; pos: [number, number, number] }> = [
+      { name: 'entrance-doorway', pos: [10.9, 1.25, 2.5] },
+      { name: 'reception-counter', pos: [9.05, 0.55, 3.82] },
+      { name: 'server-racks', pos: [9.05, 1.22, -5.2] },
+    ];
+
+    for (const lm of landmarks) {
+      const ndc = new THREE.Vector3(...lm.pos).project(camera);
+      expect(
+        Math.abs(ndc.x),
+        `${lm.name} horizontal NDC=${ndc.x.toFixed(3)} exceeds safe viewport margin`,
+      ).toBeLessThanOrEqual(0.88);
+      expect(
+        Math.abs(ndc.y),
+        `${lm.name} vertical NDC=${ndc.y.toFixed(3)} exceeds safe viewport margin`,
+      ).toBeLessThanOrEqual(0.88);
+      expect(ndc.z, `${lm.name} is behind camera or beyond far plane`).toBeGreaterThan(-1);
+      expect(ndc.z, `${lm.name} is beyond far plane`).toBeLessThan(1);
+    }
+  });
 });

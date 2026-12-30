@@ -164,8 +164,8 @@ export const CAMERA_PRESETS: CameraPreset[] = [
   {
     id: 'gates',
     label: '门禁与机房',
-    position: { x: 9.2, y: 6.8, z: 9.4 },
-    target: { x: 6.8, y: 1.1, z: -0.6 },
+    position: { x: 2.8, y: 6.6, z: 8.6 },
+    target: { x: 9.0, y: 1.1, z: -0.2 },
   },
 ];
 
@@ -355,7 +355,7 @@ export const CORRIDOR_NODES: CorridorNode[] = [
   { id: 'n_meeting_door', x: -0.65, z: -1.45 },
   { id: 'n_meeting_inner', x: -0.55, z: -3.0 },
   { id: 'n_meeting_north', x: -0.55, z: -4.0 },
-  { id: 'n_meeting_south', x: 1.5, z: -1.4 },
+  { id: 'n_meeting_south', x: 1.5, z: -1.1 },
   { id: 'n_center_south', x: -0.65, z: 2.86 },
   { id: 'n_qa_aisle', x: -0.65, z: 5.35 },
   { id: 'n_a11y_front', x: 0.45, z: 5.35 },
@@ -942,12 +942,12 @@ export const PERMANENT_STATIONS_3D: Record<
   // Dev Lead — Seated cleanly at chair-front-right (-2.7, 4.38) on 4-seat island; gathers in meeting room for pm_analysis, pr_review & deploy_release
   bJ12_be9kYk: {
     intake_translate: { x: -2.7, z: 4.38, facingY: Math.PI, pose: 'sit_type' },
-    pm_analysis: { x: 1.5, z: -1.35, facingY: Math.PI, pose: 'present_discuss' },
+    pm_analysis: { x: 1.5, z: -1.1, facingY: Math.PI, pose: 'present_discuss' },
     dev_dispatch: { x: -2.7, z: 4.38, facingY: Math.PI, pose: 'sit_type' },
-    pr_review: { x: 1.5, z: -1.35, facingY: Math.PI, pose: 'present_discuss' },
+    pr_review: { x: 1.5, z: -1.1, facingY: Math.PI, pose: 'present_discuss' },
     qa_ci: { x: -2.7, z: 4.38, facingY: Math.PI, pose: 'sit_type' },
     gate_audit: { x: -2.7, z: 4.38, facingY: Math.PI, pose: 'sit_type' },
-    deploy_release: { x: 1.5, z: -1.35, facingY: Math.PI, pose: 'celebrate' },
+    deploy_release: { x: 1.5, z: -1.1, facingY: Math.PI, pose: 'celebrate' },
   },
   // Test Lead — Seated cleanly at chair-back-left (-4.8, 1.92) on 4-seat island; gathers in meeting room for pr_review & deploy_release
   KLtMgzvhtP8: {

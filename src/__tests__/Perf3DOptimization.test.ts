@@ -6,6 +6,7 @@ import type { HumanRoleKey } from '../components/HumanCharacter3D';
 import {
   applyPaddedSkinnedFrustumCulling,
   buildInstancedGlbBatch,
+  classifyPbrSurfaceBucket,
   computeAnalyticGlbPlacement,
   disposeGlbTemplateCache,
   disposeObject3DResources,
@@ -2357,6 +2358,103 @@ describe('3D Performance Optimization PR 2 — Regression Guardrails', () => {
       expect(office3DCanvasRaw).toContain('contactShadows.commit');
       expect(office3DCanvasRaw).toContain('contactShadows.dispose');
       expect(office3DCanvasRaw).toContain('renderer.setOpaqueSort');
+    });
+
+    it('quantizes untextured opaque PBR buckets by 3 roughness bands x 2 metallic tiers without custom GLSL shaders', () => {
+      // 1. Office dielectric materials: stoneTrimMat (0.32), woodLightMat (0.46), rugMat (0.94)
+      expect(classifyPbrSurfaceBucket(0.32, 0.16)).toBe('dielectric-glossy');
+      expect(classifyPbrSurfaceBucket(0.46, 0.04)).toBe('dielectric-satin');
+      expect(classifyPbrSurfaceBucket(0.94, 0.02)).toBe('dielectric-matte');
+
+      // 2. Metallic materials: titaniumGoldMat (0.25, 0.86) vs screenBezelMat (0.35, 0.60)
+      expect(classifyPbrSurfaceBucket(0.25, 0.86)).toBe('polished-metal-glossy');
+      expect(classifyPbrSurfaceBucket(0.35, 0.6)).toBe('satin-metal-satin');
+
+      // 3. GLB template batching preserves glossy ceramic pot (0.109) separate from foliage (0.395) & soil (0.50)
+      const plantTemplate = new THREE.Group();
+      const potMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.2, 0.2),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.109, metalness: 0.02 }),
+      );
+      const foliageMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.2, 0.2),
+        new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.395, metalness: 0.0 }),
+      );
+      const soilMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.2, 0.2, 0.2),
+        new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.5, metalness: 0.0 }),
+      );
+      plantTemplate.add(potMesh, foliageMesh, soilMesh);
+      const plantBatch = buildInstancedGlbBatch(
+        plantTemplate,
+        [{ targetAABB: { minX: 0, maxX: 0.4, minZ: 0, maxZ: 0.4 }, groundY: 0 }],
+        { name: 'pbr-quantized-plant-batch' },
+      );
+      // Glossy pot (1 bucket) + satin foliage+soil merged via vertexColors (1 bucket) = 2 buckets
+      expect(plantBatch.children).toHaveLength(2);
+      const plantRoughnesses = plantBatch.children
+        .map((c) => ((c as THREE.InstancedMesh).material as THREE.MeshStandardMaterial).roughness)
+        .sort((a, b) => a - b);
+      expect(plantRoughnesses[0]).toBeCloseTo(0.109, 3);
+      expect(plantRoughnesses[1]).toBeCloseTo((0.395 + 0.5) / 2, 3);
+      disposeObject3DResources(plantBatch);
+      disposeObject3DResources(plantTemplate, true);
+
+      // 4. GLB template batching preserves glossy keycaps (0.287) separate from matte rubber (0.761)
+      const kbTemplate = new THREE.Group();
+      const keycapMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 0.02, 0.1),
+        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.287, metalness: 0.0 }),
+      );
+      const rubberMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(0.1, 0.02, 0.1),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.761, metalness: 0.0 }),
+      );
+      kbTemplate.add(keycapMesh, rubberMesh);
+      const kbBatch = buildInstancedGlbBatch(
+        kbTemplate,
+        [{ targetAABB: { minX: 0, maxX: 0.4, minZ: 0, maxZ: 0.2 }, groundY: 0.78 }],
+        { name: 'pbr-quantized-keyboard-batch' },
+      );
+      expect(kbBatch.children).toHaveLength(2);
+      const kbRoughnesses = kbBatch.children
+        .map((c) => ((c as THREE.InstancedMesh).material as THREE.MeshStandardMaterial).roughness)
+        .sort((a, b) => a - b);
+      expect(kbRoughnesses[0]).toBeCloseTo(0.287, 3);
+      expect(kbRoughnesses[1]).toBeCloseTo(0.761, 3);
+      disposeObject3DResources(kbBatch);
+      disposeObject3DResources(kbTemplate, true);
+
+      // 5. Full office scene maintains distinct PBR roughness/metalness classes within static draw-call budget
+      const textures = createOfficeScreenTextures();
+      const built = buildOfficeScene(textures);
+      try {
+        const allPbrClasses = new Set<string>();
+        const vcPbrClasses = new Set<string>();
+        let visibleStaticMeshes = 0;
+        built.root.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+          visibleStaticMeshes += 1;
+          const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            const cls = classifyPbrSurfaceBucket(mat.roughness, mat.metalness);
+            allPbrClasses.add(cls);
+            if (mat.vertexColors) {
+              vcPbrClasses.add(cls);
+            }
+          }
+        });
+        expect(allPbrClasses.has('dielectric-glossy')).toBe(true);
+        expect(allPbrClasses.has('dielectric-satin')).toBe(true);
+        expect(allPbrClasses.has('dielectric-matte')).toBe(true);
+        expect(allPbrClasses.has('polished-metal-glossy')).toBe(true);
+        expect(allPbrClasses.has('satin-metal-satin')).toBe(true);
+        expect(vcPbrClasses.size).toBeGreaterThanOrEqual(3);
+        expect(visibleStaticMeshes).toBeLessThanOrEqual(75);
+      } finally {
+        built.dispose();
+        textures.dispose();
+      }
     });
   });
 });
